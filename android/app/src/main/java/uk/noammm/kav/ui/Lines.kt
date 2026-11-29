@@ -391,8 +391,17 @@ private fun weekWays(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): List
     fun endsOf(r: Int) = ends[r] ?: byName[lineKey(net, r)]
     val row = foldRoutes(net, (0 until net.nRoutes).filter { sameLine(net, it, route) }, ends, byName)
         .firstOrNull { route in it.routes } ?: return emptyList()
+    // The ministry sometimes codes one line's two directions under numbers that differ by a letter ("30" one way, "30א"
+    // the other): same operator and mode, same number bar the letter, and a shared end.
+    val base = net.rShort[route].trimEnd { it in '\u05d0'..'\u05ea' }
+    val myEnds = row.routes.flatMapTo(HashSet()) { r -> endsOf(r)?.let { listOf(terminusKey(net, it.first), terminusKey(net, it.second)) } ?: emptyList() }
+    val kin = if (base.isEmpty() || net.rType[route] != 3) emptyList() else (0 until net.nRoutes).filter { r ->
+        net.rShort[r] != net.rShort[route] && net.rType[r] == net.rType[route] && net.rShort[r].trimEnd { it in '\u05d0'..'\u05ea' } == base &&
+            net.rAgency.getOrElse(r) { -1 } == net.rAgency.getOrElse(route) { -1 } &&
+            endsOf(r)?.let { terminusKey(net, it.first) in myEnds || terminusKey(net, it.second) in myEnds } == true
+    }
     val byWay = LinkedHashMap<Pair<String, String>, Pair<Int, Pair<Int, Int>>>()
-    for (r in listOf(route) + row.routes) {
+    for (r in listOf(route) + row.routes + kin) {
         val e = endsOf(r) ?: continue
         byWay.putIfAbsent(wayKey(net, e), r to e)
     }
