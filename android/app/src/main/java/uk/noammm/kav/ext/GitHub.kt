@@ -13,12 +13,16 @@ interface Fetch {
     class Got(val body: ByteArray, val etag: String)
 
     fun getIfChanged(url: String, max: Int, etag: String): Got?
+
+    // The same fetch carrying a rider's access token to api.github.com only (a private source); no token: this one.
+    fun withToken(token: String): Fetch = this
 }
 
 // A source on GitHub: its repository's latest release (GitHub's public API, no sign-in) and the one bundle it carries.
 object GitHub {
     const val API = "https://api.github.com"
     const val NO_RELEASE = "no such repository, or it has no release yet"
+    const val TOKEN_REJECTED = "the token was rejected, or it can't read this repository"
     private val OWNER = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
     private val REPO = Regex("[A-Za-z0-9._-]{1,100}")
 
@@ -51,8 +55,11 @@ object GitHub {
     // The latest release: its tag and its one .kavb asset's address. Null when nothing changed since etag.
     class Release(val tag: String, val bundleUrl: String, val etag: String)
 
-    fun latest(fetch: Fetch, repo: String, etag: String = ""): Release? {
+    // withToken: the fetch carries a token (a private repository), whose file is asked through the API address.
+    fun latest(fetch: Fetch, repo: String, etag: String = "", withToken: Boolean = false): Release? {
         val got = try { fetch.getIfChanged("$API/repos/$repo/releases/latest", 1 shl 20, etag) ?: return null } catch (e: java.io.IOException) {
+            // With a token, GitHub's own answer is shown: 401 the token is wrong, 403 it may not do this, 404 it can't see the repository.
+            if (withToken) Regex("^HTTP (401|403|404)$").find(e.message.orEmpty())?.let { throw Registry.Refused("token HTTP " + it.groupValues[1]) }
             if (e.message == "HTTP 404") throw Registry.Refused(NO_RELEASE) else throw e
         }
         val o = runCatching { JSONObject(String(got.body)) }.getOrElse { throw TrustError("GitHub's answer isn't readable") }
@@ -60,7 +67,7 @@ object GitHub {
             .filter { it.optString("name").lowercase().endsWith(Bundle.SUFFIX) }
         if (bundles.isEmpty()) throw Registry.Refused("its latest release has no .kavb bundle")
         if (bundles.size > 1) throw Registry.Refused("its latest release has more than one .kavb bundle")
-        val url = bundles.single().optString("browser_download_url")
+        val url = bundles.single().optString(if (withToken) "url" else "browser_download_url")
         if (!url.startsWith("https://")) throw TrustError("GitHub's answer isn't readable")
         return Release(o.optString("tag_name").take(100), url, got.etag)
     }
