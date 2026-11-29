@@ -183,6 +183,7 @@ private fun failure(e: Throwable): String = when {
 // meet; any other is shown as it is, isolated, after the Hebrew line that says what kind of problem it is.
 private val BLOCKED = Regex("^(?:the source is )?on the security block list \\((.+)\\)$")
 private val API = Regex("^made for another extension API \\((-?\\d+)\\)$")
+private val TOKEN_STATUS = Regex("^token HTTP (\\d{3})$")
 private val FOLDER = Regex("^(.+): its folder isn't named as its manifest names it$")
 private val UNSIGNED = Regex("^(.+) isn't signed by a key Kav trusts for it$")
 private val UNDECLARED = Regex("^it can't bring code it doesn't declare: (.+)$")
@@ -190,6 +191,14 @@ internal fun engineWords(message: String): String {
     val m = message.trim()
     BLOCKED.find(m)?.let { return T("on the security block list (", "ברשימת החסימה האבטחתית (") + reasonWords(it.groupValues[1]) + ")" }
     API.find(m)?.let { return T(m, "נבנה לגרסה אחרת של ממשק התוספים (\u2066${it.groupValues[1]}\u2069)") }
+    TOKEN_STATUS.find(m)?.let {
+        val c = it.groupValues[1]
+        return when (c) {
+            "401" -> T("GitHub rejected the token (HTTP 401): it is wrong or expired", "GitHub דחתה את הטוקן (HTTP 401): הוא שגוי או שפג תוקפו")
+            "403" -> T("GitHub refused the token (HTTP 403): it has no permission for this, or a rate limit", "GitHub סירבה לטוקן (HTTP 403): אין לו הרשאה לזה, או מגבלת קצב")
+            else -> T("GitHub can't see this repository or its release with this token (HTTP 404): the token must be allowed this repository with Contents read", "GitHub לא רואה את המאגר או את הגרסה שלו עם הטוקן (HTTP 404): צריך שהטוקן יורשה למאגר הזה עם Contents לקריאה")
+        }
+    }
     FOLDER.find(m)?.let { return T("${it.groupValues[1]}: the folder isn't named as the manifest names the extension", "${it.groupValues[1]}: שם התיקייה לא תואם לשם שבקובץ ה-manifest") }
     UNSIGNED.find(m)?.let { return T("${it.groupValues[1]} isn't signed by a key Kav trusts for that", "${it.groupValues[1]} לא חתום במפתח ש-Kav סומכת עליו לזה") }
     UNDECLARED.find(m)?.let { return T("code the manifest doesn't declare: ${it.groupValues[1]}", "קוד שלא מופיע בקובץ ה-manifest: ${it.groupValues[1]}") }
@@ -199,6 +208,7 @@ internal fun engineWords(message: String): String {
         Hub.NOT_GITHUB -> T(m, "לא מאגר GitHub")
         Hub.ALREADY -> T(m, "כבר נוסף")
         GitHub.NO_RELEASE -> T("no such repository, or no release yet", "אין מאגר כזה, או שעוד אין גרסה")
+        GitHub.TOKEN_REJECTED -> T("the token was rejected, or it can't read this repository", "הטוקן נדחה, או שאין לו גישה לקרוא את המאגר הזה")
         "its latest release has no files", "its latest release has no .kavb bundle" -> T("the latest release has no .kavb bundle", "בגרסה האחרונה אין קובץ ‎.kavb")
         "its latest release has more than one .kavb bundle" -> T("the latest release has more than one .kavb bundle", "בגרסה האחרונה יש יותר מקובץ ‎.kavb אחד")
         "no extensions in it" -> T("no extensions in the bundle", "אין תוספים בחבילה")
@@ -774,6 +784,7 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf(false) }
+    var newToken by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
         HeaderCard({
             CentredHeader({ SourceAvatar(imageOf(hub, s.key), s.name, 72.dp, kav = ExtApp.kavMade(s.key)) }, s.name, sourceStatus(hub, s).first, kav = ExtApp.kavMade(s.key))
@@ -783,6 +794,7 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
             // Its address and release, folded away.
             Details {
                 if (s.kind == Hub.Kind.GITHUB) DetailFact(T("Address", "כתובת"), T.ltr(s.address))
+                if (s.priv) DetailFact(T("Repository", "מאגר"), T("Private, read with your token", "פרטי, נקרא עם הטוקן שלך"))
                 s.tag.takeIf { it.isNotEmpty() }?.let { DetailFact(T("Release", "גרסה"), T.ltr(it)) }
                 s.updatedAt.takeIf { it > 0 }?.let { DetailFact(T("Last updated", "עודכן לאחרונה"), date(it)) }
             }
@@ -804,9 +816,11 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
             s.issuesLink.takeIf { it.isNotEmpty() }?.let { link ->
                 row { ListRow(T("Report an issue", "דיווח על בעיה"), leading = { Icon(Icons.Rounded.BugReport, null, tint = K.dim) }, onClick = { openLink(ctx, link) }, chevron = false) }
             }
+            if (s.priv) row { ListRow(T("Replace token", "החלפת טוקן"), leading = { Icon(Icons.Rounded.Settings, null, tint = K.dim) }, onClick = { newToken = true }, chevron = false) }
             row { ListRow(T("Remove", "הסרה"), leading = { Icon(Icons.Rounded.Delete, null, tint = K.critical) }, titleColor = K.critical, onClick = { removing = true }, chevron = false) }
         }
     }
+    if (newToken) ReplaceTokenDialog(hub, s) { newToken = false }
     if (removing) RemoveSourceDialog(hub, s, { removing = false }) {
         // Its extensions gone, a tab of theirs leaves the bar.
         scope.launch { io { hub.remove(s.key) }; ExtShown.publish(); io { ExtShown.refresh(ctx) }; ExtUi.changed(); back() }
@@ -1053,6 +1067,34 @@ private fun LogPart(log: List<org.json.JSONObject>) {
 
 private fun clock(s: Long): String = java.text.SimpleDateFormat("d MMM HH:mm:ss", T.locale).format(java.util.Date(s * 1000))
 
+// A private source's token replaced: read against its repository first, kept only when it works. The old one stays otherwise.
+@Composable
+private fun ReplaceTokenDialog(hub: Hub, s: Hub.Source, dismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var token by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = dismiss) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.surface1).padding(K.gap5),
+            verticalArrangement = Arrangement.spacedBy(K.gap3),
+        ) {
+            Text(T("New token for ${named(s.name)}", "טוקן חדש עבור ${named(s.name)}"), style = K.type.title)
+            KavField(token, { token = it }, T("Access token", "טוקן גישה"), Modifier.fillMaxWidth(), secret = true)
+            Text(T("It is kept only on this phone, encrypted, and sent only to GitHub.", "הוא נשמר רק בטלפון הזה, מוצפן, ונשלח רק ל-GitHub."), style = K.type.subhead)
+            KavButton(T("Save", "שמירה"), {
+                busy = true
+                scope.launch {
+                    io { hub.replaceToken(s.key, token.trim()) }.onSuccess { ExtUi.changed(); toast(ctx, T("Token saved", "הטוקן נשמר")); dismiss() }
+                        .onFailure { toast(ctx, failure(it)) }
+                    busy = false
+                }
+            }, Modifier.fillMaxWidth(), busy = busy, enabled = !busy && token.isNotBlank())
+            KavButton(T("Cancel", "ביטול"), dismiss, Modifier.fillMaxWidth(), style = ButtonStyle.Plain)
+        }
+    }
+}
+
 // Removing a source takes its extensions with it, and their settings.
 @Composable
 private fun RemoveSourceDialog(hub: Hub, s: Hub.Source, dismiss: () -> Unit, onRemove: () -> Unit) {
@@ -1086,11 +1128,14 @@ internal fun Sheet(onDismiss: () -> Unit, scrolls: Boolean = true, content: @Com
 @Composable
 private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
     var text by remember { mutableStateOf("") }
+    // The access token of a private repository (optional): with it, one repository at a time.
+    var token by remember { mutableStateOf("") }
     // The repositories whose add popup is still to come, the first one showing.
     var queue by remember { mutableStateOf<List<String>>(emptyList()) }
     val parts = text.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
     val parsed = parts.map { it to GitHub.repoOf(it) }
     val bad = parsed.firstOrNull { it.second == null }?.first
+    val tokenText = token.trim()
     // The kept list at once, then a fresh one when the kept copy is a day old; nothing at all when there's none.
     var listed by remember { mutableStateOf<List<uk.noammm.kav.ext.Community.Suggestion>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -1104,7 +1149,7 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
             SheetHeader(T("Add a source", "הוספת מקור"), { close(onClose) })
             // The field and its Add as one row: the arrow at its end takes the accent once what's typed is a repository,
             // and the keyboard's own key adds too. The field's own hint says what to type.
-            val ready = parts.isNotEmpty() && bad == null && queue.isEmpty()
+            val ready = parts.isNotEmpty() && bad == null && queue.isEmpty() && (tokenText.isEmpty() || parts.size == 1)
             val add = { if (ready) queue = parsed.mapNotNull { it.second } }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                 KavField(text, { text = it }, "github.com/owner/repo", Modifier.weight(1f), keyboard = androidx.compose.ui.text.input.KeyboardType.Uri,
@@ -1117,6 +1162,12 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, T("Add", "הוספה"), tint = ink, modifier = Modifier.size(22.dp)) }
             }
+            KavField(token, { token = it }, T("Access token (private repository, optional)", "טוקן גישה (מאגר פרטי, לא חובה)"), Modifier.fillMaxWidth(), secret = true,
+                ime = androidx.compose.ui.text.input.ImeAction.Go, onIme = add)
+            if (tokenText.isNotEmpty()) Text(
+                if (parts.size > 1) T("A token works with one repository at a time.", "טוקן עובד עם מאגר אחד בכל פעם.")
+                else T("The token is kept only on this phone, encrypted, and sent only to GitHub.", "הטוקן נשמר רק בטלפון הזה, מוצפן, ונשלח רק ל-GitHub."),
+                style = K.type.subhead, color = if (parts.size > 1) K.problem else K.dim)
             if (bad != null) Text(T("Not a GitHub repository: ", "לא מאגר GitHub: ") + T.ltr(bad.take(60)), style = K.type.subhead, color = K.problem)
             // Sources from the community list, the first few not added yet, each a tap from its add popup. They unfold
             // when the list arrives, and fold away once added.
@@ -1145,7 +1196,7 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
     }
     queue.firstOrNull()?.let { repo ->
         key(repo) {
-            AddSourcePopup(hub, repo, null) { added ->
+            AddSourcePopup(hub, repo, null, tokenText) { added ->
                 queue = queue.drop(1)
                 // Added from the field, the sheet's work is done; a suggestion added leaves the others to pick from.
                 if (added && queue.isEmpty() && text.isNotBlank()) onClose()
@@ -1159,7 +1210,7 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
 // it isn't Kav's (or that it's Kav's own), and each of its extensions with what it can do. Nothing is added until the
 // rider taps Add; its extensions come in off. done: whether it was added.
 @Composable
-internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArray>?, done: (Boolean) -> Unit) {
+internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArray>?, token: String = "", done: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var h by remember { mutableStateOf(hub) }
@@ -1168,7 +1219,7 @@ internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArr
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val ready = h ?: withContext(Dispatchers.IO) { ExtApp.hub(ctx) }.also { watchImages(it); h = it }
-        io { if (repo != null) ready.preview(repo) else ready.previewFile(file!!.first, file.second) }.onSuccess { p = it }.onFailure { failed = failure(it) }
+        io { if (repo != null) ready.preview(repo, token) else ready.previewFile(file!!.first, file.second) }.onSuccess { p = it }.onFailure { failed = failure(it) }
     }
     val ready = p
     val title = ready?.source?.name ?: if (failed != null) (repo ?: file?.first.orEmpty()) else T("Checking…", "בודקים…")
@@ -1208,6 +1259,8 @@ internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArr
             ready.blocked != null -> Text(T("Kav's security block list names this source (", "רשימת החסימה האבטחתית של Kav כוללת את המקור הזה (") + reasonWords(ready.blocked.reason) + T("). This source can't be added.", "). אי אפשר להוסיף את המקור הזה."),
                 style = K.type.subhead, color = K.critical)
             ready.already -> Text(T("You've already added this source.", "כבר הוספתם את המקור הזה."), style = K.type.subhead, color = K.problem,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            ready.source.priv -> Text(T("A private repository, read with your token.", "מאגר פרטי, נקרא עם הטוקן שלך."), style = K.type.subhead, color = K.dim,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
             else -> {}
         }
