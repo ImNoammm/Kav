@@ -8,6 +8,15 @@ import uk.noammm.kav.data.RiderProxy
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 // Extensions on the phone: the Hub, made the first time something needs it (Settings › Extensions, a link or file the
 // rider opened, the background check once anything is installed). With nothing added Kav never makes it.
@@ -32,7 +41,7 @@ object ExtApp {
     // Made by Kav: from one of Kav's own sources, judged by the source's address (its key), never by a name.
     fun kavMade(sourceKey: String?) = sourceKey != null && DEFAULT_SOURCES.any { Hub.Source.github(it.first) == sourceKey }
 
-    @Synchronized fun hub(ctx: Context): Hub = hub ?: Hub(dir(ctx), Http, BuildConfig.VERSION_CODE, blockListKey, images = SourceImages(dir(ctx), Http)).also {
+    @Synchronized fun hub(ctx: Context): Hub = hub ?: Hub(dir(ctx), Http, BuildConfig.VERSION_CODE, blockListKey, images = SourceImages(dir(ctx), Http), tokens = KeystoreTokens(dir(ctx))).also {
         hub = it
         // A Kav that started with no extensions folder learns it here, before a first theme's font and skin are read.
         uk.noammm.kav.ui.ExtLook.root = dir(ctx)
@@ -173,9 +182,15 @@ object ExtApp {
 
         override fun get(url: String, max: Int): ByteArray = request(url, max, "")!!.body
 
+        // A private source's token goes to api.github.com only: every redirect is checked again, so the file host never gets it.
+        override fun withToken(token: String): Fetch = if (token.isEmpty()) this else object : Fetch {
+            override fun get(url: String, max: Int): ByteArray = request(url, max, "", token)!!.body
+            override fun getIfChanged(url: String, max: Int, etag: String): Fetch.Got? = request(url, max, etag, token)
+        }
+
         override fun getIfChanged(url: String, max: Int, etag: String): Fetch.Got? = request(url, max, etag)
 
-        private fun request(url: String, max: Int, etag: String): Fetch.Got? {
+        private fun request(url: String, max: Int, etag: String, token: String = ""): Fetch.Got? {
             val deadline = System.nanoTime() + (max / 16L).coerceIn(30_000L, 300_000L) * 1_000_000
             var at = URL(url)
             repeat(5) {
@@ -187,7 +202,8 @@ object ExtApp {
                     instanceFollowRedirects = false
                     useCaches = false
                     setRequestProperty("User-Agent", "Kav")
-                    if (url.startsWith(GitHub.API)) setRequestProperty("Accept", "application/vnd.github+json")
+                    if (url.startsWith(GitHub.API)) setRequestProperty("Accept", if (url.contains("/releases/assets/")) "application/octet-stream" else "application/vnd.github+json")
+                    if (token.isNotEmpty() && at.protocol == "https" && at.host == "api.github.com") setRequestProperty("Authorization", "Bearer $token")
                     if (etag.isNotEmpty() && at.toString() == url) setRequestProperty("If-None-Match", etag)
                 }
                 // At the deadline the connection is closed under whatever read is waiting.
@@ -224,4 +240,70 @@ object ExtApp {
             throw java.io.IOException("too many redirects")
         }
     }
+}
+
+// The access tokens of private sources, by source key. A token is the rider's own and belongs to one source: it is kept
+// only here, never in the sources list, a log, an error or a toast, and it is sent only to api.github.com (ExtApp.Http).
+interface Tokens {
+    fun get(key: String): String
+    fun put(key: String, token: String)
+    fun remove(key: String)
+}
+
+// No tokens at all: tests, and a Hub that has no store.
+object NoTokens : Tokens {
+    override fun get(key: String) = ""
+    override fun put(key: String, token: String) {}
+    override fun remove(key: String) {}
+}
+
+// Each token encrypted with an AES key that lives in the Android Keystore (it can't be read out of the phone), in a file
+// of its own beside the sources.
+class KeystoreTokens(dir: File) : Tokens {
+    private val file = File(dir, "tokens.json")
+
+    private fun aesKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        g.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build(),
+        )
+        return g.generateKey()
+    }
+
+    private fun read(): JSONObject = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+
+    private fun write(o: JSONObject) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(o.toString())
+        if (!tmp.renameTo(file)) throw java.io.IOException("couldn't write the token")
+    }
+
+    @Synchronized override fun get(key: String): String = runCatching {
+        val raw = Base64.decode(read().optString(key), Base64.NO_WRAP)
+        if (raw.size <= 12) "" else {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, raw, 0, 12))
+            String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+        }
+    }.getOrDefault("")
+
+    @Synchronized override fun put(key: String, token: String) {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, aesKey())
+        val out = c.iv + c.doFinal(token.toByteArray(Charsets.UTF_8))
+        write(read().put(key, Base64.encodeToString(out, Base64.NO_WRAP)))
+    }
+
+    @Synchronized override fun remove(key: String) {
+        val o = read()
+        if (o.has(key)) { o.remove(key); write(o) }
+    }
+
+    private companion object { const val ALIAS = "kav.ext.tokens" }
 }
