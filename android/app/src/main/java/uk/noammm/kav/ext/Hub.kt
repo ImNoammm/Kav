@@ -19,6 +19,8 @@ class Hub(
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     // Sources' pictures (decoration, fetched on threads of their own); none in tests that don't ask for them.
     val images: SourceImages? = null,
+    // The access tokens of private sources; none by default.
+    private val tokens: Tokens = NoTokens,
 ) {
     enum class Kind(val key: String) { GITHUB("github"), FILE("file") }
 
@@ -39,6 +41,8 @@ class Hub(
         val addedAt: Long = 0,
         // Its bundle brings its own picture (Bundle.icon), so the owner's GitHub avatar isn't asked.
         val icon: Boolean = false,
+        // A private repository, read with the rider's token (Tokens).
+        val priv: Boolean = false,
     ) {
         // The id its extensions' identities and namespaces start with: "github.<owner>.<repo>" or "file.<digest>".
         val publisher get() = if (kind == Kind.GITHUB) "github." + repo.lowercase().replace('/', '.') else "file." + key.substringAfter(':')
@@ -48,13 +52,13 @@ class Hub(
 
         fun json(): JSONObject = JSONObject().put("key", key).put("kind", kind.key).put("repo", repo).put("name", name)
             .put("bundle", bundle).put("tag", tag).put("etag", etag).put("checkedAt", checkedAt).put("updatedAt", updatedAt)
-            .put("error", error).put("addedAt", addedAt).put("icon", icon)
+            .put("error", error).put("addedAt", addedAt).put("icon", icon).put("priv", priv)
 
         companion object {
             fun of(o: JSONObject) = Source(
                 o.getString("key"), Kind.entries.first { it.key == o.getString("kind") }, o.optString("repo"), o.getString("name"),
                 o.optString("bundle"), o.optString("tag"), o.optString("etag"), o.optLong("checkedAt"), o.optLong("updatedAt"),
-                o.optString("error"), o.optLong("addedAt"), o.optBoolean("icon"),
+                o.optString("error"), o.optLong("addedAt"), o.optBoolean("icon"), o.optBoolean("priv"),
             )
 
             fun github(repo: String) = "github:" + repo.lowercase()
@@ -62,7 +66,7 @@ class Hub(
     }
 
     // A source read to show the rider before it's added: nothing is kept until they confirm.
-    class Preview(val source: Source, val bundle: Bundle, val already: Boolean, val blocked: BlockList.Entry?) {
+    class Preview(val source: Source, val bundle: Bundle, val already: Boolean, val blocked: BlockList.Entry?, val token: String = "") {
         val extensions get() = bundle.extensions
     }
 
@@ -126,15 +130,17 @@ class Hub(
     // -- Adding a source -----------------------------------------------------------------------------------------------
 
     // A GitHub repository, as the rider typed it or a link gave it (GitHub.repoOf): its latest release's bundle, read.
-    fun preview(text: String): Preview {
+    // token: the rider's access token for a private repository, "" for a public one.
+    fun preview(text: String, token: String = ""): Preview {
         val repo = GitHub.repoOf(text) ?: throw Registry.Refused(NOT_GITHUB)
         val key = Source.github(repo)
         if (useBlockList) blockList.source(repo, "")?.let { throw Registry.Refused("on the security block list (${it.reason})") }
-        val r = GitHub.latest(fetch, repo) ?: throw Registry.Refused(GitHub.NO_RELEASE)
-        val bytes = fetch.get(r.bundleUrl, Archive.LIMIT_ARCHIVE)
+        val f = fetch.withToken(token)
+        val r = GitHub.latest(f, repo, "", token.isNotEmpty()) ?: throw Registry.Refused(GitHub.NO_RELEASE)
+        val bytes = f.get(r.bundleUrl, Archive.LIMIT_ARCHIVE)
         val b = Bundle.read(bytes)
-        val s = Source(key, Kind.GITHUB, repo, b.name.ifEmpty { repo.substringAfter('/') }, b.sha256, r.tag, r.etag, addedAt = now(), icon = b.icon != null)
-        return Preview(s, b, source(key) != null, blocked(s)).also { staged[key] = bytes }
+        val s = Source(key, Kind.GITHUB, repo, b.name.ifEmpty { repo.substringAfter('/') }, b.sha256, r.tag, r.etag, addedAt = now(), icon = b.icon != null, priv = token.isNotEmpty())
+        return Preview(s, b, source(key) != null, blocked(s), token).also { staged[key] = bytes }
     }
 
     // A bundle file from the phone. Its source is that file: it never updates.
@@ -156,6 +162,7 @@ class Hub(
         blocked(p.source)?.let { throw Registry.Refused("on the security block list (${it.reason})") }
         val bytes = staged.remove(p.source.key) ?: throw Registry.Refused("preview it again")
         take(p.source, bytes, p.bundle)
+        if (p.source.priv) tokens.put(p.source.key, p.token)
         save(sources + p.source)
         images?.refresh(p.source)
         Selections.prune(dir, ::manifestOf)
@@ -178,6 +185,7 @@ class Hub(
     // A source removed, with every extension of it and their data.
     fun remove(key: String) = synchronized(this) {
         val s = source(key) ?: return
+        tokens.remove(key)
         registry.removeSource(key)
         save(sources.filter { it.key != key })
         bundleFile(s).delete()
@@ -219,18 +227,28 @@ class Hub(
 
     private val checking = Any()
 
+    // A private source's token replaced: checked against its repository first, kept only when it reads it.
+    fun replaceToken(key: String, token: String) {
+        val s = source(key) ?: throw Registry.Refused("no such source")
+        if (!s.priv || token.isEmpty()) throw Registry.Refused(GitHub.TOKEN_REJECTED)
+        GitHub.latest(fetch.withToken(token), s.repo, "", true) ?: throw Registry.Refused(GitHub.TOKEN_REJECTED)
+        tokens.put(key, token)
+        synchronized(this) { save(sources.map { if (it.key == key) it.copy(etag = "", error = "") else it }) }
+    }
+
     // One GitHub source asked now (Check now): its latest release, and a newer bundle put in place of the old one.
     // waitForTrip: a trip is under way, so nothing is replaced (the next check asks again). A file source: nothing.
     fun refresh(key: String, waitForTrip: Boolean = false): Source = synchronized(checking) {
         val s = source(key) ?: throw Registry.Refused("no such source")
         if (s.kind != Kind.GITHUB) return s
         val next = try {
-            val r = GitHub.latest(fetch, s.repo, if (s.bundle.isEmpty()) "" else s.etag)
+            val f = fetch.withToken(if (s.priv) tokens.get(s.key) else "")
+            val r = GitHub.latest(f, s.repo, if (s.bundle.isEmpty()) "" else s.etag, s.priv)
             when {
                 r == null -> s.copy(checkedAt = now(), error = "")
                 waitForTrip -> s.copy(checkedAt = now(), error = "")
                 else -> {
-                    val bytes = fetch.get(r.bundleUrl, Archive.LIMIT_ARCHIVE)
+                    val bytes = f.get(r.bundleUrl, Archive.LIMIT_ARCHIVE)
                     val b = Bundle.read(bytes)
                     val fresh = s.copy(name = b.name.ifEmpty { s.name }, bundle = b.sha256, tag = r.tag, etag = r.etag, checkedAt = now(), error = "", icon = b.icon != null)
                     if (useBlockList) blockList.source(s.repo, b.sha256)?.let { throw Registry.Refused("on the security block list (${it.reason})") }
