@@ -1154,13 +1154,7 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                 KavField(text, { text = it }, "github.com/owner/repo", Modifier.weight(1f), keyboard = androidx.compose.ui.text.input.KeyboardType.Uri,
                     ime = androidx.compose.ui.text.input.ImeAction.Go, onIme = add)
-                val fill by androidx.compose.animation.animateColorAsState(if (ready) K.accent else K.fill, androidx.compose.animation.core.tween(150), label = "addFill")
-                val ink by androidx.compose.animation.animateColorAsState(if (ready) K.onAccent else K.textTertiary, androidx.compose.animation.core.tween(150), label = "addInk")
-                Box(
-                    Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(fill)
-                        .clickable(enabled = ready, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = T("Add", "הוספה"), onClick = add),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, T("Add", "הוספה"), tint = ink, modifier = Modifier.size(22.dp)) }
+                KavButton(T("Add", "הוסף"), add, enabled = ready)
             }
             KavField(token, { token = it }, T("Access token (private repository, optional)", "טוקן גישה (מאגר פרטי, לא חובה)"), Modifier.fillMaxWidth(), secret = true,
                 ime = androidx.compose.ui.text.input.ImeAction.Go, onIme = add)
