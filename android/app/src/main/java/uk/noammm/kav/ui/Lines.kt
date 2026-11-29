@@ -643,13 +643,13 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
     }
 }
 
-// A day's times as a stop's printed timetable has them: the hour, then its minutes. now: today's clock, so the times
-// gone are dimmed and the next one is in the accent; -1 on another day.
-@OptIn(ExperimentalLayoutApi::class)
+// A day's times as chips, four to a row (three with AM/PM), as the clock reads them: the whole time, not an hour and its
+// minutes. now: today's clock, so the times gone are dimmed, the next one is in the accent and named in a strip above
+// the grid with how long until it; -1 on another day. Fork-only look (the printed-timetable rows are Noam's).
 @Composable
 private fun DayTimes(times: List<Int>, now: Int) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(horizontal = K.gap3, vertical = K.gap3),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(K.gap3),
         verticalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
         if (times.isEmpty()) {
@@ -657,30 +657,51 @@ private fun DayTimes(times: List<Int>, now: Int) {
             return@Column
         }
         val next = if (now >= 0) times.firstOrNull { it >= now } else null
-        // A printed timetable reads left to right in either language: the hour, then its minutes in time order, as the
-        // digits do; right to left, 00 15 30 45 ran backwards.
-        CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-        for ((hour, minutes) in times.groupBy { it / 3600 }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-                val h = hour % 24
-                Text(
-                    if (!Shown.twelveHour) "%02d".format(java.util.Locale.US, h)
-                    else T.ltr("%d %s".format(java.util.Locale.US, (h + 11) % 12 + 1, if (h < 12) "AM" else "PM")),
-                    style = K.type.subhead.tabular.copy(fontWeight = FontWeight.SemiBold), color = K.textSecondary,
-                    modifier = Modifier.widthIn(min = if (Shown.twelveHour) 48.dp else 24.dp),
-                )
-                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap1)) {
-                    for (t in minutes) Text(
-                        "%02d".format(java.util.Locale.US, (t / 60) % 60), style = K.type.subhead.tabular,
-                        color = when {
-                            t == next -> K.accentInk
-                            now >= 0 && t < now -> K.textTertiary
-                            else -> K.text
-                        },
-                    )
-                }
+        fun label(t: Int): String {
+            val h = (t / 3600) % 24; val m = (t / 60) % 60
+            return if (!Shown.twelveHour) "%02d:%02d".format(java.util.Locale.US, h, m)
+            else "%d:%02d %s".format(java.util.Locale.US, (h + 11) % 12 + 1, m, if (h < 12) "AM" else "PM")
+        }
+        if (next != null) {
+            val mins = ((next - now) / 60).coerceAtLeast(0)
+            val inText = if (mins < 60) T("in $mins min", "בעוד $mins דק׳")
+                else T("in ${mins / 60} h ${mins % 60} min", "בעוד ${mins / 60} שע׳ ${mins % 60} דק׳")
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.accent.copy(alpha = .18f))
+                    .padding(horizontal = K.gap3, vertical = K.gap2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(T("Next \u00b7 $inText", "הבא \u00b7 $inText"), style = K.type.subhead, color = K.accentInk, modifier = Modifier.weight(1f))
+                Text(T.ltr(label(next)), style = K.type.title.tabular, color = K.accentInk)
             }
         }
+        val perRow = if (Shown.twelveHour) 3 else 4
+        // The times read left to right in either language, as the digits do.
+        CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+                for (row in times.chunked(perRow)) Row(horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+                    for (t in row) {
+                        val isNext = t == next
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(K.rTile))
+                                .background(if (isNext) K.accent else K.fillStrong).padding(vertical = K.gap2),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label(t), style = K.type.subhead.tabular.copy(fontWeight = if (isNext) FontWeight.Bold else FontWeight.Normal),
+                                maxLines = 1,
+                                color = when {
+                                    isNext -> K.onAccent
+                                    now >= 0 && t < now -> K.textTertiary
+                                    else -> K.text
+                                },
+                            )
+                        }
+                    }
+                    // A short last row keeps its chips the size of the rest.
+                    repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
