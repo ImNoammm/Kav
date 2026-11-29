@@ -95,19 +95,23 @@ fun Net.trainLine(route: Int): Set<Int> =
         rType[it] == 2 && rShort[it] == rShort[route] && rLong[it] == rLong[route] && rAgency[it] == rAgency[route]
     }
 
-// When one line leaves a stop on a day, in order, as a timetable lists it: the day's trips, those after midnight last
-// (past 86,400). Yesterday's after midnight are the day before's; they come first only from early on, the seconds into
-// today they're still to leave from (a rider looking at today's just after midnight).
-fun Net.lineTimesAt(stop: Int, route: Int, today: Int, early: Int = Int.MAX_VALUE): List<Int> {
-    val yesterday = (today + 6) % 7
+// A line's schedule counts a day from 01:00 to 01:00: a bus just after midnight is the night before's.
+const val DAY_STARTS = 3_600
+
+// When one line leaves a stop on a day (DAY_STARTS on), in order, in seconds from that day's midnight: the night's after
+// midnight last, past 86,400, whichever day the timetable runs them on.
+fun Net.lineTimesAt(stop: Int, route: Int, day: Int): List<Int> {
+    val before = (day + 6) % 7
+    val after = (day + 1) % 7
     val out = ArrayList<Int>()
     for (i in dStart[stop] until dStart[stop + 1]) {
         val st = dConn[i]
         val t = tripOf(st)
         if (tripRoute[t] != route) continue
         val dep = stDep[st]
-        if (runsOn(t, today)) out.add(dep)
-        if (dep - 86_400 >= early && runsOn(t, yesterday)) out.add(dep - 86_400)
+        if (dep >= DAY_STARTS && dep < DAY_STARTS + 86_400 && runsOn(t, day)) out.add(dep)
+        if (dep < DAY_STARTS && runsOn(t, after)) out.add(dep + 86_400)
+        if (dep - 86_400 >= DAY_STARTS && runsOn(t, before)) out.add(dep - 86_400)
     }
     return out.distinct().sorted()
 }

@@ -1,5 +1,6 @@
 package uk.noammm.kav
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.core.view.doOnPreDraw
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -1404,52 +1405,32 @@ private fun Shell(model: KavModel) {
 // through each other.
 @Composable
 private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
-    // The tabs opened so far, in the order they were first opened.
     val seen = remember { ArrayList<Tab>() }
     val opened = remember(current) { seen.apply { if (current !in this) add(current) }.toList() }
-    val fades = remember { HashMap<Tab, androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>>() }
+    var visible by remember { mutableStateOf(current) }
+    val fade = remember { androidx.compose.animation.core.Animatable(1f) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(current) {
         focus.clearFocus()
-        // The tabs still showing (the one left, or one cut off fading in) fade out, then this one fades in.
-        kotlinx.coroutines.coroutineScope {
-            fades.filterKeys { it != current }.values.filter { it.value > 0f }.forEach { fade ->
-                launch { fade.animateTo(0f, tween((90 * fade.value).toInt(), easing = androidx.compose.animation.core.FastOutLinearInEasing)) }
-            }
+        if (current != visible) {
+            fade.animateTo(0f, tween((90 * fade.value).toInt(), easing = androidx.compose.animation.core.FastOutLinearInEasing))
+            visible = current
         }
-        fades[current]?.animateTo(1f, tween(210, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+        if (fade.value < 1f) fade.animateTo(1f, tween(210, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
     }
-    uk.noammm.kav.ui.VeilMaps { fades.any { (tab, fade) -> fade.value != if (tab == current) 1f else 0f } }
-    androidx.compose.ui.layout.Layout(
-        content = {
+    // Fade over the real surface. Fading the tab's layer requires a still, which can show old stops or a former camera.
+    Box(Modifier.fillMaxSize()) {
+        androidx.compose.ui.layout.Layout(content = {
             opened.forEach { tab ->
-                key(tab) {
-                    val shown = tab == current
-                    // The first tab shows at once; any opened after it fades in.
-                    val fade = remember { fades.getOrPut(tab) { androidx.compose.animation.core.Animatable(if (fades.isEmpty()) 1f else 0f) } }
-                    // A tab shown again comes to life (its map, the rider's location, its data) once it has faded in, so
-                    // that doesn't take the fade's frames; one opened for the first time starts at once to make its page.
-                    val inFront by remember { derivedStateOf { fade.value >= 1f } }
-                    val wasInFront = remember { booleanArrayOf(false) }
-                    SideEffect { if (inFront) wasInFront[0] = true }
-                    TabLifecycle(shown && (inFront || !wasInFront[0])) {
-                        Box(
-                            Modifier.fillMaxSize().graphicsLayer {
-                                alpha = fade.value
-                                val grow = if (shown) 0.94f + 0.06f * fade.value else 1f
-                                scaleX = grow
-                                scaleY = grow
-                            },
-                        ) { content(tab) }
-                    }
-                }
+                key(tab) { TabLifecycle(tab == visible) { Box(Modifier.fillMaxSize()) { content(tab) } } }
             }
-        },
-    ) { measurables, constraints ->
-        // Behind the one in front, only a tab still fading out is laid out and drawn.
-        val showing = opened.indices.filter { opened[it] != current && (fades[opened[it]]?.value ?: 0f) > 0f } + opened.indexOf(current)
-        val placeables = showing.map { measurables[it].measure(constraints) }
-        layout(constraints.maxWidth, constraints.maxHeight) { placeables.forEach { it.place(0, 0) } }
+        }) { measurables, constraints ->
+            val page = measurables[opened.indexOf(visible)].measure(constraints)
+            layout(constraints.maxWidth, constraints.maxHeight) { page.place(0, 0) }
+        }
+        Spacer(Modifier.fillMaxSize().drawBehind {
+            if (fade.value < 1f) drawRect(K.bg, alpha = 1f - fade.value)
+        })
     }
 }
 

@@ -1005,7 +1005,8 @@ private fun LiveMap(
         tween(if (pick != null) OTHERS_OUT_MS else 240), label = "liveVehicles")
     val othersBack by remember { derivedStateOf { othersShown.value >= 1f } }
     val othersGone by remember { derivedStateOf { othersShown.value <= 0f } }
-    val alone = !wanted && othersGone
+    // Filtering to Stops changes opacity only. Keep the grouped marks in place for the return fade.
+    val alone = !wanted && othersGone && (pick != null || coming)
     SideEffect { if (alone) othersTaken = false; if (pick == null) solid = null }
     // The camera goes back to where it was as a vehicle's card closes (TileMap's away), so the rest are grouped again
     // for the zoom they had then from that moment: the picked line's is still the last one told when they return.

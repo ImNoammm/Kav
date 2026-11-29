@@ -44,6 +44,7 @@ import uk.noammm.kav.data.timetable
 import uk.noammm.kav.data.shownName
 import uk.noammm.kav.data.StopNames
 import uk.noammm.kav.data.representativeTrip
+import uk.noammm.kav.data.DAY_STARTS
 import uk.noammm.kav.data.lineTimesAt
 import uk.noammm.kav.data.nearestStops
 import uk.noammm.kav.data.searchRoutes
@@ -658,11 +659,14 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
     // Counted by the clock now, every second, as the stop's board and the trip page are.
     val now = rememberClockSec()
     // The schedule is the day's the rider picks: today's, or any of the six days after it, which the timetable has.
-    val today = remember { java.util.Calendar.getInstance(ISRAEL).get(java.util.Calendar.DAY_OF_WEEK) - 1 }
+    // Before 01:00 (DAY_STARTS) today's is still the night before's, its clock past 24:00.
+    val night = now < DAY_STARTS
+    val today = remember(night) { (java.util.Calendar.getInstance(ISRAEL).get(java.util.Calendar.DAY_OF_WEEK) - 1 + if (night) 6 else 0) % 7 }
+    val shownNow = if (night) now + 86_400 else now
     var day by remember(routes, stop) { mutableIntStateOf(0) }
-    val week = remember(routes, stop) {
+    val week = remember(routes, stop, today) {
         if (last) emptyList()
-        else (0 until 7).map { d -> routes.flatMap { net.lineTimesAt(stop, it, (today + d) % 7, if (d == 0) now else Int.MAX_VALUE) }.distinct().sorted() }
+        else (0 until 7).map { d -> routes.flatMap { net.lineTimesAt(stop, it, (today + d) % 7) }.distinct().sorted() }
     }
     val train = routes.any { net.rType[it] == 2 }
     var all by remember(routes, stop) { mutableStateOf(false) }
@@ -701,7 +705,7 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
                     }.horizontalScroll(rememberScrollState()).padding(start = before, end = after),
                     horizontalArrangement = Arrangement.spacedBy(K.gap2),
                 ) {
-                    for (d in 0 until 7) Chip(scheduleDay(d), d == day) { day = d }
+                    for (d in 0 until 7) Chip(scheduleDay(d, night), d == day) { day = d }
                 }
                 // The picked day's times slide in from its chip's side, the height following.
                 val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
@@ -716,7 +720,7 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
                             SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) }
                     },
                     label = "scheduleDay",
-                ) { d -> DayTimes(week.getOrElse(d) { emptyList() }, if (d == 0) now else -1) }
+                ) { d -> DayTimes(week.getOrElse(d) { emptyList() }, if (d == 0) shownNow else -1) }
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
@@ -769,12 +773,13 @@ private fun DayTimes(times: List<Int>, now: Int) {
     }
 }
 
-// A day of the schedule, counted from today: today, tomorrow, then the day of the week.
-private fun scheduleDay(d: Int): String = when (d) {
+// A day of the schedule, counted from today: today, tomorrow, then the day of the week. night: before 01:00, when
+// today is still the day before's.
+private fun scheduleDay(d: Int, night: Boolean): String = when (d) {
     0 -> T("Today", "היום")
     1 -> T("Tomorrow", "מחר")
     else -> java.time.format.DateTimeFormatter.ofPattern("EEE", T.locale)
-        .format(java.time.LocalDate.now(ISRAEL.toZoneId()).plusDays(d.toLong()))
+        .format(java.time.LocalDate.now(ISRAEL.toZoneId()).plusDays(d.toLong() - if (night) 1 else 0))
 }
 
 // A stop's live times (stopLive) and the clock they were asked at, every 30 s while shown, as its board asks for them.
