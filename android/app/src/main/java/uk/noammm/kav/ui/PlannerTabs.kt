@@ -149,7 +149,7 @@ private fun EveryPlannerRows(theirs: List<String>) {
             )
         }
         if (shown.size > 1) ToggleRow(
-            T("Ask each tab when I open it", "לשאול כל לשונית רק כשפותחים אותה"), KavPlan.askOnOpen,
+            T("Ask each tab only when I open it", "לשאול כל לשונית רק כשפותחים אותה"), KavPlan.askOnOpen,
             { Icon(Icons.Rounded.TouchApp, null, tint = toggleInk(KavPlan.askOnOpen), modifier = Modifier.size(22.dp)) },
         ) { on -> KavPlan.askOnOpen = on; Prefs.setAskOnOpen(ctx, on) }
     }
