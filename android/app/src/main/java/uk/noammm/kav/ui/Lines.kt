@@ -657,6 +657,9 @@ private fun DayTimes(times: List<Int>, now: Int) {
             return@Column
         }
         val next = if (now >= 0) times.firstOrNull { it >= now } else null
+        // A printed timetable reads left to right in either language: the hour, then its minutes in time order, as the
+        // digits do; right to left, 00 15 30 45 ran backwards.
+        CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
         for ((hour, minutes) in times.groupBy { it / 3600 }) {
             Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                 val h = hour % 24
@@ -677,6 +680,7 @@ private fun DayTimes(times: List<Int>, now: Int) {
                     )
                 }
             }
+        }
         }
     }
 }
