@@ -432,6 +432,9 @@ fun NavigateScreen(
 
     // The trip's voice (OnTheWayChoices), in a sheet from the header.
     var tripSettings by remember { mutableStateOf(false) }
+    var confirmEnd by remember { mutableStateOf(false) }
+    val stopNow = onStop
+    val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx)) confirmEnd = true else stopNow() }
     var voiceChanged by remember { mutableIntStateOf(0) }
     val speaks = remember(voiceChanged) { Prefs.spokenAlerts(ctx) || Prefs.spokenTurns(ctx) }
     val liquid = rememberLiquidBackdrop()
@@ -566,6 +569,7 @@ fun NavigateScreen(
                 }
                 }
             }
+            if (confirmEnd) StartDialog(onDismissRequest = { confirmEnd = false }) { Column(Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5), verticalArrangement = Arrangement.spacedBy(K.gap4)) { Text(T("End the trip?", "לסיים את הנסיעה?"), style = K.type.title); Text(T("The route won't be kept.", "המסלול לא יישמר."), style = K.type.subhead); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) { KavButton(T("Keep going", "להמשיך"), { confirmEnd = false }, Modifier.weight(1f).heightIn(min = 52.dp), style = ButtonStyle.Secondary); KavButton(T("End trip", "סיום נסיעה"), { confirmEnd = false; stopNow() }, Modifier.weight(1f).heightIn(min = 52.dp)) } } }
             if (tripSettings) BottomSheet({ tripSettings = false }, scrolls = true) { close ->
                 SheetHeader(T("Voice", "הקראה"), { close { tripSettings = false } })
                 OnTheWayChoices { voiceChanged++ }

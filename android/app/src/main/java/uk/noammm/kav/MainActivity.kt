@@ -2095,6 +2095,8 @@ object Prefs {
     // Stops' photos from Street View (StopPhotos): on until the rider turns them off.
     fun stopPhotos(ctx: Context): Boolean = store(ctx).getBoolean("stopPhotos", true)
     fun setStopPhotos(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("stopPhotos", on).apply()
+    fun confirmEndTrip(ctx: Context): Boolean = store(ctx).getBoolean("confirmEndTrip", true)
+    fun setConfirmEndTrip(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("confirmEndTrip", on).apply()
 
     // Both off in the F-Droid build (BuildConfig.UPDATER), which F-Droid updates.
     fun updatePrompts(ctx: Context): Boolean = BuildConfig.UPDATER && store(ctx).getBoolean("updatePrompts", true)

@@ -488,6 +488,7 @@ private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, 
             ToggleRow(T("Walking directions on cards", "הוראות הליכה בכרטיסים"), walkTurns, { WalkGlyph(toggleInk(walkTurns), 16.dp) },
                 onChange = onWalkTurns)
         }
+        row { ConfirmEndRow() }
     }
 }
 
