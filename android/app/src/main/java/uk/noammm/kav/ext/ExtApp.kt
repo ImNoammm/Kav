@@ -32,7 +32,7 @@ object ExtApp {
     // Made by Kav: from one of Kav's own sources, judged by the source's address (its key), never by a name.
     fun kavMade(sourceKey: String?) = sourceKey != null && DEFAULT_SOURCES.any { Hub.Source.github(it.first) == sourceKey }
 
-    @Synchronized fun hub(ctx: Context): Hub = hub ?: Hub(dir(ctx), Http, BuildConfig.VERSION_CODE, blockListKey, images = SourceImages(dir(ctx), Http)).also {
+    @Synchronized fun hub(ctx: Context): Hub = hub ?: Hub(dir(ctx), Http, BuildConfig.VERSION_CODE, blockListKey, images = SourceImages(dir(ctx), Http), seal = KeystoreSeal).also {
         hub = it
         // A Kav that started with no extensions folder learns it here, before a first theme's font and skin are read.
         uk.noammm.kav.ui.ExtLook.root = dir(ctx)
@@ -163,19 +163,29 @@ object ExtApp {
         return h.check(tripUnderWay = JourneyFile.mtime(ctx) != 0L).also { if (it.updated.isNotEmpty()) loadNative(ctx) }
     }
 
+    // A private repository's token, kept sealed by the phone's keystore (Seal, as paying details are).
+    private object KeystoreSeal : Hub.TokenSeal {
+        override fun close(token: String) = uk.noammm.kav.ui.Seal.close(token)
+        override fun open(sealed: String) = uk.noammm.kav.ui.Seal.open(sealed)
+    }
+
     // An https GET through the rider's proxy like the rest of Kav, carrying nothing of Kav's: no key, no cookie, no
-    // account. Redirects are followed only to https, and the body is cut off at max. The whole request, redirects
+    // account; only a private repository's token the rider gave, to GitHub's API and no further. Redirects are followed only to https, and the body is cut off at max. The whole request, redirects
     // included, has a deadline besides the per-read timeout, so a server that answers a byte at a time can't hold a
     // check: the time max bytes take at 16 KB a second, at least 30 seconds and at most 5 minutes. With an ETag, GitHub's
     // conditional request: "not changed" (304) is null.
     object Http : Fetch {
         private val cutter = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "kav-ext-deadline").apply { isDaemon = true } }
 
-        override fun get(url: String, max: Int): ByteArray = request(url, max, "")!!.body
+        override fun get(url: String, max: Int): ByteArray = request(url, max, "", "")!!.body
 
-        override fun getIfChanged(url: String, max: Int, etag: String): Fetch.Got? = request(url, max, etag)
+        override fun getIfChanged(url: String, max: Int, etag: String): Fetch.Got? = request(url, max, etag, "")
 
-        private fun request(url: String, max: Int, etag: String): Fetch.Got? {
+        override fun get(url: String, max: Int, token: String): ByteArray = request(url, max, "", token)!!.body
+
+        override fun getIfChanged(url: String, max: Int, etag: String, token: String): Fetch.Got? = request(url, max, etag, token)
+
+        private fun request(url: String, max: Int, etag: String, token: String): Fetch.Got? {
             val deadline = System.nanoTime() + (max / 16L).coerceIn(30_000L, 300_000L) * 1_000_000
             var at = URL(url)
             repeat(5) {
@@ -187,7 +197,9 @@ object ExtApp {
                     instanceFollowRedirects = false
                     useCaches = false
                     setRequestProperty("User-Agent", "Kav")
-                    if (url.startsWith(GitHub.API)) setRequestProperty("Accept", "application/vnd.github+json")
+                    // A release's file through the API (a private repository's) comes as its bytes, by a redirect.
+                    if (url.startsWith(GitHub.API)) setRequestProperty("Accept", if ("/releases/assets/" in url) "application/octet-stream" else "application/vnd.github+json")
+                    if (token.isNotEmpty() && at.host == "api.github.com") setRequestProperty("Authorization", "Bearer $token")
                     if (etag.isNotEmpty() && at.toString() == url) setRequestProperty("If-None-Match", etag)
                 }
                 // At the deadline the connection is closed under whatever read is waiting.

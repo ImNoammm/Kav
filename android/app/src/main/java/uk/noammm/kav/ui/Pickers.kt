@@ -400,9 +400,10 @@ fun PlacePicker(
                 onEdit = { editing = it },
             )
         }
-        // Select on map and My location: two ways to place a point, on one card.
+        // Select on map and My location: two ways to place a point, on one card. Without the favorites over it (setting
+        // a shortcut's place, or words typed) it keeps a gap under the field rather than touching it.
         item(key = "map") {
-            Box(Modifier.padding(horizontal = K.gap4).groupItem(first = true, last = !allowMyLocation)) {
+            Box(Modifier.padding(top = if (q.isBlank() && setting == null) 0.dp else K.gap3).padding(horizontal = K.gap4).groupItem(first = true, last = !allowMyLocation)) {
                 SelectOnMapRow(sides = 0.dp, framed = false) { cancelLocation(); onMap = true }
             }
         }

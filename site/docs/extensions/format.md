@@ -185,6 +185,12 @@ see those.
 Riders add it by typing `owner/repo`, `github.com/owner/repo` or any GitHub address in the repository, or with an
 add-source link (below).
 
+**A private repository.** Under Private repository, a rider gives a GitHub token that can read the repository's
+contents (a fine-grained token with Contents: read-only is enough). Kav keeps it on the phone, sealed by Android's
+keystore, and sends it to `api.github.com` only: for the latest release, and for its `.kavb` through the release
+asset's API address (`Accept: application/octet-stream`), never along GitHub's redirect to the file. An add-source
+link never carries a token. When the token runs out, the source's page has Replace the GitHub token.
+
 **Updates.** Kav's background check (about every six hours, while Kav is closed) and Check now ask GitHub for each
 source's latest release, with a conditional request, so an unchanged release costs nothing. When the bundle's SHA-256
 differs from the one in use, Kav reads the new bundle and puts it in place of the old one:

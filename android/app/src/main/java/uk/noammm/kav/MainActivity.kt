@@ -2219,6 +2219,7 @@ object Prefs {
         KavLive.source = liveSource(ctx)
         KavPlan.source = planSource(ctx)
         KavPlan.everyPlanner = everyPlanner(ctx)
+        KavPlan.askOnOpen = askOnOpen(ctx)
         KavPlan.tabOrder = plannerTabs(ctx)
         KavPlan.hiddenTabs = hiddenTabs(ctx)
         KavPlan.settings = planSettings(ctx)
@@ -2239,6 +2240,8 @@ object Prefs {
 
     fun everyPlanner(ctx: Context): Boolean = store(ctx).getBoolean("everyPlanner", false)
     fun setEveryPlanner(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("everyPlanner", on).apply()
+    fun askOnOpen(ctx: Context): Boolean = store(ctx).getBoolean("askOnOpen", false)
+    fun setAskOnOpen(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("askOnOpen", on).apply()
     // The tabs' order by their keys (KavPlan.plannerTabs): the planners the rider moved first, then any they haven't
     // placed, Kav's in Settings' order.
     fun plannerTabs(ctx: Context): List<String> {
@@ -2418,6 +2421,7 @@ object Prefs {
             .put("planSource", planSource(ctx).key)
             .put("timetableSource", timetableSource(ctx).key)
             .put("everyPlanner", everyPlanner(ctx))
+            .put("askOnOpen", askOnOpen(ctx))
             .put("linkStyle", linkStyle(ctx).json())
             .put("plannerTabs", plannerTabs(ctx).joinToString(","))
             .put("plannerTabsHidden", hiddenTabs(ctx).joinToString(",") { it.key })
@@ -2511,7 +2515,7 @@ object Prefs {
         if (o.has("plannerTabsHidden")) e.putString("plannerTabsHidden", o.optString("plannerTabsHidden"))
         Source.of(o.optString("shareServer"))?.takeIf { it == Source.KAV || it == Source.OWN }?.let { e.putString("shareServer", it.key) }
         o.optJSONObject("linkStyle")?.let { e.putString("linkStyle", uk.noammm.kav.data.ShareStyle.read(it).json().toString()) }
-        for (key in listOf("ravPass", "updatePrompts", "autoUpdate", "updatesOnMobile", "timetableOnMobile", "everyPlanner", "stopPhotos", "houseCheck")) {
+        for (key in listOf("ravPass", "updatePrompts", "autoUpdate", "updatesOnMobile", "timetableOnMobile", "everyPlanner", "askOnOpen", "stopPhotos", "houseCheck")) {
             if (o.has(key)) e.putBoolean(key, o.optBoolean(key))
         }
         if (o.has("spokenAlerts")) e.putBoolean("spokenAlerts", o.optBoolean("spokenAlerts"))

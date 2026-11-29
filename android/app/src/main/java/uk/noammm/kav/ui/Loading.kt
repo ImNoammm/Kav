@@ -24,9 +24,6 @@ import androidx.compose.ui.geometry.Size
 // eased at both ends, and the words saying what is loading.
 @Composable
 fun LoadingPulse(label: String, modifier: Modifier = Modifier, wide: Boolean = true, labelAbove: Boolean = false) {
-    val travel by rememberInfiniteTransition(label = "loading").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "travel",
-    )
     Column(
         modifier.semantics { contentDescription = label },
         horizontalAlignment = if (wide) Alignment.CenterHorizontally else Alignment.Start,
@@ -35,19 +32,28 @@ fun LoadingPulse(label: String, modifier: Modifier = Modifier, wide: Boolean = t
             Text(label, style = K.type.subhead)
             Spacer(Modifier.height(K.gap3))
         }
-        val track = K.fillStrong
-        val ink = K.accentInk
-        Canvas(Modifier.width(if (wide) 120.dp else 96.dp).height(4.dp)) {
-            val h = size.height
-            val run = size.width * .32f
-            val x = mirrorX(travel) * (size.width - run)
-            drawRoundRect(track, cornerRadius = CornerRadius(h / 2))
-            drawRoundRect(ink, Offset(x, 0f), Size(run, h), CornerRadius(h / 2))
-        }
+        LoadingTrack(wide)
         if (!labelAbove) {
             Spacer(Modifier.height(K.gap3))
             Text(label, style = K.type.subhead)
         }
+    }
+}
+
+// The capsule and its track alone, where no words fit (a map still loading).
+@Composable
+fun LoadingTrack(wide: Boolean = true, modifier: Modifier = Modifier) {
+    val travel by rememberInfiniteTransition(label = "loading").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "travel",
+    )
+    val track = K.fillStrong
+    val ink = K.accentInk
+    Canvas(modifier.width(if (wide) 120.dp else 96.dp).height(4.dp)) {
+        val h = size.height
+        val run = size.width * .32f
+        val x = mirrorX(travel) * (size.width - run)
+        drawRoundRect(track, cornerRadius = CornerRadius(h / 2))
+        drawRoundRect(ink, Offset(x, 0f), Size(run, h), CornerRadius(h / 2))
     }
 }
 

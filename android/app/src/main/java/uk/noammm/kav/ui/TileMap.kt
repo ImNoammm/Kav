@@ -3020,6 +3020,16 @@ fun TileMap(
             if (cover > 0f) still.image?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), alpha = cover) }
                 ?: drawRect(ground, alpha = cover)
         })
+        // A map that takes a moment to draw (a trip's page as it opens) shows it's on its way, not an empty box: Kav's
+        // loading track in the middle of what the map shows, gone as the map fades in. One with a still has that instead.
+        if (!warming && !firstFrame) {
+            var slow by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); slow = true }
+            val waiting by animateFloatAsState(if (slow && !drawn && still.image == null) 1f else 0f, tween(200), label = "mapLoading")
+            if (waiting > 0f) Box(Modifier.fillMaxSize().padding(contentPadding).graphicsLayer { alpha = waiting }, contentAlignment = Alignment.Center) {
+                LoadingTrack()
+            }
+        }
 
         val tap by rememberUpdatedState(onTap)
         val liveMarks by rememberUpdatedState(onLiveMarks)

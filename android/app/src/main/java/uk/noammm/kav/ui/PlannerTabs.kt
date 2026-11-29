@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -71,7 +72,7 @@ internal fun PlannerTabs(tabs: List<String>, planner: String, onPick: (String) -
 
 // Settings: every planner's routes, a tab each, in the order set here: Kav's, and each extension's planner switched on.
 // Results open on the tab chosen here, else the planner chosen above. Each search then goes to every planner with a tab,
-// which the text says; a planner taken off the tabs isn't asked. Shown only when there are two planners to make tabs of
+// or each tab's planner once it's picked (#145), which the text says; a planner taken off the tabs isn't asked. Shown only when there are two planners to make tabs of
 // (your own server set up too, or an extension's planner), sliding in when there are.
 @Composable
 internal fun EveryPlannerChoice() {
@@ -101,8 +102,10 @@ private fun EveryPlannerRows(theirs: List<String>) {
     InfoHeader(
         T("Routes from every planner", "מסלולים מכל המתכננים"),
         T(
-            "Each search goes to every planner with a tab. Each gets the trip's two points and time, and your IP address.",
-            "כל חיפוש נשלח לכל מתכנן שיש לו לשונית. כל אחד מקבל את שתי הנקודות והשעה של המסלול, ואת כתובת ה-IP שלכם.",
+            if (KavPlan.askOnOpen) "Each planner gets a search when you open its tab: the trip's two points and time, and your IP address."
+            else "Each search goes to every planner with a tab. Each gets the trip's two points and time, and your IP address.",
+            if (KavPlan.askOnOpen) "כל מתכנן מקבל חיפוש כשפותחים את הלשונית שלו: את שתי הנקודות והשעה של המסלול, ואת כתובת ה-IP שלכם."
+            else "כל חיפוש נשלח לכל מתכנן שיש לו לשונית. כל אחד מקבל את שתי הנקודות והשעה של המסלול, ואת כתובת ה-IP שלכם.",
         ),
     )
     val dir = uk.noammm.kav.ext.ExtApp.dir(ctx)
@@ -145,6 +148,10 @@ private fun EveryPlannerRows(theirs: List<String>) {
                 enabled = { it != KavPlan.source.key || shown.any(Extensions::isAddress) },
             )
         }
+        if (shown.size > 1) ToggleRow(
+            T("Ask each tab when I open it", "לשאול כל לשונית רק כשפותחים אותה"), KavPlan.askOnOpen,
+            { Icon(Icons.Rounded.TouchApp, null, tint = toggleInk(KavPlan.askOnOpen), modifier = Modifier.size(22.dp)) },
+        ) { on -> KavPlan.askOnOpen = on; Prefs.setAskOnOpen(ctx, on) }
     }
     // Which tab results open on, once there are two; an extension can choose it too (results.planner.select).
     if (shown.size > 1) {

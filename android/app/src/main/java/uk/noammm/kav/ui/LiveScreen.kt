@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.OutlinedFlag
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.animation.core.spring
@@ -136,6 +137,10 @@ internal object LiveMemory {
         source == KavLive.origin && liveSnapshotFresh(areaAt, System.currentTimeMillis() / 1000) && metres(here.first, here.second, areaCentre.first, areaCentre.second) < 500
     }
 }
+
+// The k stops nearest a place, within reach km, as Live's map draws them.
+private fun nearStops(net: Net, at: Pair<Double, Double>, k: Int, reach: Double): List<Transit.Stop> =
+    net.nearestStops(at.first, at.second, k = k, radius = reach * 1000).map { (g, _) -> Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g]) }
 
 private fun busCount(n: Int) =
     if (n == 0) T("No tracked vehicles right now", "אין כרגע כלי רכב במעקב")
@@ -247,7 +252,9 @@ private fun LiveScreenForSource(model: KavModel) {
     var loading by remember { mutableStateOf(area == null) }
     // The last round couldn't reach the server: no vehicles then means none known, not none there.
     var unreached by remember { mutableStateOf(false) }
-    var near by remember { mutableStateOf(emptyList<Transit.Stop>()) }
+    // The stops around you from the first frame when the timetable is loaded (a quick pass over it): looked up a moment
+    // later, the map first framed you alone, closer in, and jumped out to them as the tab opened.
+    var near by remember { mutableStateOf(model.net?.let { net -> nearStops(net, here, BOARD_STOPS, 1.5) }.orEmpty()) }
     var focus by remember { mutableStateOf<LiveFocus?>(null) }
     // Whether the stops around show and are looked up: one state for both (liveStopsOn).
     val stopsOn = liveStopsOn(zoomedOut, linePicked = focus is LiveFocus.Vehicle)
@@ -275,12 +282,10 @@ private fun LiveScreenForSource(model: KavModel) {
         val (at, reach) = look ?: (stopsAt to 1.5)
         // Around you, the nearest; where the map's been moved to, every stop it shows, not only the nearest hundred and
         // twenty: zoomed out, those filled the middle and the rest of the map had none.
-        val inView = withContext(Dispatchers.Default) {
-            if (look == null) net.nearestStops(at.first, at.second, k = BOARD_STOPS, radius = reach * 1000).map { it.first }
-            else net.nearestStops(at.first, at.second, k = 5000, radius = reach.coerceIn(0.6, LOOK_REACH_KM) * 1000 + LOOK_MARGIN_M)
-                .map { it.first }
+        near = withContext(Dispatchers.Default) {
+            if (look == null) nearStops(net, at, BOARD_STOPS, reach)
+            else nearStops(net, at, 5000, reach.coerceIn(0.6, LOOK_REACH_KM) + LOOK_MARGIN_M / 1000)
         }
-        near = inView.map { g -> Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g]) }
     }
 
     // Every bus in the box around where the map looks, asked again when the server has a newer snapshot.
@@ -1416,6 +1421,39 @@ private fun LiveVehicleCard(
             return@Column
         }
         val a = shown.arrival
+        // Reporting it to the ministry: a flag beside the close, as on a ride and a line. A train on the form's own
+        // questions for trains (ReportFor.train), a light rail on the same as Jerusalem's or Gush Dan's by where it is.
+        val mode = modeOf(shown.routeType)
+        val report: Pair<String, () -> ReportFor>? = shown.line?.let { line ->
+            when (mode) {
+                Mode.TRAIN -> T("Report this train", "דיווח על הרכבת הזו") to {
+                    ReportFor(
+                        line = shown.number, agency = "",
+                        origin = line.origin, destination = line.destination, stops = reportStops, at = now, train = true,
+                    )
+                }
+                Mode.TRAM, Mode.SUBWAY -> T("Report this light rail", "דיווח על הרכבת הקלה") to {
+                    ReportFor(
+                        line = shown.number, agency = "",
+                        origin = line.origin, destination = line.destination, stops = reportStops, at = now, train = true,
+                        trainType = lightRailType(if (a.hasLocation) a.lat to a.lon else null),
+                    )
+                }
+                Mode.BUS -> T("Report this bus", "דיווח על האוטובוס הזה") to {
+                    val kav = shown.kav
+                    ReportFor(
+                        line = shown.number, agency = "",
+                        origin = line.origin, destination = line.destination,
+                        stops = reportStops,
+                        plate = KavLive.plateOf(a.vehicleId), at = now,
+                        near = if (a.hasLocation) a.lat to a.lon else null,
+                        towns = kav?.let { it.fromCity to it.toCity },
+                        operatorId = kav?.agency, direction = kav?.name?.let(::ministryDirection),
+                    )
+                }
+                else -> null
+            }
+        }
         Row(
             Modifier.fillMaxWidth().padding(bottom = K.gap3),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
@@ -1429,6 +1467,7 @@ private fun LiveVehicleCard(
                     Text(T("from $it", "מ-$it"), fontSize = 12.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            report?.let { (label, form) -> KavIconButton(Icons.Rounded.OutlinedFlag, label, { onReport(form()) }, size = 36.dp) }
             CardClose(onClose)
         }
         val (headline, shade) = when {
@@ -1460,42 +1499,6 @@ private fun LiveVehicleCard(
         KavLive.plateOf(a.vehicleId)?.let { LiveFact(T("Number plate", "מספר רישוי"), it) }
         rememberBusKind(a.vehicleId)?.let { LiveFact(T("Bus", "אוטובוס"), it) }
         if (a.platform.isNotBlank()) LiveFact(T("Platform", "רציף"), a.platform)
-        // A train, on the form's own questions for trains (ReportFor.train).
-        shown.line?.takeIf { modeOf(shown.routeType) == Mode.TRAIN }?.let { line ->
-            Text(T("Report this train", "דיווח על הרכבת הזו"), fontSize = 14.sp, color = K.accentInk,
-                modifier = Modifier.clickable(role = Role.Button) {
-                    onReport(ReportFor(
-                        line = shown.number, agency = "",
-                        origin = line.origin, destination = line.destination, stops = reportStops, at = now, train = true,
-                    ))
-                }.padding(vertical = K.gap2))
-        }
-        // A light rail, on the same questions, as Jerusalem's or Gush Dan's by where it is.
-        shown.line?.takeIf { modeOf(shown.routeType).let { m -> m == Mode.TRAM || m == Mode.SUBWAY } }?.let { line ->
-            Text(T("Report this light rail", "דיווח על הרכבת הקלה"), fontSize = 14.sp, color = K.accentInk,
-                modifier = Modifier.clickable(role = Role.Button) {
-                    onReport(ReportFor(
-                        line = shown.number, agency = "",
-                        origin = line.origin, destination = line.destination, stops = reportStops, at = now, train = true,
-                        trainType = lightRailType(if (a.hasLocation) a.lat to a.lon else null),
-                    ))
-                }.padding(vertical = K.gap2))
-        }
-        shown.line?.takeIf { modeOf(shown.routeType) == Mode.BUS }?.let { line ->
-            Text(T("Report this bus", "דיווח על האוטובוס הזה"), fontSize = 14.sp, color = K.accentInk,
-                modifier = Modifier.clickable(role = Role.Button) {
-                    val kav = shown.kav
-                    onReport(ReportFor(
-                        line = shown.number, agency = "",
-                        origin = line.origin, destination = line.destination,
-                        stops = reportStops,
-                        plate = KavLive.plateOf(a.vehicleId), at = now,
-                        near = if (a.hasLocation) a.lat to a.lon else null,
-                        towns = kav?.let { it.fromCity to it.toCity },
-                        operatorId = kav?.agency, direction = kav?.name?.let(::ministryDirection),
-                    ))
-                }.padding(vertical = K.gap2))
-        }
         // Only once it's known where the bus is, so the rail opens on it.
         androidx.compose.animation.AnimatedVisibility(
             stops.size > 1 && progress >= 0f,

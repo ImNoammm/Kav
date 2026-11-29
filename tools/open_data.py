@@ -359,7 +359,7 @@ def build(gtfs, out, naim_path=None, rail_shapes=None, root=HERE, osm_sha256=Non
                                       if calendar else {}))
         names = translations(z)
         with io.TextIOWrapper(z.open("stops.txt"), encoding="utf-8-sig", newline="") as f:
-            listed = list(csv.reader(f))
+            listed = prepare.records(f)
         naim = {}
         if naim_path and os.path.exists(naim_path):
             naim = prepare.naim_feed(naim_path, listed[0], listed[1:])

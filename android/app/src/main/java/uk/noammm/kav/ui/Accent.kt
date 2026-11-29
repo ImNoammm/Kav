@@ -68,8 +68,11 @@ fun AccentPicker(modifier: Modifier = Modifier, onChange: (Color) -> Unit) {
     val hsv = remember(current) { hsvOf(current) }
     val strength = if (hsv[1] < .05f) SLIDER_SAT else hsv[1]
     val track = remember(strength) { (0..12).map { Color.hsv((it * 30 % 360).toFloat(), strength, 1f) } }
-    // The dot's place on the slider: it follows a finger at once, and glides there when a preset is tapped.
-    val target = hsv[0] / 360f
+    // The dot's place on the slider: it follows a finger at once, and glides there when a preset is tapped. Where the
+    // slider itself picked the color, the dot stays where it was put: read back from the color, a red near the end
+    // (hue 359) comes back as hue 0 and the dot jumped to the start under the finger.
+    var slid by remember { mutableStateOf<Pair<Int, Float>?>(null) }
+    val target = slid?.takeIf { it.first == current.toArgb() }?.second ?: (hsv[0] / 360f)
     val dot = remember { Animatable(target) }
     var glide by remember { mutableStateOf(false) }
     LaunchedEffect(target) {
@@ -78,7 +81,9 @@ fun AccentPicker(modifier: Modifier = Modifier, onChange: (Color) -> Unit) {
 
     // A tap recolours the app with the theme's fade and the dot glides there, as a preset does; a drag follows at once.
     fun pick(x: Float, width: Int, tap: Boolean = false) {
-        val chosen = Color.hsv((x / width.coerceAtLeast(1)).coerceIn(0f, 1f) * 359.9f, strength, 1f)
+        val place = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val chosen = Color.hsv(place * 359.9f, strength, 1f)
+        slid = chosen.toArgb() to place
         if (tap) { glide = true; K.restyle { K.accent = chosen } } else K.accent = chosen
         onChange(chosen)
     }

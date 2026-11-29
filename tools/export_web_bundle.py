@@ -13,7 +13,7 @@ import zipfile, io
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "server", "otp"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # on the server it sits beside prepare.py (rebuild.sh)
-from prepare import carmelit, day_masks, naim_feed, once, untangle  # the timetable fixes the server's planner makes too
+from prepare import carmelit, day_masks, naim_feed, once, records, untangle  # the timetable fixes the server's planner makes too
 ZIP  = os.environ.get("KAV_GTFS", os.path.join(HERE, ".cache", "israel-gtfs.zip"))
 # Tel Aviv's weekend lines (Na'im BeSofash), in no ministry feed: the city's own GTFS
 # (server/otp/prepare.py NAIM_URL) joins the ministry's when it's there, its stops the
@@ -50,10 +50,10 @@ REGION = os.environ.get("KAV_REGION", "tlv")
 def openf(n):
     return io.TextIOWrapper(_zip.open(n), encoding="utf-8-sig", newline="")
 
+with openf("stops.txt") as f:
+    listed = records(f)
 naim = {}
 if os.path.exists(NAIM):
-    with openf("stops.txt") as f:
-        listed = list(csv.reader(f))
     naim = naim_feed(NAIM, listed[0], listed[1:])
     for a in naim["agency.txt"]:
         a["agency_name"] = NAIM_NAME
@@ -61,7 +61,7 @@ if os.path.exists(NAIM):
 
 def table(n):
     """A table's rows, the weekend lines' after the ministry's."""
-    yield from csv.DictReader(openf(n))
+    yield from (dict(zip(listed[0], r)) for r in listed[1:]) if n == "stops.txt" else csv.DictReader(openf(n))
     yield from naim.get(n, [])
 
 def vint(buf, n):                             # zigzag varint

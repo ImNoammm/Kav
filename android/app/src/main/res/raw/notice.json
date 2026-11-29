@@ -1,11 +1,1 @@
-{
-  "id": "4.4-paying-paused",
-  "en": {
-    "title": "A note about this update",
-    "text": "you can't pay inside kav anymore. instead, \"pay for a ride\" on home and under each ride of a trip opens the rav-pass app, and you pay there. kav sends it nothing about you or your ride."
-  },
-  "he": {
-    "title": "הודעה על העדכון הזה",
-    "text": "כבר אי אפשר לשלם בתוך Kav. במקום זה, \"תשלום על נסיעה\" במסך הבית ומתחת לכל נסיעה במסלול פותח את אפליקציית רב-פס, ושם משלמים. Kav לא מעבירה לה שום דבר עליכם או על הנסיעה."
-  }
-}
+{}

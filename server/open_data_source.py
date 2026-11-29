@@ -281,6 +281,36 @@ def distance_km(p, q):
     return math.hypot(6378.137 * (1 - e2) / w ** 1.5 * math.radians(q[0] - p[0]),
                       6378.137 / math.sqrt(w) * math.cos(lat) * math.radians(q[1] - p[1]))
 
+def records(lines):
+    """(server/otp/prepare.py's records(), as live.py has it.) A CSV table's rows, a row the ministry broke with bare line breaks inside a field mended. Its 28 Nov 2026 stops.txt
+    has two stop names split that way ("35135,6158,<name>", "<name>", ",<desc>,…"): the field keeps its first line, the
+    row its other fields. A short row is left as it is when what follows doesn't make it whole."""
+    it = csv.reader(lines)
+    head = next(it, None)
+    if head is None:
+        return []
+    out, mending, parts = [head], None, []
+    for r in it:
+        if not r:
+            continue
+        if parts:
+            joined = mending + r[1:]
+            if len(joined) <= len(head) and len(parts) < 5:
+                parts.append(r)
+                if len(joined) == len(head):
+                    out.append(joined)
+                    parts = []
+                else:
+                    mending = joined
+                continue
+            out.extend(parts)
+            parts = []
+        if len(r) < len(head):
+            mending, parts = r, [r]
+        else:
+            out.append(r)
+    return out + parts
+
 def fares_from(archive):
     """The fares in the ministry's timetable (a zip): {"ids": its fare ids in order, "price": agorot by fare id, "pairs":
     every stop pair's, sorted, packed as (boarding code * FARE_PAIR + alighting code) * FARE_IDS + the fare's place in ids,
@@ -293,7 +323,8 @@ def fares_from(archive):
         raise ValueError("more fares than FARE_IDS: %d" % len(ids))
     at = {f: i for i, f in enumerate(ids)}
     place = {}
-    for r in read("stops.txt"):
+    listed = records(io.TextIOWrapper(archive.open("stops.txt"), encoding="utf-8-sig", newline=""))
+    for r in (dict(zip(listed[0], r)) for r in listed[1:]):
         code = r["zone_id"] or r["stop_code"]
         if code.isdigit():
             place[int(code)] = (float(r["stop_lat"]), float(r["stop_lon"]))

@@ -431,7 +431,8 @@ fun DirectionsOnline(model: KavModel) {
         try {
             // The server chosen to plan, Kav's or the rider's own, plans the trip; when it can't, the rider is told and
             // can try again. A shared trip Kav planned only a Kav planner can find again, whichever plans now. With a
-            // tab for each planner, the tab's planner plans, and the others are asked at the same time.
+            // tab for each planner, the tab's planner plans, and the others are asked at the same time, or only once their
+            // tab is picked (KavPlan.askOnOpen).
             val link = linkTrip
             val types = routeTypesFor(filters)
             val taxi = ResultFilter.TAXI in filters
@@ -439,7 +440,8 @@ fun DirectionsOnline(model: KavModel) {
             val pinned = recent?.takeIf { it.to === toPlace && recentStart(it) === fromPlace && it.planner.isNotEmpty() }
                 ?.let { uk.noammm.kav.ext.Extensions.address(it.planner) }
             val kav = if (link == null && tabs.size > 1 && pinned == null) {
-                every.routes(listOf(fromLL, toLL, departAt, timeType, filters, stopovers, planAgain, settings), planner, tabs,
+                val others = if (KavPlan.askOnOpen) emptyList() else tabs
+                every.routes(listOf(fromLL, toLL, departAt, timeType, filters, stopovers, planAgain, settings), planner, others,
                     if (departAt == 0L) LEAVE_NOW_KEPT_MS else Long.MAX_VALUE) { by ->
                     val at = KavPlan.plannerOf(by) ?: throw java.io.IOException("no planner answering")
                     KavPlan.plan(fromLL, toLL, departAt, timeType, types, taxi, stopovers, at, settings)

@@ -141,9 +141,40 @@ def fetch(url, path, check=None, waits=WAITS, extra=None):
         time.sleep(wait)
 
 
+def records(lines):
+    """A CSV table's rows, a row the ministry broke with bare line breaks inside a field mended. Its 28 Nov 2026 stops.txt
+    has two stop names split that way ("35135,6158,<name>", "<name>", ",<desc>,…"): the field keeps its first line, the
+    row its other fields. A short row is left as it is when what follows doesn't make it whole."""
+    it = csv.reader(lines)
+    head = next(it, None)
+    if head is None:
+        return []
+    out, mending, parts = [head], None, []
+    for r in it:
+        if not r:
+            continue
+        if parts:
+            joined = mending + r[1:]
+            if len(joined) <= len(head) and len(parts) < 5:
+                parts.append(r)
+                if len(joined) == len(head):
+                    out.append(joined)
+                    parts = []
+                else:
+                    mending = joined
+                continue
+            out.extend(parts)
+            parts = []
+        if len(r) < len(head):
+            mending, parts = r, [r]
+        else:
+            out.append(r)
+    return out + parts
+
+
 def rows(src, name):
     with io.TextIOWrapper(src.open(name), encoding="utf-8-sig", newline="") as f:
-        return list(csv.reader(f))
+        return records(f)
 
 
 def text(table):

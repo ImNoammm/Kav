@@ -662,7 +662,7 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
     var day by remember(routes, stop) { mutableIntStateOf(0) }
     val week = remember(routes, stop) {
         if (last) emptyList()
-        else (0 until 7).map { d -> routes.flatMap { net.lineTimesAt(stop, it, (today + d) % 7) }.distinct().sorted() }
+        else (0 until 7).map { d -> routes.flatMap { net.lineTimesAt(stop, it, (today + d) % 7, if (d == 0) now else Int.MAX_VALUE) }.distinct().sorted() }
     }
     val train = routes.any { net.rType[it] == 2 }
     var all by remember(routes, stop) { mutableStateOf(false) }
@@ -730,13 +730,13 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
     }
 }
 
-// A day's times as a stop's printed timetable has them: the hour, then its minutes. now: today's clock, so the times
-// gone are dimmed and the next one is in the accent; -1 on another day.
-@OptIn(ExperimentalLayoutApi::class)
+// A day's times as chips with the whole time (08:17), four to a row (three with AM/PM), read left to right in either
+// language as the digits are. now: today's clock, so the times gone are dimmed and the next one is in the accent; -1 on
+// another day.
 @Composable
 private fun DayTimes(times: List<Int>, now: Int) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(horizontal = K.gap3, vertical = K.gap3),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(K.gap3),
         verticalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
         if (times.isEmpty()) {
@@ -744,35 +744,36 @@ private fun DayTimes(times: List<Int>, now: Int) {
             return@Column
         }
         val next = if (now >= 0) times.firstOrNull { it >= now } else null
-        for ((hour, minutes) in times.groupBy { it / 3600 }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-                val h = hour % 24
-                Text(
-                    if (!Shown.twelveHour) "%02d".format(java.util.Locale.US, h)
-                    else T.ltr("%d %s".format(java.util.Locale.US, (h + 11) % 12 + 1, if (h < 12) "AM" else "PM")),
-                    style = K.type.subhead.tabular.copy(fontWeight = FontWeight.SemiBold), color = K.textSecondary,
-                    modifier = Modifier.widthIn(min = if (Shown.twelveHour) 48.dp else 24.dp),
-                )
-                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap1)) {
-                    for (t in minutes) Text(
-                        "%02d".format(java.util.Locale.US, (t / 60) % 60), style = K.type.subhead.tabular,
+        val perRow = if (Shown.twelveHour) 3 else 4
+        CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            for (row in times.chunked(perRow)) Row(horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+                for (t in row) Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(K.rTile)).background(if (t == next) K.accent else K.fillStrong)
+                        .padding(vertical = K.gap2),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        hhmm(t), style = K.type.subhead.tabular.copy(fontWeight = if (t == next) FontWeight.SemiBold else FontWeight.Normal),
+                        maxLines = 1,
                         color = when {
-                            t == next -> K.accentInk
+                            t == next -> K.onAccent
                             now >= 0 && t < now -> K.textTertiary
                             else -> K.text
                         },
                     )
                 }
+                // A short last row keeps its chips the size of the rest.
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
-// A day of the schedule, counted from today: today, tomorrow, then the day of the week with its date.
+// A day of the schedule, counted from today: today, tomorrow, then the day of the week.
 private fun scheduleDay(d: Int): String = when (d) {
     0 -> T("Today", "היום")
     1 -> T("Tomorrow", "מחר")
-    else -> java.time.format.DateTimeFormatter.ofPattern("EEE d", T.locale)
+    else -> java.time.format.DateTimeFormatter.ofPattern("EEE", T.locale)
         .format(java.time.LocalDate.now(ISRAEL.toZoneId()).plusDays(d.toLong()))
 }
 
@@ -2286,7 +2287,7 @@ private fun ScheduleAtStop(
             exit = androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.Top) +
                 androidx.compose.animation.fadeOut(tween(120)),
         ) {
-            Text(list.joinToString("   ") { hhmm(it) }, style = K.type.subhead.tabular, lineHeight = 22.sp)
+            DayTimes(list, now)
         }
         FlowRow(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
             // Its times come after the card opens: the schedule's button slides in before Stop board, not pushing it.

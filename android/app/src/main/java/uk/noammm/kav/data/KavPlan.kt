@@ -45,6 +45,8 @@ object KavPlan {
     // Every planner's routes, a tab each on the results (Settings), in the rider's order; the rider's own server only
     // once it's set up.
     var everyPlanner by mutableStateOf(false)
+    // With tabs, the other tabs' planners are asked only once their tab is picked, not with every search (#145).
+    var askOnOpen by mutableStateOf(false)
     // The tabs' order by their keys (plannerTabs): Kav's planners and the extensions' together.
     var tabOrder by mutableStateOf(Source.PLANNING.map { it.key })
     // Planners the rider took off the tabs, never asked then; the one chosen above keeps its tab, as results open on it,
