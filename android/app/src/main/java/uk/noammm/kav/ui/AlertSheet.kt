@@ -206,11 +206,12 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
                         val mins = withContext(Dispatchers.IO) {
                             runCatching {
                                 KavPlan.plan(lat to lon, net.lat[stop] to net.lon[stop], 0L, Transit.TIME_DEPARTURE, emptyList(), false, at = at)
-                                    .plan.itineraries.firstOrNull()?.legs
-                                    // A plan that rides anything is not a walk to the stop: its walk legs alone would be
-                                    // too short, so it counts as not measured and the rider chooses.
-                                    ?.takeIf { legs -> legs.none { it.kind == Transit.LegKind.RIDE } }
-                                    ?.filter { it.kind == Transit.LegKind.WALK }
+                                    // The first itinerary that is all walk. One that rides anything (bus, taxi, bike) is
+                                    // not a walk to the stop: its walk legs alone would be too short. When the planner's
+                                    // first itinerary rides but a later one is walk alone, that one measures the walk.
+                                    .plan.itineraries
+                                    .firstOrNull { it.legs.isNotEmpty() && it.legs.all { l -> l.kind == Transit.LegKind.WALK } }
+                                    ?.legs
                                     ?.sumOf { ((it.arr - it.dep) / 60).toInt().coerceAtLeast(1) }
                             }.getOrNull()
                         }
