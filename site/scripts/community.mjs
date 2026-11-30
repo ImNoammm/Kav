@@ -1,6 +1,6 @@
 // Writes the community list of extension sources (kavapp.link/community, PLAN.md 9.3): fully automatic, with nobody at
 // Kav looking at what goes in. A source is a GitHub repository, and a candidate when it is
-//   - public, with the kav-extension topic,
+//   - public, with the kav-extension topic (or kav-extensions, as some are tagged),
 //   - a line in extensions/submissions.txt, or
 //   - named in an issue on Kav's repository titled "Kav source: <address>" with the developer terms ticked (the site's
 //     Submit button opens one already filled in),
@@ -37,7 +37,7 @@ const OUT = o.out || join(data, 'listing.json')
 const LOG = o.log || join(data, 'community.log')
 const IMAGES = o.images || join(site, 'public', 'community')
 const REPO = 'ImNoammm/kav'
-const TOPIC = 'kav-extension'
+const TOPICS = ['kav-extension', 'kav-extensions']
 const ACCEPT = /^\s*[-*]\s*\[[xX]\]\s*I accept the developer terms/m
 // The security block list (PLAN.md 9.1), as Kav reads it (BlockList.kt), checked with the key Kav has (BlockList.KEY).
 // KAV_BLOCK_KEY (base64 SubjectPublicKeyInfo) and KAV_BLOCK_LIST (a file) override them, for tests.
@@ -92,16 +92,18 @@ const api = (url) => web(url, 8 << 20, {
 
 // ---- Candidates -------------------------------------------------------------------------------------------------
 
-// Public GitHub repositories with the topic. GitHub's search gives at most 1000.
+// Public GitHub repositories with either topic, each once. GitHub's search gives at most 1000 a topic.
 async function topic() {
-  const found = []
-  for (let page = 1; page <= 10; page++) {
-    const r = await api(`https://api.github.com/search/repositories?q=${encodeURIComponent(`topic:${TOPIC} is:public`)}&per_page=100&page=${page}`)
-    const items = Array.isArray(r.items) ? r.items : []
-    for (const item of items) if (typeof item.full_name === 'string') found.push(item.full_name)
-    if (items.length < 100) break
+  const found = new Set()
+  for (const t of TOPICS) {
+    for (let page = 1; page <= 10; page++) {
+      const r = await api(`https://api.github.com/search/repositories?q=${encodeURIComponent(`topic:${t} is:public`)}&per_page=100&page=${page}`)
+      const items = Array.isArray(r.items) ? r.items : []
+      for (const item of items) if (typeof item.full_name === 'string') found.add(item.full_name)
+      if (items.length < 100) break
+    }
   }
-  return found
+  return [...found]
 }
 
 // Submitted through the site: issues on Kav's repository, open or closed, titled "Kav source: <address>", with the
@@ -207,7 +209,7 @@ async function loadKit(dir) {
 async function main() {
   if (o['topic-only']) {
     const names = await topic()
-    console.log(`GitHub: ${names.length} public repositories with the ${TOPIC} topic${names.length ? ': ' + names.join(', ') : ''}`)
+    console.log(`GitHub: ${names.length} public repositories with the ${TOPICS.join(' or ')} topic${names.length ? ': ' + names.join(', ') : ''}`)
     return
   }
   const kit = await loadKit(o.kit || process.env.KAV_KIT)
