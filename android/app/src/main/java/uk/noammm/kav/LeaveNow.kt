@@ -138,7 +138,7 @@ object LeaveNow {
             targets.map {
                 LeaveNowTimes.State(
                     it.a.id, LeaveNowTimes.leaveAt(it.dep, it.a.leaveMin),
-                    LeaveNowTimes.depAt(it.dep), Prefs.alertQuietUntil(ctx, it.a.id),
+                    LeaveNowTimes.depAt(it.dep), it.dep.aimed, Prefs.alertQuietUntil(ctx, it.a.id),
                 )
             }, now,
         )
@@ -150,8 +150,9 @@ object LeaveNow {
             .filter { it.tag == TAG && firing.none { t -> notificationId(t.a) == it.id } }
             .forEach { nm.cancel(TAG, it.id) }
         for (t in firing) {
-            // Fired: quiet until this bus's time passes, so a rerun, a boot or an update does not alert for it twice.
-            Prefs.quietAlert(ctx, t.a.id, LeaveNowTimes.depAt(t.dep))
+            // Fired: quiet against this bus's timetable time, so a rerun, a boot or an update does not alert for
+            // it twice, and neither does a delay that pushes its live time past the moment the quiet was kept to.
+            Prefs.quietAlert(ctx, t.a.id, maxOf(LeaveNowTimes.depAt(t.dep), t.dep.aimed))
             post(ctx, t.a, t.dep, now)
         }
     }
@@ -199,7 +200,7 @@ object LeaveNow {
         )
         val swiped = PendingIntent.getBroadcast(
             ctx, notificationId(a),
-            Intent(ctx, LeaveNowReceiver::class.java).setAction(ACT_QUIET).putExtra(EXTRA_ID, a.id).putExtra(EXTRA_UNTIL, at),
+            Intent(ctx, LeaveNowReceiver::class.java).setAction(ACT_QUIET).putExtra(EXTRA_ID, a.id).putExtra(EXTRA_UNTIL, maxOf(at, dep.aimed)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val n = NotificationCompat.Builder(ctx, CHANNEL)
