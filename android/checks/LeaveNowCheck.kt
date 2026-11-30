@@ -43,7 +43,7 @@ fun main() {
     // plan: fires from the leave moment until the bus leaves, wakes at a future leave moment.
     val leave = now + 900 - 600
     val dep = now + 900
-    fun st(quiet: Long = 0, leaveAt: Long = leave, depAt: Long = dep) = State(3, leaveAt, depAt, quiet)
+    fun st(quiet: Long = 0, leaveAt: Long = leave, depAt: Long = dep, aimed: Long = dep) = State(3, leaveAt, depAt, aimed, quiet)
     check("fires at leave moment", LeaveNowTimes.plan(listOf(st()), leave).fire == listOf(3L))
     check("fires while bus still coming", LeaveNowTimes.plan(listOf(st()), leave + 300).fire == listOf(3L))
     check("leave moment passed but bus not left: still fires (leave now means now)", LeaveNowTimes.plan(listOf(st()), dep - 60).fire == listOf(3L))
@@ -56,15 +56,26 @@ fun main() {
     check("quieted pending wakes at the bus's departure, for the next one", LeaveNowTimes.plan(listOf(st(quiet = dep)), leave - 60).wakeAt == dep)
     check("quieted and fired wakes at the departure too", LeaveNowTimes.plan(listOf(st(quiet = dep)), leave + 120).wakeAt == dep)
     check("departed bus sets no wake", LeaveNowTimes.plan(listOf(st(quiet = dep)), dep + 5).wakeAt == null)
-    val next = State(3, dep + 300, dep + 900, dep)
+    val next = State(3, dep + 300, dep + 900, dep + 900, dep)
     check("next departure fires again", LeaveNowTimes.plan(listOf(next), dep + 300).fire == listOf(3L))
 
     // A delayed bus moves the leave moment: the same alert re-planned with the live time fires later, not now.
-    val delayed = State(3, leave + 600, dep + 600, 0)
+    val delayed = State(3, leave + 600, dep + 600, dep, 0)
     check("delay moves fire later", LeaveNowTimes.plan(listOf(delayed), leave).let { it.fire.isEmpty() && it.wakeAt == leave + 600 })
 
+    // Quiet is kept against the timetable time, so a bus delayed after its alert fired does not alert again:
+    // re-planned with the pushed live time, the departure is still the one already alerted.
+    val lateAfter = State(3, leave + 600, dep + 600, dep, dep)
+    check("delay after the alert does not refire", LeaveNowTimes.plan(listOf(lateAfter), leave + 600).fire.isEmpty())
+    check("delayed quieted bus wakes at its pushed departure", LeaveNowTimes.plan(listOf(lateAfter), leave + 600).wakeAt == dep + 600)
+    // The departure after it is a different timetable time, so it fires normally.
+    val afterLate = State(3, dep + 900, dep + 1500, dep + 1500, dep)
+    check("next departure after a delayed one fires", LeaveNowTimes.plan(listOf(afterLate), dep + 900).fire == listOf(3L))
+    // A live departure with no timetable time quiets until its live time passes, as before.
+    check("live-only departure quiets on its live time", LeaveNowTimes.plan(listOf(State(3, leave, dep, 0, dep)), leave + 60).fire.isEmpty())
+
     // Several alerts: the wake is the nearest leave moment.
-    val earlier = State(1, leave - 300, dep, 0)
+    val earlier = State(1, leave - 300, dep, dep, 0)
     check("wake is nearest of many", LeaveNowTimes.plan(listOf(st(), earlier), leave - 600).wakeAt == leave - 300)
 
     // approach: a wake far off is aimed at in steps (4/7 of the way), a near one exactly.
