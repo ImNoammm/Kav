@@ -242,6 +242,7 @@ class TripService : Service() {
         shownAlert()?.let { shown -> if (!alertStillDue(shown, journey, step, now)) NotificationManagerCompat.from(this).cancel(ALERT_ID) }
         val due = listOfNotNull(
             replanAlert(journey, step, latest, now),
+            leaveAlert(journey, step, latest, now, fired),
             tripAlert(journey, step, latest, now),
             transferAlert(journey, step, TicketStore.kept, now * 1000),
         ).firstOrNull { it.key !in fired } ?: return
