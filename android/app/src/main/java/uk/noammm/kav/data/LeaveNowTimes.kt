@@ -29,9 +29,10 @@ object LeaveNowTimes {
         return best
     }
 
-    // One alert as the planner sees it: the leave moment and departure of its current target, and until when it
-    // asked to stay quiet (set to the departure when it fires or is swiped away, so one departure alerts once).
-    class State(val id: Long, val leaveAt: Long, val depAt: Long, val quietUntil: Long)
+    // One alert as the planner sees it: the leave moment, departure and the departure's timetable time of its
+    // current target, and until when it asked to stay quiet. Quiet is kept against the timetable time, which a
+    // delay does not move, so a bus delayed after its alert does not alert a second time; the live time moves.
+    class State(val id: Long, val leaveAt: Long, val depAt: Long, val aimed: Long, val quietUntil: Long)
 
     // What to do this run: which alerts fire now, and when to wake next.
     class Plan(val fire: List<Long>, val wakeAt: Long?)
@@ -41,12 +42,14 @@ object LeaveNowTimes {
     fun approach(at: Long, now: Long): Long = if (at - now <= 120) at else now + (at - now) * 4 / 7
 
     // Fires an alert whose leave moment has come and whose bus has not left, unless it already fired for this
-    // departure (quietUntil reaches its leave moment). Alerts still ahead wake the alarm at their leave moment.
+    // departure (quietUntil reaches its timetable time). Alerts still ahead wake the alarm at their leave moment.
     fun plan(states: List<State>, now: Long): Plan {
         val fire = mutableListOf<Long>()
         var wakeAt = Long.MAX_VALUE
         for (s in states) {
-            val quieted = s.quietUntil >= s.leaveAt
+            // A live departure with no timetable time of its own has nothing stable to keep quiet against, so it
+            // quiets until its live time passes, as before.
+            val quieted = s.quietUntil >= (if (s.aimed > 0) s.aimed else s.leaveAt)
             when {
                 s.leaveAt <= now && now < s.depAt -> if (!quieted) fire.add(s.id)
                 s.leaveAt > now -> if (!quieted && s.leaveAt < wakeAt) wakeAt = s.leaveAt
