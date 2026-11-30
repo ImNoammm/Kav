@@ -39,6 +39,8 @@
 
     <!-- Line alerts you set wake Kav at their times; a restart drops the phone's alarms,
          so Kav sets them again once it's back up. -->
+    <!-- Line alerts refresh about every minute; an exact alarm is not held back by the system the way an inexact one is. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Display over other apps, only if the rider turns it on (PayOverlay.kt): one button over Rav-Pass, after a Pay tap,
