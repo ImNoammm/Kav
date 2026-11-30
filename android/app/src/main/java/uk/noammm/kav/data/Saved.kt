@@ -28,6 +28,9 @@ class LineAlert(
     val id: Long, val stop: String, val name: String, val lines: List<String>, val days: Int, val from: Int, val to: Int,
     // At a train station, which numbers no line, the trains it's for by where they end.
     val toward: List<End> = emptyList(),
+    // The stations the rider picked, which may be between here and where the trains end: toward holds where those trains
+    // end, which is what a live time is told by. Empty for alerts made without the choice.
+    val picked: List<End> = emptyList(),
 ) {
     // Where trains end: the timetable's name, with the stop code and place that tell it from a station of a like name.
     class End(val name: String, val code: Int, val lat: Double, val lon: Double) {
@@ -39,6 +42,7 @@ class LineAlert(
     fun json(): JSONObject = JSONObject().put("id", id).put("stop", stop).put("name", name)
         .put("lines", JSONArray(lines)).put("days", days).put("from", from).put("to", to)
         .apply { if (toward.isNotEmpty()) put("toward", JSONArray(toward.map { it.json() })) }
+        .apply { if (picked.isNotEmpty()) put("picked", JSONArray(picked.map { it.json() })) }
 
     // The days' windows around now, as epoch seconds, from the day before (one running past midnight) to a week on.
     private fun windows(now: Long): List<LongRange> {
@@ -70,13 +74,14 @@ class LineAlert(
         fun of(o: JSONObject): LineAlert? {
             fun strings(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
             val lines = strings("lines")
-            val toward = o.optJSONArray("toward")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+            fun ends(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
                 .filter { it.optString("name").isNotBlank() }
                 .map { End(it.optString("name"), it.optInt("code"), it.optDouble("lat"), it.optDouble("lon")) }
+            val toward = ends("toward")
             if ((lines.isEmpty() && toward.isEmpty()) || o.optString("stop").isBlank()) return null
             return LineAlert(
                 o.optLong("id"), o.optString("stop"), o.optString("name"), lines, o.optInt("days", WEEKDAYS) and 0x7F,
-                o.optInt("from").coerceIn(0, 1439), o.optInt("to").coerceIn(0, 1439), toward = toward,
+                o.optInt("from").coerceIn(0, 1439), o.optInt("to").coerceIn(0, 1439), toward = toward, picked = ends("picked"),
             )
         }
 
