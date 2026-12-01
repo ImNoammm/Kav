@@ -384,6 +384,10 @@ private fun foldKey(net: Net, r: Int, e: Pair<Int, Int>?): String = if (e == nul
     "${net.rAgency.getOrElse(r) { -1 }}|${net.rType[r]}|${net.rShort[r]}|$lo $hi"
 }
 
+// Whether a way has the same two ends as one of the line's ways, either way round.
+internal fun sameEnds(ways: Collection<Pair<String, String>>, way: Pair<String, String>): Boolean =
+    ways.any { (a, b) -> (a == way.first && b == way.second) || (a == way.second && b == way.first) }
+
 // The ways of the line a route is, as its row in the list stands for them (an A ↔ B row is both): one route a way, the
 // route itself for its own, each with its button's words. Fewer than two: nothing to switch between.
 private fun weekWays(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): List<Pair<Int, String>> {
@@ -392,13 +396,14 @@ private fun weekWays(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): List
     val row = foldRoutes(net, (0 until net.nRoutes).filter { sameLine(net, it, route) }, ends, byName)
         .firstOrNull { route in it.routes } ?: return emptyList()
     // The ministry sometimes codes one line's two directions under numbers that differ by a letter ("30" one way, "30א"
-    // the other): same operator and mode, same number bar the letter, and a shared end.
+    // the other): same operator and mode, same number bar the letter, and the very same two ends (a shared end alone is not
+    // enough: lines of different cities can start at one station).
     val base = net.rShort[route].trimEnd { it in '\u05d0'..'\u05ea' }
-    val myEnds = row.routes.flatMapTo(HashSet()) { r -> endsOf(r)?.let { listOf(terminusKey(net, it.first), terminusKey(net, it.second)) } ?: emptyList() }
+    val myWays = row.routes.mapNotNull { r -> endsOf(r)?.let { wayKey(net, it) } }
     val kin = if (base.isEmpty() || net.rType[route] != 3) emptyList() else (0 until net.nRoutes).filter { r ->
         net.rShort[r] != net.rShort[route] && net.rType[r] == net.rType[route] && net.rShort[r].trimEnd { it in '\u05d0'..'\u05ea' } == base &&
             net.rAgency.getOrElse(r) { -1 } == net.rAgency.getOrElse(route) { -1 } &&
-            endsOf(r)?.let { terminusKey(net, it.first) in myEnds || terminusKey(net, it.second) in myEnds } == true
+            endsOf(r)?.let { sameEnds(myWays, wayKey(net, it)) } == true
     }
     val byWay = LinkedHashMap<Pair<String, String>, Pair<Int, Pair<Int, Int>>>()
     for (r in listOf(route) + row.routes + kin) {
