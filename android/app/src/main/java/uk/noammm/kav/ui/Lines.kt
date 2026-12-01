@@ -216,7 +216,16 @@ private fun LineList(model: KavModel, net: Net, list: LineListState, note: Strin
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(
             start = K.gap4, end = K.gap4, bottom = LocalBottomBarInset.current + K.gap4,
         )) {
-            if (riding != null) item(key = "riding") { Box(Modifier.animateItem()) { RideNowSection(model, net, riding) } }
+            if (riding != null) item(key = "riding") {
+                Box(Modifier.animateItem()) {
+                    RideNowSection {
+                        val row = remember(riding, endpoints) { rideRow(net, riding.route, endpoints) }
+                        KavPart("lines.row", row.route, { lineRowArgs(net, row) }) {
+                            LineRowCard(model, net, row, true, true, twins) { openRideNow(model, net, riding) }
+                        }
+                    }
+                }
+            }
             if (note != null) item(key = "note") { NoteCard(note, Modifier.animateItem().padding(bottom = K.gap3)) }
             item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
             lead.forEach { (label, rows) ->
@@ -271,12 +280,19 @@ private fun Modifier.bleed(by: androidx.compose.ui.unit.Dp): Modifier = layout {
 private fun SectionLabel(label: String) = SectionHeader(label)
 
 @Composable
-private fun LineRowCard(model: KavModel, net: Net, row: LineRow, first: Boolean, last: Boolean, twins: Map<String, Boolean>) {
+private fun LineRowCard(
+    model: KavModel, net: Net, row: LineRow, first: Boolean, last: Boolean, twins: Map<String, Boolean>,
+    // In place of opening the line at its start: the ride pinned on top opens it where the rider is.
+    onClick: (() -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .groupItem(first, last)
-            .clickable(role = Role.Button) { if (!lineTaken(model, model.net?.rShort?.getOrNull(row.route), -1)) model.lineRoute = row.route }
+            .clickable(role = Role.Button) {
+                if (onClick != null) onClick()
+                else if (!lineTaken(model, model.net?.rShort?.getOrNull(row.route), -1)) model.lineRoute = row.route
+            }
             .padding(horizontal = K.gap4, vertical = K.gap3),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap3),
@@ -334,35 +350,19 @@ private fun rideStopNow(net: Net, now: RideNow, fix: Fix?): Int {
     return net.code.indexOfFirst { it == code }.takeIf { it >= 0 } ?: now.boardStop
 }
 
+// The line ridden, as the list's own rows show it: its ends, folded with its other way as the list folds it.
+private fun rideRow(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): LineRow =
+    foldRoutes(net, listOf(route), ends, namesakeEnds(net, ends)).firstOrNull() ?: LineRow(route, -1, -1, false)
+
+private fun openRideNow(model: KavModel, net: Net, now: RideNow) =
+    openTimetableLine(model, now.route, rideStopNow(net, now, model.fix))
+
+// "Your ride", over the line's row.
 @Composable
-private fun RideNowSection(model: KavModel, net: Net, now: RideNow) {
-    val route = now.route
-    val towards = now.res.line(now.ride.lineId)?.destination?.takeIf { it.isNotBlank() }
-    val getOff = now.res.stop(now.ride.toStop)?.shown()
+private fun RideNowSection(row: @Composable () -> Unit) {
     Column {
         SectionLabel(T("Your ride", "הנסיעה שלך"))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .groupItem(true, true)
-                .clickable(role = Role.Button) { openTimetableLine(model, route, rideStopNow(net, now, model.fix)) }
-                .padding(horizontal = K.gap4, vertical = K.gap3),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(K.gap3),
-        ) {
-            LineIdentity(net.rType[route], net.rShort[route], busOperator(net.rType[route], -1) { Operators.of(net, route) })
-            Column(Modifier.weight(1f)) {
-                Text(
-                    towards?.let { T("To \u2068$it\u2069", "ל\u2068$it\u2069") } ?: T("All its stops", "כל התחנות שלו"),
-                    style = K.type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                if (getOff != null) Text(
-                    T("You get off at \u2068$getOff\u2069", "יורדים ב\u2068$getOff\u2069"),
-                    style = K.type.caption, color = K.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            RowChevron()
-        }
+        row()
     }
 }
 
@@ -1405,7 +1405,18 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
             LazyColumn(Modifier.fillMaxSize(), state = state.scroll, contentPadding = PaddingValues(
                 start = K.gap4, end = K.gap4, bottom = LocalBottomBarInset.current + K.gap4,
             )) {
-                if (riding != null) item(key = "riding") { Box(Modifier.animateItem()) { RideNowSection(model, net, riding) } }
+                if (riding != null) item(key = "riding") {
+                    Box(Modifier.animateItem()) {
+                        RideNowSection {
+                            val l = remember(riding, lines) { ScheduleMatch(net, lines).of(riding.route) }
+                            if (l != null) KavPart("lines.row", l.id, { scheduleLineArgs(l) }) {
+                                ScheduleLineRow(l, true, true) { openRideNow(model, net, riding) }
+                            } else LineRowCard(model, net, LineRow(riding.route, -1, -1, false), true, true, emptyMap()) {
+                                openRideNow(model, net, riding)
+                            }
+                        }
+                    }
+                }
                 item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
                 item(key = "count") {
                     LiveText(
