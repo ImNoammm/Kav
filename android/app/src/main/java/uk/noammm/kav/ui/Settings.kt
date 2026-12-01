@@ -72,7 +72,9 @@ import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import uk.noammm.kav.data.RideAlerts
+import androidx.compose.ui.draw.alpha
 import uk.noammm.kav.data.RiderProxy
+import uk.noammm.kav.data.ExtraPrivacy
 import uk.noammm.kav.data.GoogleCrowd
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Place
@@ -198,6 +200,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
             KavPart("settings.page.live", "live" to providers, { org.json.JSONObject().put("page", "live").put("title", providers) }) {
                 Column { Providers(providers) }
             }
+            ExtraPrivacyChoice()
             ProxyChoice()
         }
     }
@@ -2260,4 +2263,25 @@ internal fun ClockChoice(ctx: android.content.Context, modifier: Modifier = Modi
         onSelect = { i -> Shown.twelveHour = i == 1; Prefs.setTwelveHour(ctx, i == 1) },
         modifier = modifier,
     )
+}
+
+// Extra Privacy (it was an extension): a master switch, and under it the three choices it has, which only it unlocks.
+@Composable
+internal fun ExtraPrivacyChoice() {
+    val on = ExtraPrivacy.master
+    InfoHeader(T("Extra privacy", "אקסטרה פרטיות"), T(
+        "Fewer requests to Kav's server from a line's page: its road is kept on the phone and drawn from there, and a line with no service now isn't asked for its buses. Off, Kav asks for everything as before.",
+        "פחות בקשות לשרת של Kav ממסך של קו: המסלול שלו נשמר בטלפון ומוצג משם, וקו בלי שירות כרגע לא נשאל על האוטובוסים שלו. כבוי, Kav מבקשת הכול כמו קודם.",
+    ))
+    ListGroup {
+        row { SwitchRow(T("Extra privacy", "אקסטרה פרטיות"), on) { ExtraPrivacy.setMaster(it) } }
+        row { SwitchRow(T("Keep route shapes on the phone", "שמירת צורת המסלול בטלפון"), ExtraPrivacy.keepShapes && on,
+            T("Shown from the phone with no request, even with no internet", "מוצג מהטלפון בלי בקשה, גם בלי אינטרנט")) { if (on) ExtraPrivacy.setKeepShapes(it) } }
+        row { SwitchRow(T("Live bus positions only while the line runs", "מיקומי אוטובוסים בזמן אמת רק כשהקו פעיל"), ExtraPrivacy.serviceHours && on) { if (on) ExtraPrivacy.setServiceHours(it) } }
+    }
+    val days = listOf(7, 30, 90, 365)
+    Text(T("Ask the server again for a kept shape after", "לבקש שוב מהשרת צורה שמורה אחרי"), style = K.type.subhead, color = K.textSecondary,
+        modifier = Modifier.padding(top = K.gap3, bottom = K.gap2).alpha(if (on) 1f else 0.4f))
+    KavSegmented(days.map { T("$it days", "$it ימים") }, days.indexOf(ExtraPrivacy.shapeDays).coerceAtLeast(1),
+        { i -> if (on) ExtraPrivacy.setShapeDays(days[i]) }, Modifier.alpha(if (on) 1f else 0.4f), enabled = { on })
 }
