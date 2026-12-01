@@ -158,7 +158,10 @@ object KavLive {
         return try { ask(routes).spots } catch (e: java.io.IOException) { emptyMap() }
     }
 
-    private fun get(path: String, quick: Boolean = false, at: String = server): String {
+    private fun get(path: String, quick: Boolean = false, at: String = server): String =
+        ExtraPrivacy.around(path, at) { fetch(path, quick, at) }
+
+    private fun fetch(path: String, quick: Boolean, at: String): String {
         val c = (RiderProxy.open(URL("$at/live/v1/$path")) as HttpURLConnection).apply {
             // A server that answers connects within a few seconds; one that doesn't costs the connect timeout on each of
             // its addresses (Kav's has four).
