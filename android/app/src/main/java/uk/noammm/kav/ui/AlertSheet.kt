@@ -122,22 +122,24 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
     fun edit(which: Int) {
         if (editing == which) editing = null else { editing = which; last = which }
     }
-    // Let post notifications, the alarm that was left off for them is set.
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) { uk.noammm.kav.LineAlerts.reschedule(ctx); uk.noammm.kav.LastBus.reschedule(ctx) }
-    }
     // Android 12 and up let an app set an alarm to the minute only when asked; without it the alert is refreshed late.
+    // Asked once, after notifications are allowed, so the two never open at once.
     val askExact = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         uk.noammm.kav.LineAlerts.reschedule(ctx)
     }
     fun allowExact() {
-        if (Build.VERSION.SDK_INT >= 31 && !uk.noammm.kav.LineAlerts.exactAllowed(ctx)) {
+        if (Build.VERSION.SDK_INT >= 31 && !uk.noammm.kav.LineAlerts.exactAllowed(ctx) && !uk.noammm.kav.Prefs.exactAsked(ctx)) {
+            uk.noammm.kav.Prefs.setExactAsked(ctx)
             runCatching {
                 askExact.launch(
                     android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName)),
                 )
             }
         }
+    }
+    // Let post notifications, the alarm that was left off for them is set.
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) { uk.noammm.kav.LineAlerts.reschedule(ctx); uk.noammm.kav.LastBus.reschedule(ctx); allowExact() }
     }
     BottomSheet(onDismiss, scrolls = true) { close ->
         SheetHeader(T("Line alerts", "התראות קווים"), { close(onDismiss) }, subtitle = net.stopName(stop))
@@ -234,10 +236,9 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
                         // Changing one keeps its place in the list.
                         model.saveAlerts(ctx, if (changing != null) model.lineAlerts.map { if (it.id == alert.id) alert else it } else model.lineAlerts + alert)
                         clear()
-                        allowExact()
                         if (Build.VERSION.SDK_INT >= 33 &&
                             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                        ) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        ) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else allowExact()
                 },
             )
             NoteCard(
