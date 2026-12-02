@@ -1,8 +1,6 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.*
@@ -38,7 +36,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import uk.noammm.kav.LOCATION_PERMISSIONS
 import uk.noammm.kav.hasLocationPermission
 import uk.noammm.kav.requestLocationOnce
 import uk.noammm.kav.data.Transit
@@ -362,11 +359,7 @@ fun PlacePicker(
             onMyLocation(it)
         }
     }
-    val askHere = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { granted ->
-        if (shown && granted.values.any { it }) startLocating() else locating = false
-    }
+    val askHere = rememberLocationTap({ if (shown) startLocating() else locating = false }, { locating = false })
     LaunchedEffect(here == null) {
         if (allowMyLocation && here == null && hasLocationPermission(ctx)) requestLocationOnce(ctx, onResult = onLocate)
     }
@@ -413,7 +406,7 @@ fun PlacePicker(
                 Modifier.fillMaxWidth().padding(horizontal = K.gap4).groupItem(first = false, last = true).heightIn(min = 48.dp)
                     .clickable(enabled = !locating, role = Role.Button) {
                         if (hasLocationPermission(ctx)) startLocating()
-                        else askHere.launch(LOCATION_PERMISSIONS)
+                        else askHere()
                     }
                     .padding(horizontal = K.gap4, vertical = K.gap3),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
