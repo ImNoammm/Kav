@@ -160,6 +160,10 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.any { it }) locate()
     }
+    // The week arriving shows so here until it's read, so its full bar doesn't flash the row meant for one not opened.
+    val arriving = uk.noammm.kav.data.Timetable.state != uk.noammm.kav.data.Timetable.State.Ready
+    var arrived by remember { mutableStateOf(false) }
+    SideEffect { if (arriving) arrived = true }
     val result = found
     val near = when {
         here == null -> if (locating) Near.FINDING else Near.ASK
@@ -220,7 +224,9 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                                 }, Modifier.fillMaxWidth(), busy = locating)
                             }
                             Near.FINDING -> {}
-                            Near.NO_TIMETABLE -> ListRow(T("Open the timetable to find nearby stops", "פתחו את לוח הזמנים כדי למצוא תחנות קרובות"),
+                            // The week still on its way: it arriving, and the station once it's in.
+                            Near.NO_TIMETABLE -> if (arriving || arrived) WeekArriving(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap4))
+                            else ListRow(T("Open the timetable to find nearby stops", "פתחו את לוח הזמנים כדי למצוא תחנות קרובות"),
                                 onClick = { model.tab = Tab.Stations })
                             Near.NONE -> ListRow(T("No stops within 2.5 km", "אין תחנות בטווח 2.5 ק״מ"),
                                 onClick = { model.tab = Tab.Stations })

@@ -273,8 +273,9 @@ private fun LiveScreenForSource(model: KavModel) {
     var stopsAt by remember { mutableStateOf(here) }
     LaunchedEffect(here) { if (metres(here.first, here.second, stopsAt.first, stopsAt.second) > 300) stopsAt = here }
 
-    // The stops around come from the timetable, by their place in it: nothing to look up anywhere.
-    LaunchedEffect(look?.first ?: stopsAt, look?.second, stopsOn) {
+    // The stops around come from the timetable, by their place in it: nothing to look up anywhere. A week arriving
+    // brings them in.
+    LaunchedEffect(look?.first ?: stopsAt, look?.second, stopsOn, uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready) {
         if (!stopsOn) return@LaunchedEffect
         val net = model.net ?: runCatching { loadNet(ctx) }.getOrNull()?.also { model.net = it }
             ?: return@LaunchedEffect
@@ -1637,7 +1638,7 @@ private fun LiveStopCard(
     val moving = remember(due) { due.count { it.hasLocation } }
     val ctx = LocalContext.current
     // The board lists nothing at a stop where every line ends, which is not the same as nothing due.
-    val endsHere by produceState(false, stop?.id, rows.isEmpty()) {
+    val endsHere by produceState(false, stop?.id, rows.isEmpty(), uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready) {
         value = false
         val st = stop ?: return@produceState
         if (rows.isNotEmpty()) return@produceState
@@ -1656,7 +1657,7 @@ private fun LiveStopCard(
         ) {
             val name = stop?.name
             // The timetable's own stop here.
-            val inNet by produceState<Pair<Net, Int>?>(null, stop?.id, stopId) {
+            val inNet by produceState<Pair<Net, Int>?>(null, stop?.id, stopId, uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready) {
                 val st = stop ?: return@produceState
                 val net = runCatching { loadNet(ctx) }.getOrNull() ?: return@produceState
                 value = withContext(Dispatchers.Default) {

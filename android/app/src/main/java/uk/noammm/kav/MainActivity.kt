@@ -839,7 +839,7 @@ suspend fun loadNet(ctx: Context): Net = withContext(Dispatchers.Default) {
     netLoadMutex.withLock {
         Loaded.net ?: run {
             // The seven days from today as last downloaded. Kav doesn't come with a week: there's none before the first
-            // download, at setup or at a start without one (TimetableStep).
+            // download (Timetable.fetch).
             val n = uk.noammm.kav.data.Timetable.load(ctx) ?: throw java.io.IOException("No timetable on the phone yet")
             Loaded.store(n)
             n
@@ -855,6 +855,17 @@ private fun Root() {
     val model: KavModel = viewModel { KavModel(Loaded.net, app) }
     // Kav's own handling of its actions, for an extension's Kav.kavAction (ui/ExtActions.kt).
     remember(model) { uk.noammm.kav.ui.kavActions(model) }
+    // Without a week on the phone (a fresh install, setup included, or a copy that didn't read) it's fetched in the
+    // background and Kav opens as always: what needs the week shows it arriving (WeekArriving) and fills in when it's
+    // in. With one, it's read meanwhile.
+    val week = uk.noammm.kav.data.Timetable.state
+    // Kav back in front: a week still on its way is tried for now rather than after a failed try's pause.
+    val front = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(front) { front.repeatOnLifecycle(Lifecycle.State.STARTED) { uk.noammm.kav.data.Timetable.tryNow() } }
+    LaunchedEffect(week) {
+        if (week == uk.noammm.kav.data.Timetable.State.Missing) uk.noammm.kav.data.Timetable.fetch(app)
+        if (week == uk.noammm.kav.data.Timetable.State.Ready) runCatching { loadNet(app) }.onSuccess { if (model.net == null) model.net = it }
+    }
     if (!onboarded) {
         // Its paying step sets paying up with the same popup as Settings.
         Box(Modifier.fillMaxSize()) {
@@ -863,15 +874,6 @@ private fun Root() {
             // Its switch turned off asks here, as in Settings, and is never left waiting for Home.
             uk.noammm.kav.ui.PayOffAskHost()
         }
-        return
-    }
-    // A rider without a week yet (one who set Kav up when it came with one): it's downloaded before anything else, once.
-    // With one on the phone Kav opens at once, as it always did, and reads the week meanwhile; what needs it waits there.
-    LaunchedEffect(uk.noammm.kav.data.Timetable.state) {
-        if (uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready) runCatching { loadNet(app) }
-    }
-    if (uk.noammm.kav.data.Timetable.state != uk.noammm.kav.data.Timetable.State.Ready) {
-        TimetableStep()
         return
     }
     // A new version is asked of GitHub at each opening. Vela's recipe (fixes for Google that need no update) comes from
@@ -966,7 +968,7 @@ private fun Shell(model: KavModel) {
     // Keeps the town search sees current. The timetable is only loaded for it when the last town
     // found is unknown or a few kilometres away.
     val roughly = model.here?.let { (it.first * 100).toInt() to (it.second * 100).toInt() }
-    LaunchedEffect(model.seen, roughly) {
+    LaunchedEffect(model.seen, roughly, uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready) {
         val at = model.here ?: return@LaunchedEffect
         if (model.seen != Seen.CITY) return@LaunchedEffect
         val app = ctx.applicationContext
@@ -993,16 +995,19 @@ private fun Shell(model: KavModel) {
     }
 
     LaunchedEffect(model) {
-        snapshotFlow { model.tab to model.netLoadAttempt }.collect { (tab, _) ->
+        // A week still arriving is shown arriving there (WithTimetable), and read once it's in.
+        val ready = { uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready }
+        snapshotFlow { Triple(model.tab, model.netLoadAttempt, ready()) }.collect { (tab, _, have) ->
             if (tab != Tab.Stations && tab != Tab.Lines) return@collect
-            if (model.net != null || model.netLoading || model.netError != null) return@collect
+            if (!have || model.net != null || model.netLoading || model.netError != null) return@collect
             model.netLoading = true
             try {
                 model.net = loadNet(ctx).also { net -> launch { uk.noammm.kav.ui.warmLines(ctx, net, model.here) } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                model.netError = e.message ?: e.javaClass.simpleName
+                // A copy that didn't read is fetched again (Timetable.load), and shown arriving meanwhile.
+                if (ready()) model.netError = e.message ?: e.javaClass.simpleName
             } finally {
                 model.netLoading = false
             }

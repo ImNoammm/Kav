@@ -90,8 +90,11 @@ private fun filterLabel(label: String): String = when (label) {
 
 @Composable
 fun LinesScreen(model: KavModel) {
-    WithTimetable(model) { net -> LinesBody(model, net) }
+    WithTimetable(model, { LinesHeader() }) { net -> LinesBody(model, net) }
 }
+
+@Composable
+private fun LinesHeader() = KavPart("lines.header", Unit, { org.json.JSONObject() }) { ScreenHeader(T("Lines", "קווים")) }
 
 @Composable
 private fun LinesBody(model: KavModel, net: Net) {
@@ -205,7 +208,7 @@ private fun LineList(model: KavModel, net: Net, list: LineListState, note: Strin
     val listReady = list.leadReady || q.isNotBlank() || types.isNotEmpty()
 
     Column(Modifier.fillMaxSize()) {
-        KavPart("lines.header", Unit, { org.json.JSONObject() }) { ScreenHeader(T("Lines", "קווים")) }
+        LinesHeader()
         var scrolled by list::scrolled
         LaunchedEffect(listState) {
             snapshotFlow { listState.isScrollInProgress }.collect { if (it) scrolled = true }
@@ -1450,7 +1453,7 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
     // As the week's list: the full list waits for Recent and Nearby.
     val listReady = leadReady || q.isNotBlank() || types.isNotEmpty()
     Column(Modifier.fillMaxSize()) {
-        KavPart("lines.header", Unit, { org.json.JSONObject() }) { ScreenHeader(T("Lines", "קווים")) }
+        LinesHeader()
         val riding = rememberRideNow(model, net)
         Box(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), state = state.scroll, contentPadding = PaddingValues(
