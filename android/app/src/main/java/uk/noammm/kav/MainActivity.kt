@@ -364,6 +364,8 @@ class MainActivity : ComponentActivity() {
         // A permission "Pay with Rav-Pass" needs may have been taken away, or given, while Kav was away.
         uk.noammm.kav.ui.PayMode.refresh(this)
         PayEntry.resumed(this)
+        // Kav is in front again after every location prompt, so it sees each refusal here.
+        uk.noammm.kav.ui.LocationTap.note(this)
     }
 
     override fun onPause() {
@@ -2237,6 +2239,10 @@ object Prefs {
     // the page and its dot from the first frame when it had one.
     fun nearPage(ctx: Context): Int = store(ctx).getInt("nearPage", 0)
     fun setNearPage(ctx: Context, height: Int) = store(ctx).edit().putInt("nearPage", height).apply()
+    // Whether the rider refused Android's location prompt since Kav last had the location (ui/LocationTap.kt); null
+    // before Kav first noted it.
+    fun locationRefused(ctx: Context): Boolean? = store(ctx).let { if (it.contains("locationRefused")) it.getBoolean("locationRefused", false) else null }
+    fun setLocationRefused(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("locationRefused", on).apply()
 
     fun everyPlanner(ctx: Context): Boolean = store(ctx).getBoolean("everyPlanner", false)
     fun setEveryPlanner(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("everyPlanner", on).apply()

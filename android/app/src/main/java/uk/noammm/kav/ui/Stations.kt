@@ -1,7 +1,5 @@
 package uk.noammm.kav.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -43,7 +41,6 @@ import uk.noammm.kav.ext.RefTable
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.KavModel
-import uk.noammm.kav.LOCATION_PERMISSIONS
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.Schedules
 import uk.noammm.kav.data.TrainName
@@ -131,9 +128,7 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
     val ctx = LocalContext.current
     var q by model::stopQuery
     var locating by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.any { it }) { locating = true; requestLocationOnce(ctx, onFail = { locating = false }) { model.locate(it.first, it.second); locating = false } }
-    }
+    val ask = rememberLocationTap({ locating = true; requestLocationOnce(ctx, onFail = { locating = false }) { model.locate(it.first, it.second); locating = false } })
     var onMap by remember { mutableStateOf(false) }
     val under by underSearch(onMap)
 
@@ -275,7 +270,7 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                                         locating = true
                                         requestLocationOnce(ctx, onFail = { locating = false }) { model.locate(it.first, it.second); locating = false }
                                     } else {
-                                        ask.launch(LOCATION_PERMISSIONS)
+                                        ask()
                                     }
                                 },
                             )

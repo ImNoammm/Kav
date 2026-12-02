@@ -213,6 +213,7 @@ private fun LiveScreenForSource(model: KavModel) {
             requestLocationOnce(ctx) { model.locate(it.first, it.second) }
         }
     }
+    val tap = rememberLocationTap({ locGranted = true; requestLocationOnce(ctx) { model.locate(it.first, it.second) } })
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         if (!locGranted && model.here == null && !locationAskedThisRun) ask.launch(LOCATION_PERMISSIONS)
@@ -648,7 +649,7 @@ private fun LiveScreenForSource(model: KavModel) {
         ) {
             KavButton(T("Use my location", "השתמשו במיקום שלי"), {
                 if (hasLocationPermission(ctx)) { locGranted = true; requestLocationOnce(ctx) { model.locate(it.first, it.second) } }
-                else ask.launch(LOCATION_PERMISSIONS)
+                else tap()
             }, style = ButtonStyle.Secondary, icon = Icons.Rounded.MyLocation)
             Text(T("Showing central Tel Aviv", "מוצג מרכז תל אביב"), style = K.type.caption)
         }
