@@ -8,6 +8,7 @@ import uk.noammm.kav.data.Transit
 import uk.noammm.kav.journeyArrival
 import uk.noammm.kav.ui.Fix
 import uk.noammm.kav.ui.Step
+import uk.noammm.kav.ui.isFresh
 import java.io.File
 
 // The rider's trips, for an extension only once the rider allows it, each on the extension's page and off until then:
