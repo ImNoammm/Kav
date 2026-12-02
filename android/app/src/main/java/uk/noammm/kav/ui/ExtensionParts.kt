@@ -179,8 +179,12 @@ internal fun SourceAvatar(file: File?, name: String, size: Dp, modifier: Modifie
     val px = with(LocalDensity.current) { size.roundToPx() }
     val stamp = bytes?.let { "bytes:${it.size}:${it.contentHashCode()}:$px" } ?: file?.takeIf { it.isFile }?.let { "${it.path}:${it.lastModified()}:$px" }
     val image by produceState(Avatars.cached(stamp), stamp) {
-        if (stamp != null && value == null) value = withContext(Dispatchers.IO) { if (bytes != null) Avatars.decode(bytes, stamp, px) else file?.let { Avatars.decode(it, stamp, px) } }
-        if (stamp == null) value = null
+        value = Avatars.cached(stamp) ?: stamp?.let { imageKey ->
+            withContext(Dispatchers.IO) {
+                if (bytes != null) Avatars.decode(bytes, imageKey, px)
+                else file?.let { Avatars.decode(it, imageKey, px) }
+            }
+        }
     }
     Box(modifier.size(size).clip(shape).background(K.surface3), contentAlignment = Alignment.Center) {
         val img = image

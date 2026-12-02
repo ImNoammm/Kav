@@ -1320,9 +1320,9 @@ private fun Shell(model: KavModel) {
         },
         bottomBar = {
             // Settings covers the bar in the overlay above this scaffold; its opening doesn't resize the tabs.
-            val covered = model.report != null || uk.noammm.kav.ui.Sheets.open > 0
+            val covered = model.report != null
             val shown = !model.navigating && !covered
-            Box(Modifier.graphicsLayer { alpha = if (model.settingsOpen) 0f else 1f }) {
+            Box(Modifier.graphicsLayer { alpha = if (model.settingsOpen || uk.noammm.kav.ui.Sheets.open > 0) 0f else 1f }) {
                 if (!shown) Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.safeDrawing))
                 androidx.compose.animation.AnimatedVisibility(
                     shown,
