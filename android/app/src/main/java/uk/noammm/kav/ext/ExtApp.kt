@@ -173,7 +173,7 @@ object ExtApp {
     // account; only a private repository's token the rider gave, to GitHub's API and no further. Redirects are followed only to https, and the body is cut off at max. The whole request, redirects
     // included, has a deadline besides the per-read timeout, so a server that answers a byte at a time can't hold a
     // check: the time max bytes take at 16 KB a second, at least 30 seconds and at most 5 minutes. With an ETag, GitHub's
-    // conditional request: "not changed" (304) is null.
+    // conditional request: "not changed" (304) is null. GitHub's API refusing for its rate limit is GitHub.LIMITED.
     object Http : Fetch {
         private val cutter = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "kav-ext-deadline").apply { isDaemon = true } }
 
@@ -212,6 +212,8 @@ object ExtApp {
                         at = URL(at, c.getHeaderField("Location") ?: throw java.io.IOException("redirect without a place"))
                         return@repeat
                     }
+                    if (at.host == "api.github.com" && (code == 429 || code == 403 && (c.getHeaderField("x-ratelimit-remaining") == "0" || c.getHeaderField("retry-after") != null)))
+                        throw java.io.IOException(GitHub.LIMITED)
                     if (code != 200) throw java.io.IOException("HTTP $code")
                     if (c.contentLengthLong > max) throw java.io.IOException("too large")
                     c.inputStream.use { s ->
@@ -234,6 +236,22 @@ object ExtApp {
                 }
             }
             throw java.io.IOException("too many redirects")
+        }
+
+        override fun redirect(url: String): String {
+            val c = (RiderProxy.open(URL(url)) as HttpURLConnection).apply {
+                connectTimeout = 10_000; readTimeout = 15_000
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("User-Agent", "Kav")
+            }
+            try {
+                val code = c.responseCode
+                if (code !in 300..399) throw java.io.IOException("HTTP $code")
+                return URL(URL(url), c.getHeaderField("Location") ?: throw java.io.IOException("redirect without a place")).toString()
+            } finally {
+                c.disconnect()
+            }
         }
     }
 }
