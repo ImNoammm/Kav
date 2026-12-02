@@ -157,7 +157,14 @@ fun TripDetailScreen(
         scope.launch {
             val code = res.stop(ride.fromStop)?.ministryCode() ?: return@launch
             val number = ride.shortName.ifBlank { res.line(ride.lineId)?.number.orEmpty() }
-            val net = model.net ?: withContext(Dispatchers.Default) { uk.noammm.kav.loadNet(ctx) }.also { model.net = it }
+            val net = model.net ?: runCatching { withContext(Dispatchers.Default) { uk.noammm.kav.loadNet(ctx) } }.getOrNull()?.also { model.net = it }
+            if (net == null) {
+                // The week still on its way: the line by its number on the Lines tab, which shows it arriving.
+                model.rememberReturn(uk.noammm.kav.Tab.Lines)
+                model.scheduleLine = null; model.lineRoute = -1; model.lineFocusStop = -1
+                model.lineQuery = number; model.tab = uk.noammm.kav.Tab.Lines
+                return@launch
+            }
             val found = withContext(Dispatchers.Default) {
                 val stop = net.code.indexOfFirst { it == code }.takeIf { it >= 0 } ?: return@withContext null
                 val route = (net.dStart[stop] until net.dStart[stop + 1]).asSequence()

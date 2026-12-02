@@ -994,7 +994,9 @@ fun DirectionsOnline(model: KavModel) {
                             } ?: KavPlan.agencyId(2, 2)
                             Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = androidx.compose.animation.core.tween(150), placementSpec = null)
                                 .popIn(0, raw to sort)) {
-                                RailCard(model.net, rail, Modifier.padding(horizontal = K.gap4)) { journey ->
+                                // A train route opens from the timetable: tapped once the week is on the phone.
+                                val week = uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready
+                                RailCard(model.net, rail, Modifier.padding(horizontal = K.gap4), onJourney = if (!week) null else { journey ->
                                     scope.launch {
                                         // Kav's timetable, loaded now if nothing has needed it yet.
                                         val net = model.net ?: runCatching { uk.noammm.kav.loadNet(ctx) }.getOrNull()?.also { model.net = it }
@@ -1006,7 +1008,7 @@ fun DirectionsOnline(model: KavModel) {
                                             r.stopName(trip.legs.last().toStop).orEmpty(),
                                         ))
                                     }
-                                }
+                                })
                             }
                         }
                     }

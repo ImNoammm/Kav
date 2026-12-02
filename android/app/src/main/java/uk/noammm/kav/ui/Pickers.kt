@@ -565,16 +565,20 @@ private fun MapPickerScreen(
         if (here == null && hasLocationPermission(ctx)) requestLocationOnce(ctx, onResult = onLocate)
     }
     var loaded by remember { mutableStateOf(net) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(net) {
+    var loadError by remember { mutableStateOf(false) }
+    // A week still on its way shows arriving, full once it's in, until it's read.
+    val week = uk.noammm.kav.data.Timetable.state
+    var arrived by remember { mutableStateOf(false) }
+    SideEffect { if (week != uk.noammm.kav.data.Timetable.State.Ready) arrived = true }
+    LaunchedEffect(net, week == uk.noammm.kav.data.Timetable.State.Ready) {
         if (net != null) { loaded = net; return@LaunchedEffect }
-        if (loaded != null) return@LaunchedEffect
+        if (loaded != null || week != uk.noammm.kav.data.Timetable.State.Ready) return@LaunchedEffect
         try {
             loaded = uk.noammm.kav.loadNet(ctx)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            loadError = e.message ?: e.javaClass.simpleName
+            loadError = uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready
         }
     }
     val open = loaded
@@ -582,11 +586,14 @@ private fun MapPickerScreen(
         Column(Modifier.fillMaxSize().background(K.bg)) {
             StopMapHeader(allowPin, onDismiss)
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (loadError == null) LoadingPulse(T("Opening the map", "פותחים את המפה"))
-                else Note(
-                    T("The stop list could not be opened: $loadError", "לא ניתן היה לפתוח את רשימת התחנות: $loadError"),
-                    Modifier.padding(K.gap4), K.problem,
-                )
+                when {
+                    week != uk.noammm.kav.data.Timetable.State.Ready || arrived && !loadError -> WeekArrivingBlock()
+                    !loadError -> LoadingPulse(T("Opening the map", "פותחים את המפה"))
+                    else -> Note(
+                        T("The stop list could not be opened.", "לא ניתן היה לפתוח את רשימת התחנות."),
+                        Modifier.padding(K.gap4), K.problem,
+                    )
+                }
             }
         }
         return

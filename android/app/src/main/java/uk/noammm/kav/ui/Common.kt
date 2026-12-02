@@ -1,6 +1,7 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.Net
+import uk.noammm.kav.data.Timetable
 
 import java.util.Calendar
 import java.util.Locale
@@ -467,21 +469,79 @@ fun AgencyMark(routeType: Int, agencyId: Int, tint: Color = K.muted, size: andro
     }
 }
 
+// What a screen that needs the week shows: it; the week arriving (and, once it's in, until it's read, when it was
+// arriving here); the week on the phone not opening; or the moment it's read.
+internal enum class WeekShown { CONTENT, ARRIVING, FAILED, OPENING }
+
+internal fun weekShown(net: Boolean, week: Timetable.State, failed: Boolean, arrived: Boolean): WeekShown = when {
+    net -> WeekShown.CONTENT
+    week != Timetable.State.Ready -> WeekShown.ARRIVING
+    failed -> WeekShown.FAILED
+    arrived -> WeekShown.ARRIVING
+    else -> WeekShown.OPENING
+}
+
 @Composable
 fun WithTimetable(model: uk.noammm.kav.KavModel, content: @Composable (Net) -> Unit) {
-    val net = model.net
-    when {
-        net != null -> content(net)
-        model.netError != null -> Column(Modifier.padding(K.gap4)) {
-            Note(T("Could not open the offline timetable: ${model.netError}", "לא ניתן היה לפתוח את לוח הזמנים הלא מקוון: ${model.netError}"))
-            Spacer(Modifier.height(K.gap3))
-            KavButton(T("Try again", "נסו שוב"), style = ButtonStyle.Secondary, onClick = {
-                model.netError = null
-                model.netLoadAttempt++
-            })
+    var arrived by remember { mutableStateOf(false) }
+    val shown = weekShown(model.net != null, Timetable.state, model.netError != null, arrived)
+    SideEffect { if (shown == WeekShown.ARRIVING) arrived = true }
+    // The week coming in fades into what needed it; every other change is at once, as it always was.
+    androidx.compose.animation.AnimatedContent(
+        shown,
+        transitionSpec = {
+            if (initialState == WeekShown.ARRIVING) androidx.compose.animation.fadeIn(tween(220, delayMillis = 60)) togetherWith
+                androidx.compose.animation.fadeOut(tween(150))
+            else androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+        },
+        label = "week",
+    ) { s ->
+        when (s) {
+            WeekShown.CONTENT -> model.net?.let { content(it) }
+            WeekShown.ARRIVING -> WeekArrivingBlock()
+            WeekShown.FAILED -> Column(Modifier.padding(K.gap4)) {
+                Note(T("Could not open the offline timetable.", "לא ניתן היה לפתוח את לוח הזמנים הלא מקוון."))
+                Spacer(Modifier.height(K.gap3))
+                KavButton(T("Try again", "נסו שוב"), style = ButtonStyle.Secondary, onClick = {
+                    model.netError = null
+                    model.netLoadAttempt++
+                })
+            }
+            WeekShown.OPENING -> LoadingBlock(T("Opening the timetable", "פותחים את לוח הזמנים"))
         }
-        else -> LoadingBlock(T("Opening the timetable", "פותחים את לוח הזמנים"))
     }
+}
+
+// The week on its way, in place of what needs it: what's arriving and how far, or why it's held up and that it goes on
+// by itself. It comes by itself (Timetable.fetch), so nothing here asks for a tap.
+@Composable
+internal fun WeekArriving(modifier: Modifier = Modifier) {
+    val week = Timetable.state
+    val progress = when (week) {
+        is Timetable.State.Downloading -> week.progress
+        is Timetable.State.Failed -> null
+        Timetable.State.Ready -> 1f
+        Timetable.State.Missing -> 0f
+    }
+    Box(modifier.semantics(mergeDescendants = true) {}) { DownloadBar(progress, arrivingWords(week)) }
+}
+
+// The same where a whole screen's content needs the week, in the middle of it, where the timetable's opening shows.
+@Composable
+internal fun WeekArrivingBlock() {
+    Box(Modifier.fillMaxSize().padding(bottom = LocalBottomBarInset.current), contentAlignment = Alignment.Center) {
+        WeekArriving(Modifier.fillMaxWidth().padding(horizontal = K.gap8))
+    }
+}
+
+// What the week arriving says, made where it's shown, so it's whole in the language Kav shows now.
+internal fun arrivingWords(week: Timetable.State): String = when ((week as? Timetable.State.Failed)?.why) {
+    Timetable.Why.OFFLINE -> T("No connection. The timetable downloads once you're online.", "אין חיבור לאינטרנט. לוח הזמנים יירד כשתתחברו.")
+    Timetable.Why.SPACE -> T("Not enough space on the phone. Free some, and the timetable downloads by itself.",
+        "אין מספיק מקום בטלפון. פנו מקום, ולוח הזמנים יירד מעצמו.")
+    Timetable.Why.FAILED -> T("Couldn't download the timetable yet. Kav tries again by itself.",
+        "לוח הזמנים עוד לא ירד. Kav תנסה שוב בעצמה.")
+    null -> T("Downloading the timetable", "מורידים את לוח הזמנים")
 }
 
 @Composable

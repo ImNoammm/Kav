@@ -2,9 +2,18 @@ package uk.noammm.kav.data
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import uk.noammm.kav.Prefs
 import java.io.ByteArrayOutputStream
@@ -131,13 +140,16 @@ internal object Timetable {
     private val israel = ZoneId.of("Asia/Jerusalem")
     private val downloadLock = Any()
 
-    // Whether Kav has a week to read, for setup and for a start without one: Missing until one is fetched.
+    // Whether Kav has a week to read: Missing until one is fetched (fetch), Failed while a failed try waits for the next.
     sealed interface State {
         data object Missing : State
         data class Downloading(val progress: Float) : State
-        data object Failed : State
+        data class Failed(val why: Why) : State
         data object Ready : State
     }
+
+    // Why the week hasn't come yet, put in words where it's shown (arrivingWords).
+    enum class Why { OFFLINE, SPACE, FAILED }
 
     var state by mutableStateOf<State>(State.Missing)
 
@@ -171,22 +183,67 @@ internal object Timetable {
         return runCatching { Net.read(body) }.getOrElse { s.discard(); state = State.Missing; null }
     }
 
-    // The first week, at setup or at a start without one, in the background, with its progress in state.
-    fun startDownload(ctx: Context) {
-        if (state is State.Downloading || state is State.Ready) return
+    private var fetching: WeekFetch? = null
+    private var watching: ConnectivityManager.NetworkCallback? = null
+
+    // The first week, from the moment Kav opens without one (setup too) until it's on the phone, in the background with
+    // its progress in state. It tries again by itself (WeekFetch); a network coming back starts the next try at once.
+    fun fetch(ctx: Context) {
         val app = ctx.applicationContext
-        state = State.Downloading(0f)
-        Thread {
-            synchronized(downloadLock) {
-                state = try {
-                    val at = source(app)
-                    if (!download(app, at, null) { state = State.Downloading(it) }) throw java.io.IOException()
-                    if (source(app) == at) State.Ready else State.Missing
-                } catch (e: Exception) {
-                    State.Failed
-                }
+        val f = synchronized(this) {
+            fetching ?: WeekFetch(
+                CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                have = { store(app).ready() },
+                online = { connected(app) },
+                attempt = { progress -> attempt(app, progress) },
+                show = { state = it },
+                done = { stopWatching(app) },
+            ).also { fetching = it; watch(app, it) }
+        }
+        f.start()
+    }
+
+    // One try at the week for the source chosen now: null when it's on the phone, else why not.
+    private fun attempt(app: Context, progress: (Float) -> Unit): Why? = synchronized(downloadLock) {
+        try {
+            if (download(app, source(app), null, progress)) null else Why.FAILED
+        } catch (e: Exception) {
+            if (generateSequence<Throwable>(e) { it.cause }.any { t -> t.message?.let { "ENOSPC" in it || "No space left" in it } == true }) Why.SPACE
+            else Why.FAILED
+        }
+    }
+
+    // A network that says it reaches the internet. Not whether the phone has checked that it does: some never get
+    // checked, and a try that can't get through only fails.
+    private fun connected(app: Context): Boolean = runCatching {
+        val net = app.getSystemService(ConnectivityManager::class.java)
+        net.getNetworkCapabilities(net.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(false)
+
+    // A network that has just come, or has just been found to reach the internet, ends a failed try's pause. Changes in
+    // signal alone don't.
+    @Synchronized private fun watch(app: Context, f: WeekFetch) {
+        if (watching != null) return
+        val net = app.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var up = false
+            override fun onAvailable(network: Network) { f.wake() }
+            override fun onLost(network: Network) { up = false }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val now = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (now && !up) f.wake()
+                up = now
             }
-        }.start()
+        }
+        runCatching { net.registerDefaultNetworkCallback(callback); watching = callback }
+    }
+
+    // The week is in: a later start without one (a copy that didn't read) begins anew.
+    @Synchronized private fun stopWatching(app: Context) {
+        fetching = null
+        val callback = watching ?: return
+        watching = null
+        runCatching { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
     }
 
     // A newer copy at most once a day, from Kav's background check (Checks): with daily updates on, on Wi-Fi or another
@@ -259,5 +316,56 @@ internal object Timetable {
         } finally {
             c.disconnect()
         }
+    }
+}
+
+// Tries for the week until it's on the phone, one try at a time. A failed try waits a pause that grows with each failure
+// in a row (pause), or until wake (a network back); with no network it doesn't try, and waits the first pause or wake.
+// Its parts are handed in, so the rule runs without a phone.
+internal class WeekFetch(
+    private val scope: CoroutineScope,
+    private val have: () -> Boolean,
+    private val online: () -> Boolean,
+    private val attempt: ((Float) -> Unit) -> Timetable.Why?,
+    private val show: (Timetable.State) -> Unit,
+    private val firstPause: Long = FIRST_PAUSE_MS,
+    private val done: () -> Unit = {},
+) {
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var job: Job? = null
+
+    // One going already isn't started again: it's woken instead, which ends its pause.
+    @Synchronized fun start() {
+        if (job?.isActive == true) { wake(); return }
+        job = scope.launch { run() }
+    }
+
+    fun wake() { wake.trySend(Unit) }
+
+    private suspend fun run() {
+        var failures = 0
+        while (true) {
+            if (have()) { show(Timetable.State.Ready); done(); return }
+            var why = if (!online()) Timetable.Why.OFFLINE else {
+                show(Timetable.State.Downloading(0f))
+                // Fetched for a source changed meanwhile, the chosen one's isn't there yet: a failure like any other.
+                attempt { show(Timetable.State.Downloading(it)) } ?: if (have()) continue else Timetable.Why.FAILED
+            }
+            // A try cut off as the network went is waiting for one, not failing.
+            if (why == Timetable.Why.FAILED && !online()) why = Timetable.Why.OFFLINE
+            show(Timetable.State.Failed(why))
+            // Only a network that comes during the pause ends it: the phone's first word about it comes as the first try starts.
+            if (why != Timetable.Why.OFFLINE) { failures++; wake.tryReceive() }
+            withTimeoutOrNull(pause(failures, firstPause)) { wake.receive() }
+        }
+    }
+
+    companion object {
+        const val FIRST_PAUSE_MS = 30_000L
+        private const val LONGEST_PAUSE_MS = 30 * 60_000L
+
+        // The pause after the nth failed try in a row: 30 s, then twice as long each time, at most half an hour.
+        fun pause(failures: Int, first: Long = FIRST_PAUSE_MS): Long =
+            (first shl (failures - 1).coerceIn(0, 10)).coerceAtMost(LONGEST_PAUSE_MS)
     }
 }

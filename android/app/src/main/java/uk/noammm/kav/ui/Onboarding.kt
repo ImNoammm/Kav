@@ -1,7 +1,6 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -33,11 +32,6 @@ fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
     val steps = listOf(SetupPart.WELCOME, SetupPart.LOOK, SetupPart.PAYING)
     var page by rememberSaveable { mutableIntStateOf(0) }
     androidx.activity.compose.BackHandler(enabled = page > 0) { page -= 1 }
-    // The timetable starts downloading as setup opens, in the background, on any network: Kav can't work without its
-    // first week (6 MB, once), as the background check also takes it on mobile data. Its updates follow Also on mobile data.
-    val weekNow = Timetable.state
-    LaunchedEffect(Unit) { Timetable.init(ctx) }
-    LaunchedEffect(weekNow) { if (weekNow is Timetable.State.Missing) Timetable.startDownload(ctx) }
     // So does Kav's map, on an unmetered network. It doesn't hold setup up: it goes on after setup, with its progress on
     // the map, and on mobile data the map asks for it there.
     LaunchedEffect(Unit) {
@@ -46,7 +40,7 @@ fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
     }
     // Leaving the look's step keeps the look picked there.
     fun leave() { if (steps.getOrNull(page) == SetupPart.LOOK) Prefs.lookPicked(ctx) }
-    // Setup ends with the last choice. A week still on its way is waited for after it (TimetableStep, through Root).
+    // Setup ends with the last choice.
     val done: @Composable () -> Unit = { OnboardingButton(T("Done", "סיום")) { leave(); onDone() } }
     val next: @Composable () -> Unit = { OnboardingButton(T("Next", "הבא")) { leave(); page += 1 } }
     // Let's get started asks for the location, once, and goes on whatever the answer is.
@@ -155,65 +149,22 @@ private fun SetupStep(title: String, button: @Composable () -> Unit, content: @C
     }
 }
 
-// One state of the timetable's step fading into the next while the space it takes eases.
-private fun <S> androidx.compose.animation.AnimatedContentTransitionScope<S>.switching() =
-    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 60)) togetherWith
-        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)))
-        .using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f) })
-
 @Composable
 private fun OnboardingButton(label: String, onClick: () -> Unit) = KavButton(label, onClick, wide = true)
 
+// progress null: held up until a next try that comes by itself. Its words say why, in as many lines as they take, with
+// no figure, over the empty bar.
 @Composable
-internal fun DownloadBar(progress: Float, what: String = T("Downloading…", "מורידים…")) = Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+internal fun DownloadBar(progress: Float?, what: String = T("Downloading…", "מורידים…")) = Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
     // What downloads at the start and how far at the end, apart, so the figure never runs into the words; it rolls in
     // figures of one width. The bar under them fills from the leading side, a capsule in a capsule, smoothly between ticks.
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-        Text(what, style = K.type.subhead, color = K.textSecondary, maxLines = 1,
+        Text(what, style = K.type.subhead, color = K.textSecondary, maxLines = if (progress == null) Int.MAX_VALUE else 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        LiveText("${(progress * 100).toInt()}%", style = K.type.subhead.tabular, color = K.textSecondary)
+        if (progress != null) LiveText("${(progress * 100).toInt()}%", style = K.type.subhead.tabular, color = K.textSecondary)
     }
-    val fill = androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0.02f, 1f), androidx.compose.animation.core.tween(300), label = "download").value
+    val fill = androidx.compose.animation.core.animateFloatAsState(progress?.coerceIn(0.02f, 1f) ?: 0f, androidx.compose.animation.core.tween(300), label = "download").value
     Box(Modifier.fillMaxWidth().height(4.dp).clip(K.capsule).background(K.surface4)) {
-        Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(K.capsule).background(K.accent))
-    }
-}
-
-// What a failed download of the week says, made where it's shown, so it's whole in the language Kav shows now.
-internal fun weekFailed() = T("Couldn't download it. Check the connection and try again.", "ההורדה לא הצליחה. בדקו את החיבור ונסו שוב.")
-
-// A rider who set Kav up when it came with its timetable gets the week before anything else, once: Kav reads it
-// everywhere. It starts at once, and Try again stays until it's in.
-@Composable
-internal fun TimetableStep() {
-    val ctx = LocalContext.current
-    val week = Timetable.state
-    LaunchedEffect(Unit) { if (Timetable.state is Timetable.State.Missing) Timetable.startDownload(ctx) }
-    Column(
-        Modifier.fillMaxSize().background(K.bg).windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState()).padding(K.gap4),
-    ) {
-        Spacer(Modifier.height(K.gap6))
-        InfoHeader(
-            T("Getting the timetable", "מורידים את לוח הזמנים"),
-            T(
-                "Kav now downloads its timetable: the week's departures, about 6 MB, kept up to date in the background.",
-                "Kav מורידה עכשיו את לוח הזמנים: היציאות של השבוע, בערך ${megabytes(6)}, והוא מתעדכן ברקע.",
-            ),
-            headline = true,
-        )
-        Spacer(Modifier.height(K.gap5))
-        // The bar and a failure fade into each other, and Try again fades in under them.
-        AnimatedContent(when (week) { is Timetable.State.Downloading -> 1; is Timetable.State.Failed -> 2; else -> 0 }, transitionSpec = { switching() }, label = "weekStatus") { k ->
-            when (k) {
-                1 -> DownloadBar((week as? Timetable.State.Downloading)?.progress ?: 1f)
-                2 -> Text(weekFailed(), style = K.type.subhead, color = K.critical)
-                else -> {}
-            }
-        }
-        Spacer(Modifier.height(K.gap8))
-        AnimatedContent(week is Timetable.State.Failed || week is Timetable.State.Missing, transitionSpec = { switching() }, label = "weekRetry") { again ->
-            if (again) OnboardingButton(T("Try again", "נסו שוב")) { Timetable.startDownload(ctx) }
-        }
+        if (fill > 0f) Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(K.capsule).background(K.accent))
     }
 }
