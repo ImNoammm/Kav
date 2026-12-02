@@ -1,7 +1,5 @@
 package uk.noammm.kav.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -59,7 +57,6 @@ import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.Loaded
 import uk.noammm.kav.Tab
-import uk.noammm.kav.LOCATION_PERMISSIONS
 import uk.noammm.kav.hasLocationPermission
 import uk.noammm.kav.requestLocationOnce
 import uk.noammm.kav.data.KavLive
@@ -157,9 +154,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
         requestLocationOnce(ctx, onFail = { locating = false }) { model.locate(it.first, it.second); locating = false }
     }
     LaunchedEffect(Unit) { if (model.here == null && hasLocationPermission(ctx)) locate() }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.any { it }) locate()
-    }
+    val permission = rememberLocationTap({ locate() })
     // The week arriving shows so here until it's read, so its full bar doesn't flash the row meant for one not opened.
     val arriving = uk.noammm.kav.data.Timetable.state != uk.noammm.kav.data.Timetable.State.Ready
     var arrived by remember { mutableStateOf(false) }
@@ -220,7 +215,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                                 Text(T("To show the station nearest you, with its live times.",
                                     "כדי להראות את התחנה הקרובה אליכם, עם הזמנים שלה בזמן אמת."), style = K.type.subhead, color = K.textSecondary)
                                 KavButton(T("Use my location", "השתמשו במיקום שלי"), {
-                                    if (hasLocationPermission(ctx)) locate() else permission.launch(LOCATION_PERMISSIONS)
+                                    if (hasLocationPermission(ctx)) locate() else permission()
                                 }, Modifier.fillMaxWidth(), busy = locating)
                             }
                             Near.FINDING -> {}
