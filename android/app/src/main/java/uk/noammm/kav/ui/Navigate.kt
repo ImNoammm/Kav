@@ -417,7 +417,13 @@ fun NavigateScreen(
     // changes so they act on the step and the problem shown now.
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun tripArgs() = org.json.JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(trip, r))
+    // A problem's times as Kav's warning says them (null when not known): when the rider gets to the change, when the
+    // bus they can't take leaves and the next one they can; and that bus, the one the rider chose there.
     fun failureArgs(f: Failure) = tripArgs().put("reason", f.kind.name.lowercase()).put("key", f.key)
+        .put("arrive", f.arrive.takeIf { it > 0 } ?: org.json.JSONObject.NULL)
+        .put("leaves", f.leaves.takeIf { it > 0 } ?: org.json.JSONObject.NULL)
+        .put("next", f.next.takeIf { it > 0 } ?: org.json.JSONObject.NULL)
+        .put("missed", f.missed?.let { uk.noammm.kav.ext.Pipeline.legJson(it, r) } ?: org.json.JSONObject.NULL)
     // Under the step dots (nav.banner): the step the rider is on, its kind, and its leg with the leg's index when it has
     // one; and the step card the rider swiped to (shown).
     fun bannerArgs(): org.json.JSONObject {
