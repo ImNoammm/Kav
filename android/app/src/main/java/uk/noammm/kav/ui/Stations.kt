@@ -489,7 +489,7 @@ private fun DepartureBoard(model: KavModel, net: Net, stop: Int, onBack: () -> U
                         // the timetable picked.
                         val line = l.line
                         if (line != null) model.openSchedule(line, code)
-                        else openTimetableLine(model, l.route, stop)
+                        else openTimetableLine(model, if (l.route >= 0) l.route else ownRoute(net, l.label.orEmpty(), l.type), stop)
                     }
                     }
                 }
@@ -685,7 +685,7 @@ private fun boardLine(net: Net, row: BoardRow, live: List<LiveAt>, trains: Train
     // Beside a provider's departures, also a live bus on the week's trip that none of them is.
     if (own != null) return BoardLine(
         -1, own.number, own.type, own.agency, net.shown(own.to ?: own.trip.takeIf { it >= 0 }?.let { net.name[net.tripLast(it)] }.orEmpty()),
-        own.platform, time, own.dep, null, false, tomorrow, opens = false, key = "own:${own.number}:${own.dep.tripId}:${own.static}",
+        own.platform, time, own.dep, null, false, tomorrow, opens = ownRoute(net, own.number, own.type) >= 0, key = "own:${own.number}:${own.dep.tripId}:${own.static}",
     )
     val t = net.tripOf(c)
     val route = net.tripRoute[t]
@@ -865,6 +865,18 @@ private fun List<LiveAt>.at(net: Net, trip: Int, dep: Int): LiveAt? = firstOrNul
     if (it.own) false
     else if (it.trip >= 0) it.trip == trip && kotlin.math.abs(it.static - dep) <= 2 * uk.noammm.kav.data.MOVED_S
     else it.number == net.rShort[net.tripRoute[trip]] && kotlin.math.abs(it.static - dep) <= 120
+}
+
+// The week's route a live-only row stands for: by its number and mode, so its row opens the line like any other. -1
+// when the timetable has no route of that number.
+private fun ownRoute(net: Net, number: String, type: Int): Int {
+    var any = -1
+    for (r in net.rShort.indices) {
+        if (net.rShort[r] != number) continue
+        if (net.rType.getOrElse(r) { 3 } == type) return r
+        if (any < 0) any = r
+    }
+    return any
 }
 
 // A row of a stop's board: the timetable's stop time c, its own time and the time shown, the live one where there is
