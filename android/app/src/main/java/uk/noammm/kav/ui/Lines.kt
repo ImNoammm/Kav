@@ -390,7 +390,7 @@ internal fun sameEnds(ways: Collection<Pair<String, String>>, way: Pair<String, 
 
 // The ways of the line a route is, as its row in the list stands for them (an A ↔ B row is both): one route a way, the
 // route itself for its own, each with its button's words. Fewer than two: nothing to switch between.
-private fun weekWays(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): List<Pair<Int, String>> {
+internal fun weekWays(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): List<Pair<Int, String>> {
     val byName = namesakeEnds(net, ends)
     fun endsOf(r: Int) = ends[r] ?: byName[lineKey(net, r)]
     val row = foldRoutes(net, (0 until net.nRoutes).filter { sameLine(net, it, route) }, ends, byName)
