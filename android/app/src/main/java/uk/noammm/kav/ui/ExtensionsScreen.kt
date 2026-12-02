@@ -188,6 +188,7 @@ private fun fromWords(hub: Hub, i: Registry.Installed) = hub.source(i.source)?.n
 
 // Why something didn't work, in the rider's language where Kav knows it, else as the check said it.
 private fun failure(e: Throwable): String = when {
+    e.message == GitHub.LIMITED -> engineWords(GitHub.LIMITED)
     e is java.io.IOException -> T("Couldn't connect: ", "אי אפשר היה להתחבר: ") + engineWords(e.message ?: "")
     e is TrustError -> T("Didn't pass Kav's checks: ", "הקובץ לא עבר את הבדיקות של Kav: ") + engineWords(e.message ?: "")
     e is Registry.Refused -> T("Not added: ", "לא נוסף: ") + engineWords(e.message ?: "")
@@ -215,6 +216,7 @@ internal fun engineWords(message: String): String {
         Hub.ALREADY -> T(m, "כבר נוסף")
         GitHub.NO_RELEASE -> T("no such repository, or no release yet", "אין מאגר כזה, או שעוד אין גרסה")
         GitHub.TOKEN_REFUSED -> T(m, "GitHub דחה את הטוקן")
+        GitHub.LIMITED -> T("GitHub is limiting requests from your network. Try again later.", "GitHub מגביל כרגע בקשות מהרשת שלכם. נסו שוב מאוחר יותר.")
         "its latest release has no files", "its latest release has no .kavb bundle" -> T("the latest release has no .kavb bundle", "בגרסה האחרונה אין קובץ ‎.kavb")
         "its latest release has more than one .kavb bundle" -> T("the latest release has more than one .kavb bundle", "בגרסה האחרונה יש יותר מקובץ ‎.kavb אחד")
         "no extensions in it" -> T("no extensions in the bundle", "אין תוספים בחבילה")
