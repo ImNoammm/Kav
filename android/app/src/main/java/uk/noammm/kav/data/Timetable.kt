@@ -2,7 +2,6 @@ package uk.noammm.kav.data
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -184,10 +183,9 @@ internal object Timetable {
     }
 
     private var fetching: WeekFetch? = null
-    private var watching: ConnectivityManager.NetworkCallback? = null
 
     // The first week, from the moment Kav opens without one (setup too) until it's on the phone, in the background with
-    // its progress in state. It tries again by itself (WeekFetch); a network coming back starts the next try at once.
+    // its progress in state. It tries again by itself (WeekFetch), as the map's download does.
     fun fetch(ctx: Context) {
         val app = ctx.applicationContext
         val f = synchronized(this) {
@@ -197,11 +195,15 @@ internal object Timetable {
                 online = { connected(app) },
                 attempt = { progress -> attempt(app, progress) },
                 show = { state = it },
-                done = { stopWatching(app) },
-            ).also { fetching = it; watch(app, it) }
+                // The week is in: a later start without one (a copy that didn't read) begins anew.
+                done = { synchronized(this) { fetching = null } },
+            ).also { fetching = it }
         }
         f.start()
     }
+
+    // A network that came back, or changed, as the map's download watches for (MapFile.watch): a failed try's pause ends.
+    fun networkChanged() { fetching?.wake() }
 
     // One try at the week for the source chosen now: null when it's on the phone, else why not.
     private fun attempt(app: Context, progress: (Float) -> Unit): Why? = synchronized(downloadLock) {
@@ -219,32 +221,6 @@ internal object Timetable {
         val net = app.getSystemService(ConnectivityManager::class.java)
         net.getNetworkCapabilities(net.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }.getOrDefault(false)
-
-    // A network that has just come, or has just been found to reach the internet, ends a failed try's pause. Changes in
-    // signal alone don't.
-    @Synchronized private fun watch(app: Context, f: WeekFetch) {
-        if (watching != null) return
-        val net = app.getSystemService(ConnectivityManager::class.java) ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            private var up = false
-            override fun onAvailable(network: Network) { f.wake() }
-            override fun onLost(network: Network) { up = false }
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                val now = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                if (now && !up) f.wake()
-                up = now
-            }
-        }
-        runCatching { net.registerDefaultNetworkCallback(callback); watching = callback }
-    }
-
-    // The week is in: a later start without one (a copy that didn't read) begins anew.
-    @Synchronized private fun stopWatching(app: Context) {
-        fetching = null
-        val callback = watching ?: return
-        watching = null
-        runCatching { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
-    }
 
     // A newer copy at most once a day, from Kav's background check (Checks): with daily updates on, on Wi-Fi or another
     // unmetered network, and on mobile data only once the copy in use is STALE_DAYS old, unless the rider allows mobile
@@ -319,8 +295,9 @@ internal object Timetable {
     }
 }
 
-// Tries for the week until it's on the phone, one try at a time. A failed try waits a pause that grows with each failure
-// in a row (pause), or until wake (a network back); with no network it doesn't try, and waits the first pause or wake.
+// Tries for the week until it's on the phone, one try at a time. A failed try waits the map's pause after as many
+// failures in a row (MapPack.pause), or until wake (a network back); with no network it doesn't try, and waits the first
+// pause or wake.
 // Its parts are handed in, so the rule runs without a phone.
 internal class WeekFetch(
     private val scope: CoroutineScope,
@@ -328,7 +305,7 @@ internal class WeekFetch(
     private val online: () -> Boolean,
     private val attempt: ((Float) -> Unit) -> Timetable.Why?,
     private val show: (Timetable.State) -> Unit,
-    private val firstPause: Long = FIRST_PAUSE_MS,
+    private val firstPause: Long = MapPack.FIRST_PAUSE_MS,
     private val done: () -> Unit = {},
 ) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -356,16 +333,7 @@ internal class WeekFetch(
             show(Timetable.State.Failed(why))
             // Only a network that comes during the pause ends it: the phone's first word about it comes as the first try starts.
             if (why != Timetable.Why.OFFLINE) { failures++; wake.tryReceive() }
-            withTimeoutOrNull(pause(failures, firstPause)) { wake.receive() }
+            withTimeoutOrNull(MapPack.pause(failures, firstPause)) { wake.receive() }
         }
-    }
-
-    companion object {
-        const val FIRST_PAUSE_MS = 30_000L
-        private const val LONGEST_PAUSE_MS = 30 * 60_000L
-
-        // The pause after the nth failed try in a row: 30 s, then twice as long each time, at most half an hour.
-        fun pause(failures: Int, first: Long = FIRST_PAUSE_MS): Long =
-            (first shl (failures - 1).coerceIn(0, 10)).coerceAtMost(LONGEST_PAUSE_MS)
     }
 }
