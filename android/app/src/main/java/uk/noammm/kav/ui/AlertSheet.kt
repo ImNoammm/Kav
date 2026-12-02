@@ -154,6 +154,8 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
                         ListRow(
                             alertWhat(a), subtitle = alertWhen(a), chevron = false,
                             value = if (changing == a.id) T("Editing", "בעריכה") else null,
+                            // A station's name wraps rather than being cut by "Editing".
+                            titleMaxLines = 2,
                             onClick = { if (changing == a.id) clear() else change(a) },
                             trailing = {
                                 KavIconButton(
