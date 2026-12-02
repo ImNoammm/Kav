@@ -99,7 +99,7 @@ object Updates {
     private fun dir(ctx: Context) = File(ctx.cacheDir, "updates").apply { mkdirs() }
 
     fun download(ctx: Context, release: Release, onProgress: (Long, Long) -> Unit): File {
-        val url = release.apkUrl ?: throw RuntimeException(T("This release has no APK attached", "לגרסה הזו לא מצורף קובץ APK"))
+        val url = release.apkUrl ?: throw Said("This release has no APK attached", "לגרסה הזו לא מצורף קובץ APK")
         val file = File(dir(ctx), "kav-${release.version}.apk")
         if (file.exists() && release.apkBytes > 0 && file.length() == release.apkBytes) {
             onProgress(file.length(), file.length()); return file
@@ -119,7 +119,7 @@ object Updates {
             c.setRequestProperty("User-Agent", "Kav")
             hops++
         }
-        if (c.responseCode != 200) throw RuntimeException(T("Download HTTP ${c.responseCode}", "הורדה נכשלה, שגיאת HTTP ${c.responseCode}"))
+        if (c.responseCode != 200) throw Said("Download HTTP ${c.responseCode}", "הורדה נכשלה, שגיאת HTTP ${c.responseCode}")
         val total = if (release.apkBytes > 0) release.apkBytes else c.contentLengthLong
         c.inputStream.use { input ->
             part.outputStream().use { out ->
@@ -137,10 +137,15 @@ object Updates {
         if (total > 0 && part.length() != total) {
             val got = part.length()
             part.delete()
-            throw java.io.IOException(T("Interrupted at ${got / (1 shl 20)} MB, try again", "ההורדה נקטעה אחרי ${megabytes(got / (1 shl 20))}, נסו שוב"))
+            throw Said("Interrupted at ${got / (1 shl 20)} MB, try again", "ההורדה נקטעה אחרי ${megabytes(got / (1 shl 20))}, נסו שוב")
         }
-        if (!part.renameTo(file)) throw RuntimeException(T("Could not keep the download", "לא ניתן היה לשמור את ההורדה"))
+        if (!part.renameTo(file)) throw Said("Could not keep the download", "לא ניתן היה לשמור את ההורדה")
         return file
+    }
+
+    // A download that failed, in Kav's own words: they're made when it's read, so they follow the language Kav shows then.
+    class Said(private val en: String, private val he: String) : java.io.IOException() {
+        override val message: String get() = T(en, he)
     }
 
     fun canInstall(ctx: Context): Boolean =

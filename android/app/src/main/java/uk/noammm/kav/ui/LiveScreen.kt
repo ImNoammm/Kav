@@ -243,11 +243,10 @@ private fun LiveScreenForSource(model: KavModel) {
     var stopBuses by remember { mutableStateOf<Map<String, KavLive.Bus>>(emptyMap()) }
     var stopLines by remember { mutableStateOf<Map<Int, KavLive.Line>>(emptyMap()) }
     var board by remember { mutableStateOf<Pair<Int, KavLive.Board>?>(null) }
+    // Made into words where it's shown, so it follows the language Kav shows then.
     var status by remember {
-        mutableStateOf(when {
-            area != null -> busCount(area!!.buses.size)
-            else -> T("Connecting…", "מתחברים…")
-        })
+        val n = area?.buses?.size
+        mutableStateOf<() -> String>(if (n != null) ({ busCount(n) }) else ({ T("Connecting…", "מתחברים…") }))
     }
     var loading by remember { mutableStateOf(area == null) }
     // The last round couldn't reach the server: no vehicles then means none known, not none there.
@@ -300,7 +299,7 @@ private fun LiveScreenForSource(model: KavModel) {
             if (!liveAreaCurrent(areaAt, areaNext, back) && !liveAreaStays(areaAt, back)) {
                 area = null; stopBuses = emptyMap(); stopLines = emptyMap(); picked = null
                 loading = true
-                status = T("Connecting…", "מתחברים…")
+                status = { T("Connecting…", "מתחברים…") }
             }
             while (true) {
                 val wait = try {
@@ -318,11 +317,11 @@ private fun LiveScreenForSource(model: KavModel) {
                 } catch (e: KavLive.Refused) {
                     // Kav's server answered: it's the ministry's feed that's down or stale, not the connection.
                     loading = false; unreached = true; KavLive.feedDown = true
-                    status = T("The ministry's live feed isn't working · trying again", "המידע בזמן אמת של משרד התחבורה לא פועל · מנסים שוב")
+                    status = { T("The ministry's live feed isn't working · trying again", "המידע בזמן אמת של משרד התחבורה לא פועל · מנסים שוב") }
                     15L
                 } catch (e: Exception) {
                     loading = false; unreached = true
-                    status = T("Could not refresh · retrying shortly", "לא ניתן היה לרענן · ננסה שוב בקרוב")
+                    status = { T("Could not refresh · retrying shortly", "לא ניתן היה לרענן · ננסה שוב בקרוב") }
                     15L
                 }
                 delay(wait.coerceIn(5, 30) * 1000L)
@@ -423,7 +422,7 @@ private fun LiveScreenForSource(model: KavModel) {
         }
     }
     LaunchedEffect(vehicles.size, area != null || stopBuses.isNotEmpty()) {
-        if (area != null || stopBuses.isNotEmpty()) status = busCount(vehicles.size)
+        if (area != null || stopBuses.isNotEmpty()) { val n = vehicles.size; status = { busCount(n) } }
     }
 
     androidx.activity.compose.BackHandler(focus != null) {
@@ -711,7 +710,7 @@ private fun LiveScreenForSource(model: KavModel) {
                                 zoomedOut && model.liveShow == LiveShow.TRAFFIC ->
                                     1 to T("Zoom in to see the vehicles here", "התקרבו כדי לראות את כלי הרכב כאן")
                                 zoomedOut -> 2 to T("Zoom in to load stops and vehicles here", "התקרבו כדי לטעון כאן תחנות וכלי רכב")
-                                else -> 3 to status
+                                else -> 3 to status()
                             }
                             androidx.compose.animation.AnimatedContent(
                                 said, contentKey = { it.first },

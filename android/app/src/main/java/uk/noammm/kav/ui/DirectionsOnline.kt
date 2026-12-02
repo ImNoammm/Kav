@@ -67,7 +67,8 @@ private enum class Sort(val labelText: () -> String) {
 }
 
 private const val TOO_CLOSE_M = 120.0
-private const val TOO_CLOSE = "too-close"
+// Marks a search between two places too close to plan; the card it shows says its own words.
+private val TOO_CLOSE: () -> String = { "too-close" }
 
 internal val HERE = listOf("Current location", "המיקום הנוכחי")
 
@@ -149,10 +150,12 @@ fun DirectionsOnline(model: KavModel) {
     // A new search's old cards go with a short fade (their items) and slide down a little (this, 0 to 1).
     val leaving = remember { androidx.compose.animation.core.Animatable(0f) }
     var planning by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // What went wrong, and the line on the rules below, are made into words where they're shown, so they follow the
+    // language Kav shows then rather than the one at the search.
+    var error by remember { mutableStateOf<(() -> String)?>(null) }
     // The rider's route rules (extensions, ext/Pipeline.kt): a line on what they did to the routes, a required one that
     // failed, Kav's routes kept unchecked for the one fallback the rider may ask for, and whether they're still judging.
-    var ruleNote by remember { mutableStateOf<String?>(null) }
+    var ruleNote by remember { mutableStateOf<(() -> String?)?>(null) }
     // The routes the rider's rules left out of this search (Pipeline.Checked.hiddenRoutes), and whether the rider asked
     // to see them this once (Pipeline.showOnce). What the notice says and how it looks is drawn from
     // Pipeline.hiddenNotice(hiddenRoutes); setting showHidden is its one tap. Both go with the next search.
@@ -197,7 +200,7 @@ fun DirectionsOnline(model: KavModel) {
     // it opens on the soonest departure of the same lines, else on the list of routes.
     var againTrip by remember { mutableStateOf<List<TripLink.Ride>?>(null) }
     var openingLink by remember { mutableStateOf(false) }
-    var linkError by remember { mutableStateOf<String?>(null) }
+    var linkError by remember { mutableStateOf<(() -> String)?>(null) }
     var lastLink by remember { mutableStateOf<TripLink.Plan?>(null) }
     val filters = model.filters
     // Whose routes show, by its tab's key (KavPlan.plannerTabs): the tab picked, else the one results open on.
@@ -369,9 +372,11 @@ fun DirectionsOnline(model: KavModel) {
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
-            linkError = if (e is TripLink.Expired) T("This shared trip is no longer available. Ask for a new link.",
-                "הנסיעה המשותפת כבר לא זמינה. בקשו קישור חדש.")
+            linkError = {
+                if (e is TripLink.Expired) T("This shared trip is no longer available. Ask for a new link.",
+                    "הנסיעה המשותפת כבר לא זמינה. בקשו קישור חדש.")
                 else T("Couldn't open this shared trip. ${e.message.orEmpty()}", "לא ניתן לפתוח את הנסיעה המשותפת. ${e.message.orEmpty()}")
+            }
         } finally {
             openingLink = false
             if (model.pendingLink === incoming) model.pendingLink = null
@@ -475,7 +480,7 @@ fun DirectionsOnline(model: KavModel) {
                 val checked = withContext(Dispatchers.IO) { uk.noammm.kav.ext.Hooks.check(kavRoutes, resolved, q) }
                 checking = false
                 if (checked.failure != null) { unchecked = kavRoutes; raw = emptyList(); ruleFailure = checked.failure }
-                else { raw = checked.routes; ruleNote = rulesSaid(checked); hiddenRoutes = checked.hiddenRoutes }
+                else { raw = checked.routes; ruleNote = { rulesSaid(checked) }; hiddenRoutes = checked.hiddenRoutes }
             }
             // Extensions that add routes (ext/KavPlans.kt) are asked once Kav's own planner's routes are on screen, for a
             // search without stops on the way; theirs go first, judged by the rider's route rules too.
@@ -533,8 +538,7 @@ fun DirectionsOnline(model: KavModel) {
             throw e
         } catch (e: Transit.PlannerRefusal) {
             android.util.Log.i("KavPlan", "planner refused: ${e.code} ${e.title}")
-            error = when (e.code) {
-                Transit.PLAN_TOO_CLOSE -> TOO_CLOSE
+            error = if (e.code == Transit.PLAN_TOO_CLOSE) TOO_CLOSE else ({ when (e.code) {
                 Transit.PLAN_NO_ROUTES -> T(
                     "Nothing is running for this trip at that time. Try another departure time.",
                     "אין קווים לנסיעה הזו בשעה הזו. נסו שעת יציאה אחרת.",
@@ -550,22 +554,26 @@ fun DirectionsOnline(model: KavModel) {
                 else -> e.detail.ifBlank { e.title }.ifBlank {
                     T("Kav's planner would not plan this trip.", "התכנון של Kav לא תכנן את הנסיעה הזו.")
                 }
-            }
+            } })
             planning = false
         } catch (e: uk.noammm.kav.ext.ProviderProblem) {
             android.util.Log.i("KavPlan", "extension planner: ${e.message}")
-            error = if (e.off) T(
+            error = { if (e.off) T(
                 "Extensions are off in safe mode, so your planner extension wasn't asked.",
                 "התוספים כבויים במצב בטוח, ולכן תוסף התכנון שלכם לא נשאל.",
             ) else if (e.missing) T(
                 "The extension that planned this trip isn't installed, so it wasn't planned again.",
                 "התוסף שתכנן את הנסיעה הזו לא מותקן, ולכן היא לא תוכננה שוב.",
-            ) else plannerProblemWords(ctx, e)
+            ) else plannerProblemWords(ctx, e) }
             planning = false
         } catch (e: Exception) {
             android.util.Log.e("KavPlan", "online plan failed", e)
-            error = when {
-                !uk.noammm.kav.hasNetwork(ctx) -> T(
+            // What failed is settled now; only its words wait for where they're shown.
+            val offline = !uk.noammm.kav.hasNetwork(ctx)
+            val asked = planner
+            val ownServer = Source.of(asked)?.let(KavLive::serverOf) != KavLive.KAV_SERVER
+            error = { when {
+                offline -> T(
                     "No connection. The selected planner needs one.",
                     "אין חיבור. המתכנן שנבחר זקוק לחיבור.",
                 )
@@ -573,11 +581,11 @@ fun DirectionsOnline(model: KavModel) {
                     "Kav's planner has no timetable for that day yet. Try a nearer date.",
                     "לתכנון של Kav עוד אין לוח זמנים ליום הזה. נסו תאריך קרוב יותר.",
                 )
-                uk.noammm.kav.ext.Extensions.isAddress(planner) ->
-                    KavPlan.tabName(planner).let { T("$it didn't answer.", "$it לא ענה.") }
-                Source.of(planner)?.let(KavLive::serverOf) != KavLive.KAV_SERVER -> T("Your server didn't answer.", "השרת שלכם לא ענה.")
+                uk.noammm.kav.ext.Extensions.isAddress(asked) ->
+                    KavPlan.tabName(asked).let { T("$it didn't answer.", "$it לא ענה.") }
+                ownServer -> T("Your server didn't answer.", "השרת שלכם לא ענה.")
                 else -> T("Kav's server didn't answer.", "השרת של Kav לא ענה.")
-            }
+            } }
             planning = false
         }
         plannedFor = planKey
@@ -765,7 +773,7 @@ fun DirectionsOnline(model: KavModel) {
     if (linkError != null) {
         Column(Modifier.fillMaxSize()) {
             ScreenHeader(T("Shared trip", "נסיעה משותפת"), back = { linkError = null; showResults = false })
-            PlanFailed(linkError.orEmpty(), Modifier.weight(1f).padding(K.gap4), { model.pendingLink = lastLink })
+            PlanFailed(linkError?.invoke().orEmpty(), Modifier.weight(1f).padding(K.gap4), { model.pendingLink = lastLink })
         }
         return@AnimatedContent
     }
@@ -899,15 +907,16 @@ fun DirectionsOnline(model: KavModel) {
                         // The one fallback, asked for by the rider: Kav's routes, said not to be checked.
                         PlanFailed(ruleFailed(ruleFailure!!), listMotion().fillParentMaxHeight(.6f).padding(K.gap4), { planAgain++ },
                             T("Show routes without this check", "הצגת המסלולים בלי הבדיקה הזו") to {
-                                ruleNote = notChecked(ruleFailure!!); raw = unchecked; ruleFailure = null
+                                val failed = ruleFailure!!
+                                ruleNote = { notChecked(failed) }; raw = unchecked; ruleFailure = null
                             })
                     }
                 }
                 error != null -> {
                     tabsRow()
                     item(key = "error") {
-                        KavPartRow("results.empty", "error" to error, { emptyArgs("error") }, listMotion().fillParentMaxHeight(.6f).padding(K.gap4)) { m ->
-                            PlanFailed(error.orEmpty(), m, { planAgain++ })
+                        KavPartRow("results.empty", "error" to error?.invoke(), { emptyArgs("error") }, listMotion().fillParentMaxHeight(.6f).padding(K.gap4)) { m ->
+                            PlanFailed(error?.invoke().orEmpty(), m, { planAgain++ })
                         }
                     }
                 }
@@ -948,7 +957,7 @@ fun DirectionsOnline(model: KavModel) {
                                 HiddenRoutesNotice(hid.count, hid.by, hiddenReasons(hiddenRoutes), showing = showHidden, modifier = m) { showHidden = true }
                             }
                         }
-                        ruleNote?.let { note -> item(key = "rules") { NoteCard(note, listMotion().padding(horizontal = K.gap4, vertical = K.gap2)) } }
+                        ruleNote?.invoke()?.let { note -> item(key = "rules") { NoteCard(note, listMotion().padding(horizontal = K.gap4, vertical = K.gap2)) } }
                     } else item(key = "empty") {
                         val reason = if (raw.isEmpty() && nothingOnShabbat) "shabbat" else if (raw.isEmpty()) "none" else "filtered"
                         KavPartRow("results.empty", reason, { emptyArgs(reason) }, listMotion().padding(K.gap4)) { m ->
@@ -963,7 +972,7 @@ fun DirectionsOnline(model: KavModel) {
                 }
                 else -> {
                     tabsRow()
-                    ruleNote?.let { note ->
+                    ruleNote?.invoke()?.let { note ->
                         item(key = "rules") { NoteCard(note, listMotion().padding(horizontal = K.gap4, vertical = K.gap2)) }
                     }
                     // Late at night or on Shabbat there may only be walking and cycling. Routes the planner found after

@@ -123,19 +123,34 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
         if (editing == which) editing = null else { editing = which; last = which }
     }
     // Android 12 and up let an app set an alarm to the minute only when asked; without it the alert is refreshed late.
-    // Asked once, after notifications are allowed, so the two never open at once.
+    // Asked once, after notifications are allowed, so the two never open at once. Kav says why first; going on opens
+    // Android's page, and Not now leaves the alert refreshed a little late.
     val askExact = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         uk.noammm.kav.LineAlerts.reschedule(ctx)
     }
+    var explainExact by remember { mutableStateOf(false) }
     fun allowExact() {
         if (Build.VERSION.SDK_INT >= 31 && !uk.noammm.kav.LineAlerts.exactAllowed(ctx) && !uk.noammm.kav.Prefs.exactAsked(ctx)) {
             uk.noammm.kav.Prefs.setExactAsked(ctx)
-            runCatching {
-                askExact.launch(
-                    android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName)),
-                )
-            }
+            explainExact = true
         }
+    }
+    fun openExact() {
+        runCatching {
+            askExact.launch(
+                android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName)),
+            )
+        }
+    }
+    // A sheet in a window of its own, so it sits over the alert sheet rather than inside it.
+    if (explainExact) Sheet({ explainExact = false }, scrolls = false) { close ->
+        Text(T("Let Kav set alarms?", "לאפשר לKav להגדיר שעונים מעוררים?"), style = K.type.title, color = K.text)
+        Spacer(Modifier.height(K.gap2))
+        Text(T("Alerts then refresh on the minute.", "כך ההתראות מתעדכנות בדיוק בזמן."), style = K.type.body, color = K.textSecondary)
+        Spacer(Modifier.height(K.gap4))
+        KavButton(T("Continue", "להמשיך"), onClick = { close { explainExact = false; openExact() } }, wide = true)
+        Spacer(Modifier.height(K.gap2))
+        KavButton(T("Not now", "לא עכשיו"), onClick = { close { explainExact = false } }, style = ButtonStyle.Secondary, wide = true)
     }
     // Let post notifications, the alarm that was left off for them is set.
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -394,7 +409,8 @@ internal fun alertWhen(a: LineAlert): String {
         else -> on.joinToString(", ") { dayName(it) }
     }
     if (a.lastRide) return days + " · " + T("${a.warnMin} min before the last ride", "${a.warnMin} דקות לפני הנסיעה האחרונה")
-    return "$days · ${hhmm(a.from * 60)}-${hhmm(a.to * 60)}"
+    // The hours as one left-to-right piece: with AM and PM, Hebrew put the later time first ("9:00 AM-8:00 AM").
+    return "$days · ${T.ltr("${hhmm(a.from * 60)}-${hhmm(a.to * 60)}")}"
 }
 
 // "12, 18", or "To Tel Aviv Center" at a station: what an alert is for.

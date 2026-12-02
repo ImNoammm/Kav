@@ -762,7 +762,8 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     var update by mutableStateOf<Updates.Release?>(null)
     var updateDismissed by mutableStateOf(false)
     var updateProgress by mutableStateOf<Float?>(null)
-    var updateError by mutableStateOf<String?>(null)
+    // Made into words when shown (Updates.Said), so they follow the language Kav shows then.
+    var updateError by mutableStateOf<(() -> String)?>(null)
     var updateChecked by mutableStateOf(false)
     var updateFailed by mutableStateOf(false)
 
@@ -812,12 +813,12 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         updateProgress = 0f
         try {
             // Checked as the background check's download is (AutoUpdate.accept); one turned away isn't fetched again.
-            val notKav = T("This update isn't signed as the Kav on this phone is", "העדכון הזה לא חתום כמו ה-Kav שבטלפון")
+            fun notKav() = Updates.Said("This update isn't signed as the Kav on this phone is", "העדכון הזה לא חתום כמו ה-Kav שבטלפון")
             val file = withContext(Dispatchers.IO) {
-                if (AutoUpdate.refused(ctx, release)) throw RuntimeException(notKav)
+                if (AutoUpdate.refused(ctx, release)) throw notKav()
                 Updates.download(ctx, release) { done, total ->
                     updateProgress = if (total > 0) done.toFloat() / total else 0f
-                }.also { if (!AutoUpdate.accept(ctx, release, it)) throw RuntimeException(notKav) }
+                }.also { if (!AutoUpdate.accept(ctx, release, it)) throw notKav() }
             }
             updateProgress = 1f
             Updates.install(ctx, file)
@@ -825,7 +826,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
             throw e
         } catch (e: Exception) {
             android.util.Log.e("KavUpdate", "update failed", e)
-            updateError = e.message ?: e.javaClass.simpleName
+            updateError = { e.message ?: e.javaClass.simpleName }
         } finally {
             updateProgress = null
         }
