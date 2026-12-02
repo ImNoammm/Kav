@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -163,6 +164,21 @@ object LineAlerts {
             ctx, 0, Intent(ctx, LineAlertReceiver::class.java).setAction(ACT_WAKE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        if (at == null) am.cancel(pi) else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at * 1000, pi)
+        if (at == null) { am.cancel(pi); return }
+        // An inexact alarm is what let alerts go stale: the system holds it back minutes at a time. An exact one fires on
+        // the minute, when the rider has let Kav set one (Android 12 and up ask); otherwise the inexact one, as before.
+        val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+        try {
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at * 1000, pi)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at * 1000, pi)
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at * 1000, pi)
+        }
+    }
+
+    // Whether the next refresh can be set to the minute. False on Android 12 and up until the rider allows it.
+    fun exactAllowed(ctx: Context): Boolean {
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return true
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
     }
 }
