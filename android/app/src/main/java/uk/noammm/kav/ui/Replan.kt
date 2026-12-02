@@ -283,8 +283,9 @@ internal fun planFailure(
         }
     }
 
-    // Far from everything still ahead in the trip, and from the step before it.
-    if (live != null && at > 0) {
+    // Far from everything still ahead in the trip, and from the step before it. Not while riding: the rider can't
+    // leave the vehicle between stops, and one poor fix (a tunnel, weak signal) shouldn't ask for a new route.
+    if (riding == null && live != null && at > 0) {
         val ahead = steps.drop(at - 1).flatMap { s ->
             when (s) {
                 is Step.Walk -> listOf(s.leg.shape)

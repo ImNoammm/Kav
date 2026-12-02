@@ -1189,13 +1189,13 @@ private fun PhotoTile(
                     .clickable(role = Role.Button) { large = false; onLarge() },
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             )
-            if (full == null) KavButton(
-                T("Try again", "נסו שוב"), { large = false; failed = false; attempt++; waiting = true },
-                Modifier.padding(top = K.gap3), style = ButtonStyle.Secondary, wide = true,
-            )
-            else if (largeAction != null) KavButton(
+            if (largeAction != null) KavButton(
                 largeAction, { large = false; onLarge() },
                 Modifier.padding(top = K.gap3), style = ButtonStyle.Secondary, wide = true,
+            )
+            if (full == null) KavButton(
+                T("Try again", "נסו שוב"), { large = false; failed = false; attempt++; waiting = true },
+                Modifier.padding(top = K.gap3), style = ButtonStyle.Plain, wide = true,
             )
         }
     }
