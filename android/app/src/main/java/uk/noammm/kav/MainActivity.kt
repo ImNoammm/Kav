@@ -1175,9 +1175,10 @@ private fun Shell(model: KavModel) {
     val journeyActive = model.activeJourney != null
     LaunchedEffect(journeyActive, lifecycle) {
         if (!journeyActive) return@LaunchedEffect
-        // Only while Kav is in front: the small window lives on the trip service's fixes (TripBridge.fix), which it
-        // asks for only as often as the step needs.
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        // STARTED, not RESUMED: in picture-in-picture the activity is paused but still visible, and the small window
+        // needs fresh fixes to advance; only when Kav goes to the background does it live on the trip service's fixes
+        // (TripBridge.fix), which it asks for only as often as the step needs.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val stop = trackLocation(ctx, onFix = { model.track(it.latitude, it.longitude, it.speed, it.fixTime(), it.fixAccuracy()) },
                 onRough = { model.glimpse(it.latitude, it.longitude, it.speed, it.fixTime(), it.fixAccuracy()) })
             try { awaitCancellation() } finally { stop() }

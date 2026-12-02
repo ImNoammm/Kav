@@ -287,7 +287,8 @@ async function main() {
     let image = null
     if (pic) {
       mkdirSync(IMAGES, { recursive: true })
-      image = `${createHash('sha256').update(k).digest('hex').slice(0, 16)}.${pic.kind}`
+      // Named by the picture too: Kav fetches a picture once by its name, so a new picture needs a new name.
+      image = `${createHash('sha256').update(k).update(pic.bytes).digest('hex').slice(0, 16)}.${pic.kind}`
       writeFileSync(join(IMAGES, image), pic.bytes)
     }
     const name = bundle.name || d.fallbackName
