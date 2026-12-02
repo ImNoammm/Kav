@@ -916,6 +916,7 @@ internal object Sheets {
 fun BottomSheet(
     onDismiss: () -> Unit,
     scrolls: Boolean = false,
+    animateSize: Boolean = true,
     content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit,
 ) {
     val state = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
@@ -987,7 +988,7 @@ fun BottomSheet(
                 Column(
                     Modifier.then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                         .padding(start = K.gap4, end = K.gap4, bottom = K.gap4)
-                        .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)),
+                        .then(if (animateSize) Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = 500f)) else Modifier),
                 ) { content(close) }
             }
         }
