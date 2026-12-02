@@ -3379,8 +3379,10 @@ fun MapWarmUp(here: Pair<Double, Double>?) {
                 val p = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(
                     constraints.maxWidth - 2 * side.roundToPx(), tall.roundToPx()))
                 // Left of the screen, wholly: a map on its own surface shows wherever it's placed, whatever its alpha,
-                // and placed at the top it showed through a trip view's map as a band of another map.
-                layout(0, 0) { p.place(if (MAP_ON_SURFACE) -p.width - 1 else 0, 0) }
+                // and placed at the top it showed through a trip view's map as a band of another map. As wide as the
+                // screen, so it starts at its left edge in Hebrew too: with no width, its start was the right edge
+                // there, and the map left of it was on the screen.
+                layout(constraints.maxWidth, 0) { p.place(if (MAP_ON_SURFACE) -p.width - 1 else 0, 0) }
             }
             .graphicsLayer { alpha = 0f }
             .clearAndSetSemantics {},
