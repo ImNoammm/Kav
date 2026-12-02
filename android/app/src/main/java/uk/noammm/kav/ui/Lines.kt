@@ -212,11 +212,24 @@ private fun LineList(model: KavModel, net: Net, list: LineListState, note: Strin
         }
         LaunchedEffect(lead) { if (lead.isNotEmpty() && !scrolled) listState.scrollToItem(0) }
         Box(Modifier.fillMaxSize()) {
+        val riding = rememberRideNow(model, net)
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(
             start = K.gap4, end = K.gap4, bottom = LocalBottomBarInset.current + K.gap4,
         )) {
             if (note != null) item(key = "note") { NoteCard(note, Modifier.animateItem().padding(bottom = K.gap3)) }
             item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
+            // Under the search, where the list's sections start: above it, a row that comes once the list is up would be
+            // over the top of the screen, the list keeping the search where it was.
+            if (riding != null) item(key = "riding") {
+                Box(Modifier.animateItem()) {
+                    RideNowSection {
+                        val row = remember(riding, endpoints) { rideRow(net, riding.route, endpoints) }
+                        KavPart("lines.row", row.route, { lineRowArgs(net, row) }) {
+                            LineRowCard(model, net, row, true, true, twins) { openRideNow(model, net, riding) }
+                        }
+                    }
+                }
+            }
             lead.forEach { (label, rows) ->
                 item(key = "lead-$label") { Box(Modifier.animateItem()) { SectionLabel(label) } }
                 itemsIndexed(rows, key = { _, it -> "lead-$label-${it.route}" }) { i, row -> Box(Modifier.animateItem()) { KavPart("lines.row", row.route, { lineRowArgs(net, row) }) { LineRowCard(model, net, row, i == 0, i == rows.lastIndex, twins) } } }
@@ -269,12 +282,19 @@ private fun Modifier.bleed(by: androidx.compose.ui.unit.Dp): Modifier = layout {
 private fun SectionLabel(label: String) = SectionHeader(label)
 
 @Composable
-private fun LineRowCard(model: KavModel, net: Net, row: LineRow, first: Boolean, last: Boolean, twins: Map<String, Boolean>) {
+private fun LineRowCard(
+    model: KavModel, net: Net, row: LineRow, first: Boolean, last: Boolean, twins: Map<String, Boolean>,
+    // In place of opening the line at its start: the ride pinned on top opens it where the rider is.
+    onClick: (() -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .groupItem(first, last)
-            .clickable(role = Role.Button) { if (!lineTaken(model, model.net?.rShort?.getOrNull(row.route), -1)) model.lineRoute = row.route }
+            .clickable(role = Role.Button) {
+                if (onClick != null) onClick()
+                else if (!lineTaken(model, model.net?.rShort?.getOrNull(row.route), -1)) model.lineRoute = row.route
+            }
             .padding(horizontal = K.gap4, vertical = K.gap3),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap3),
@@ -282,6 +302,69 @@ private fun LineRowCard(model: KavModel, net: Net, row: LineRow, first: Boolean,
         LineIdentity(net.rType[row.route], net.rShort[row.route], busOperator(net.rType[row.route], -1) { Operators.of(net, row.route) })
         LineSpan(net, row, twins, Modifier.weight(1f))
         RowChevron()
+    }
+}
+
+// The line the rider is on now, in a trip Kav follows (Start on a trip's page): pinned at the top of Lines while on
+// board, so all its stops are a tap away, to see (or tell someone) whether it goes to a certain place. Shown from the
+// Ride step until the rider gets off; not while walking to it or waiting for it.
+private class RideNow(val route: Int, val ride: Transit.Leg, val res: Transit.Resolved, val boardStop: Int)
+
+@Composable
+private fun rememberRideNow(model: KavModel, net: Net): RideNow? {
+    val journey = model.activeJourney
+    val step = model.journeyStep
+    return produceState<RideNow?>(null, net, journey, step) {
+        // Set only once worked out, so the row doesn't blink out each time Kav refreshes the trip's live times.
+        val j = journey ?: run { value = null; return@produceState }
+        value = withContext(Dispatchers.Default) {
+            val s = buildSteps(j.trip, j.fromLabel, j.toLabel).getOrNull(step) as? Step.Ride ?: return@withContext null
+            // The line the rider chose at the stop, when another than the planned one came first.
+            val ride = boardingChoice(s.ride, s.wait, j.chosen[s.legIndex] ?: 0).first
+            rideRoute(net, j.resolved, ride)
+        }
+    }.value
+}
+
+// The timetable route with the ride's number that leaves its boarding stop, matched by the stop's public code, as a
+// trip's page opens a ride's line (TripDetail's openLine). null for a ride the timetable doesn't have.
+private fun rideRoute(net: Net, res: Transit.Resolved, ride: Transit.Leg): RideNow? {
+    val code = res.stop(ride.fromStop)?.ministryCode() ?: return null
+    val number = ride.shortName.ifBlank { res.line(ride.lineId)?.number.orEmpty() }
+    val stop = net.code.indexOfFirst { it == code }.takeIf { it >= 0 } ?: return null
+    val route = (net.dStart[stop] until net.dStart[stop + 1]).asSequence()
+        .map { net.tripRoute[net.tripOf(net.dConn[it])] }
+        .firstOrNull { net.rShort[it] == number } ?: return null
+    return RideNow(route, ride, res, stop)
+}
+
+// The stop of the ride the rider is at or nearest now, by the phone's location, so the line opens there; the stop
+// where they got on when there's no location yet.
+private fun rideStopNow(net: Net, now: RideNow, fix: Fix?): Int {
+    if (fix == null) return now.boardStop
+    val along = (listOf(now.ride.fromStop) + now.ride.stops + listOf(now.ride.toStop)).distinct()
+    val nearest = along.mapNotNull { id ->
+        val s = now.res.stop(id) ?: return@mapNotNull null
+        val p = s.point ?: return@mapNotNull null
+        s to metres(fix.lat, fix.lon, p.first, p.second)
+    }.minByOrNull { it.second }?.first ?: return now.boardStop
+    val code = nearest.ministryCode() ?: return now.boardStop
+    return net.code.indexOfFirst { it == code }.takeIf { it >= 0 } ?: now.boardStop
+}
+
+// The line ridden, as the list's own rows show it: its ends, folded with its other way as the list folds it.
+private fun rideRow(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): LineRow =
+    foldRoutes(net, listOf(route), ends, namesakeEnds(net, ends)).firstOrNull() ?: LineRow(route, -1, -1, false)
+
+private fun openRideNow(model: KavModel, net: Net, now: RideNow) =
+    openTimetableLine(model, now.route, rideStopNow(net, now, model.fix))
+
+// "Your ride", over the line's row.
+@Composable
+private fun RideNowSection(row: @Composable () -> Unit) {
+    Column {
+        SectionLabel(T("Your ride", "הנסיעה שלכם"))
+        row()
     }
 }
 
@@ -1333,6 +1416,7 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
     val listReady = leadReady || q.isNotBlank() || types.isNotEmpty()
     Column(Modifier.fillMaxSize()) {
         KavPart("lines.header", Unit, { org.json.JSONObject() }) { ScreenHeader(T("Lines", "קווים")) }
+        val riding = rememberRideNow(model, net)
         Box(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), state = state.scroll, contentPadding = PaddingValues(
                 start = K.gap4, end = K.gap4, bottom = LocalBottomBarInset.current + K.gap4,
@@ -1343,6 +1427,18 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
                         T("From ${sourceName(Schedules.source)}", "מ־${sourceName(Schedules.source)}"),
                         style = K.type.caption.tabular, modifier = Modifier.padding(horizontal = K.gap4),
                     )
+                }
+                if (riding != null) item(key = "riding") {
+                    Box(Modifier.animateItem()) {
+                        RideNowSection {
+                            val l = remember(riding, lines) { ScheduleMatch(net, lines).of(riding.route) }
+                            if (l != null) KavPart("lines.row", l.id, { scheduleLineArgs(l) }) {
+                                ScheduleLineRow(l, true, true) { openRideNow(model, net, riding) }
+                            } else LineRowCard(model, net, LineRow(riding.route, -1, -1, false), true, true, emptyMap()) {
+                                openRideNow(model, net, riding)
+                            }
+                        }
+                    }
                 }
                 lead.forEach { (label, rows) ->
                     item(key = "lead-$label") { Box(Modifier.animateItem()) { SectionLabel(label) } }
