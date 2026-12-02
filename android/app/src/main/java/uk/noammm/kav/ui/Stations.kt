@@ -489,7 +489,7 @@ private fun DepartureBoard(model: KavModel, net: Net, stop: Int, onBack: () -> U
                         // the timetable picked.
                         val line = l.line
                         if (line != null) model.openSchedule(line, code)
-                        else openTimetableLine(model, if (l.route >= 0) l.route else ownRoute(net, l.label.orEmpty(), l.type, stop), stop)
+                        else openTimetableLine(model, l.route, stop)
                     }
                     }
                 }
@@ -638,9 +638,9 @@ private fun BoardSkeletonRow(modifier: Modifier) {
     }
 }
 
-// A board row as it's shown, worked out before it's drawn so every row can share one width per column. own (a live bus
-// or train the timetable has no trip for, as Kav's server names it) opens no line. note: why a train isn't coming.
-// line: the provider's line a provider's departure opens.
+// A board row as it's shown, worked out before it's drawn so every row can share one width per column. opens: whether a
+// tap opens its line, which one of a live bus or train the timetable has no trip for does only when the stop has a line
+// of its number (ownRoute). note: why a train isn't coming. line: the provider's line a provider's departure opens.
 private class BoardLine(
     val route: Int, val label: String?, val type: Int, val agency: Int, val to: String, val platform: String,
     val time: String, val live: Transit.Departure?, val note: String?, val cancelled: Boolean, val tomorrow: Boolean,
@@ -682,11 +682,16 @@ private fun boardLine(net: Net, stop: Int, row: BoardRow, live: List<LiveAt>, tr
             at?.dep, null, false, tomorrow, opens = true, key = "dep:${d.number}:${row.dep}", line = d.line,
         )
     }
-    // Beside a provider's departures, also a live bus on the week's trip that none of them is.
-    if (own != null) return BoardLine(
-        -1, own.number, own.type, own.agency, net.shown(own.to ?: own.trip.takeIf { it >= 0 }?.let { net.name[net.tripLast(it)] }.orEmpty()),
-        own.platform, time, own.dep, null, false, tomorrow, opens = ownRoute(net, own.number, own.type, stop) >= 0, key = "own:${own.number}:${own.dep.tripId}:${own.static}",
-    )
+    // Beside a provider's departures, also a live bus on the week's trip that none of them is. It opens its line, the
+    // provider's of its number where there is one, else the week's.
+    if (own != null) {
+        val route = if (row.line == null) ownRoute(net, stop, own) else -1
+        return BoardLine(
+            route, own.number, own.type, own.agency, net.shown(own.to ?: own.trip.takeIf { it >= 0 }?.let { net.name[net.tripLast(it)] }.orEmpty()),
+            own.platform, time, own.dep, null, false, tomorrow, opens = route >= 0 || row.line != null,
+            key = "own:${own.number}:${own.dep.tripId}:${own.static}", line = row.line,
+        )
+    }
     val t = net.tripOf(c)
     val route = net.tripRoute[t]
     val at = live.at(net, t, dep)
@@ -867,22 +872,29 @@ private fun List<LiveAt>.at(net: Net, trip: Int, dep: Int): LiveAt? = firstOrNul
     else it.number == net.rShort[net.tripRoute[trip]] && kotlin.math.abs(it.static - dep) <= 120
 }
 
-// The week's route a live-only row stands for: the one of its number and mode leaving this stop, so its row opens the
-// line like any other. -1 when the timetable has none of that number here (the same number elsewhere is another line).
-internal fun ownRoute(net: Net, number: String, type: Int, stop: Int): Int {
-    for (i in net.dStart[stop] until net.dStart[stop + 1]) {
-        val r = net.tripRoute[net.tripOf(net.dConn[i])]
-        if (net.rShort[r] == number && net.rType.getOrElse(r) { 3 } == type) return r
-    }
-    return -1
-}
-
 // A row of a stop's board: the timetable's stop time c, its own time and the time shown, the live one where there is
-// one; or (own) a live bus or train the timetable has no trip for, c -1, at its live time; or (sched) a departure from
-// the timetable's provider, c -1, with the live time of the bus it is (liveAt).
+// one; or (own) a live bus or train the timetable has no trip for, c -1, at its live time, and beside a provider's
+// departures the provider's line of its number (line); or (sched) a departure from the timetable's provider, c -1, with
+// the live time of the bus it is (liveAt).
 private data class BoardRow(
     val c: Int, val dep: Int, val shown: Int, val own: LiveAt? = null, val sched: Schedules.Departure? = null, val liveAt: LiveAt? = null,
+    val line: Schedules.Line? = null,
 )
+
+// The week's route a live bus on a row of its own is on, for the row to open: its trip's where it has one, else the
+// stop's route of its number, the one ending where the bus goes first; -1 when the stop has no line of that number.
+internal fun ownRoute(net: Net, stop: Int, at: LiveAt): Int {
+    if (at.trip >= 0) return net.tripRoute[at.trip]
+    var found = -1
+    for (i in net.dStart[stop] until net.dStart[stop + 1]) {
+        val t = net.tripOf(net.dConn[i])
+        val route = net.tripRoute[t]
+        if (at.number.isEmpty() || net.rShort[route] != at.number) continue
+        if (net.name[net.tripLast(t)] == at.to) return route
+        if (found < 0) found = route
+    }
+    return found
+}
 
 // A stop's next departures from t0 (seconds of the day), soonest first by the time shown. From half an hour back: a
 // late bus or train is still to come after its timetabled time.
@@ -991,7 +1003,7 @@ private fun scheduleRows(deps: List<Schedules.Departure>, midnight: Long, t0: In
         val at = live.firstOrNull { it !in used && it.number == d.number && kotlin.math.abs(it.static - dep) <= 120 }?.also { used.add(it) }
         BoardRow(-1, dep, at?.rt ?: dep, sched = d, liveAt = at)
     }
-    return (rows + live.filter { it !in used }.map { BoardRow(-1, it.rt, it.rt, it) })
+    return (rows + live.filter { it !in used }.map { at -> BoardRow(-1, at.rt, at.rt, at, line = deps.firstOrNull { it.number == at.number }?.line) })
         .filter { it.shown >= t0 }.sortedBy { it.shown }.take(limit)
 }
 
