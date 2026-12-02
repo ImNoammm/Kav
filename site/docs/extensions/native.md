@@ -477,12 +477,14 @@ while the planner results screen is in front. `search.open` opens the destinatio
 
 Kav's own `trip.track`, `nav.*`, `share.send`, `pay.history.clear` and `ticket.ravpass.open` act on the screen
 they were asked from, while it is open. A `nav.replan` reason is `cancelled`, `gone`, `late_change` or `off_route`.
-With it, as the warning says them, in seconds since 1970 and `null` when Kav doesn't know them: `arrive`, when Kav
-estimates the rider gets to the change (by the bus they're on and where they are on its road, not only its live
-times); `leaves`, when the bus they can't take leaves; and `next`, the soonest bus of the change's lines they can still
-take. `missed` is that bus as a leg of a route (as the rider chose it at the change, which `trip` doesn't show), `null`
-when there's none. `nav.problem` and `nav.replan.keep` get the same. Kav 5.2.5 and older give only `trip`, `reason`
-and `key`.
+With it, the bus the warning is about and its times, in seconds since 1970, each `null` when there's none: `missed`,
+that bus as a leg of a route, the one the rider chose there (`trip` has the plan's own): the canceled one, the one
+that went by, or the one they can't get to in time; `leaves`, when it leaves; `arrive`, when the rider gets there as
+the warning says it (at a change, when the ride before it gets there, on board by the bus they're on and where they
+are on its road; on a walk they left, when the walk from where they are gets there); and `next`, the soonest bus of
+that stop's lines they can still take. `arrive` and `leaves` come with `late_change`, and with `off_route` when the
+rider left a walk; far off the route, all four are `null`. `nav.problem` and `nav.replan.keep` get the same. Kav
+5.2.5 and older give only `trip`, `reason` and `key`.
 Rav-Pass's pages for `pay.place.open` are `payment_methods`, `personal_profile`, `discount_profile`,
 `choose_account`, `extra_passengers`, `coupons`, `ravkav_topup` and `customer_service`. Kav's controls with no name
 here are reached with hooks ([below](#hooks-into-kav-itself)).
