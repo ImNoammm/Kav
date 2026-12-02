@@ -1,7 +1,6 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,6 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Remove
@@ -51,6 +54,7 @@ import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.Timetable
+import androidx.lifecycle.repeatOnLifecycle
 
 import java.util.Calendar
 import java.util.Locale
@@ -481,67 +485,85 @@ internal fun weekShown(net: Boolean, week: Timetable.State, failed: Boolean, arr
     else -> WeekShown.OPENING
 }
 
+// header: the tab's own, which stays where it is while the week arrives, so the content takes its place under it at once.
 @Composable
-fun WithTimetable(model: uk.noammm.kav.KavModel, content: @Composable (Net) -> Unit) {
+fun WithTimetable(model: uk.noammm.kav.KavModel, header: @Composable () -> Unit, content: @Composable (Net) -> Unit) {
     var arrived by remember { mutableStateOf(false) }
     val shown = weekShown(model.net != null, Timetable.state, model.netError != null, arrived)
     SideEffect { if (shown == WeekShown.ARRIVING) arrived = true }
-    // The week coming in fades into what needed it; every other change is at once, as it always was.
-    androidx.compose.animation.AnimatedContent(
-        shown,
-        transitionSpec = {
-            if (initialState == WeekShown.ARRIVING) androidx.compose.animation.fadeIn(tween(220, delayMillis = 60)) togetherWith
-                androidx.compose.animation.fadeOut(tween(150))
-            else androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
-        },
-        label = "week",
-    ) { s ->
-        when (s) {
-            WeekShown.CONTENT -> model.net?.let { content(it) }
-            WeekShown.ARRIVING -> WeekArrivingBlock()
-            WeekShown.FAILED -> Column(Modifier.padding(K.gap4)) {
-                Note(T("Could not open the offline timetable.", "לא ניתן היה לפתוח את לוח הזמנים הלא מקוון."))
-                Spacer(Modifier.height(K.gap3))
-                KavButton(T("Try again", "נסו שוב"), style = ButtonStyle.Secondary, onClick = {
-                    model.netError = null
-                    model.netLoadAttempt++
-                })
-            }
-            WeekShown.OPENING -> LoadingBlock(T("Opening the timetable", "פותחים את לוח הזמנים"))
+    when (shown) {
+        WeekShown.CONTENT -> model.net?.let { content(it) }
+        WeekShown.ARRIVING -> Column(Modifier.fillMaxSize()) {
+            header()
+            WeekArrivingCard(Modifier.padding(horizontal = K.gap4))
         }
+        WeekShown.FAILED -> Column(Modifier.padding(K.gap4)) {
+            Note(T("Could not open the offline timetable.", "לא ניתן היה לפתוח את לוח הזמנים הלא מקוון."))
+            Spacer(Modifier.height(K.gap3))
+            KavButton(T("Try again", "נסו שוב"), style = ButtonStyle.Secondary, onClick = {
+                model.netError = null
+                model.netLoadAttempt++
+            })
+        }
+        WeekShown.OPENING -> LoadingBlock(T("Opening the timetable", "פותחים את לוח הזמנים"))
     }
 }
 
 // The week on its way, in place of what needs it: what's arriving and how far, or why it's held up and that it goes on
-// by itself. It comes by itself (Timetable.fetch), so nothing here asks for a tap.
+// by itself. It comes by itself (Timetable.fetch), so nothing here asks for a tap. A row's look: an icon at the start,
+// the title, and under it the bar while bytes come, or a line saying what happens next. Read as one by TalkBack.
 @Composable
 internal fun WeekArriving(modifier: Modifier = Modifier) {
     val week = Timetable.state
+    // While it shows with Kav in front, a failed try is tried again soon (Timetable.watched).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            Timetable.watched(true)
+            try { kotlinx.coroutines.awaitCancellation() } finally { Timetable.watched(false) }
+        }
+    }
     val progress = when (week) {
         is Timetable.State.Downloading -> week.progress
-        is Timetable.State.Failed -> null
-        Timetable.State.Ready -> 1f
         Timetable.State.Missing -> 0f
+        Timetable.State.Ready -> 1f
+        is Timetable.State.Failed -> null
     }
-    Box(modifier.semantics(mergeDescendants = true) {}) { DownloadBar(progress, arrivingWords(week)) }
+    val (title, more) = arrivingWords(week)
+    Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(K.gap3)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+            Icon(arrivingIcon(week), null, tint = K.dim, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = K.type.headline)
+                if (more != null) Text(more, style = K.type.subhead, color = K.textSecondary)
+            }
+            if (progress != null) LiveText("${(progress * 100).toInt()}%", style = K.type.subhead.tabular, color = K.textSecondary)
+        }
+        if (progress != null) DownloadTrack(progress)
+    }
 }
 
-// The same where a whole screen's content needs the week, in the middle of it, where the timetable's opening shows.
+// The same in a card of its own, at the top of a screen's content where the week is waited for.
 @Composable
-internal fun WeekArrivingBlock() {
-    Box(Modifier.fillMaxSize().padding(bottom = LocalBottomBarInset.current), contentAlignment = Alignment.Center) {
-        WeekArriving(Modifier.fillMaxWidth().padding(horizontal = K.gap8))
-    }
+internal fun WeekArrivingCard(modifier: Modifier = Modifier) = KavCard(modifier) { WeekArriving() }
+
+private fun arrivingIcon(week: Timetable.State) = when ((week as? Timetable.State.Failed)?.why) {
+    Timetable.Why.OFFLINE -> Icons.Rounded.CloudOff
+    Timetable.Why.SPACE -> Icons.Rounded.Storage
+    Timetable.Why.FAILED -> Icons.Rounded.Sync
+    null -> Icons.Rounded.Download
 }
 
-// What the week arriving says, made where it's shown, so it's whole in the language Kav shows now.
-internal fun arrivingWords(week: Timetable.State): String = when ((week as? Timetable.State.Failed)?.why) {
-    Timetable.Why.OFFLINE -> T("No connection. The timetable downloads once you're online.", "אין חיבור לאינטרנט. לוח הזמנים יירד כשתתחברו.")
-    Timetable.Why.SPACE -> T("Not enough space on the phone. Free some, and the timetable downloads by itself.",
-        "אין מספיק מקום בטלפון. פנו מקום, ולוח הזמנים יירד מעצמו.")
-    Timetable.Why.FAILED -> T("Couldn't download the timetable yet. Kav tries again by itself.",
-        "לוח הזמנים עוד לא ירד. Kav תנסה שוב בעצמה.")
-    null -> T("Downloading the timetable", "מורידים את לוח הזמנים")
+// What the week arriving says, its title and the line under it where there is one, made where it's shown, so it's whole
+// in the language Kav shows now.
+internal fun arrivingWords(week: Timetable.State): Pair<String, String?> = when ((week as? Timetable.State.Failed)?.why) {
+    Timetable.Why.OFFLINE -> T("No connection", "אין חיבור לאינטרנט") to
+        T("The timetable downloads by itself once you're online.", "לוח הזמנים יירד מעצמו כשתתחברו.")
+    Timetable.Why.SPACE -> T("Not enough space on the phone", "אין מספיק מקום בטלפון") to
+        T("Free up some space and the timetable downloads by itself.", "פנו קצת מקום, ולוח הזמנים יירד מעצמו.")
+    Timetable.Why.FAILED -> T("Couldn't download the timetable", "לוח הזמנים לא ירד") to
+        T("Kav tries again by itself.", "Kav תנסה שוב בעצמה.")
+    null -> T("Downloading the timetable", "מורידים את לוח הזמנים") to null
 }
 
 @Composable

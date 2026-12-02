@@ -143,19 +143,23 @@ private fun SetupStep(title: String, button: @Composable () -> Unit, content: @C
 @Composable
 private fun OnboardingButton(label: String, onClick: () -> Unit) = KavButton(label, onClick, wide = true)
 
-// progress null: held up until a next try that comes by itself. Its words say why, in as many lines as they take, with
-// no figure, over the empty bar.
 @Composable
-internal fun DownloadBar(progress: Float?, what: String = T("Downloading…", "מורידים…")) = Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+internal fun DownloadBar(progress: Float, what: String = T("Downloading…", "מורידים…")) = Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
     // What downloads at the start and how far at the end, apart, so the figure never runs into the words; it rolls in
     // figures of one width. The bar under them fills from the leading side, a capsule in a capsule, smoothly between ticks.
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-        Text(what, style = K.type.subhead, color = K.textSecondary, maxLines = if (progress == null) Int.MAX_VALUE else 1,
+        Text(what, style = K.type.subhead, color = K.textSecondary, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (progress != null) LiveText("${(progress * 100).toInt()}%", style = K.type.subhead.tabular, color = K.textSecondary)
+        LiveText("${(progress * 100).toInt()}%", style = K.type.subhead.tabular, color = K.textSecondary)
     }
-    val fill = androidx.compose.animation.core.animateFloatAsState(progress?.coerceIn(0.02f, 1f) ?: 0f, androidx.compose.animation.core.tween(300), label = "download").value
+    DownloadTrack(progress)
+}
+
+// The bar alone, filling from the leading side as bytes come.
+@Composable
+internal fun DownloadTrack(progress: Float) {
+    val fill = androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0.02f, 1f), androidx.compose.animation.core.tween(300), label = "download").value
     Box(Modifier.fillMaxWidth().height(4.dp).clip(K.capsule).background(K.surface4)) {
-        if (fill > 0f) Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(K.capsule).background(K.accent))
+        Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(K.capsule).background(K.accent))
     }
 }

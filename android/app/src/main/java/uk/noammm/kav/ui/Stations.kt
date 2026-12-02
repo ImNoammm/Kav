@@ -59,8 +59,11 @@ import uk.noammm.kav.requestLocationOnce
 
 @Composable
 fun StationsScreen(model: KavModel) {
-    WithTimetable(model) { net -> StationsBody(model, net) }
+    WithTimetable(model, { StopsHeader() }) { net -> StationsBody(model, net) }
 }
+
+@Composable
+private fun StopsHeader() = KavPart("stops.header", Unit, { org.json.JSONObject() }) { ScreenHeader(T("Stops", "תחנות")) }
 
 @Composable
 private fun StationsBody(model: KavModel, net: Net) {
@@ -215,7 +218,7 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
     // Nearby, a stop's town is named only where it isn't the nearest town's.
     val homeTown = near.firstNotNullOfOrNull { if (RefTable.isHandle(it.first)) null else net.cityName(it.first).ifBlank { null } }
     Column(Modifier.fillMaxSize().graphicsLayer { alpha = under }) {
-        KavPart("stops.header", Unit, { org.json.JSONObject() }) { ScreenHeader(T("Stops", "תחנות")) }
+        StopsHeader()
         Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(
             start = K.gap4, end = K.gap4, bottom = LocalBottomBarInset.current + K.gap4,

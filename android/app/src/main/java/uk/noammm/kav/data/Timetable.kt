@@ -195,6 +195,7 @@ internal object Timetable {
                 online = { connected(app) },
                 attempt = { progress -> attempt(app, progress) },
                 show = { state = it },
+                watched = { watchers > 0 },
                 // The week is in: a later start without one (a copy that didn't read) begins anew.
                 done = { synchronized(this) { fetching = null } },
             ).also { fetching = it }
@@ -202,8 +203,20 @@ internal object Timetable {
         f.start()
     }
 
-    // A network that came back, or changed, as the map's download watches for (MapFile.watch): a failed try's pause ends.
-    fun networkChanged() { fetching?.wake() }
+    // A failed try's pause ends and the next try starts now: a network came back or changed, as the map's download
+    // watches for (MapFile.watch), or Kav came to the front.
+    fun tryNow() { fetching?.wake() }
+
+    // The week shown arriving with Kav in front (WeekArriving), by how many screens. While one is, a failed try is tried
+    // again soon (WeekFetch.WATCHED_PAUSE_MS), and the first coming on screen tries now.
+    @Volatile private var watchers = 0
+
+    @Synchronized fun watched(on: Boolean) {
+        watchers = (watchers + if (on) 1 else -1).coerceAtLeast(0)
+        if (on && watchers == 1) tryNow()
+    }
+
+    internal fun watched() = watchers > 0
 
     // One try at the week for the source chosen now: null when it's on the phone, else why not.
     private fun attempt(app: Context, progress: (Float) -> Unit): Why? = synchronized(downloadLock) {
@@ -296,8 +309,8 @@ internal object Timetable {
 }
 
 // Tries for the week until it's on the phone, one try at a time. A failed try waits the map's pause after as many
-// failures in a row (MapPack.pause), or until wake (a network back); with no network it doesn't try, and waits the first
-// pause or wake.
+// failures in a row (MapPack.pause), at most watchedPause while someone is looking, or until wake (a network back, Kav
+// in front, the week shown arriving); with no network it doesn't try, and waits the first pause or wake.
 // Its parts are handed in, so the rule runs without a phone.
 internal class WeekFetch(
     private val scope: CoroutineScope,
@@ -307,6 +320,9 @@ internal class WeekFetch(
     private val show: (Timetable.State) -> Unit,
     private val firstPause: Long = MapPack.FIRST_PAUSE_MS,
     private val done: () -> Unit = {},
+    // Someone is looking at the week arriving: no pause is longer than watchedPause.
+    private val watched: () -> Boolean = { false },
+    private val watchedPause: Long = WATCHED_PAUSE_MS,
 ) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
@@ -333,7 +349,12 @@ internal class WeekFetch(
             show(Timetable.State.Failed(why))
             // Only a network that comes during the pause ends it: the phone's first word about it comes as the first try starts.
             if (why != Timetable.Why.OFFLINE) { failures++; wake.tryReceive() }
-            withTimeoutOrNull(MapPack.pause(failures, firstPause)) { wake.receive() }
+            val pause = MapPack.pause(failures, firstPause)
+            withTimeoutOrNull(if (watched()) minOf(pause, watchedPause) else pause) { wake.receive() }
         }
+    }
+
+    companion object {
+        const val WATCHED_PAUSE_MS = 20_000L
     }
 }

@@ -859,6 +859,9 @@ private fun Root() {
     // background and Kav opens as always: what needs the week shows it arriving (WeekArriving) and fills in when it's
     // in. With one, it's read meanwhile.
     val week = uk.noammm.kav.data.Timetable.state
+    // Kav back in front: a week still on its way is tried for now rather than after a failed try's pause.
+    val front = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(front) { front.repeatOnLifecycle(Lifecycle.State.STARTED) { uk.noammm.kav.data.Timetable.tryNow() } }
     LaunchedEffect(week) {
         if (week == uk.noammm.kav.data.Timetable.State.Missing) uk.noammm.kav.data.Timetable.fetch(app)
         if (week == uk.noammm.kav.data.Timetable.State.Ready) runCatching { loadNet(app) }.onSuccess { if (model.net == null) model.net = it }

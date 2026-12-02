@@ -72,7 +72,7 @@ object MapFile {
     }
 
     // Each change of the network: one that came back, or that stopped or started being metered. Signal changes
-    // alone change nothing. The timetable's first download is told too (Timetable.networkChanged).
+    // alone change nothing. The timetable's first download is told too (Timetable.tryNow).
     @Synchronized private fun watch(app: Context) {
         if (watching) return
         watching = true
@@ -88,7 +88,7 @@ object MapFile {
                 metered = now
                 back = false
                 fetch(app)
-                Timetable.networkChanged()
+                Timetable.tryNow()
             }
         })
     }

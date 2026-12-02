@@ -585,15 +585,14 @@ private fun MapPickerScreen(
     if (open == null) {
         Column(Modifier.fillMaxSize().background(K.bg)) {
             StopMapHeader(allowPin, onDismiss)
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                when {
-                    week != uk.noammm.kav.data.Timetable.State.Ready || arrived && !loadError -> WeekArrivingBlock()
-                    !loadError -> LoadingPulse(T("Opening the map", "פותחים את המפה"))
-                    else -> Note(
-                        T("The stop list could not be opened.", "לא ניתן היה לפתוח את רשימת התחנות."),
-                        Modifier.padding(K.gap4), K.problem,
-                    )
-                }
+            if (week != uk.noammm.kav.data.Timetable.State.Ready || arrived && !loadError)
+                WeekArrivingCard(Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap3))
+            else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (!loadError) LoadingPulse(T("Opening the map", "פותחים את המפה"))
+                else Note(
+                    T("The stop list could not be opened.", "לא ניתן היה לפתוח את רשימת התחנות."),
+                    Modifier.padding(K.gap4), K.problem,
+                )
             }
         }
         return
