@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import uk.noammm.kav.Prefs
-import uk.noammm.kav.ui.T
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -136,7 +135,7 @@ internal object Timetable {
     sealed interface State {
         data object Missing : State
         data class Downloading(val progress: Float) : State
-        data class Failed(val why: String) : State
+        data object Failed : State
         data object Ready : State
     }
 
@@ -184,7 +183,7 @@ internal object Timetable {
                     if (!download(app, at, null) { state = State.Downloading(it) }) throw java.io.IOException()
                     if (source(app) == at) State.Ready else State.Missing
                 } catch (e: Exception) {
-                    State.Failed(T("Check the connection and try again.", "בדקו את החיבור ונסו שוב."))
+                    State.Failed
                 }
             }
         }.start()
