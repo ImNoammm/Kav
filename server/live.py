@@ -1850,6 +1850,7 @@ def take_snapshot():
         try:
             doc = with_weekend_buses(ask(url, "MonitoringRef=AllActiveTripsFilter&StopVisitDetailLevel=normal", 60))
             at, rows = visits(doc)
+            rows = [row for row in rows if not train_off_track(row[0], row[2], row[3])]
         except Exception as e:
             errors.append(f"{source}: {e}")
             continue
@@ -2839,6 +2840,17 @@ def off_route(route, lat, lon):
         d = math.hypot(px - ax - t * dx, py - ay - t * dy)
         best = d if best is None or d < best else best
     return best or 0
+
+
+TRAIN_OFF_TRACK = int(os.environ.get("TRAIN_OFF_TRACK", "2000"))  # metres from its track that a train is off it
+
+
+def train_off_track(route, lat, lon):
+    """Whether a train's reported place is over TRAIN_OFF_TRACK from its route's track (catalog["shapes"], matched to
+    OpenStreetMap's railway): the ministry's feed sometimes puts one out at sea. Such a place is left out, so the train
+    isn't drawn there. A route with no track, or a vehicle that isn't a train, is never off it."""
+    line = catalog["lines"].get(route)
+    return line is not None and line[6] == 2 and TRAIN_OFF_TRACK > 0 and off_route(route, lat, lon) > TRAIN_OFF_TRACK
 
 
 def off_trip(route, since, lat, lon, now):
