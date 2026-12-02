@@ -165,7 +165,11 @@ class MapPack(
         }
     }
 
-    private fun fetchAll(files: File) {
+    // One at a time: Kav's own tries and the background check's go would otherwise write the same file together, and
+    // the second finds what the first brought.
+    private val fetching = Any()
+
+    private fun fetchAll(files: File) = synchronized(fetching) {
         var done = 0L
         for (part in parts) {
             if (!has(files, part)) fetch(files, part) { got ->
