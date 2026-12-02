@@ -909,7 +909,10 @@ private fun rememberStopLive(net: Net, stop: Int): Pair<List<LiveAt>, Int> {
 // sure as the time is, else the signal struck through, the time grey.
 @Composable
 private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int? = null) {
-    val usualTag = usual?.let { u -> val s = if (u > 0) "+$u" else "$u"; T(" (usually $s min)", " (בדרך כלל ${T.ltr(s)} דק׳)") }
+    // In Hebrew in the header's words: a sign beside a number reads the wrong way round from right to left.
+    val usualTag = usual?.let { u ->
+        if (u > 0) T(" (usually +$u min)", " (בדרך כלל מאחר ב-$u דק׳)") else T(" (usually $u min)", " (בדרך כלל מקדים ב-${-u} דק׳)")
+    }
     LiveText(
         androidx.compose.ui.text.buildAnnotatedString {
             append(T("Next: ", "הבאים: "))
