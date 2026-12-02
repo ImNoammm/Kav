@@ -471,8 +471,8 @@ for the screen it was asked from, so `kavAction` on one of those works while tha
 | `trip.track` | `{"trip", "leg", "tripId", "line"}` | Live location on a ride's card follows its bus. `leg` is the ride's place in the trip's `legs`, `tripId` the bus Kav found for it. | `ui/TripDetail.kt:201` |
 | `nav.step` | `{"trip", "step", "current", "steps"}` | Shows one step of a trip under way: the step dots, their arrows and Current step. Steps count from zero. | `ui/Navigate.kt:406` |
 | `nav.board.select` | `{"trip", "leg", "option"}` | Picks which bus to take on a wait card. Option 0 is the planned bus. | `ui/Navigate.kt:409` |
-| `nav.replan` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | New route from here, when the plan stopped working. | `ui/Navigate.kt:451` |
-| `nav.replan.keep` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | Keeps the route and closes that warning. | `ui/Navigate.kt:452` |
+| `nav.replan` | `{"trip", "reason", "key"}` | New route from here, when the plan stopped working. | `ui/Navigate.kt:417` |
+| `nav.replan.keep` | `{"trip", "reason", "key"}` | Keeps the route and closes that warning. | `ui/Navigate.kt:418` |
 | `nav.plan` | `{"trip"}` | Shows the trip's plan over navigation. | `ui/TripDetail.kt:228` |
 | `nav.exit` | `{"trip"}` | Leaves navigation for Home, by its back button or Back. The trip goes on. | `ui/TripDetail.kt:138` |
 | `share.send` | `{"target": "copy" \| "more" \| <app package>, "name", "link"}` | A target in a trip's share sheet. `link` is `null` until Kav has made it. | `ui/ShareSheet.kt:583` |
@@ -496,12 +496,6 @@ while the planner results screen is in front. `search.open` opens the destinatio
 
 Kav's own `trip.track`, `nav.*`, `share.send`, `pay.history.clear` and `ticket.ravpass.open` act on the screen
 they were asked from, while it is open. A `nav.replan` reason is `cancelled`, `gone`, `late_change` or `off_route`.
-With it, as the warning says them, in seconds since 1970 and `null` when Kav doesn't know them: `arrive`, when Kav
-estimates the rider gets to the change (by the bus they're on and where they are on its road, not only its live
-times); `leaves`, when the bus they can't take leaves; and `next`, the soonest bus of the change's lines they can still
-take. `missed` is that bus as a leg of a route (as the rider chose it at the change, which `trip` doesn't show), `null`
-when there's none. `nav.problem` and `nav.replan.keep` get the same. Kav 5.2.5 and older give only `trip`, `reason`
-and `key`.
 Rav-Pass's pages for `pay.place.open` are `payment_methods`, `personal_profile`, `discount_profile`,
 `choose_account`, `extra_passengers`, `coupons`, `ravkav_topup` and `customer_service`. Kav's controls with no name
 here are reached with hooks ([below](#hooks-into-kav-itself)).
@@ -587,7 +581,7 @@ when the part next shows.
 | `results.time.shift` | `{"firstDeparture"}` | The Earlier/Later row and the displayed time of the first departure. | `ui/DirectionsOnline.kt:808` |
 | `results.planners` | `{"source", "sources"}` | The current and available planner tabs, by key: `kav`, `own`, or an extension's `ext:<publisher>/<dataset>`. | `ui/DirectionsOnline.kt:841` |
 | `nav.header` | `{"trip"}` | Navigation's top bar: Back to Home, the time left, and Show trip plan. | `ui/Navigate.kt:440` |
-| `nav.problem` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | The warning when the plan stopped working, with New route from here. | `ui/Navigate.kt:521` |
+| `nav.problem` | `{"trip", "reason", "key"}` | The warning when the plan stopped working, with New route from here. | `ui/Navigate.kt:468` |
 | `nav.card` | `{"trip", "step", "current"}` | Each step's card under way. | `ui/Navigate.kt:520` |
 | `nav.wait.details` | `{"trip", "leg", "index", "option"}` | In a step's Wait for card, after how busy the line usually is, once for each line the rider can take there. `leg` is that line's ride, `index` its place in `trip.legs`, `option` the line's place among them (0 the planned one). Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:876` |
 | `nav.ride.details` | `{"trip", "leg", "index"}` | In a step's Ride card, after the line's row and above paying. `leg` is the ride the rider chose, `index` its place in `trip.legs`. Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:922` |
@@ -892,11 +886,13 @@ public interface Kav {
 
     /** API 5. Told about the trip the rider follows (Start on a trip's page), as JSON text: {"event", "trip", "from",
      *  "to", "step", "eta", "reason"}. event: "start", "step" (the rider moved on to another step), "replan" (a new route
-     *  on the way), "eta" (Kav's estimate of when the trip gets there moved to another minute, also with Kav in the
-     *  background) or "end" (reason "arrived", or "ended" when the rider ended it before). eta: when the trip gets there
-     *  as Kav estimates it now, in seconds since 1970, the trip notification's "Arrive". A trip already under way is told
-     *  at once, as "start". Only while the rider allows it on the extension's page; on a thread of Kav's, never the main
-     *  one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
+     *  on the way), "eta" (Kav's estimate of when the trip gets there, or of step.alightAt, moved to another minute, also
+     *  with Kav in the background) or "end" (reason "arrived", or "ended" when the rider ended it before). eta: when the
+     *  trip gets there as Kav estimates it now, in seconds since 1970, the trip notification's "Arrive". step.alightAt:
+     *  for a ride or a wait, when its ride gets to the stop the rider gets off at, as Kav estimates it now (as its
+     *  warning that a change won't work does), in seconds since 1970; null for other steps. A trip already under way is
+     *  told at once, as "start". Only while the rider allows it on the extension's page; on a thread of Kav's, never the
+     *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
     default void onTrip(TripListener listener) {}
 
     /** API 5. A home screen widget's content, for a widget the manifest declares in "widgets" (with a contribution with
@@ -1848,7 +1844,7 @@ kav.onTrip { event ->
 {"event": "step", "from": "Home", "to": "Azrieli",
  "trip": {"provider": "", "dep": 1795421100, "arr": 1795422900, "legs": [...]},
  "step": {"index": 2, "count": 6, "kind": "wait", "legIndex": 1, "leg": {"kind": "ride", "lineNumber": "18", ...},
-          "shown": 2},
+          "alightAt": 1795422300, "shown": 2},
  "steps": [{"kind": "start", "legIndex": -1, "line": null, "place": "Home"},
            {"kind": "walk", "legIndex": -1, "line": null, "place": "Allenby"},
            {"kind": "wait", "legIndex": 1, "line": "18", "place": "Allenby"},
@@ -1860,14 +1856,17 @@ kav.onTrip { event ->
 - `event`: `"start"` (the rider started following it, or Kav started again with it under way), `"step"` (the rider
   moved on to another step: off a bus, the next walk or wait, and so on), `"replan"` (Kav planned a new route on the
   way; `trip` is the new one), `"shown"` (the rider swiped navigation's cards to another step, or opened or left
-  navigation; only `step.shown` changed), `"eta"` (Kav's estimate of when the trip gets there moved to another
-  minute; only `eta` changed) or `"end"`, with `"reason": "arrived"` when it ended at its last step, or `"ended"` when
+  navigation; only `step.shown` changed), `"eta"` (Kav's estimate of when the trip gets there, or of
+  `step.alightAt`, moved to another minute; only those changed) or `"end"`, with `"reason": "arrived"` when it ended at its last step, or `"ended"` when
   the rider ended it before. Ignore an event you don't know: a later Kav may add more.
 - `trip`: the trip as slots, parts and route rules get it (its legs, stops, lines and times).
 - `step`: the step the trip is on, the one navigation marks as current: its `index` and the `count` of steps, its
   `kind` (`start`, `walk`, `wait`, `ride`, `taxi`, `cycle` or `arrive`), its leg (`leg`, as a leg of `trip`; for a
   wait or a ride, the line the rider chose to take) and that leg's place in `trip.legs` (`legIndex`, `-1` for a walk
-  or the start and end).
+  or the start and end). For a wait or a ride, `alightAt` is when its ride gets to the stop the rider gets off at, as
+  Kav estimates it now, in seconds since 1970: on board, by the bus the rider is on and where they are on its road
+  (as Kav's warning that a change won't work counts it), not only by its live times as `leg.liveArr`. `null` for
+  other steps; Kav 5.2.5 and older don't give it.
   Getting off a bus is the step after its ride. `shown` is the step whose card navigation shows: the rider can swipe
   the cards, or tap the step dots, to look at another step than the one the trip is on. It's `-1` while navigation
   isn't open (the rider went back to Home during the trip).

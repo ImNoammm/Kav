@@ -508,7 +508,7 @@ kav.onTrip { event ->
 {"event": "step", "from": "Home", "to": "Azrieli",
  "trip": {"provider": "", "dep": 1795421100, "arr": 1795422900, "legs": [...]},
  "step": {"index": 2, "count": 6, "kind": "wait", "legIndex": 1, "leg": {"kind": "ride", "lineNumber": "18", ...},
-          "shown": 2},
+          "alightAt": 1795422300, "shown": 2},
  "steps": [{"kind": "start", "legIndex": -1, "line": null, "place": "Home"},
            {"kind": "walk", "legIndex": -1, "line": null, "place": "Allenby"},
            {"kind": "wait", "legIndex": 1, "line": "18", "place": "Allenby"},
@@ -520,14 +520,17 @@ kav.onTrip { event ->
 - `event`: `"start"` (the rider started following it, or Kav started again with it under way), `"step"` (the rider
   moved on to another step: off a bus, the next walk or wait, and so on), `"replan"` (Kav planned a new route on the
   way; `trip` is the new one), `"shown"` (the rider swiped navigation's cards to another step, or opened or left
-  navigation; only `step.shown` changed), `"eta"` (Kav's estimate of when the trip gets there moved to another
-  minute; only `eta` changed) or `"end"`, with `"reason": "arrived"` when it ended at its last step, or `"ended"` when
+  navigation; only `step.shown` changed), `"eta"` (Kav's estimate of when the trip gets there, or of
+  `step.alightAt`, moved to another minute; only those changed) or `"end"`, with `"reason": "arrived"` when it ended at its last step, or `"ended"` when
   the rider ended it before. Ignore an event you don't know: a later Kav may add more.
 - `trip`: the trip as slots, parts and route rules get it (its legs, stops, lines and times).
 - `step`: the step the trip is on, the one navigation marks as current: its `index` and the `count` of steps, its
   `kind` (`start`, `walk`, `wait`, `ride`, `taxi`, `cycle` or `arrive`), its leg (`leg`, as a leg of `trip`; for a
   wait or a ride, the line the rider chose to take) and that leg's place in `trip.legs` (`legIndex`, `-1` for a walk
-  or the start and end).
+  or the start and end). For a wait or a ride, `alightAt` is when its ride gets to the stop the rider gets off at, as
+  Kav estimates it now, in seconds since 1970: on board, by the bus the rider is on and where they are on its road
+  (as Kav's warning that a change won't work counts it), not only by its live times as `leg.liveArr`. `null` for
+  other steps; Kav 5.2.5 and older don't give it.
   Getting off a bus is the step after its ride. `shown` is the step whose card navigation shows: the rider can swipe
   the cards, or tap the step dots, to look at another step than the one the trip is on. It's `-1` while navigation
   isn't open (the rider went back to Home during the trip).
