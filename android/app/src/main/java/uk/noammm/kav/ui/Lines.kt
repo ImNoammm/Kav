@@ -915,7 +915,8 @@ private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int
                 appendInlineContent("mark$i", "·")
                 withStyle(androidx.compose.ui.text.SpanStyle(color = n.live?.let(::depColour) ?: K.scheduled)) {
                     append(countdown(n.at, shownAt, clock) ?: hhmm(n.at))
-                    if (n.live == null && usualTag != null) append(usualTag)
+                    // A timetable time: none on the board, or one there not yet out, with no live time.
+                    if (usualTag != null && (n.live == null || n.live.state == Transit.TimeState.STATIC)) append(usualTag)
                 }
             }
         },
