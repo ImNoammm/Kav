@@ -59,6 +59,8 @@ jobs:
           python3 -c 'import sys; sys.path.insert(0, "server/otp"); import prepare; print(prepare.clean(*sys.argv[1:], entrances={}))' \
             .cache/israel-gtfs.zip .cache/rail/israel-gtfs.zip
           python3 server/otp/rail_shapes.py cut .cache/rail
+          # The registry dropped the pull once (2 Dec 2026, EOF on the manifest): tried again before the run needs it.
+          for i in 1 2 3 4 5; do docker pull -q "$PFAEDLE" && break || sleep 60; done
           docker run --rm --user "$(id -u):$(id -g)" --memory=4g -v "$PWD/.cache/rail:/w" -w /w "$PFAEDLE" \
             -x israel.osm.pbf -m rail -i rail.zip -P "$(printf '[rail]\nosm_filter_oneway_reverse:\nosm_filter_oneway: oneway=yes')" \
             > .cache/rail/pfaedle.log 2>&1 || { tail -20 .cache/rail/pfaedle.log; exit 1; }
