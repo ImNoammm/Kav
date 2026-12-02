@@ -78,6 +78,10 @@ object NativeRules {
             val legs = routes.getJSONObject(i).getJSONArray("legs")
             for (k in 0 until legs.length()) legs.getJSONObject(k).put("shape", r.str().orEmpty()).put("stopList", JSONArray().apply { repeat(r.int()) { put(point()) } })
         }
+        for (i in 0 until routes.length()) {
+            val legs = routes.getJSONObject(i).getJSONArray("legs")
+            for (k in 0 until legs.length()) legs.getJSONObject(k).put("insideSeconds", r.int())
+        }
         return JSONObject().put("query", query).put("routes", routes).put("walks", walks).put("transfers", transfers)
     }
 

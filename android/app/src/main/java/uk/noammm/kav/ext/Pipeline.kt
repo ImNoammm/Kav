@@ -484,7 +484,8 @@ object Pipeline {
         w.int(changes.size)
         for (c in changes) w.int(c.route).int(c.fromLeg).int(c.toLeg).int(c.fromMode).int(c.toMode).int(c.walkM).int(c.walkS)
             .int(c.gapS).int(if (c.same) 1 else 0).str(c.fromStop).str(c.toStop)
-        // Each leg's live times and turns, in the order of the legs above, after the rest; then its road and a ride's stops.
+        // Each leg's live times and turns, in the order of the legs above, after the rest; then its road and a ride's stops;
+        // then a walk's seconds inside a station.
         for (t in routes) for (l in t.legs) {
             w.long(liveDep(l, r) ?: -1).long(liveArr(l, r) ?: -1).int(l.turns.size)
             for (u in l.turns) w.str(u.way).str(u.street).int(u.metres).int(e6(u.lat)).int(e6(u.lon))
@@ -498,6 +499,7 @@ object Pipeline {
                 w.str(if (stop >= 0) stopRef(stop, r) else null).str(s?.shown()).int(e6(s?.lat)).int(e6(s?.lon))
             }
         }
+        for (t in routes) for (l in t.legs) w.int(l.insideSeconds)
         return w.bytes()
     }
 
