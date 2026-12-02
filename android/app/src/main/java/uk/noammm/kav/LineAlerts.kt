@@ -9,12 +9,15 @@ import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.runBlocking
 import uk.noammm.kav.data.Coming
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.LineAlert
+import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.comingText
 import uk.noammm.kav.data.shownName
 import uk.noammm.kav.data.nextWake
+import uk.noammm.kav.data.stopOfKey
 import uk.noammm.kav.ui.Shown
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.clockFormat
@@ -83,10 +86,12 @@ object LineAlerts {
             .filter { it.tag == TAG && showing.none { a -> notificationId(a) == it.id } }
             .forEach { nm.cancel(TAG, it.id) }
         if (showing.isEmpty()) return
+        // Trains to a station on the way are told by their timetable trip.
+        val net = if (showing.none { it.picked.isNotEmpty() }) null else Loaded.net ?: runBlocking { runCatching { loadNet(ctx) }.getOrNull() }
         // All at once and twenty seconds at most, well inside what the system allows a broadcast.
         val pool = java.util.concurrent.Executors.newFixedThreadPool(showing.size.coerceAtMost(4))
         try {
-            val found = pool.invokeAll(showing.map { a -> java.util.concurrent.Callable { runCatching { coming(ctx, a) }.getOrNull() } },
+            val found = pool.invokeAll(showing.map { a -> java.util.concurrent.Callable { runCatching { coming(ctx, a, net, now) }.getOrNull() } },
                 20, java.util.concurrent.TimeUnit.SECONDS)
             showing.zip(found).forEach { (a, f) ->
                 post(ctx, a, runCatching { f.get() }.getOrNull(), now, a.window(now)!!.last + 1)
@@ -99,19 +104,31 @@ object LineAlerts {
     private fun notificationId(a: LineAlert) = a.id.hashCode()
 
     // The alert's lines due at its stop, from the server live locations come from. Null when it can't be asked.
-    private fun coming(ctx: Context, a: LineAlert): List<Coming>? {
+    private fun coming(ctx: Context, a: LineAlert, net: Net?, now: Long): List<Coming>? {
         Prefs.loadSources(ctx)
-        return runCatching { fromKav(a) }.getOrNull()
+        return runCatching { fromKav(a, net, now) }.getOrNull()
     }
 
-    private fun fromKav(a: LineAlert): List<Coming> {
+    private fun fromKav(a: LineAlert, net: Net?, now: Long): List<Coming> {
         val board = KavLive.stops(listOf(a.code))
         return board.due.filter { it.stop == a.code && it.expected > 0 }.mapNotNull { d ->
             // A train goes by where it ends, as the timetable names it; a bus by its number.
-            val label = if (a.toward.isNotEmpty()) board.lines[d.route]?.to?.takeIf { to -> a.toward.any { it.name == to } }?.let(::shownName)
+            val label = if (a.toward.isNotEmpty()) board.lines[d.route]?.to?.takeIf { forTrain(net, a, d, board.lines[d.route], now) }?.let(::shownName)
                 else d.number.takeIf { it in a.lines }
             label?.let { Coming(it, d.expected, d.underWay) }
         }
+    }
+
+    // Whether a train due at an alert's station is one it's for. For stations the rider picked on the way, the
+    // timetable's trip it is must stop at one, since trains that end at the same place don't all stop at the same
+    // stations; one the timetable can't place counts only when it ends at one. Otherwise by where it ends.
+    internal fun forTrain(net: Net?, a: LineAlert, d: KavLive.Due, line: KavLive.Line?, now: Long): Boolean {
+        val to = line?.to ?: return false
+        if (a.picked.isEmpty()) return a.toward.any { it.name == to }
+        val names = a.picked.mapTo(HashSet()) { it.name }
+        val stop = net?.stopOfKey(a.stop) ?: -1
+        val st = if (stop >= 0) KavLive.trainStopTime(net!!, stop, d, line, now) else null
+        return if (st != null) KavLive.reaches(net!!, st, to, names) else to in names
     }
 
     private fun post(ctx: Context, a: LineAlert, coming: List<Coming>?, now: Long, until: Long) {
@@ -126,7 +143,7 @@ object LineAlerts {
                 ))
                 .build(),
         )
-        val lines = if (a.toward.isNotEmpty()) T("Trains to ", "רכבות אל ") + a.toward.joinToString(", ") { shownName(it.name) }
+        val lines = if (a.toward.isNotEmpty()) T("Trains to ", "רכבות אל ") + a.stations.joinToString(", ") { shownName(it.name) }
             else a.lines.joinToString(", ")
         val text = coming?.let { comingText(it, now) { at -> clockFormat().format(Date(at * 1000)) } }
             ?: T("Couldn't get the times. Trying again in a minute.", "לא הצלחנו לקבל את הזמנים. ננסה שוב בעוד דקה.")

@@ -396,23 +396,10 @@ internal fun alertWhen(a: LineAlert): String {
 
 // "12, 18", or "To Tel Aviv Center" at a station: what an alert is for.
 internal fun alertWhat(a: LineAlert): String =
-    if (a.toward.isNotEmpty()) T("To ", "אל ") + a.toward.joinToString(", ") { shownName(it.name) } else a.lines.joinToString(", ")
+    if (a.toward.isNotEmpty()) T("To ", "אל ") + a.stations.joinToString(", ") { shownName(it.name) } else a.lines.joinToString(", ")
 
 // "12, 18 · Sun-Thu · 08:00-09:00": its lines, days and hours.
 internal fun alertSummary(a: LineAlert): String = "${alertWhat(a)} · ${alertWhen(a)}"
-
-// Where the trains leaving a stop end, the most trains first: for alerts at a station, which numbers no line.
-internal fun Net.endsAt(stop: Int): List<Int> {
-    val trains = HashMap<String, Int>()
-    val first = HashMap<String, Int>()
-    for (i in dStart[stop] until dStart[stop + 1]) {
-        val end = tripLast(tripOf(dConn[i]))
-        if (name[end] == name[stop]) continue
-        trains[name[end]] = (trains[name[end]] ?: 0) + 1
-        first.putIfAbsent(name[end], end)
-    }
-    return trains.entries.sortedByDescending { it.value }.map { first.getValue(it.key) }
-}
 
 // The numbered lines leaving a stop, in number order.
 internal fun Net.linesAt(stop: Int): List<String> {

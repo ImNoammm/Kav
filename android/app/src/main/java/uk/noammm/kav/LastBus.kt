@@ -71,13 +71,16 @@ object LastBus {
         if (System.currentTimeMillis() / 1000 < until) Prefs.quietAlert(ctx, id, until)
     }
 
-    // Every scheduled departure at the alert's stop, as plain rows for the time logic.
+    // Every scheduled departure at the alert's stop, as plain rows for the time logic. For trains to stations the
+    // rider picked on the way, only those that stop at one.
     private fun rows(net: Net, a: LineAlert): List<LastRide.Row> {
         val out = ArrayList<LastRide.Row>()
+        val picked = a.picked.mapTo(HashSet()) { it.name }
         for (s in net.code.indices) {
             if (net.code[s] != a.code) continue
             for (i in net.dStart[s] until net.dStart[s + 1]) {
                 val st = net.dConn[i]
+                if (picked.isNotEmpty() && !KavLive.reaches(net, st, "", picked)) continue
                 val trip = net.tripOf(st)
                 val route = net.tripRoute[trip]
                 var days = 0
@@ -140,13 +143,13 @@ object LastBus {
         for (d in due) {
             // Fired: quiet until its bus's time passes, so a rerun, a boot or an update today does not warn twice.
             Prefs.quietAlert(ctx, d.a.id, d.at + GRACE)
-            post(ctx, d.a, d.at, now)
+            post(ctx, net, d.a, d.at, now)
         }
     }
 
     private fun notificationId(a: LineAlert) = a.id.hashCode()
 
-    private fun post(ctx: Context, a: LineAlert, at: Long, now: Long) {
+    private fun post(ctx: Context, net: Net, a: LineAlert, at: Long, now: Long) {
         val nm = NotificationManagerCompat.from(ctx)
         if (!nm.areNotificationsEnabled()) return
         nm.createNotificationChannel(
@@ -163,7 +166,8 @@ object LastBus {
         val live = runCatching {
             Prefs.loadSources(ctx)
             val board = KavLive.stops(listOf(a.code))
-            val arrivals = board.due.filter { it.stop == a.code && it.expected > 0 }.map { d ->
+            val arrivals = board.due.filter { it.stop == a.code && it.expected > 0 }
+                .filter { a.picked.isEmpty() || LineAlerts.forTrain(net, a, it, board.lines[it.route], now) }.map { d ->
                 LastRide.Live(d.number, board.lines[d.route]?.to ?: "", d.expected)
             }
             LastRide.liveLast(arrivals, a.lines.toSet(), a.toward.map { it.name }.toSet(), at, LIVE_MATCH)
@@ -176,7 +180,7 @@ object LastBus {
             "By the timetable the last one leaves at $time. No live time for it.",
             "לפי לוח הזמנים האחרון יוצא ב-$time. אין זמן אמת עבורו.",
         )
-        val lines = if (a.toward.isNotEmpty()) T("Trains to ", "רכבות אל ") + a.toward.joinToString(", ") { shownName(it.name) }
+        val lines = if (a.toward.isNotEmpty()) T("Trains to ", "רכבות אל ") + a.stations.joinToString(", ") { shownName(it.name) }
             else a.lines.joinToString(", ")
         val open = PendingIntent.getActivity(
             ctx, notificationId(a),

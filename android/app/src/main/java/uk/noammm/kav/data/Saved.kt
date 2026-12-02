@@ -43,6 +43,9 @@ class LineAlert(
 
     val code: Int get() = stop.substringBefore('/').toIntOrNull() ?: 0
 
+    // The stations a train alert names: the ones the rider picked, or where its trains end for one made without them.
+    val stations: List<End> get() = picked.ifEmpty { toward }
+
     fun json(): JSONObject = JSONObject().put("id", id).put("stop", stop).put("name", name)
         .put("lines", JSONArray(lines)).put("days", days).put("from", from).put("to", to)
         .apply { if (toward.isNotEmpty()) put("toward", JSONArray(toward.map { it.json() })) }
