@@ -7,6 +7,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +24,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +53,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -105,9 +111,16 @@ internal object HomeMap {
         withContext(Dispatchers.IO) { runCatching { file(ctx).writeText("${here.first},${here.second}") } }
     }
 
-    // Whether Home leaves the map its room: decided from the first frame, so the list never moves when it comes.
+    // Whether Home has a map: decided from the first frame.
     fun shown(ctx: Context, here: Pair<Double, Double>?) = (MapPacks.STANDARD.state is MapPack.State.Ready || BEFORE_PACK) &&
         uk.noammm.kav.hasLocationPermission(ctx) && (here != null || place(ctx) != null)
+
+    // Whether its room is open from the first frame, so the list never moves when it comes: a map drawn from the phone,
+    // which shows as the launch screen goes, or one coming back on its last still. One read online may not come at all
+    // (its pieces unreachable): its room opens once its streets have drawn.
+    fun opensAtOnce(ctx: Context, model: KavModel) = !MapFile.provider().online() || stillFor(ctx, model)
+
+    fun stillFor(ctx: Context, model: KavModel) = model.activeJourney == null && (model.here ?: place(ctx))?.let(MapStills::homeAt) != null
 }
 
 // Kav's zoom of Home's map with no trip, as it was before 516dbd4 (MapLibre 15.5 at 420 dpi: Kav's zoom less 1 and the density steps).
@@ -119,9 +132,13 @@ private const val HOME_TURN = 15f
 
 // The map, fading into the page at its foot. padding: what of it the search and the tiles cover, so what it shows is in
 // the part between them. Kav's pulse shows there if the map takes a while to draw.
+// room: how open Home has the map's room (Home.kt); opened here once the map has drawn. Until it opens nothing of the
+// map is drawn or read out, and it comes in from Home's own ground as its room opens.
 @Composable
-internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modifier = Modifier) {
+internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, room: Animatable<Float, AnimationVector1D>, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ground = K.bg
     // The compass is on while it shows (MainActivity's heading).
     DisposableEffect(Unit) {
         model.homeMapShown = true
@@ -134,14 +151,20 @@ internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modi
     var drawn by remember { mutableStateOf(false) }
     var slow by remember { mutableStateOf(false) }
     // Coming back to Home, its map stands on its last still until it has drawn (MapStills.homeAt): no pulse over it.
-    val pictured = remember { model.activeJourney == null && (model.here ?: HomeMap.place(ctx))?.let(MapStills::homeAt) != null }
+    val pictured = remember { HomeMap.stillFor(ctx, model) }
     LaunchedEffect(Unit) { delay(600); slow = true }
-    Box(modifier) {
+    Box(modifier.drawWithContent {
+        val k = room.value
+        if (k > 0f) { drawContent(); if (k < 1f) drawRect(ground, alpha = 1f - k) }
+    }.then(if (room.targetValue > 0f) Modifier else Modifier.clearAndSetSemantics {})) {
         AnimatedContent(model.activeJourney, contentKey = { it != null }, transitionSpec = {
             fadeIn(tween(220)) togetherWith fadeOut(tween(180))
         }, label = "homeTripMap") { journey ->
             VeilMaps()
-            val ready = { drawn = true; HomeMap.pending = false; HomeMap.drawnOnce = true }
+            val ready = {
+                drawn = true; HomeMap.pending = false; HomeMap.drawnOnce = true
+                if (room.targetValue < 1f) scope.launch { room.animateTo(1f, tween(300)) }
+            }
             if (journey != null) HomeTripMap(model, journey, model.heading?.let { ((it / HOME_TURN).roundToInt() * HOME_TURN) % 360f }, padding, ready)
             else (model.here ?: HomeMap.place(ctx))?.let { HomeBusesMap(model, it, model.heading, padding, ready) }
         }
@@ -318,9 +341,21 @@ internal fun MapPreview(height: Dp, modifier: Modifier = Modifier) {
         val h = height.value.roundToInt()
         val key = "$type|$look|$labels|$rtl|${w}x$h|$density"
         var shown by remember { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(key) { MapPreviews.get(ctx, key, type, look, rtl, w, h, density)?.let { shown = it } }
-        Crossfade(shown, Modifier.fillMaxSize(), animationSpec = tween(250), label = "mapPreview") { image ->
+        // A picture that couldn't be drawn (its map unreachable) is tried again by itself while the preview shows, and
+        // says so in its place, as a live map does (MapNotLoading). Until the first picture, Kav's loading track.
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(key) {
+            failed = false
+            var tries = 0
+            while (true) {
+                MapPreviews.get(ctx, key, type, look, rtl, w, h, density)?.let { shown = it; failed = false; return@LaunchedEffect }
+                failed = true
+                delay(MapArrival.pause(tries++))
+            }
+        }
+        Crossfade(if (failed) null else shown, Modifier.fillMaxSize(), animationSpec = tween(250), label = "mapPreview") { image ->
             if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (failed) MapNotLoading() else LoadingTrack() }
         }
         val provider = MapFile.provider(type)
         Text(

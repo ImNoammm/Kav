@@ -8,6 +8,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -71,5 +74,20 @@ fun LoadingScreen(label: String, onBack: (() -> Unit)? = null) {
     Column(Modifier.fillMaxSize()) {
         if (onBack != null) Row(Modifier.padding(horizontal = K.gap4, vertical = K.gap3)) { BackButton(onBack) }
         LoadingBlock(label)
+    }
+}
+
+// In a map's place once a try to load it has failed: that it didn't load and comes by itself, in the timetable's waiting
+// card's look and words, with no button: Kav loads it again by itself (TileMap's tries, MapPreview). Read as one.
+@Composable
+fun MapNotLoading(modifier: Modifier = Modifier) {
+    KavCard(modifier.padding(horizontal = K.gap4).widthIn(max = 420.dp).semantics(mergeDescendants = true) {}) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+            Icon(Icons.Rounded.Map, null, tint = K.dim, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(T("Couldn't load the map", "המפה לא נטענה"), style = K.type.headline)
+                Text(T("Kav tries again by itself.", "Kav תנסה שוב בעצמה."), style = K.type.subhead, color = K.textSecondary)
+            }
+        }
     }
 }

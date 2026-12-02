@@ -1910,9 +1910,13 @@ fun TileMap(
     // where it last was before it's moved), and whether a frame still loading came since.
     val held = remember { arrayOf(pooled?.json, false, false) }
     // The map fades in once it has drawn all it shows, instead of its lines on empty ground and then its streets a tile
-    // at a time. Once: a new look's style comes in under the theme's own fade. One whose tiles never all come (a slow
-    // preview) shows anyway after a moment.
+    // at a time. Once: a new look's style comes in under the theme's own fade. One whose streets don't come stays
+    // hidden and is loaded again by itself (arrival, tries).
     var drawn by remember { mutableStateOf(false) }
+    val arrival = remember { MapArrival() }
+    // Its style set again while its streets don't come, and whether a try has failed (said in its place, MapNotLoading).
+    var tries by remember { mutableIntStateOf(0) }
+    var failing by remember { mutableStateOf(false) }
     // A warm-up map moved on to its next place draws that one whole before it counts again (MapWarmUp).
     if (warming) LaunchedEffect(worldPoints) { if (drawn) { held[1] = false; held[2] = false; drawn = false } }
     // A screen that frames its map again a frame after it opens (a line's page, once it knows its open stop) shows it
@@ -1934,19 +1938,45 @@ fun TileMap(
     if (!drawn) DisposableEffect(mapView) {
         val taken = MapView.OnSourceChangedListener { id -> awaiting.remove(id) }
         mapView.addOnSourceChangedListener(taken)
+        val pieces = MapView.OnTileActionListener { op, x, y, z, wrap, overZ, source ->
+            val news = when (op) {
+                org.maplibre.android.tile.TileOperation.LoadFromNetwork, org.maplibre.android.tile.TileOperation.LoadFromCache -> MapArrival.News.CAME
+                org.maplibre.android.tile.TileOperation.Error -> MapArrival.News.FAILED
+                org.maplibre.android.tile.TileOperation.EndParse -> MapArrival.News.BUSY
+                else -> null
+            }
+            if (news != null) arrival.piece(news, source, "$z/$x/$y/$wrap/$overZ", android.os.SystemClock.uptimeMillis())
+        }
+        mapView.addOnTileActionListener(pieces)
         val whole = MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
             if (held[1] == true && awaiting.isEmpty()) {
                 if (!fully) held[2] = true
-                else if (!warming || held[2] == true) drawn = true
+                else if (!warming || held[2] == true) { if (arrival.whole()) drawn = true else failing = true }
             }
         }
         mapView.addOnDidFinishRenderingFrameListener(whole)
-        onDispose { mapView.removeOnDidFinishRenderingFrameListener(whole); mapView.removeOnSourceChangedListener(taken) }
+        onDispose {
+            mapView.removeOnDidFinishRenderingFrameListener(whole)
+            mapView.removeOnSourceChangedListener(taken)
+            mapView.removeOnTileActionListener(pieces)
+        }
     }
-    // Four seconds: at one and a half a trip's map showed its line on empty ground and then its streets in parts.
-    LaunchedEffect(style, drawn) { if (style != null && !drawn) { kotlinx.coroutines.delay(4000); drawn = true } }
+    // Stuck (a piece failed, or nothing came for a while): said in its place, and its style set again after a pause, as
+    // MapLibre never asks again for a piece that failed. A warm-up too, so it's ready once the pieces can be read.
+    val seen = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(style, drawn) {
+        if (style == null || drawn) return@LaunchedEffect
+        while (!arrival.stuck(android.os.SystemClock.uptimeMillis())) {
+            kotlinx.coroutines.delay(500)
+            if (!inViewport || !seen.currentState.isAtLeast(Lifecycle.State.STARTED)) arrival.paused(android.os.SystemClock.uptimeMillis())
+        }
+        failing = true
+        kotlinx.coroutines.delay(MapArrival.pause(tries))
+        tries++
+    }
     LaunchedEffect(drawn) {
         if (!drawn) return@LaunchedEffect
+        failing = false
         shownAt = android.os.SystemClock.uptimeMillis()
         onDrawn?.invoke()
         if (firstFrame) show(1f)
@@ -2001,7 +2031,7 @@ fun TileMap(
             sync()
             gone = true
             // Kept, without this screen's lines and marks, for the next map; else let go.
-            if (m != null && st != null && st.isFullyLoaded && json != null) {
+            if (m != null && st != null && st.isFullyLoaded && json != null && arrival.clean) {
                 st.removeKavLayers()
                 st.removeExtLayers()
                 MapPool.give(KeptMap(mapView, m, st, json))
@@ -2102,7 +2132,7 @@ fun TileMap(
     // Another map type, or its names in another language, is a new picture: the map fades out, and in again once the
     // new one is drawn whole.
     var drawnAs by remember { mutableStateOf(type to labels) }
-    LaunchedEffect(map, onPhone, K.look, type, labels, MapFile.buildings3d, K.mapTone) {
+    LaunchedEffect(map, onPhone, K.look, type, labels, MapFile.buildings3d, K.mapTone, tries) {
         if (type to labels != drawnAs) {
             drawnAs = type to labels
             if (drawn) animate(showing(), 0f, animationSpec = tween(150)) { v, _ -> show(v) }
@@ -2114,12 +2144,15 @@ fun TileMap(
         map?.setPrefetchZoomDelta(4)
         val json = MapFile.styleJson(ctx, type, K.look, labels, tone = K.mapTone)
         val kept = pooled?.style
-        if (style == null && json == held[0] && kept != null && kept.isFullyLoaded) style = kept
+        // The satellite photos show without the names on them when only the names can't be read.
+        fun newStyle() = arrival.start(android.os.SystemClock.uptimeMillis(), only = "satellite".takeIf { type == MapFile.Type.SATELLITE })
+        if (style == null && json == held[0] && kept != null && kept.isFullyLoaded) { newStyle(); style = kept }
         else {
             // The old style can't be read once a new one is set, so every effect drawing on it (each keyed on style)
             // is ended first: let go, the next frame's composition ends them, and the frame after that is safe. Before,
             // one of them read a layer of the old style and MapLibre threw: ending a trip under a theme crashed Kav.
             if (style != null) { style = null; withFrameNanos { }; withFrameNanos { } }
+            newStyle()
             map?.setStyle(Style.Builder().fromJson(json).withShields(ctx)) {
                 // No fade of MapLibre's own as marks are placed: a tile drawn new as the zoom crossed a whole level
                 // placed the vehicles' marks again, each fading in from nothing over 300 ms while their halos showed at
@@ -3066,13 +3099,14 @@ fun TileMap(
                 ?: drawRect(ground, alpha = cover)
         })
         // A map that takes a moment to draw (a trip's page as it opens) shows it's on its way, not an empty box: Kav's
-        // loading track in the middle of what the map shows, gone as the map fades in. One with a still has that instead.
+        // loading track in the middle of what the map shows, gone as the map fades in, or once a try has failed, that it
+        // isn't loading and comes by itself. One with a still has that instead.
         if (!warming && !carryStill) {
             var slow by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); slow = true }
             val waiting by animateFloatAsState(if (slow && !drawn && still.image == null) 1f else 0f, tween(200), label = "mapLoading")
             if (waiting > 0f) Box(Modifier.fillMaxSize().padding(contentPadding).graphicsLayer { alpha = waiting }, contentAlignment = Alignment.Center) {
-                LoadingTrack()
+                androidx.compose.animation.Crossfade(failing, animationSpec = tween(200), label = "mapFailing") { if (it) MapNotLoading() else LoadingTrack() }
             }
         }
 
