@@ -258,7 +258,7 @@ private fun UpdateProgress(model: KavModel) {
         },
         label = "updateProgress",
     ) { failed ->
-    if (failed) Text(T("Could not update: $error", "העדכון נכשל: $error"), fontSize = 12.sp, color = K.critical, lineHeight = 17.sp)
+    if (failed) Text(error?.invoke().orEmpty().let { T("Could not update: $it", "העדכון נכשל: $it") }, fontSize = 12.sp, color = K.critical, lineHeight = 17.sp)
     else progress?.let { p ->
         Column(verticalArrangement = Arrangement.spacedBy(K.gap1)) {
             // The bar fills smoothly between ticks, and its words and percentage roll.

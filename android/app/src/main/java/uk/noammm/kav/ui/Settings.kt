@@ -727,6 +727,16 @@ internal fun PlanChoices(model: KavModel) {
                 }
             }
             row {
+                ToggleRow(
+                    T("Usual lateness on timetable times", "איחור רגיל ליד זמני הלוח"), Shown.usualLate,
+                    { Icon(Icons.Rounded.NewReleases, null, tint = toggleInk(Shown.usualLate), modifier = Modifier.size(22.dp)) },
+                    info = T(
+                        "On a line's stop card, a time with no live position says how late the line usually runs then, from Kav's server.",
+                        "בכרטיס התחנה של קו, זמן בלי מיקום חי מראה בכמה הקו מאחר בדרך כלל באותה שעה, לפי השרת של Kav.",
+                    ),
+                ) { on -> Shown.usualLate = on; Prefs.setUsualLate(ctx, on) }
+            }
+            row {
                 ToggleRow(T("Emissions", "פליטות"), Shown.co2, { GlobeGlyph(toggleInk(Shown.co2), K.surface1, 18.dp) }) { on ->
                     Shown.co2 = on; Prefs.setShowCo2(ctx, on)
                 }

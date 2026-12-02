@@ -171,6 +171,9 @@ internal fun DownloadBar(progress: Float, what: String = T("Downloading…", "מ
     }
 }
 
+// What a failed download of the week says, made where it's shown, so it's whole in the language Kav shows now.
+internal fun weekFailed() = T("Couldn't download it. Check the connection and try again.", "ההורדה לא הצליחה. בדקו את החיבור ונסו שוב.")
+
 // A rider who set Kav up when it came with its timetable gets the week before anything else, once: Kav reads it
 // everywhere. It starts at once, and Try again stays until it's in.
 @Composable
@@ -193,12 +196,10 @@ internal fun TimetableStep() {
         )
         Spacer(Modifier.height(K.gap5))
         // The bar and a failure fade into each other, and Try again fades in under them.
-        var why by remember { mutableStateOf("") }
-        (week as? Timetable.State.Failed)?.let { why = it.why }
         AnimatedContent(when (week) { is Timetable.State.Downloading -> 1; is Timetable.State.Failed -> 2; else -> 0 }, transitionSpec = { switching() }, label = "weekStatus") { k ->
             when (k) {
                 1 -> DownloadBar((week as? Timetable.State.Downloading)?.progress ?: 1f)
-                2 -> Text(T("Couldn't download it. $why", "ההורדה לא הצליחה. $why"), style = K.type.subhead, color = K.critical)
+                2 -> Text(weekFailed(), style = K.type.subhead, color = K.critical)
                 else -> {}
             }
         }

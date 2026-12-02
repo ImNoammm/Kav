@@ -282,6 +282,7 @@ class MainActivity : ComponentActivity() {
         Prefs.crowdSource(this).let { c -> uk.noammm.kav.data.GoogleCrowd.enabled = c == Prefs.CROWD_GOOGLE; uk.noammm.kav.data.KavCrowd.enabled = c == Prefs.CROWD_KAV }
         uk.noammm.kav.ui.StopPhotos.enabled = Prefs.stopPhotos(this)
         Shown.updatePrompts = Prefs.updatePrompts(this)
+        Shown.usualLate = Prefs.usualLate(this)
         // An extension taking over paying, or letting it go: the pay buttons follow (PayMode).
         val app = applicationContext
         uk.noammm.kav.ext.Actions.changed = { android.os.Handler(android.os.Looper.getMainLooper()).post { uk.noammm.kav.ui.PayMode.refresh(app) } }
@@ -668,6 +669,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         Prefs.crowdSource(ctx).let { c -> uk.noammm.kav.data.GoogleCrowd.enabled = c == Prefs.CROWD_GOOGLE; uk.noammm.kav.data.KavCrowd.enabled = c == Prefs.CROWD_KAV }
         uk.noammm.kav.ui.StopPhotos.enabled = Prefs.stopPhotos(ctx)
         Shown.updatePrompts = Prefs.updatePrompts(ctx)
+        Shown.usualLate = Prefs.usualLate(ctx)
         uk.noammm.kav.ui.PayMode.refresh(ctx)
         Checks.ensure(ctx)
         Shown.twelveHour = Prefs.twelveHour(ctx)
@@ -760,7 +762,8 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     var update by mutableStateOf<Updates.Release?>(null)
     var updateDismissed by mutableStateOf(false)
     var updateProgress by mutableStateOf<Float?>(null)
-    var updateError by mutableStateOf<String?>(null)
+    // Made into words when shown (Updates.Said), so they follow the language Kav shows then.
+    var updateError by mutableStateOf<(() -> String)?>(null)
     var updateChecked by mutableStateOf(false)
     var updateFailed by mutableStateOf(false)
 
@@ -810,12 +813,12 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         updateProgress = 0f
         try {
             // Checked as the background check's download is (AutoUpdate.accept); one turned away isn't fetched again.
-            val notKav = T("This update isn't signed as the Kav on this phone is", "העדכון הזה לא חתום כמו ה-Kav שבטלפון")
+            fun notKav() = Updates.Said("This update isn't signed as the Kav on this phone is", "העדכון הזה לא חתום כמו ה-Kav שבטלפון")
             val file = withContext(Dispatchers.IO) {
-                if (AutoUpdate.refused(ctx, release)) throw RuntimeException(notKav)
+                if (AutoUpdate.refused(ctx, release)) throw notKav()
                 Updates.download(ctx, release) { done, total ->
                     updateProgress = if (total > 0) done.toFloat() / total else 0f
-                }.also { if (!AutoUpdate.accept(ctx, release, it)) throw RuntimeException(notKav) }
+                }.also { if (!AutoUpdate.accept(ctx, release, it)) throw notKav() }
             }
             updateProgress = 1f
             Updates.install(ctx, file)
@@ -823,7 +826,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
             throw e
         } catch (e: Exception) {
             android.util.Log.e("KavUpdate", "update failed", e)
-            updateError = e.message ?: e.javaClass.simpleName
+            updateError = { e.message ?: e.javaClass.simpleName }
         } finally {
             updateProgress = null
         }
@@ -2108,6 +2111,8 @@ object Prefs {
     // Both off in the F-Droid build (BuildConfig.UPDATER), which F-Droid updates.
     fun updatePrompts(ctx: Context): Boolean = BuildConfig.UPDATER && store(ctx).getBoolean("updatePrompts", true)
     fun setUpdatePrompts(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("updatePrompts", on).apply()
+    fun usualLate(ctx: Context): Boolean = store(ctx).getBoolean("usualLate", true)
+    fun setUsualLate(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("usualLate", on).apply()
     // Kav downloading new versions by itself, to install when the rider says so (Checks, AutoUpdate): on unless turned
     // off, for riders from before it too.
     fun autoUpdate(ctx: Context): Boolean = BuildConfig.UPDATER && store(ctx).getBoolean("autoUpdate", true)

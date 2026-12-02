@@ -32,6 +32,8 @@ object Transit {
         // Only from Kav's server: degrees from north and km/h at the last report, or -1.
         val bearing: Int = -1,
         val speed: Int = -1,
+        // An estimate made from a report minutes old (aged()): when that report was, so it ends ESTIMATE_S after it.
+        val estimatedFrom: Long = 0,
     ) {
         val key get() = ArrivalKey(stopId, tripId)
         fun departure(alert: Int = 0) = Departure(
@@ -41,6 +43,15 @@ object Transit {
         val hasLocation get() = tracked && lat != 0.0 && lon != 0.0
         val stopsAway get() =
             if (nextStopIndex >= 0 && stopIndex >= nextStopIndex) stopIndex - nextStopIndex else -1
+        // The same arrival as an estimate: the given time as its statistical one, and nothing live left, no live time,
+        // certainty or position, so no screen shows its bus where it was minutes ago or marks the time as live.
+        fun asEstimate(estimate: Long) = Arrival(
+            stopId, lineId, tripId, staticUtc, 0, estimate, status, 0, traffic, frequency,
+            rtDropped, false, vehicleStatus = vehicleStatus, nextStopIndex = nextStopIndex, stopIndex = stopIndex,
+            patternStops = patternStops, tripShapeId = tripShapeId, patternId = patternId, platform = platform,
+            estimatedFrom = sampleUtc,
+        )
+
         fun movedTo(
             lat: Double, lon: Double, sampleUtc: Long, bearing: Int = this.bearing, speed: Int = this.speed, tracked: Boolean = this.tracked,
         ) = Arrival(
@@ -320,8 +331,18 @@ object Transit {
         // After live times that couldn't be refreshed: only those a vehicle reported in the last two minutes stay live.
         // Kept as they were, a minutes-old time would go on showing as live. The timetable's times, of buses not out
         // yet, stay as they are, beside the live ones.
+        // A report older than that but under ESTIMATE_S stays as an estimate (statistical, not live) at the time its last
+        // report gave, moved on (estimateFrom), instead of falling back to the timetable's.
         fun aged(now: Long = System.currentTimeMillis() / 1000) =
-            withLive(live.filterValues { it.rtUtc <= 0 || it.sampleUtc > 0 && now - it.sampleUtc <= STALE_LIVE_S })
+            withLive(live.mapNotNull { (k, a) ->
+                when {
+                    // Aged again while the refreshes keep failing: kept as it was made, until its report is too old.
+                    a.estimatedFrom > 0 -> (k to a).takeIf { now - a.estimatedFrom <= ESTIMATE_S }
+                    a.rtUtc <= 0 || a.sampleUtc > 0 && now - a.sampleUtc <= STALE_LIVE_S -> k to a
+                    a.sampleUtc > 0 && now - a.sampleUtc <= ESTIMATE_S -> k to a.asEstimate(estimateFrom(a, now))
+                    else -> null
+                }
+            }.toMap())
 
         // The live time for the ride at the rider's stop. A line's last stop may have none.
         fun alightLiveAt(ride: Leg): Long? = live[ArrivalKey(ride.toStop, ride.tripId)]?.rtUtc?.takeIf { it > 0 }
@@ -461,6 +482,18 @@ object Transit {
 
     // How old a vehicle's report can be for its time to stay live when a refresh fails.
     const val STALE_LIVE_S = 120L
+
+    // How long a report older than that still gives an estimate.
+    const val ESTIMATE_S = 600L
+
+    // The time of a bus whose last report is old: its last live time, pushed back by the stretch since when it was
+    // standing (2 km/h or less) at that report, as its ride can't have gone on meanwhile. One already past stays past:
+    // shown as due now, a bus that has likely gone would look as if it were coming.
+    fun estimateFrom(a: Arrival, now: Long): Long {
+        val age = now - a.sampleUtc
+        val slip = if (a.speed in 0..2) maxOf(0L, age - 60) else 0L
+        return a.rtUtc + slip
+    }
 
     // How far ahead a stop's live times go: Kav's server asks the ministry for its next hour and a half.
     const val LIVE_AHEAD_S = 5400L
