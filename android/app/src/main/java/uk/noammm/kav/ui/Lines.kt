@@ -752,7 +752,10 @@ private fun threeDigitPlate(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, getOff: (() -> Unit)? = null, onBoard: () -> Unit) {
+private fun LineAtStop(
+    net: Net, routes: Set<Int>, stop: Int, last: Boolean, getOff: (() -> Unit)? = null,
+    late: Pair<KavLive.Lateness, Set<Int>>? = null, onBoard: () -> Unit,
+) {
     // Counted by the clock now, every second, as the stop's board and the trip page are.
     val now = rememberClockSec()
     // The schedule is the day's the rider picks: today's, or any of the six days after it, which the timetable has.
@@ -781,7 +784,7 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
             last -> LiveText(T("This line ends here.", "הקו מסתיים כאן."), style = K.type.body.tabular)
             next.isEmpty() && train -> LiveText(T("No more trains on this line today.", "אין עוד רכבות בקו הזה היום."), style = K.type.body.tabular)
             next.isEmpty() -> LiveText(T("No more buses on this line today.", "אין עוד יציאות בקו הזה היום."), style = K.type.body.tabular)
-            else -> NextTimes(next, shownAt, now)
+            else -> NextTimes(next, shownAt, now, rememberUsual(late, now))
         }
         androidx.compose.animation.AnimatedVisibility(
             all,
@@ -1300,6 +1303,15 @@ internal fun usualShiftMin(late: KavLive.Lateness, routes: Set<Int>, band: Strin
     val f = routes.mapNotNull { late.routes[it]?.get(band) }.maxByOrNull { it.runs } ?: return null
     val m = Math.round(f.late / 60.0).toInt()
     return m.takeIf { it >= 2 || it <= -2 }
+}
+
+// How late a way usually runs in this band of the week, beside a stop card's timetable times (Shown.usualLate): from the
+// figures the line page's header has, and the routes they're for (late), looked at again as the clock moves on.
+@Composable
+private fun rememberUsual(late: Pair<KavLive.Lateness, Set<Int>>?, now: Int): Int? {
+    val band = remember(now / 60) { lateBand(java.util.Calendar.getInstance(ISRAEL)) }
+    return if (!Shown.usualLate) null
+        else late?.let { (l, routes) -> usualShiftMin(l, routes, band, java.time.LocalDate.now(ISRAEL.toZoneId())) }
 }
 
 // Figures made more than this many days before today aren't shown (live.py LATENESS_STALE).
@@ -2315,7 +2327,7 @@ private fun PageStops(
                                 { model.openStation(at) }
                             }, getOff = getOff, late = late)
                         } else if (s.week >= 0) {
-                            LineAtStop(net, routes, s.week, last = i == rows.lastIndex, getOff = getOff) { model.openStation(s.week) }
+                            LineAtStop(net, routes, s.week, last = i == rows.lastIndex, getOff = getOff, late = late) { model.openStation(s.week) }
                         }
                     }
                 }
@@ -2396,10 +2408,7 @@ private fun ScheduleAtStop(
     // As the stop's board has the provider's departures (scheduleRows): each with the live time of its bus.
     val (live, shownAt) = rememberStopLive(net, if (last || alight) -1 else stop)
     val next = remember(list, live, shownAt) { providerNext(list, line.number, shownAt, live) }
-    // How late the way usually runs in this band of the week, beside its timetable-only times (Shown.usualLate).
-    val band = remember(now / 60) { lateBand(java.util.Calendar.getInstance(ISRAEL)) }
-    val usual = if (!Shown.usualLate) null
-        else late?.let { (l, routes) -> usualShiftMin(l, routes, band, java.time.LocalDate.now(ISRAEL.toZoneId())) }
+    val usual = rememberUsual(late, now)
     Column(
         Modifier.fillMaxWidth().padding(start = K.gap3 + 18.dp + K.gap3, end = K.gap3, bottom = K.gap3),
         verticalArrangement = Arrangement.spacedBy(K.gap2),
