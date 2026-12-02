@@ -41,6 +41,13 @@ object Transit {
         val hasLocation get() = tracked && lat != 0.0 && lon != 0.0
         val stopsAway get() =
             if (nextStopIndex >= 0 && stopIndex >= nextStopIndex) stopIndex - nextStopIndex else -1
+        // The same arrival as an estimate: no live time, the given one as its statistical time.
+        fun asEstimate(estimate: Long) = Arrival(
+            stopId, lineId, tripId, staticUtc, 0, estimate, status, certainty, traffic, frequency,
+            rtDropped, tracked, lat, lon, vehicleId, sampleUtc, vehicleStatus, nextStopIndex, stopIndex,
+            patternStops, tripShapeId, patternId, platform, bearing, speed,
+        )
+
         fun movedTo(
             lat: Double, lon: Double, sampleUtc: Long, bearing: Int = this.bearing, speed: Int = this.speed, tracked: Boolean = this.tracked,
         ) = Arrival(
@@ -320,8 +327,16 @@ object Transit {
         // After live times that couldn't be refreshed: only those a vehicle reported in the last two minutes stay live.
         // Kept as they were, a minutes-old time would go on showing as live. The timetable's times, of buses not out
         // yet, stay as they are, beside the live ones.
+        // A report older than that but under ESTIMATE_S stays as an estimate (statistical, not live) at the time its last
+        // report gave, moved on (estimateFrom), instead of falling back to the timetable's.
         fun aged(now: Long = System.currentTimeMillis() / 1000) =
-            withLive(live.filterValues { it.rtUtc <= 0 || it.sampleUtc > 0 && now - it.sampleUtc <= STALE_LIVE_S })
+            withLive(live.mapNotNull { (k, a) ->
+                when {
+                    a.rtUtc <= 0 || a.sampleUtc > 0 && now - a.sampleUtc <= STALE_LIVE_S -> k to a
+                    a.sampleUtc > 0 && now - a.sampleUtc <= ESTIMATE_S -> k to a.asEstimate(estimateFrom(a, now))
+                    else -> null
+                }
+            }.toMap())
 
         // The live time for the ride at the rider's stop. A line's last stop may have none.
         fun alightLiveAt(ride: Leg): Long? = live[ArrivalKey(ride.toStop, ride.tripId)]?.rtUtc?.takeIf { it > 0 }
@@ -461,6 +476,18 @@ object Transit {
 
     // How old a vehicle's report can be for its time to stay live when a refresh fails.
     const val STALE_LIVE_S = 120L
+
+    // How long a report older than that still gives an estimate.
+    const val ESTIMATE_S = 600L
+
+    // The time of a bus whose last report is old: its last live time, pushed back by the stretch since when it was
+    // standing (2 km/h or less) at that report, as its ride can't have gone on meanwhile, and never in the past while
+    // it hasn't passed.
+    fun estimateFrom(a: Arrival, now: Long): Long {
+        val age = now - a.sampleUtc
+        val slip = if (a.speed in 0..2) maxOf(0L, age - 60) else 0L
+        return maxOf(a.rtUtc + slip, now)
+    }
 
     // How far ahead a stop's live times go: Kav's server asks the ministry for its next hour and a half.
     const val LIVE_AHEAD_S = 5400L

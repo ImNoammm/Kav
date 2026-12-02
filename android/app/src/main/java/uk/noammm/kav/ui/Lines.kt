@@ -808,7 +808,8 @@ private fun rememberStopLive(net: Net, stop: Int): Pair<List<LiveAt>, Int> {
 // "Next:" and a line's next times at a stop, each with its mark as the stop's board has it: the live mark coloured as
 // sure as the time is, else the signal struck through, the time grey.
 @Composable
-private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int) {
+private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int? = null) {
+    val usualTag = usual?.let { u -> val s = if (u > 0) "+$u" else "$u"; T(" (usually $s min)", " (בדרך כלל ${T.ltr(s)} דק׳)") }
     LiveText(
         androidx.compose.ui.text.buildAnnotatedString {
             append(T("Next: ", "הבאים: "))
@@ -817,6 +818,7 @@ private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int) {
                 appendInlineContent("mark$i", "·")
                 withStyle(androidx.compose.ui.text.SpanStyle(color = n.live?.let(::depColour) ?: K.scheduled)) {
                     append(countdown(n.at, shownAt, clock) ?: hhmm(n.at))
+                    if (n.live == null && usualTag != null) append(usualTag)
                 }
             }
         },
@@ -1190,6 +1192,31 @@ internal fun lateLine(late: KavLive.Lateness, routes: Set<Int>, band: String, to
     }
     val on = Math.round(f.onTime / 100.0).toInt()
     return lead + phrase + T(" · on time $on of 10", " · בזמן $on מתוך 10")
+}
+
+// How many minutes late the way usually runs in this band of the week (the server's figures, as lateLine says them), when
+// it is 2 or more either way; null otherwise, or without figures for the band.
+internal fun usualShiftMin(late: KavLive.Lateness, routes: Set<Int>, band: String, today: java.time.LocalDate): Int? {
+    val made = runCatching { java.time.LocalDate.parse(late.made) }.getOrNull() ?: return null
+    if (made.isBefore(today.minusDays(LATE_STALE_DAYS))) return null
+    val f = routes.mapNotNull { late.routes[it]?.get(band) }.maxByOrNull { it.runs } ?: return null
+    val m = Math.round(f.late / 60.0).toInt()
+    return m.takeIf { it >= 2 || it <= -2 }
+}
+
+// The usual shift for a way's timetable-only times (Shown.usualLate): from the routes its live state found, asked once
+// each, so none before the page has them. tick makes it look again as the clock moves.
+@Composable
+private fun rememberUsualShift(net: Net, line: Schedules.Line, way: Schedules.Way, tick: Int): Int? {
+    val routes = if (Shown.usualLate) LineLives.get(liveKey(liveAsk(net, line, way).first, line, way))?.routes.orEmpty() else emptySet()
+    var shift by remember(routes) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(routes) {
+        if (routes.isEmpty()) { shift = null; return@LaunchedEffect }
+        shift = withContext(Dispatchers.IO) { KavLive.lateness(routes) }?.let {
+            usualShiftMin(it, routes, lateBand(java.util.Calendar.getInstance(ISRAEL)), java.time.LocalDate.now(ISRAEL.toZoneId()))
+        }
+    }
+    return shift
 }
 
 // Figures made more than this many days before today aren't shown (live.py LATENESS_STALE).
@@ -2268,11 +2295,12 @@ private fun ScheduleAtStop(
     // As the stop's board has the provider's departures (scheduleRows): each with the live time of its bus.
     val (live, shownAt) = rememberStopLive(net, if (last || alight) -1 else stop)
     val next = remember(list, live, shownAt) { providerNext(list, line.number, shownAt, live) }
+    val usual = rememberUsualShift(net, line, way, now)
     Column(
         Modifier.fillMaxWidth().padding(start = K.gap3 + 18.dp + K.gap3, end = K.gap3, bottom = K.gap3),
         verticalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
-        if (next.isNotEmpty()) NextTimes(next, shownAt, now)
+        if (next.isNotEmpty()) NextTimes(next, shownAt, now, usual)
         else LiveText(
             when {
                 last -> T("This line ends here.", "הקו מסתיים כאן.")
