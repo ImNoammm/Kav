@@ -409,7 +409,8 @@ internal fun alertWhen(a: LineAlert): String {
         else -> on.joinToString(", ") { dayName(it) }
     }
     if (a.lastRide) return days + " · " + T("${a.warnMin} min before the last ride", "${a.warnMin} דקות לפני הנסיעה האחרונה")
-    return "$days · ${hhmm(a.from * 60)}-${hhmm(a.to * 60)}"
+    // The hours as one left-to-right piece: with AM and PM, Hebrew put the later time first ("9:00 AM-8:00 AM").
+    return "$days · ${T.ltr("${hhmm(a.from * 60)}-${hhmm(a.to * 60)}")}"
 }
 
 // "12, 18", or "To Tel Aviv Center" at a station: what an alert is for.

@@ -8,7 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.megabytes
 import java.io.File
@@ -22,7 +24,8 @@ import java.util.zip.GZIPInputStream
 
 // A map's files on the phone, fetched once from Kav's GitHub releases. Each file is checked against the SHA-256 Kav was
 // built with before anything reads it, a download stopped half way goes on from where it got to, and every map type
-// drawn from the same files shares the pack, its one download and its state (MapPacks).
+// drawn from the same files shares the pack, its one download and its state (MapPacks). A download that fails tries
+// again by itself, after a pause that grows with each failure or at once when the network comes back.
 class MapPack(
     val id: String,
     // Its folder in the app's files.
@@ -38,8 +41,30 @@ class MapPack(
     sealed interface State {
         data object Missing : State
         data class Downloading(val progress: Float) : State
-        data class Failed(val why: String) : State
+        data class Failed(val why: Why) : State
         data object Ready : State
+    }
+
+    // Why a download failed, put in words in the language shown at the time it's read (text).
+    sealed interface Why {
+        data object Connection : Why
+        data object Space : Why
+        // The whole file came, and its hash wasn't the one Kav was built with: it was thrown away.
+        data object NotTheFile : Why
+        data object NotKept : Why
+        data class Http(val code: Int) : Why
+        // The connection dropped after this many MB.
+        data class Cut(val mb: Long) : Why
+
+        fun text(): String = when (this) {
+            Connection -> T("Check the connection and try again.", "בדקו את החיבור ונסו שוב.")
+            Space -> T("There isn't enough space on the phone. Free some and try again.", "אין מספיק מקום בטלפון. פנו מקום ונסו שוב.")
+            NotTheFile -> T("The download wasn't the file Kav expects, so it was thrown away. Try again.",
+                "ההורדה לא הייתה הקובץ ש-Kav מצפה לו, ולכן נמחקה. נסו שוב.")
+            NotKept -> T("Could not keep the download", "לא ניתן היה לשמור את ההורדה")
+            is Http -> T("Download HTTP $code", "הורדה נכשלה, שגיאת HTTP $code")
+            is Cut -> T("Interrupted at $mb MB, try again", "ההורדה נקטעה אחרי ${megabytes(mb)}, נסו שוב")
+        }
     }
 
     var state by mutableStateOf<State>(State.Missing)
@@ -66,26 +91,92 @@ class MapPack(
         if (state !is State.Downloading) state = if (onPhone(files)) State.Ready else State.Missing
     }
 
-    fun download(files: File) = synchronized(this) {
-        if (job?.isActive == true) return@synchronized
+    // The rider asked for it (Settings): it goes on over mobile data too, and a file that failed its check is tried again.
+    @Volatile private var asked = false
+    // Whether the network is metered now, for a download the rider didn't ask for: it waits for one that isn't.
+    @Volatile private var metered: () -> Boolean = { false }
+    // Downloads thrown away for their hash in this run of Kav. After BAD_FILES it rests until Kav starts again.
+    @Volatile private var badFiles = 0
+    // Ends a pause between tries early.
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    internal var firstPauseMs = FIRST_PAUSE_MS
+
+    // The rider's Download: now, on any network.
+    fun download(files: File) {
+        asked = true
+        badFiles = 0
+        start(files)
+    }
+
+    // By itself, on a network that isn't metered (MapFile.fetch): as Kav opens, and again whenever the network changes.
+    // One already going takes it as a sign the network is back, and tries again at once.
+    fun fetchByItself(files: File, metered: () -> Boolean) {
+        this.metered = metered
+        start(files)
+    }
+
+    private fun start(files: File) = synchronized(this) {
+        if (job?.isActive == true) { wake.trySend(Unit); return@synchronized }
         if (onPhone(files)) { state = State.Ready; return@synchronized }
-        state = State.Downloading(0f)
-        job = MapPacks.scope.launch {
-            try {
-                var done = 0L
-                for (part in parts) {
-                    if (!has(files, part)) fetch(files, part) { got ->
-                        state = State.Downloading(((done + got).toFloat() / bytes).coerceIn(0f, 1f))
-                    }
-                    done += part.bytes
-                }
-                state = State.Ready
+        if (!asked && (metered() || badFiles >= BAD_FILES)) return@synchronized
+        job = MapPacks.scope.launch { keepTrying(files) }
+    }
+
+    private suspend fun keepTrying(files: File) {
+        var failures = 0
+        while (true) {
+            state = State.Downloading(0f)
+            val failed = try {
+                fetchAll(files)
+                null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e("KavMap", "$id download failed", e)
-                state = State.Failed(why(e))
+                e
             }
+            if (failed == null) { state = State.Ready; return }
+            // Mobile data came in place of Wi-Fi: what came stays, for the next network that isn't metered.
+            if (failed is Paused) { state = State.Missing; return }
+            android.util.Log.e("KavMap", "$id download failed", failed)
+            val why = why(failed)
+            state = State.Failed(why)
+            // Kav's file isn't what's there: it rests, Failed, until Kav starts again or the rider taps again.
+            if (why == Why.NotTheFile && ++badFiles >= BAD_FILES) { asked = false; return }
+            // Only a change that comes during the pause ends it: the network's first word as Kav opens comes while
+            // the first try is going.
+            wake.tryReceive()
+            withTimeoutOrNull(pause(++failures, firstPauseMs)) { wake.receive() }
+            if (!asked && metered()) { state = State.Missing; return }
+        }
+    }
+
+    // The background check's turn (Checks): one go, on this thread, unless a download is going already.
+    fun fetchOnce(files: File, metered: () -> Boolean) {
+        synchronized(this) {
+            if (job?.isActive == true || onPhone(files) || metered() || badFiles >= BAD_FILES) return
+            this.metered = metered
+        }
+        try {
+            fetchAll(files)
+            state = State.Ready
+        } catch (e: Exception) {
+            android.util.Log.w("KavMap", "$id background download", e)
+            state = if (onPhone(files)) State.Ready else State.Missing
+        }
+    }
+
+    // One at a time: Kav's own tries and the background check's go would otherwise write the same file together, and
+    // the second finds what the first brought.
+    private val fetching = Any()
+
+    private fun fetchAll(files: File) = synchronized(fetching) {
+        var done = 0L
+        for (part in parts) {
+            if (!has(files, part)) fetch(files, part) { got ->
+                if (!asked && metered()) throw Paused()
+                state = State.Downloading(((done + got).toFloat() / bytes).coerceIn(0f, 1f))
+            }
+            done += part.bytes
         }
     }
 
@@ -95,14 +186,16 @@ class MapPack(
         if (download.length() > part.bytes) download.delete()
         val have = if (download.length() >= part.bytes) download.length() else try {
             get(part, download, progress)
-        } catch (e: HttpError) {
+        } catch (e: Said) {
+            throw e
+        } catch (e: Paused) {
             throw e
         } catch (e: IOException) {
-            // The connection dropped: what came stays, and Try again goes on from there.
+            // The connection dropped: what came stays, and the next try goes on from there.
             if (download.length() == 0L) throw e
             download.length()
         }
-        if (have != part.bytes) throw Said(T("Interrupted at ${have shr 20} MB, try again", "ההורדה נקטעה אחרי ${megabytes(have shr 20)}, נסו שוב"))
+        if (have != part.bytes) throw Said(Why.Cut(have shr 20))
         place(dir, part, download)
     }
 
@@ -123,7 +216,7 @@ class MapPack(
             200 -> have = 0
             206 -> {}
             416 -> { c.disconnect(); return into.length() }
-            else -> { c.disconnect(); throw HttpError(T("Download HTTP ${c.responseCode}", "הורדה נכשלה, שגיאת HTTP ${c.responseCode}")) }
+            else -> { c.disconnect(); throw Said(Why.Http(c.responseCode)) }
         }
         try {
             c.inputStream.use { input ->
@@ -152,9 +245,10 @@ class MapPack(
         if (from > 0) setRequestProperty("Range", "bytes=$from-")
     }
 
-    // A failure Kav says in its own words, in the rider's language; what the system throws is in English (why).
-    private open class Said(message: String) : IOException(message)
-    private class HttpError(message: String) : Said(message)
+    // A failure Kav knows the reason for; what the system throws is in English (why).
+    private class Said(val why: Why) : IOException(why.toString())
+    // A download the rider didn't ask for, stopped as the network became metered.
+    private class Paused : IOException("metered")
 
     companion object {
         const val PART = ".part"
@@ -162,13 +256,21 @@ class MapPack(
         // Written into a folder once all of it is unpacked, with the hash of what it came from.
         const val DONE = ".kav-unpacked"
 
-        // What a failed download says: Kav's own words when it said why, otherwise what most likely went wrong, in place
-        // of the system's English.
-        internal fun why(e: Exception): String = when {
-            e is Said -> e.message.orEmpty()
-            generateSequence<Throwable>(e) { it.cause }.any { t -> t.message?.let { "ENOSPC" in it || "No space left" in it } == true } ->
-                T("There isn't enough space on the phone. Free some and try again.", "אין מספיק מקום בטלפון. פנו מקום ונסו שוב.")
-            else -> T("Check the connection and try again.", "בדקו את החיבור ונסו שוב.")
+        // Files thrown away for their hash before a download the rider didn't ask for rests until Kav starts again.
+        const val BAD_FILES = 3
+        const val FIRST_PAUSE_MS = 30_000L
+        private const val LONGEST_PAUSE_MS = 30 * 60_000L
+
+        // The pause after the nth failure in a row: 30 s, then twice as long each time, at most half an hour.
+        internal fun pause(failures: Int, first: Long = FIRST_PAUSE_MS): Long =
+            (first shl (failures - 1).coerceIn(0, 10)).coerceAtMost(LONGEST_PAUSE_MS)
+
+        // Why a download failed: Kav's own reason when it knows it, otherwise what most likely went wrong, in place of
+        // the system's English.
+        internal fun why(e: Exception): Why = when {
+            e is Said -> e.why
+            generateSequence<Throwable>(e) { it.cause }.any { t -> t.message?.let { "ENOSPC" in it || "No space left" in it } == true } -> Why.Space
+            else -> Why.Connection
         }
 
         // A whole download gets its file's name, or is unpacked into its folder, only if its hash is the one Kav was
@@ -176,8 +278,7 @@ class MapPack(
         internal fun place(dir: File, part: Part, download: File) {
             if (!sha256(download).equals(part.sha256, ignoreCase = true)) {
                 download.delete()
-                throw Said(T("The download wasn't the file Kav expects, so it was thrown away. Try again.",
-                    "ההורדה לא הייתה הקובץ ש-Kav מצפה לו, ולכן נמחקה. נסו שוב."))
+                throw Said(Why.NotTheFile)
             }
             val kept = File(dir, part.kept)
             if (part.unpacked) {
@@ -186,9 +287,9 @@ class MapPack(
                 TarGz.unpack(download, temp)
                 File(temp, DONE).writeText(part.sha256)
                 kept.deleteRecursively()
-                if (!temp.renameTo(kept)) throw Said(T("Could not keep the download", "לא ניתן היה לשמור את ההורדה"))
+                if (!temp.renameTo(kept)) throw Said(Why.NotKept)
                 download.delete()
-            } else if (!download.renameTo(kept)) throw Said(T("Could not keep the download", "לא ניתן היה לשמור את ההורדה"))
+            } else if (!download.renameTo(kept)) throw Said(Why.NotKept)
         }
 
         fun sha256(f: File): String {
@@ -225,6 +326,15 @@ object MapPacks {
     ))
 
     val all = listOf(STANDARD, OPENFREEMAP)
+
+    // Where Kav's own map is read from, a piece at a time as it's looked at, until its file is on the phone. Whoever
+    // serves it sees which pieces a phone asks for: roughly where its rider is looking.
+    private val ONLINE = STANDARD.parts[0].url
+
+    // Kav's own map for MapLibre: the file on the phone, or the same file where it's kept.
+    internal fun tiles(files: File): String =
+        if (STANDARD.onPhone(files)) "pmtiles://file://" + STANDARD.file(files, STANDARD.parts[0]).absolutePath
+        else "pmtiles://$ONLINE"
 
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

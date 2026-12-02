@@ -752,7 +752,10 @@ private fun threeDigitPlate(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, getOff: (() -> Unit)? = null, onBoard: () -> Unit) {
+private fun LineAtStop(
+    net: Net, routes: Set<Int>, stop: Int, last: Boolean, getOff: (() -> Unit)? = null,
+    late: Pair<KavLive.Lateness, Set<Int>>? = null, onBoard: () -> Unit,
+) {
     // Counted by the clock now, every second, as the stop's board and the trip page are.
     val now = rememberClockSec()
     // The schedule is the day's the rider picks: today's, or any of the six days after it, which the timetable has.
@@ -781,7 +784,7 @@ private fun LineAtStop(net: Net, routes: Set<Int>, stop: Int, last: Boolean, get
             last -> LiveText(T("This line ends here.", "הקו מסתיים כאן."), style = K.type.body.tabular)
             next.isEmpty() && train -> LiveText(T("No more trains on this line today.", "אין עוד רכבות בקו הזה היום."), style = K.type.body.tabular)
             next.isEmpty() -> LiveText(T("No more buses on this line today.", "אין עוד יציאות בקו הזה היום."), style = K.type.body.tabular)
-            else -> NextTimes(next, shownAt, now)
+            else -> NextTimes(next, shownAt, now, rememberUsual(late, now))
         }
         androidx.compose.animation.AnimatedVisibility(
             all,
@@ -902,10 +905,22 @@ private fun rememberStopLive(net: Net, stop: Int): Pair<List<LiveAt>, Int> {
     return live to shownAt
 }
 
+// Which of a stop card's next times the usual lateness goes after: once, after the last timetable time (none on the
+// board, or one there not yet out, with no live time), -1 when all are live.
+internal fun usualTagAt(next: List<LineNext>): Int =
+    next.indexOfLast { it.live == null || it.live.state == Transit.TimeState.STATIC }
+
 // "Next:" and a line's next times at a stop, each with its mark as the stop's board has it: the live mark coloured as
 // sure as the time is, else the signal struck through, the time grey.
 @Composable
-private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int) {
+private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int? = null) {
+    // In Hebrew in the header's words: a sign beside a number reads the wrong way round from right to left. Unbroken
+    // spaces, so it wraps whole rather than inside its brackets.
+    val usualTag = usual?.let { u ->
+        if (u > 0) T(" (usually\u00A0+$u\u00A0min)", " (בדרך\u00A0כלל\u00A0מאחר\u00A0ב-\u2060$u\u00A0דק׳)")
+        else T(" (usually\u00A0$u\u00A0min)", " (בדרך\u00A0כלל\u00A0מקדים\u00A0ב-\u2060${-u}\u00A0דק׳)")
+    }
+    val tagAt = if (usualTag == null) -1 else usualTagAt(next)
     LiveText(
         androidx.compose.ui.text.buildAnnotatedString {
             append(T("Next: ", "הבאים: "))
@@ -914,6 +929,7 @@ private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int) {
                 appendInlineContent("mark$i", "·")
                 withStyle(androidx.compose.ui.text.SpanStyle(color = n.live?.let(::depColour) ?: K.scheduled)) {
                     append(countdown(n.at, shownAt, clock) ?: hhmm(n.at))
+                    if (i == tagAt && usualTag != null) append(usualTag)
                 }
             }
         },
@@ -1287,6 +1303,25 @@ internal fun lateLine(late: KavLive.Lateness, routes: Set<Int>, band: String, to
     }
     val on = Math.round(f.onTime / 100.0).toInt()
     return lead + phrase + T(" · on time $on of 10", " · בזמן $on מתוך 10")
+}
+
+// How many minutes late the way usually runs in this band of the week (the server's figures, as lateLine says them), when
+// it is 2 or more either way; null otherwise, or without figures for the band.
+internal fun usualShiftMin(late: KavLive.Lateness, routes: Set<Int>, band: String, today: java.time.LocalDate): Int? {
+    val made = runCatching { java.time.LocalDate.parse(late.made) }.getOrNull() ?: return null
+    if (made.isBefore(today.minusDays(LATE_STALE_DAYS))) return null
+    val f = routes.mapNotNull { late.routes[it]?.get(band) }.maxByOrNull { it.runs } ?: return null
+    val m = Math.round(f.late / 60.0).toInt()
+    return m.takeIf { it >= 2 || it <= -2 }
+}
+
+// How late a way usually runs in this band of the week, beside a stop card's timetable times (Shown.usualLate): from the
+// figures the line page's header has, and the routes they're for (late), looked at again as the clock moves on.
+@Composable
+private fun rememberUsual(late: Pair<KavLive.Lateness, Set<Int>>?, now: Int): Int? {
+    val band = remember(now / 60) { lateBand(java.util.Calendar.getInstance(ISRAEL)) }
+    return if (!Shown.usualLate) null
+        else late?.let { (l, routes) -> usualShiftMin(l, routes, band, java.time.LocalDate.now(ISRAEL.toZoneId())) }
 }
 
 // Figures made more than this many days before today aren't shown (live.py LATENESS_STALE).
@@ -2128,7 +2163,10 @@ private fun LinePage(
                         transitionSpec = { fadeIn(tween(220, delayMillis = WAY_SWITCH_MS)) togetherWith fadeOut(tween(120)) },
                         contentKey = { it.key }, label = "way",
                     ) { l ->
-                        PageStops(model, net, line, l.way, routes, l.rows, l.keys, listFor(l.key), opened[l.key], ::getOff) { k ->
+                        PageStops(
+                            model, net, line, l.way, routes, l.rows, l.keys, listFor(l.key), opened[l.key], ::getOff,
+                            late = lateness?.takeIf { l.way == way }?.let { it to live.routes },
+                        ) { k ->
                             if (k == null) opened.remove(l.key) else opened[l.key] = k
                         }
                     }
@@ -2215,7 +2253,9 @@ private object StopTimes {
 @Composable
 private fun PageStops(
     model: KavModel, net: Net, line: Schedules.Line?, way: Schedules.Way?, routes: Set<Int>, rows: List<PageStop>,
-    keys: List<String>, state: LazyListState, open: String?, onGetOff: (List<PageStop>, Int) -> Unit, onOpen: (String?) -> Unit,
+    keys: List<String>, state: LazyListState, open: String?, onGetOff: (List<PageStop>, Int) -> Unit,
+    // The way's usual lateness as the page's header has it, and the routes it's for (ScheduleAtStop).
+    late: Pair<KavLive.Lateness, Set<Int>>? = null, onOpen: (String?) -> Unit,
 ) {
     // What each stop's part (line.stop) is told of the line, as the page's other parts are.
     val first = routes.minOrNull()
@@ -2295,9 +2335,9 @@ private fun PageStops(
                         if (provided && way != null && line != null) {
                             ScheduleAtStop(net, s.week, line, way, i, last = i == rows.lastIndex, alight = i in way.alight, board = s.week.takeIf { it >= 0 }?.let { at ->
                                 { model.openStation(at) }
-                            }, getOff = getOff)
+                            }, getOff = getOff, late = late)
                         } else if (s.week >= 0) {
-                            LineAtStop(net, routes, s.week, last = i == rows.lastIndex, getOff = getOff) { model.openStation(s.week) }
+                            LineAtStop(net, routes, s.week, last = i == rows.lastIndex, getOff = getOff, late = late) { model.openStation(s.week) }
                         }
                     }
                 }
@@ -2357,7 +2397,7 @@ private fun scheduleNextStart(net: Net, line: Schedules.Line, way: Schedules.Way
 @Composable
 private fun ScheduleAtStop(
     net: Net, stop: Int, line: Schedules.Line, way: Schedules.Way, at: Int, last: Boolean, alight: Boolean, board: (() -> Unit)?,
-    getOff: (() -> Unit)? = null,
+    getOff: (() -> Unit)? = null, late: Pair<KavLive.Lateness, Set<Int>>? = null,
 ) {
     val now = rememberClockSec()
     var times by remember(way.id, at) { mutableStateOf(if (last || alight) emptyList() else StopTimes.get(way, at)) }
@@ -2378,11 +2418,12 @@ private fun ScheduleAtStop(
     // As the stop's board has the provider's departures (scheduleRows): each with the live time of its bus.
     val (live, shownAt) = rememberStopLive(net, if (last || alight) -1 else stop)
     val next = remember(list, live, shownAt) { providerNext(list, line.number, shownAt, live) }
+    val usual = rememberUsual(late, now)
     Column(
         Modifier.fillMaxWidth().padding(start = K.gap3 + 18.dp + K.gap3, end = K.gap3, bottom = K.gap3),
         verticalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
-        if (next.isNotEmpty()) NextTimes(next, shownAt, now)
+        if (next.isNotEmpty()) NextTimes(next, shownAt, now, usual)
         else LiveText(
             when {
                 last -> T("This line ends here.", "הקו מסתיים כאן.")

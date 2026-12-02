@@ -37,7 +37,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -1830,8 +1829,6 @@ fun TileMap(
     status: (@Composable () -> Unit)? = null,
     controls: (@Composable () -> Unit)? = null,
     attribution: Boolean = true,
-    // The map read from GitHub while it isn't on the phone yet: a preview, as setup shows before the download.
-    remote: Boolean = false,
     // Once it has drawn all it shows.
     onDrawn: (() -> Unit)? = null,
     // Home reveals the ready map without another fade after the launch screen's own reveal.
@@ -2101,23 +2098,21 @@ fun TileMap(
     val type = MapFile.type
     val provider = MapFile.provider(type)
     val onPhone = provider.pack.state is MapPack.State.Ready
-    val mapReady = onPhone || !provider.needsPack || remote
     val labels = MapFile.labels
     // Another map type, or its names in another language, is a new picture: the map fades out, and in again once the
     // new one is drawn whole.
     var drawnAs by remember { mutableStateOf(type to labels) }
-    LaunchedEffect(map, mapReady, onPhone, K.look, type, labels, MapFile.buildings3d, K.mapTone) {
+    LaunchedEffect(map, onPhone, K.look, type, labels, MapFile.buildings3d, K.mapTone) {
         if (type to labels != drawnAs) {
             drawnAs = type to labels
             if (drawn) animate(showing(), 0f, animationSpec = tween(150)) { v, _ -> show(v) }
             drawn = false
         }
-        if (!mapReady) return@LaunchedEffect
         // A coarse tile four zooms up is drawn first wherever the map moves to, from the phone's own tiles too: with
         // none (0), a trip view's camera moving to its next step showed the style's ground in black chunks until the
         // new tiles were in.
         map?.setPrefetchZoomDelta(4)
-        val json = MapFile.styleJson(ctx, type, K.look, labels, preview = remote, tone = K.mapTone) ?: return@LaunchedEffect
+        val json = MapFile.styleJson(ctx, type, K.look, labels, tone = K.mapTone)
         val kept = pooled?.style
         if (style == null && json == held[0] && kept != null && kept.isFullyLoaded) style = kept
         else {
@@ -3226,14 +3221,6 @@ fun TileMap(
                 }),
         )
 
-        if (!mapReady) MapDownloadCard(
-            provider.pack, type == MapFile.Type.SATELLITE,
-            Modifier.align(Alignment.TopStart)
-                .padding(start = with(density) { padL.toDp() }, top = with(density) { padT.toDp() })
-                .size(with(density) { (w - padL - padR).coerceAtLeast(1f).toDp() },
-                    with(density) { (h - padT - padB).coerceAtLeast(1f).toDp() }),
-        )
-
         // One row, so a long status wraps instead of running under the buttons.
         Row(
             Modifier.align(Alignment.TopStart).fillMaxWidth()
@@ -3245,7 +3232,7 @@ fun TileMap(
         ) {
             Box(Modifier.weight(1f)) { status?.invoke() }
             controls?.invoke()
-            val showHeadingControl = headingTarget != null && follow == null && away == null && mapReady
+            val showHeadingControl = headingTarget != null && follow == null && away == null
             if (showHeadingControl) {
                 val turning = headingUp && !camera.manual
                 CompositionLocalProvider(LocalLiquidBackdrop provides null) {
@@ -3357,9 +3344,9 @@ private class PulseClock {
 // filling in. It takes no room and isn't seen or read out.
 @Composable
 fun MapWarmUp(here: Pair<Double, Double>?) {
-    // Only a map drawn from the phone: one that loads online would ask its server for where the rider is, unasked.
-    val provider = MapFile.provider()
-    if (MapPool.warmed || MapPool.resting || provider.online() || provider.pack.state !is MapPack.State.Ready) return
+    // Only a map Home may draw too (HomeMap.draws): one that loads online would ask its server for where the rider is,
+    // unasked.
+    if (MapPool.warmed || MapPool.resting || !HomeMap.draws(MapFile.provider())) return
     // 0: not yet, 1: where the rider is, 2: the latest route, in its trip page's map (RouteMap). The same map goes on
     // from one to the other: given back to the pool between them, its surface was let go and made again for nothing.
     var step by remember { mutableIntStateOf(0) }
@@ -3424,43 +3411,5 @@ internal fun MapAttribution(modifier: Modifier = Modifier) {
                 shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = .8f), blurRadius = 3f),
             ) else androidx.compose.ui.text.TextStyle.Default,
         )
-    }
-}
-
-@Composable
-private fun MapDownloadCard(pack: MapPack, satellite: Boolean, modifier: Modifier) {
-    val ctx = LocalContext.current
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.padding(K.gap4).panel(K.rCard).padding(K.gap4),
-            verticalArrangement = Arrangement.spacedBy(K.gap2),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            when (val s = pack.state) {
-                is MapPack.State.Downloading -> {
-                    // The bar fills smoothly between ticks, and the percentage rolls.
-                    val fill by animateFloatAsState(s.progress.coerceIn(0.02f, 1f), tween(300), label = "mapDownload")
-                    Box(Modifier.width(160.dp).height(6.dp).clip(K.capsule).background(K.surface4)) {
-                        Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(K.accent))
-                    }
-                    LiveText(T("Downloading… ${(s.progress * 100).toInt()}%", "מורידים… ${(s.progress * 100).toInt()}%"), style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 12.sp), color = K.dim)
-                }
-                else -> {
-                    Text(T("Download the map", "הורדת המפה"), style = K.type.bodyStrong)
-                    Text(
-                        if (satellite) T(
-                            "Satellite's names come from Kav's map on your phone: about ${pack.bytes shr 20} MB for all of Israel, once.",
-                            "השמות במפת הלוויין מגיעים מהמפה של Kav בטלפון: כ-${pack.bytes shr 20} מגה-בייט לכל ישראל, פעם אחת.",
-                        ) else T(
-                            "About ${pack.bytes shr 20} MB for all of Israel, once. Then it works with no signal.",
-                            "כ-${pack.bytes shr 20} מגה-בייט לכל ישראל, פעם אחת. אחר כך היא עובדת גם בלי קליטה.",
-                        ),
-                        style = K.type.subhead,
-                    )
-                    if (s is MapPack.State.Failed) Text(T("Couldn't download it. ${s.why}", "ההורדה נכשלה. ${s.why}"), style = K.type.subhead, color = K.critical)
-                    KavButton(if (s is MapPack.State.Failed) T("Try again", "נסו שוב") else T("Download", "הורדה"), { pack.download(ctx.applicationContext.filesDir) })
-                }
-            }
-        }
     }
 }

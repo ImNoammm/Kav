@@ -537,11 +537,11 @@ internal fun MapChoices() {
     InfoHeader(
         T("Provider", "ספק"),
         T(
-            "Kav's map is on your phone and works offline. The others load as you look, so their provider sees the area you view.",
-            "המפה של Kav נמצאת בטלפון ועובדת בלי אינטרנט. האחרות נטענות בזמן הצפייה, ולכן הספק שלהן רואה את האזור שאתם צופים בו.",
+            "Kav's map downloads to your phone by itself on Wi-Fi and then works offline. Until then it loads as you look, like the others, so its provider sees the area you view.",
+            "המפה של Kav יורדת לטלפון לבד בWi-Fi ואז עובדת בלי אינטרנט. עד אז היא נטענת בזמן הצפייה, כמו האחרות, ולכן הספק שלה רואה את האזור שאתם צופים בו.",
         ),
     )
-    fun pick(t: MapFile.Type) { MapFile.type = t; Prefs.setMapType(ctx, t) }
+    fun pick(t: MapFile.Type) { MapFile.type = t; Prefs.setMapType(ctx, t); MapFile.fetch(ctx) }
     val providers = MAP_PROVIDERS
     val at = providers.indexOfFirst { MapFile.type in it.second }
     // A provider's first map when it's picked.
@@ -610,7 +610,7 @@ private fun mapSummary(): String {
         when {
             type == MapFile.Type.SATELLITE -> T("photos from Esri", "תצלומים מ-Esri")
             p is uk.noammm.kav.data.GovMap -> T("loads from GovMap", "נטענת מ-GovMap")
-            p.online() -> T("loads from OpenFreeMap", "נטענת מ-OpenFreeMap")
+            p is uk.noammm.kav.data.MapTileProvider.OpenFreeMap && p.online() -> T("loads from OpenFreeMap", "נטענת מ-OpenFreeMap")
             p.pack.state is MapPack.State.Ready -> T("on your phone", "בטלפון")
             else -> T("not downloaded yet", "עוד לא הורדה")
         },
@@ -649,10 +649,10 @@ private fun MapDownload() {
                         val failed = shown as? MapPack.State.Failed
                         Text(
                             when {
-                                failed != null -> T("Couldn't download. ${failed.why}", "ההורדה לא הצליחה. ${failed.why}").trim()
-                                !provider.needsPack -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
+                                failed != null -> T("Couldn't download. ${failed.why.text()}", "ההורדה לא הצליחה. ${failed.why.text()}").trim()
+                                !provider.fetchesPack -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
                                 MapFile.type == MapFile.Type.SATELLITE -> T("For the names on the photos · $size", "לשמות שעל התצלומים · $size")
-                                else -> T("Needed for this map · $size", "נדרשת למפה הזו · $size")
+                                else -> T("Works offline too · $size", "עובדת גם בלי אינטרנט · $size")
                             },
                             style = K.type.subhead, color = if (failed != null) K.critical else K.textSecondary,
                         )
@@ -725,6 +725,16 @@ internal fun PlanChoices(model: KavModel) {
                     { AccessibleGlyph(toggleInk(Shown.accessibility), 18.dp) }) { on ->
                     Shown.accessibility = on; Prefs.setShowAccessibility(ctx, on)
                 }
+            }
+            row {
+                ToggleRow(
+                    T("Usual lateness on timetable times", "איחור רגיל ליד זמני הלוח"), Shown.usualLate,
+                    { Icon(Icons.Rounded.NewReleases, null, tint = toggleInk(Shown.usualLate), modifier = Modifier.size(22.dp)) },
+                    info = T(
+                        "On a line's stop card, a time with no live position says how late the line usually runs then, from Kav's server.",
+                        "בכרטיס התחנה של קו, זמן בלי מיקום חי מראה בכמה הקו מאחר בדרך כלל באותה שעה, לפי השרת של Kav.",
+                    ),
+                ) { on -> Shown.usualLate = on; Prefs.setUsualLate(ctx, on) }
             }
             row {
                 ToggleRow(T("Emissions", "פליטות"), Shown.co2, { GlobeGlyph(toggleInk(Shown.co2), K.surface1, 18.dp) }) { on ->

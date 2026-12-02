@@ -13,8 +13,8 @@ import uk.noammm.kav.ui.Lang
 import uk.noammm.kav.ui.Look
 
 object MapFile {
-    // The map Kav draws (Settings, Map): its own, kept on the phone; satellite photos under its names; or one of
-    // OpenFreeMap's four, kept on the phone or loaded from OpenFreeMap as the map is looked at.
+    // The map Kav draws (Settings, Map): its own, kept on the phone and read online until it's there; satellite photos
+    // under its names; or one of OpenFreeMap's four, kept on the phone or loaded from OpenFreeMap as the map is looked at.
     enum class Type { STANDARD, SATELLITE, LIBERTY, BRIGHT, DARK, FIORD, GOVMAP, GOVMAP_PHOTO }
 
     var type by mutableStateOf(Type.STANDARD)
@@ -45,7 +45,52 @@ object MapFile {
 
     fun credit(t: Type = type) = provider(t).credit
 
-    fun init(ctx: Context) = MapPacks.init(ctx.applicationContext.filesDir)
+    fun init(ctx: Context) {
+        MapPacks.init(ctx.applicationContext.filesDir)
+        watch(ctx.applicationContext)
+        fetch(ctx)
+    }
+
+    // The network Kav is on now is metered (mobile data), as the phone said last.
+    @Volatile private var metered = true
+    private var watching = false
+
+    // The map picked comes to the phone by itself when its pack does (MapTileProvider.fetchesPack), on a network that
+    // isn't metered: as Kav opens, when the map is picked, and when the network changes, which also ends a failed
+    // download's pause.
+    fun fetch(ctx: Context) {
+        provider().takeIf { it.fetchesPack }?.pack?.fetchByItself(ctx.applicationContext.filesDir) { metered }
+    }
+
+    // The background check's turn while Kav isn't in front (Checks), in a run of Kav that may have read no settings.
+    fun fetchInBackground(ctx: Context, picked: Type) {
+        val pack = provider(picked).takeIf { it.fetchesPack }?.pack ?: return
+        val net = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val files = ctx.applicationContext.filesDir
+        pack.refresh(files)
+        pack.fetchOnce(files) { net.isActiveNetworkMetered }
+    }
+
+    // Each change of the network: one that came back, or that stopped or started being metered. Signal changes
+    // alone change nothing.
+    @Synchronized private fun watch(app: Context) {
+        if (watching) return
+        watching = true
+        val net = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        metered = net.isActiveNetworkMetered
+        net.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            private var back = false
+            override fun onAvailable(network: android.net.Network) { back = true }
+            override fun onLost(network: android.net.Network) { metered = true }
+            override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                val now = !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                if (now == metered && !back) return
+                metered = now
+                back = false
+                fetch(app)
+            }
+        })
+    }
 
     // Each style is made off the main thread once and kept: reading, parsing and changing a whole style is work a screen
     // opening shouldn't wait for, and a kept map (MapPool) knows its style by the same text.
@@ -54,14 +99,14 @@ object MapFile {
     }
 
     // tone: a theme's colors for Kav's own map (K.mapTone); every other map type is drawn as it is.
-    suspend fun styleJson(ctx: Context, t: Type, look: Look, labels: Lang, preview: Boolean, tone: Looks.MapTone? = null): String? {
+    suspend fun styleJson(ctx: Context, t: Type, look: Look, labels: Lang, tone: Looks.MapTone? = null): String {
         val p = provider(t)
         val toned = tone?.takeIf { t == Type.STANDARD }
-        val key = "$t|$look|$labels|$preview|${p.pack.state is MapPack.State.Ready}|$buildings3d|${ctx.resources.displayMetrics.density}|$toned"
+        val key = "$t|$look|$labels|${p.pack.state is MapPack.State.Ready}|$buildings3d|${ctx.resources.displayMetrics.density}|$toned"
         synchronized(made) { made[key] }?.let { return it }
         val json = withContext(Dispatchers.Default) {
-            p.style(ctx, look, labels, preview)?.let { if (toned != null) toned(it, toned) else it }?.toString()
-        } ?: return null
+            p.style(ctx, look, labels).let { if (toned != null) toned(it, toned) else it }.toString()
+        }
         synchronized(made) { made[key] = json }
         return json
     }
