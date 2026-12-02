@@ -708,8 +708,8 @@ private fun boardLine(net: Net, stop: Int, row: BoardRow, live: List<LiveAt>, tr
     )
 }
 
-// Whether the stop has lines or train ends to alert for: linesAt or endsAt not empty, told at the first departure that
-// has one rather than by listing the week's.
+// Whether the stop has lines or train stations to alert for: linesAt or stationsAfter not empty, told at the first
+// departure that has one rather than by listing the week's.
 private fun alertable(net: Net, stop: Int): Boolean {
     for (i in net.dStart[stop] until net.dStart[stop + 1]) {
         val t = net.tripOf(net.dConn[i])

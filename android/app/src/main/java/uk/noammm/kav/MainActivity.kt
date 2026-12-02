@@ -1991,6 +1991,9 @@ object Prefs {
     fun lineAlerts(ctx: Context): List<LineAlert> = LineAlert.list(store(ctx).getString("lineAlerts", null))
     fun setLineAlerts(ctx: Context, alerts: List<LineAlert>) =
         store(ctx).edit().putString("lineAlerts", LineAlert.json(alerts)).apply()
+    // Whether Kav has asked once to set the alerts' alarms to the minute (Android 12 and up).
+    fun exactAsked(ctx: Context): Boolean = store(ctx).getBoolean("exactAsked", false)
+    fun setExactAsked(ctx: Context) = store(ctx).edit().putBoolean("exactAsked", true).apply()
 
     // An alert swiped away stays quiet until its window ends.
     fun alertQuietUntil(ctx: Context, id: Long): Long =
