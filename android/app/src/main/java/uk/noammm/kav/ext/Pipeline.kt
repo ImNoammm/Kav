@@ -436,7 +436,7 @@ object Pipeline {
         val ride = l.kind == Transit.LegKind.RIDE
         val toStop = if (l.kind == Transit.LegKind.WAIT) l.fromStop else l.toStop
         return JSONObject().put("kind", l.kind.name.lowercase()).put("dep", l.dep).put("arr", l.arr).put("metres", l.meters)
-            .put("insideMetres", l.insideMeters).put("from", point(l.fromStop, l.shape.firstOrNull())).put("to", point(toStop, l.shape.lastOrNull()))
+            .put("insideMetres", l.insideMeters).put("insideSeconds", l.insideSeconds).put("from", point(l.fromStop, l.shape.firstOrNull())).put("to", point(toStop, l.shape.lastOrNull()))
             .put("line", if (ride) lineRef(l.lineId) ?: JSONObject.NULL else JSONObject.NULL)
             .put("lineNumber", if (ride) l.shortName.ifBlank { r.line(l.lineId)?.number.orEmpty() } else JSONObject.NULL)
             .put("mode", if (ride) mode(l, r) else -1).put("trip", if (ride) tripRef(l.tripId) ?: JSONObject.NULL else JSONObject.NULL)

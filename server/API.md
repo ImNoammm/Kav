@@ -308,8 +308,10 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
     less). Left out where any of it is unsure. `singles` beside it: the single fares added up, where a day pass made
     `fare` less.
 - **A leg's `k`**:
-  - `w` walk: `m` is metres. `turns` (optional) are `[direction, street, metres, lat, lon]`, from OpenTripPlanner's
-    walking steps.
+  - `w` walk: `m` is metres. `im` and `is` (optional), for a walk through a train or light rail station: its metres on
+    the station's paths, and the station's own seconds there (from its entrance to its platforms), which the walk's
+    time holds besides its metres on the street. `turns` (optional) are `[direction, street, metres, lat, lon]`, from
+    OpenTripPlanner's walking steps.
   - `b` cycle, `t` taxi (with `m`, and `from` and `to` as `[lat, lon]`), `x` waiting for the taxi to come.
   - `via` (optional, on any leg): the first leg on from a place on the way, with which place it is, counted from 1.
     The rider is at the place from the end of the leg before to this leg's `dep`. `stay` beside it: the seconds they

@@ -173,6 +173,7 @@ object JourneyFile {
             .put("fromStop", l.fromStop).put("toStop", l.toStop)
             .put("m", l.meters)
             .apply { if (l.insideMeters > 0) put("im", l.insideMeters) }
+            .apply { if (l.insideSeconds > 0) put("is", l.insideSeconds) }
             .put("deps", JSONArray().apply { l.nextDeps.forEach { put(json(it)) } })
             .put("name", l.shortName).put("pathway", l.pathway)
             .put("fare", l.fare).put("cur", l.currency)
@@ -196,7 +197,7 @@ object JourneyFile {
         dep = o.optLong("dep"), arr = o.optLong("arr"),
         stops = ints(o.optJSONArray("stops")).map(m::id),
         fromStop = m.id(o.optInt("fromStop", -1)), toStop = m.id(o.optInt("toStop", -1)),
-        meters = o.optInt("m"), insideMeters = o.optInt("im"),
+        meters = o.optInt("m"), insideMeters = o.optInt("im"), insideSeconds = o.optInt("is"),
         nextDeps = objects(o.optJSONArray("deps")).map { departure(it, m) },
         shortName = o.optString("name"), pathway = o.optBoolean("pathway"),
         fare = o.optInt("fare", -1), currency = o.optString("cur"),

@@ -4749,7 +4749,7 @@ def itineraries(doc, stops, lines, agencies, alike=False):
         named = {n.get("tag") for n in node.get("systemNotices") or []} - {WALK_FILTER}
         if bool(named) != alike or not all(t.startswith(SIMILAR_FILTER) for t in named):
             continue
-        legs, rides, inside, ends = [], 0, {}, {}
+        legs, rides, inside, ends, stations = [], 0, {}, {}, set()
         for leg in node["legs"]:
             # The planner's time, which its live updates have moved where a bus is on the road, and the timetable's.
             dep, arr = (epoch((leg[k].get("estimated") or {}).get("time") or leg[k]["scheduledTime"]) for k in ("start", "end"))
@@ -4765,6 +4765,8 @@ def itineraries(doc, stops, lines, agencies, alike=False):
                 ends[len(legs) - 1] = [round(sum(s.get("distance") or 0 for s in itertools.takewhile(
                     lambda s: s.get("bogusName") and s.get("streetName") == STATION_PATHWAY, steps)))
                     for steps in (leg.get("steps") or [], (leg.get("steps") or [])[::-1])]
+                if any(s.get("bogusName") and s.get("streetName") == STATION_PATHWAY for s in leg.get("steps") or []):
+                    stations.add(len(legs) - 1)
                 if leg["mode"] == "CAR":
                     legs[-1].update({"from": [leg["from"]["lat"], leg["from"]["lon"]], "to": [leg["to"]["lat"], leg["to"]["lon"]]})
                 legs[-1].update({k: leg[k] for k in ("via", "stay") if leg.get(k)})
@@ -4804,7 +4806,9 @@ def itineraries(doc, stops, lines, agencies, alike=False):
                          # A trip the timetable marks wheelchair accessible (trains are marked neither way).
                          "acc": (leg.get("trip") or {}).get("wheelchairAccessible") == "POSSIBLE"})
             legs[-1].update({k: leg[k] for k in ("via", "stay") if leg.get(k)})
+        metres = {i: l["m"] for i, l in enumerate(legs) if l["k"] == "w"}
         from_the_door(legs, ends)
+        in_stations(legs, inside, stations, metres)
         walk_at_pace(legs, inside)
         lean_first(legs)
         if not legs or not changes_kept(legs, lines):
@@ -4875,6 +4879,21 @@ def from_the_door(legs, ends):
         else:
             leg["arr"] = min(leg["arr"], leg["dep"] + street)
         leg["m"] -= inside
+
+
+def in_stations(legs, inside, stations, metres):
+    """Each walk through a station, as the app gets it: "im", its metres on the station's paths, and "is", the station's
+    own time there (stations.tsv's, through otp/prepare.py's pathways), which the walk's time holds besides its metres
+    on the street at the pace the planner walked them. inside: each walk's metres on a station's paths and stations the
+    walks that go through one, by their place in legs; metres: each walk's length before from_the_door(), whose part on
+    a station's paths it took off is no longer inside. Before walk_at_pace(), so the time is still the planner's."""
+    pace = PACE.get(rider()[0], PLANNER_WALK_SPEED)
+    for i in sorted(stations):
+        leg = legs[i]
+        im = max(0, inside.get(i, 0) - (metres.get(i, leg["m"]) - leg["m"]))
+        seconds = max(0, round(leg["arr"] - leg["dep"] - (leg["m"] - im) / pace))
+        if im or seconds:
+            leg.update({"im": im, "is": seconds})
 
 
 def walk_at_pace(legs, inside=None):

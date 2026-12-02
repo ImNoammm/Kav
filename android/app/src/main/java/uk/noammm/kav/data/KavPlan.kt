@@ -324,7 +324,7 @@ object KavPlan {
                 when (l.optString("k")) {
                     "w" -> legs += Transit.Leg(Transit.LegKind.WALK, dep = dep, arr = arr, meters = l.optInt("m"), shape = shape,
                         turns = l.optJSONArray("turns").let { t -> turnsOf(t) { word(it) } },
-                        insideMeters = l.optInt("im"))
+                        insideMeters = l.optInt("im"), insideSeconds = l.optInt("is"))
                     "b" -> legs += Transit.Leg(Transit.LegKind.BIKE, dep = dep, arr = arr, meters = l.optInt("m"), shape = shape)
                     // Waiting for the taxi, then the drive.
                     "x" -> legs += Transit.Leg(Transit.LegKind.OTHER, dep = dep, arr = arr)
