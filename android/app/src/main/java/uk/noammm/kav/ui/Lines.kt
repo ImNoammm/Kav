@@ -1205,15 +1205,16 @@ internal fun usualShiftMin(late: KavLive.Lateness, routes: Set<Int>, band: Strin
 }
 
 // The usual shift for a way's timetable-only times (Shown.usualLate): from the routes its live state found, asked once
-// each, so none before the page has them. tick makes it look again as the clock moves.
+// each, so none before the page has them. tick makes it look again as the clock moves, into the next band of the week.
 @Composable
 private fun rememberUsualShift(net: Net, line: Schedules.Line, way: Schedules.Way, tick: Int): Int? {
     val routes = if (Shown.usualLate) LineLives.get(liveKey(liveAsk(net, line, way).first, line, way))?.routes.orEmpty() else emptySet()
+    val band = remember(tick) { lateBand(java.util.Calendar.getInstance(ISRAEL)) }
     var shift by remember(routes) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(routes) {
+    LaunchedEffect(routes, band) {
         if (routes.isEmpty()) { shift = null; return@LaunchedEffect }
         shift = withContext(Dispatchers.IO) { KavLive.lateness(routes) }?.let {
-            usualShiftMin(it, routes, lateBand(java.util.Calendar.getInstance(ISRAEL)), java.time.LocalDate.now(ISRAEL.toZoneId()))
+            usualShiftMin(it, routes, band, java.time.LocalDate.now(ISRAEL.toZoneId()))
         }
     }
     return shift

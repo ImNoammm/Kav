@@ -342,7 +342,7 @@ object Shown {
     var payments by mutableStateOf(true)
     // A popup and a dot on Settings when a new version is out. Off for riders who update another way, as with Obtainium.
     var updatePrompts by mutableStateOf(true)
-    // Usual lateness beside timetable-only times on a line's stop card (fork).
+    // Usual lateness beside timetable-only times on a line's stop card.
     var usualLate by mutableStateOf(true)
 }
 
