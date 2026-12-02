@@ -399,7 +399,7 @@ internal object RouteShots {
         val camera = fit(legs.flatMap { it.shape }, w, h) ?: return null
         uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
         // Kav's own map from the phone, whatever map the screens show: a picture made with nothing asked of a server.
-        val map = MapFile.styleJson(ctx, MapFile.Type.STANDARD, card.look, MapFile.labels, preview = false) ?: return null
+        val map = MapFile.styleJson(ctx, MapFile.Type.STANDARD, card.look, MapFile.labels)
         // With its places' names where it can be drawn with them, else without (labelled).
         for (named in listOf(true, false)) {
             val options = MapSnapshotter.Options(w, h)

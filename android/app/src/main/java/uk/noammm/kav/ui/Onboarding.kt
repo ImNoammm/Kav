@@ -21,8 +21,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.Prefs
-import uk.noammm.kav.data.MapFile
-import uk.noammm.kav.data.MapPack
 import uk.noammm.kav.data.Timetable
 
 @Composable
@@ -38,12 +36,6 @@ fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
     val weekNow = Timetable.state
     LaunchedEffect(Unit) { Timetable.init(ctx) }
     LaunchedEffect(weekNow) { if (weekNow is Timetable.State.Missing) Timetable.startDownload(ctx) }
-    // So does Kav's map, on an unmetered network. It doesn't hold setup up: it goes on after setup, with its progress on
-    // the map, and on mobile data the map asks for it there.
-    LaunchedEffect(Unit) {
-        val map = MapFile.provider().takeIf { it.needsPack }?.pack
-        if (map?.state is MapPack.State.Missing && !Timetable.metered(ctx)) map.download(ctx.applicationContext.filesDir)
-    }
     // Leaving the look's step keeps the look picked there.
     fun leave() { if (steps.getOrNull(page) == SetupPart.LOOK) Prefs.lookPicked(ctx) }
     // Setup ends with the last choice. A week still on its way is waited for after it (TimetableStep, through Root).

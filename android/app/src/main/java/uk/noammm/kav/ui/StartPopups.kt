@@ -15,11 +15,11 @@ import uk.noammm.kav.data.Updates
 import uk.noammm.kav.data.WhatsNew
 
 // Every popup Kav puts up by itself as it opens, in the order they go: a look to pick after a big update, the message
-// this version brings (StartNotice), the map to download, a backup the rider opened, a new version (New version
+// this version brings (StartNotice), a backup the rider opened, a new version (New version
 // alerts), one Kav downloaded itself to install (Automatic updates), and "Kav has been updated" with what's new, after
 // any update. Setup comes before all of them, as Root shows nothing else
 // until it's done.
-enum class StartPopup { LOOK, NOTICE, MAP, IMPORT, EXTENSION, BLOCKED, CRASHED, UPDATE, READY, UPDATED }
+enum class StartPopup { LOOK, NOTICE, IMPORT, EXTENSION, BLOCKED, CRASHED, UPDATE, READY, UPDATED }
 
 // Which one shows: one at a time, kept until it closes, and one an opening (Openings.popups), the rest waiting for the
 // next. Opening 0 is none: Kav's screen brought back by Android in a new run of Kav. One the rider asked for (a backup
@@ -64,7 +64,6 @@ fun StartPopups(model: KavModel) {
     val wanted = buildSet {
         if (pickLook) add(StartPopup.LOOK)
         if (notice != null) add(StartPopup.NOTICE)
-        if (mapPromptWanted) add(StartPopup.MAP)
         if (PendingBackup.uri != null) add(StartPopup.IMPORT)
         if (PendingExtension.link != null || PendingExtension.file != null) add(StartPopup.EXTENSION)
         if (blocked.isNotEmpty()) add(StartPopup.BLOCKED)
@@ -93,7 +92,6 @@ fun StartPopups(model: KavModel) {
                 notice = null
             }
         }
-        StartPopup.MAP -> MapPrompt()
         StartPopup.IMPORT -> ImportPrompt(model)
         StartPopup.EXTENSION -> ExtensionPrompt()
         StartPopup.BLOCKED -> BlockedPrompt(blocked, { BlockNotice.seen(ctx); blocked = emptyList() }) {

@@ -70,9 +70,18 @@ import kotlin.math.roundToInt
 // Home's map, live, from under the search to under the places' tiles: the step of the trip on now as the trip's own map
 // shows it (NavigateMap), or with no trip the vehicles around the rider as the Live tab draws them, from the same asking
 // of Kav's server (KavLive.area). North up and leaning, centered on the rider, with only their arrow turning with the
-// way the phone faces: a picture of where they are, never following as navigation does. Drawn from Kav's own map on the
-// phone alone: nothing is asked of a map server for it.
+// way the phone faces: a picture of where they are, never following as navigation does. Drawn from Kav's own map, read
+// online until it's on the phone when BEFORE_PACK allows it.
 internal object HomeMap {
+    // Home's map, and the map drawn out of sight for the next screen (MapWarmUp), show Kav's own map before its file is
+    // on the phone, read from where the file is kept as any online map is: its host sees which pieces are asked for,
+    // roughly where the rider is. false: both wait for the file, and nothing is asked of a map server for them.
+    const val BEFORE_PACK = true
+
+    // Whether Home's map and the warm-up map are drawn with this map type: one from the phone, or Kav's own read online
+    // as BEFORE_PACK allows; never one that would ask another server for where the rider is, unasked.
+    fun draws(p: uk.noammm.kav.data.MapTileProvider) = !p.online() || (BEFORE_PACK && p === uk.noammm.kav.data.MapTileProvider.Standard)
+
     // The launch screen stays over Home until its map has a frame to show.
     var pending = false
     var drawnOnce = false
@@ -97,7 +106,7 @@ internal object HomeMap {
     }
 
     // Whether Home leaves the map its room: decided from the first frame, so the list never moves when it comes.
-    fun shown(ctx: Context, here: Pair<Double, Double>?) = MapPacks.STANDARD.state is MapPack.State.Ready &&
+    fun shown(ctx: Context, here: Pair<Double, Double>?) = (MapPacks.STANDARD.state is MapPack.State.Ready || BEFORE_PACK) &&
         uk.noammm.kav.hasLocationPermission(ctx) && (here != null || place(ctx) != null)
 }
 
@@ -269,8 +278,8 @@ internal suspend fun snapshot(ctx: Context, style: (named: Boolean) -> String, c
 
 // Settings › Map's preview: the map picked, a still picture of the streets around Dizengoff Center, drawn once for each
 // map, look and language and kept in the cache folder, so picking another shows it at once instead of loading a whole
-// live map each time (Noam, 27 Nov 2026). Kav's own map is read from the phone, or before it's downloaded from GitHub
-// for this spot alone, as the live preview was; the others from their providers, once.
+// live map each time (Noam, 27 Nov 2026). Kav's own map is read from the phone, or before it's downloaded from where
+// it's kept (MapPacks.tiles), as every map is then; the others from their providers, once.
 internal object MapPreviews {
     private val shots = mutableStateMapOf<String, ImageBitmap>()
 
@@ -282,7 +291,7 @@ internal object MapPreviews {
         val kept = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(file(ctx, key).path)?.asImageBitmap() }.getOrNull() }
         if (kept != null) return kept.also { shots[key] = it }
         uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
-        val map = MapFile.styleJson(ctx, type, look, MapFile.labels, preview = true) ?: return null
+        val map = MapFile.styleJson(ctx, type, look, MapFile.labels)
         val camera = CameraPosition.Builder().target(LatLng(32.0756, 34.7752)).zoom(15.3).build()
         val image = snapshot(ctx, { named -> RouteShots.labelled(map, rtl, named) }, camera, w, h, scale, wait = 20_000)?.first ?: return null
         withContext(Dispatchers.IO) {

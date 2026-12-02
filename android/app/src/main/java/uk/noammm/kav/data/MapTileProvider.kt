@@ -7,12 +7,12 @@ import uk.noammm.kav.ui.Lang
 import uk.noammm.kav.ui.Look
 import kotlin.math.log2
 
-// Where a map type's tiles, names and credit come from (MapFile.Type): Kav's own map on the phone, satellite photos
-// under its names, or one of OpenFreeMap's styles, from its pack on the phone or, while that isn't there, from
-// OpenFreeMap's servers as the map is looked at.
+// Where a map type's tiles, names and credit come from (MapFile.Type): Kav's own map, satellite photos under its names,
+// or one of OpenFreeMap's styles, each from its pack on the phone or, while that isn't there, read as the map is looked
+// at from where the pack is kept (Kav's own) or from OpenFreeMap's servers.
 sealed class MapTileProvider(val pack: MapPack) {
-    // Draws nothing until its pack is on the phone.
-    abstract val needsPack: Boolean
+    // Its pack comes to the phone by itself, in the background (MapFile.fetch); the others' only when the rider asks.
+    open val fetchesPack: Boolean = false
     // Drawn from its pack, or from what goes in it while it's not on the phone; false for a map with no pack at all.
     open val usesPack: Boolean = true
     abstract val credit: String
@@ -24,56 +24,49 @@ sealed class MapTileProvider(val pack: MapPack) {
     // Its tiles load from the internet as the map is looked at.
     abstract fun online(): Boolean
 
-    // The style for MapLibre, or none until its pack is on the phone. preview: Kav's own map read from GitHub for one spot
-    // before it's downloaded, as setup and Settings show it.
-    abstract fun style(ctx: Context, look: Look, labels: Lang, preview: Boolean): JSONObject?
+    // The style for MapLibre.
+    abstract fun style(ctx: Context, look: Look, labels: Lang): JSONObject
 
     protected fun asset(ctx: Context, name: String) = ctx.assets.open(name).reader().use { it.readText() }
 
-    // Kav's own map (Protomaps' build of OpenStreetMap), from the file on the phone or, for a preview, from GitHub.
-    protected fun protomaps(ctx: Context, name: String, labels: Lang, preview: Boolean): JSONObject? {
-        val files = ctx.applicationContext.filesDir
-        val tiles = when {
-            MapPacks.STANDARD.onPhone(files) -> "pmtiles://file://" + MapPacks.STANDARD.file(files, MapPacks.STANDARD.parts[0]).absolutePath
-            preview -> "pmtiles://" + MapPacks.STANDARD.parts[0].url
-            else -> return null
-        }
-        val style = JSONObject(asset(ctx, name).replace("__MAP__", tiles))
+    // Kav's own map (Protomaps' build of OpenStreetMap), from the file on the phone or, until it's there, read from
+    // where it's kept as it's looked at (MapPacks.tiles).
+    protected fun protomaps(ctx: Context, name: String, labels: Lang): JSONObject {
+        val style = JSONObject(asset(ctx, name).replace("__MAP__", MapPacks.tiles(ctx.applicationContext.filesDir)))
         if (!MapFile.buildings3d) withoutBuildings(style) else buildingsFrom(style, ctx.resources.displayMetrics.density)
         MapLabels.rewrite(style, MapLabels.Schema.PROTOMAPS, labels)
         return MapShields.apply(style, MapLabels.Schema.PROTOMAPS)
     }
 
     object Standard : MapTileProvider(MapPacks.STANDARD) {
-        override val needsPack = true
+        override val fetchesPack = true
         override val credit = "Protomaps · © OpenStreetMap"
         override val creditStays = false
-        override fun online() = false
+        override fun online() = pack.state !is MapPack.State.Ready
         // OLED draws the map like a battery saver: black ground, grey roads, no buildings or land colours.
-        override fun style(ctx: Context, look: Look, labels: Lang, preview: Boolean) = protomaps(ctx, when (look) {
+        override fun style(ctx: Context, look: Look, labels: Lang) = protomaps(ctx, when (look) {
             Look.LIGHT -> "map/style-light.json"
             Look.OLED -> "map/style-oled.json"
             else -> "map/style.json"
-        }, labels, preview)
+        }, labels)
     }
 
     // Satellite keeps the dark map's names, light with a dark edge, which read on any photo.
     object Satellite : MapTileProvider(MapPacks.STANDARD) {
-        override val needsPack = true
+        override val fetchesPack = true
         override val credit = "Esri, Vantor, Earthstar Geographics · Protomaps · © OpenStreetMap"
         override val creditStays = true
         override fun online() = true
-        override fun style(ctx: Context, look: Look, labels: Lang, preview: Boolean) =
-            protomaps(ctx, "map/style.json", labels, preview)?.let { MapFile.satellite(it) }
+        override fun style(ctx: Context, look: Look, labels: Lang) =
+            MapFile.satellite(protomaps(ctx, "map/style.json", labels))
     }
 
     class OpenFreeMap(private val name: String, override val lightGround: Boolean) : MapTileProvider(MapPacks.OPENFREEMAP) {
-        override val needsPack = false
         override val credit = "OpenFreeMap · © OpenMapTiles · © OpenStreetMap"
         override val creditStays = true
         override fun online() = pack.state !is MapPack.State.Ready
 
-        override fun style(ctx: Context, look: Look, labels: Lang, preview: Boolean): JSONObject {
+        override fun style(ctx: Context, look: Look, labels: Lang): JSONObject {
             val style = JSONObject(asset(ctx, "map/openfreemap/$name.json"))
             val files = ctx.applicationContext.filesDir
             if (pack.onPhone(files)) {
@@ -95,13 +88,12 @@ sealed class MapTileProvider(val pack: MapPack) {
 class GovMap(private val layers: List<Layer>, override val lightGround: Boolean) : MapTileProvider(MapPacks.STANDARD) {
     class Layer(val path: String, val minZoom: Int, val maxZoom: Int)
 
-    override val needsPack = false
     override val usesPack = false
     override val credit = "© Survey of Israel (GovMap)"
     override val creditStays = true
     override fun online() = true
 
-    override fun style(ctx: Context, look: Look, labels: Lang, preview: Boolean): JSONObject {
+    override fun style(ctx: Context, look: Look, labels: Lang): JSONObject {
         val sources = JSONObject()
         val drawn = JSONArray().put(JSONObject().put("id", "background").put("type", "background")
             .put("paint", JSONObject().put("background-color", if (lightGround) "#f2efe9" else "#000000")))
