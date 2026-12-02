@@ -84,7 +84,8 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
     val key = net.stopKey(stop)
     val numbers = remember(stop) { net.linesAt(stop) }
     // A train station numbers no line: its trains are chosen by where they end.
-    val ends = remember(stop) { if (numbers.isEmpty()) net.endsAt(stop) else emptyList() }
+    // Not only where they end: any station they call at after this one, since a rider may want the trains to a station in between.
+    val ends = remember(stop) { if (numbers.isEmpty()) net.stationsAfter(stop) else emptyList() }
     var lines by remember(stop) { mutableStateOf(emptySet<String>()) }
     var toward by remember(stop) { mutableStateOf(emptySet<Int>()) }
     var days by remember { mutableIntStateOf(LineAlert.WEEKDAYS) }
@@ -96,13 +97,49 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
     var warnMin by remember { mutableIntStateOf(20) }
     // The time on the wheels: 0 from, 1 until, null neither. last keeps it while the wheels fold away.
     var editing by remember { mutableStateOf<Int?>(null) }
+    // The alert being changed, by its id, null while a new one is made.
+    var changing by remember { mutableStateOf<Long?>(null) }
     var last by remember { mutableIntStateOf(0) }
+    fun clear() {
+        changing = null
+        lines = emptySet()
+        toward = emptySet()
+        editing = null
+    }
+    fun change(a: LineAlert) {
+        changing = a.id
+        lines = a.lines.toSet()
+        // The stations the rider picked; an alert made before that was kept has only where its trains end.
+        val chosen = a.picked.ifEmpty { a.toward }
+        toward = ends.filter { e -> chosen.any { it.name == net.name[e] } }.toSet()
+        days = a.days
+        from = a.from
+        to = a.to
+        lastRide = a.lastRide
+        warnMin = a.warnMin
+        editing = null
+    }
     fun edit(which: Int) {
         if (editing == which) editing = null else { editing = which; last = which }
     }
+    // Android 12 and up let an app set an alarm to the minute only when asked; without it the alert is refreshed late.
+    // Asked once, after notifications are allowed, so the two never open at once.
+    val askExact = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        uk.noammm.kav.LineAlerts.reschedule(ctx)
+    }
+    fun allowExact() {
+        if (Build.VERSION.SDK_INT >= 31 && !uk.noammm.kav.LineAlerts.exactAllowed(ctx) && !uk.noammm.kav.Prefs.exactAsked(ctx)) {
+            uk.noammm.kav.Prefs.setExactAsked(ctx)
+            runCatching {
+                askExact.launch(
+                    android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName)),
+                )
+            }
+        }
+    }
     // Let post notifications, the alarm that was left off for them is set.
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) { uk.noammm.kav.LineAlerts.reschedule(ctx); uk.noammm.kav.LastBus.reschedule(ctx) }
+        if (granted) { uk.noammm.kav.LineAlerts.reschedule(ctx); uk.noammm.kav.LastBus.reschedule(ctx); allowExact() }
     }
     BottomSheet(onDismiss, scrolls = true) { close ->
         SheetHeader(T("Line alerts", "התראות קווים"), { close(onDismiss) }, subtitle = net.stopName(stop))
@@ -116,10 +153,14 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
                     row {
                         ListRow(
                             alertWhat(a), subtitle = alertWhen(a), chevron = false,
+                            value = if (changing == a.id) T("Editing", "בעריכה") else null,
+                            // A station's name wraps rather than being cut by "Editing".
+                            titleMaxLines = 2,
+                            onClick = { if (changing == a.id) clear() else change(a) },
                             trailing = {
                                 KavIconButton(
                                     Icons.Rounded.DeleteOutline, T("Delete this alert", "מחיקת ההתראה"),
-                                    { model.saveAlerts(ctx, model.lineAlerts.filter { it.id != a.id }) }, size = 40.dp,
+                                    { if (changing == a.id) clear(); model.saveAlerts(ctx, model.lineAlerts.filter { it.id != a.id }) }, size = 40.dp,
                                 )
                             },
                         )
@@ -179,23 +220,27 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
                 when {
                     lines.isEmpty() && toward.isEmpty() -> if (numbers.isEmpty()) T("Choose where to", "בחרו יעד") else T("Choose a line", "בחרו קו")
                     days == 0 -> T("Choose a day", "בחרו יום")
+                    changing != null -> T("Save changes", "שמירת השינויים")
                     else -> T("Add alert", "הוספת התראה")
                 },
                 wide = true, enabled = ready,
                 onClick = {
+                        val chosen = ends.filter { it in toward }
+                        // A station between here and the end is asked for by where its trains end.
+                        val ending = chosen.flatMap { net.endsVia(stop, it) }.distinctBy { net.name[it] }
+                        fun end(i: Int) = LineAlert.End(net.name[i], net.code[i], net.lat[i], net.lon[i])
                         val alert = LineAlert(
-                            System.currentTimeMillis(), key, net.stopName(stop), numbers.filter { it in lines }, days, from, to,
-                            toward = ends.filter { it in toward }.map { LineAlert.End(net.name[it], net.code[it], net.lat[it], net.lon[it]) },
+                            changing ?: System.currentTimeMillis(), key, net.stopName(stop), numbers.filter { it in lines }, days, from, to,
+                            toward = ending.map(::end), picked = chosen.map(::end),
                             lastRide = lastRide,
                             warnMin = warnMin,
                         )
-                        model.saveAlerts(ctx, model.lineAlerts + alert)
-                        lines = emptySet()
-                        toward = emptySet()
-                        editing = null
+                        // Changing one keeps its place in the list.
+                        model.saveAlerts(ctx, if (changing != null) model.lineAlerts.map { if (it.id == alert.id) alert else it } else model.lineAlerts + alert)
+                        clear()
                         if (Build.VERSION.SDK_INT >= 33 &&
                             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                        ) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        ) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else allowExact()
                 },
             )
             NoteCard(
@@ -354,27 +399,47 @@ internal fun alertWhen(a: LineAlert): String {
 
 // "12, 18", or "To Tel Aviv Center" at a station: what an alert is for.
 internal fun alertWhat(a: LineAlert): String =
-    if (a.toward.isNotEmpty()) T("To ", "אל ") + a.toward.joinToString(", ") { shownName(it.name) } else a.lines.joinToString(", ")
+    if (a.toward.isNotEmpty()) T("To ", "אל ") + a.stations.joinToString(", ") { shownName(it.name) } else a.lines.joinToString(", ")
 
 // "12, 18 · Sun-Thu · 08:00-09:00": its lines, days and hours.
 internal fun alertSummary(a: LineAlert): String = "${alertWhat(a)} · ${alertWhen(a)}"
-
-// Where the trains leaving a stop end, the most trains first: for alerts at a station, which numbers no line.
-internal fun Net.endsAt(stop: Int): List<Int> {
-    val trains = HashMap<String, Int>()
-    val first = HashMap<String, Int>()
-    for (i in dStart[stop] until dStart[stop + 1]) {
-        val end = tripLast(tripOf(dConn[i]))
-        if (name[end] == name[stop]) continue
-        trains[name[end]] = (trains[name[end]] ?: 0) + 1
-        first.putIfAbsent(name[end], end)
-    }
-    return trains.entries.sortedByDescending { it.value }.map { first.getValue(it.key) }
-}
 
 // The numbered lines leaving a stop, in number order.
 internal fun Net.linesAt(stop: Int): List<String> {
     val out = HashSet<String>()
     for (i in dStart[stop] until dStart[stop + 1]) rShort[tripRoute[tripOf(dConn[i])]].takeIf { it.isNotBlank() }?.let(out::add)
     return out.sortedWith(compareBy({ it.takeWhile(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }, { it }))
+}
+
+// Every station the trains leaving a stop call at after it, the most trains first: where a rider at a station may ask for
+// trains to, whether it's where they end or a station on the way.
+internal fun Net.stationsAfter(stop: Int): List<Int> {
+    val trains = HashMap<String, Int>()
+    val first = HashMap<String, Int>()
+    for (i in dStart[stop] until dStart[stop + 1]) {
+        val st = dConn[i]
+        val trip = tripOf(st)
+        val seen = HashSet<String>()
+        for (k in st + 1 until tripStart[trip + 1]) {
+            val s = stStop[k]
+            if (name[s] == name[stop] || !seen.add(name[s])) continue
+            trains[name[s]] = (trains[name[s]] ?: 0) + 1
+            first.putIfAbsent(name[s], s)
+        }
+    }
+    return trains.entries.sortedByDescending { it.value }.map { first.getValue(it.key) }
+}
+
+// Where the trains leaving a stop that call at a station after it end: what a live time is told by. The station itself
+// when they end there.
+internal fun Net.endsVia(stop: Int, via: Int): List<Int> {
+    val out = LinkedHashMap<String, Int>()
+    for (i in dStart[stop] until dStart[stop + 1]) {
+        val st = dConn[i]
+        val trip = tripOf(st)
+        if ((st + 1 until tripStart[trip + 1]).none { name[stStop[it]] == name[via] }) continue
+        val end = tripLast(trip)
+        if (name[end] != name[stop]) out.putIfAbsent(name[end], end)
+    }
+    return out.values.toList()
 }

@@ -690,6 +690,26 @@ object KavLive {
         return found
     }
 
+    // The timetable's stop time at a station of a train due there, under way or not yet out: by when it set out, else
+    // by when it leaves and where its line comes from and goes. Null when the timetable can't place it.
+    fun trainStopTime(net: Net, stop: Int, d: Due, line: Line?, now: Long): Int? {
+        if (d.first > 0) trainAt(net, stop, d.first, d.expected)?.let { return it }
+        if (d.aimed <= 0) return null
+        val row = net.trainLeaving(
+            stop, (d.aimed - (now - secondOfDay(now))).toInt(), dayOf(now), goesTo(line?.from.orEmpty()), goesTo(line?.to.orEmpty()),
+        ) ?: return null
+        return (net.dStart[stop] until net.dStart[stop + 1]).map { net.dConn[it] }.firstOrNull { net.tripOf(it) == row.trip }
+    }
+
+    // Whether the train at stop time st, which its line says goes to dest, stops at a station of one of these names
+    // after the stop: on the timetable's trip, as far as dest when works end it early.
+    fun reaches(net: Net, st: Int, dest: String, names: Set<String>): Boolean {
+        val ends = goesTo(dest)
+        val after = (st + 1 until net.tripStart[net.tripOf(st) + 1]).map { net.name[net.stStop[it]] }
+        val end = after.indexOfFirst(ends).takeIf { it >= 0 && !ends(after.last()) } ?: after.lastIndex
+        return after.take(end + 1).any { it in names }
+    }
+
     // A live time on a stop's board: the timetable trip it is, and when that was due at the stop and now is, in
     // seconds from the board's midnight, as its rows count them: a trip from yesterday still running counts past it.
     // to is where a train really goes when that isn't where the timetable has it go, else null. One the timetable has no
