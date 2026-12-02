@@ -19,8 +19,8 @@ import uk.noammm.kav.data.Transit
 // The road a route takes, from Kav's server: empty until it comes, or if the route has none.
 @Composable
 @android.annotation.SuppressLint("ProduceStateDoesNotAssignValue")
-internal fun rememberKavShape(route: Int): List<Pair<Double, Double>> {
-    val shape by produceState(KavLive.shapeNow(route), route, KavLive.source, KavLive.server) {
+internal fun rememberKavShape(route: Int): List<Pair<Double, Double>> = androidx.compose.runtime.key(route, KavLive.source, KavLive.server) {
+    val shape by produceState(KavLive.shapeNow(route)) {
         value = KavLive.shapeNow(route)
         if (route <= 0 || value.isNotEmpty()) return@produceState
         // One that didn't come, or came empty, while the server restarts say, is asked for again a little later, and
@@ -33,7 +33,7 @@ internal fun rememberKavShape(route: Int): List<Pair<Double, Double>> {
             wait = (wait * 2).coerceIn(5_000, 60_000)
         }
     }
-    return shape
+    shape
 }
 
 // Bus positions from Kav's server for these routes while the screen is on, asked again when the

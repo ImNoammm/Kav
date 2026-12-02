@@ -170,7 +170,7 @@ fun TripDetailScreen(
     }
     var sharingOpen by remember(trip) { mutableStateOf(false) }
     fun start() { navigating = true; planFromNavigation = false; onStart() }
-    fun end() { navigating = false; onEnd() }
+    fun end() { onEnd() }
     // Kav's own, for Kav.kavAction: on the trip on this page.
     DisposableEffect(trip) {
         Actions.own("trip.start") { _, _ -> start() }
