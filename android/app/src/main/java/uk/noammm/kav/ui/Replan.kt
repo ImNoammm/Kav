@@ -212,12 +212,16 @@ private fun legsKept(step: Step, trip: Transit.Itinerary): Int {
 }
 
 // The plan's bus has gone past the rider's stop without them: it was reported, lately and on its road, well past the
-// stop, which no longer lists it, and the rider's own fix, taken no earlier than that report, has them well behind it.
-// A bus doesn't go back, so at that fix it was ahead of them: they aren't on it.
+// stop, and the rider's own fix, taken no earlier than that report, has them well behind it. A bus doesn't go back,
+// so at that fix it was ahead of them: they aren't on it. The stop's own listing of the bus vetoes this, but only
+// while it's at least as fresh as that report: an older one is the feed's memory of the bus being there, which can
+// linger long after it left.
 internal fun busGone(ride: Transit.Leg, r: Transit.Resolved, rider: Fix, now: Long): Boolean {
     val shape = ride.shape
-    if (shape.size < 2 || r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)] != null) return false
+    if (shape.size < 2) return false
     val bus = busOn(ride, r, ride.tripId)?.takeIf { now - it.sampleUtc <= BUS_FRESH_S && rider.at >= it.sampleUtc } ?: return false
+    val atStop = r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]
+    if (atStop != null && atStop.sampleUtc >= bus.sampleUtc) return false
     if (distanceToPath(bus.lat, bus.lon, shape) > ON_ROAD_M) return false
     val ahead = alongPath(bus.lat, bus.lon, shape)
     return ahead >= PAST_STOP_M && alongPath(rider.lat, rider.lon, shape) + BEHIND_M + 3 * rider.slack < ahead
@@ -283,8 +287,9 @@ internal fun planFailure(
         }
     }
 
-    // Far from everything still ahead in the trip, and from the step before it.
-    if (live != null && at > 0) {
+    // Far from everything still ahead in the trip, and from the step before it. Not while riding: the rider can't
+    // leave the vehicle between stops, and one poor fix (a tunnel, weak signal) shouldn't ask for a new route.
+    if (riding == null && live != null && at > 0) {
         val ahead = steps.drop(at - 1).flatMap { s ->
             when (s) {
                 is Step.Walk -> listOf(s.leg.shape)
