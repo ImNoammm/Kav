@@ -1831,6 +1831,8 @@ fun TileMap(
     attribution: Boolean = true,
     // Once it has drawn all it shows.
     onDrawn: (() -> Unit)? = null,
+    // Told whether a try to load it has failed, until it has drawn (MapArrival): for a screen that says so itself (Home).
+    onFailing: ((Boolean) -> Unit)? = null,
     // Home reveals the ready map without another fade after the launch screen's own reveal.
     firstFrame: Boolean = false,
     // Drawn out of sight only to load its tiles (MapWarmUp).
@@ -1940,6 +1942,7 @@ fun TileMap(
         mapView.addOnSourceChangedListener(taken)
         val pieces = MapView.OnTileActionListener { op, x, y, z, wrap, overZ, source ->
             val news = when (op) {
+                org.maplibre.android.tile.TileOperation.RequestedFromNetwork -> MapArrival.News.ASKED
                 org.maplibre.android.tile.TileOperation.LoadFromNetwork, org.maplibre.android.tile.TileOperation.LoadFromCache -> MapArrival.News.CAME
                 org.maplibre.android.tile.TileOperation.Error -> MapArrival.News.FAILED
                 org.maplibre.android.tile.TileOperation.EndParse -> MapArrival.News.BUSY
@@ -1951,7 +1954,7 @@ fun TileMap(
         val whole = MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
             if (held[1] == true && awaiting.isEmpty()) {
                 if (!fully) held[2] = true
-                else if (!warming || held[2] == true) { if (arrival.whole()) drawn = true else failing = true }
+                else if (!warming || held[2] == true) when (arrival.whole()) { true -> drawn = true; false -> failing = true; null -> {} }
             }
         }
         mapView.addOnDidFinishRenderingFrameListener(whole)
@@ -1974,6 +1977,8 @@ fun TileMap(
         kotlinx.coroutines.delay(MapArrival.pause(tries))
         tries++
     }
+    val failingTold by rememberUpdatedState(onFailing)
+    LaunchedEffect(failing) { failingTold?.invoke(failing) }
     LaunchedEffect(drawn) {
         if (!drawn) return@LaunchedEffect
         failing = false
@@ -2142,11 +2147,12 @@ fun TileMap(
         // none (0), a trip view's camera moving to its next step showed the style's ground in black chunks until the
         // new tiles were in.
         map?.setPrefetchZoomDelta(4)
-        val json = MapFile.styleJson(ctx, type, K.look, labels, tone = K.mapTone)
+        val json = MapArrival.anew(MapFile.styleJson(ctx, type, K.look, labels, tone = K.mapTone), tries)
         val kept = pooled?.style
         // The satellite photos show without the names on them when only the names can't be read.
-        fun newStyle() = arrival.start(android.os.SystemClock.uptimeMillis(), only = "satellite".takeIf { type == MapFile.Type.SATELLITE })
-        if (style == null && json == held[0] && kept != null && kept.isFullyLoaded) { newStyle(); style = kept }
+        fun newStyle(kept: Boolean = false) = arrival.start(android.os.SystemClock.uptimeMillis(),
+            only = MapArrival.named("satellite", tries).takeIf { type == MapFile.Type.SATELLITE }, kept = kept)
+        if (style == null && json == held[0] && kept != null && kept.isFullyLoaded) { newStyle(kept = true); style = kept }
         else {
             // The old style can't be read once a new one is set, so every effect drawing on it (each keyed on style)
             // is ended first: let go, the next frame's composition ends them, and the frame after that is safe. Before,
@@ -3105,7 +3111,8 @@ fun TileMap(
             var slow by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); slow = true }
             val waiting by animateFloatAsState(if (slow && !drawn && still.image == null) 1f else 0f, tween(200), label = "mapLoading")
-            if (waiting > 0f) Box(Modifier.fillMaxSize().padding(contentPadding).graphicsLayer { alpha = waiting }, contentAlignment = Alignment.Center) {
+            // Gone at once as the map comes, so the two are never seen together.
+            if (waiting > 0f && !drawn) Box(Modifier.fillMaxSize().padding(contentPadding).graphicsLayer { alpha = waiting }, contentAlignment = Alignment.Center) {
                 androidx.compose.animation.Crossfade(failing, animationSpec = tween(200), label = "mapFailing") { if (it) MapNotLoading() else LoadingTrack() }
             }
         }

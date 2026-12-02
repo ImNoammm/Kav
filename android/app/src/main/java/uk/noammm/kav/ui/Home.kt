@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.graphicsLayer
-import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloat
 
 @Composable
@@ -91,10 +90,6 @@ internal fun HomeScreen(
     // The old Home (before 5.2's map), switched in Settings > Look (OldHome).
     remember { OldHome.load(ctx) }
     val mapShown = ext == null && !OldHome.on && HomeMap.shown(ctx, model.here)
-    // How open the map's room is: at once for a map that draws as Home opens (HomeMap.opensAtOnce), else from closed
-    // as its streets come (HomeLiveMap), Home being until then as it is with no map.
-    val mapRoom = remember { androidx.compose.animation.core.Animatable(if (HomeMap.opensAtOnce(ctx, model)) 1f else 0f) }
-    val mapOpen = mapShown && mapRoom.targetValue > 0f
     val mapLiquid = rememberLiquidBackdrop()
     val payButton = !OldHome.on && (Shown.payments || PayMode.lost.isNotEmpty() || PayMode.offer)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -151,20 +146,16 @@ internal fun HomeScreen(
                 // From under the top to the places' tiles, which sit over its foot. A tap where it shows, above them, only
                 // moves to the Live tab (Noam, 27 Nov 2026).
                 if (mapShown) item(key = "map") {
-                    HomeLiveMap(model, PaddingValues(top = topSpace, bottom = MAP_HEIGHT - MAP_WINDOW), mapRoom, Modifier
+                    HomeLiveMap(model, PaddingValues(top = topSpace, bottom = MAP_HEIGHT - MAP_WINDOW), Modifier
                         .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null,
-                            enabled = mapOpen, role = Role.Button, onClickLabel = T("Open Live", "מעבר ללשונית בזמן אמת")) {
+                            role = Role.Button, onClickLabel = T("Open Live", "מעבר ללשונית בזמן אמת")) {
                             model.tab = uk.noammm.kav.Tab.Live
                         }
                         .layout { m, c ->
                             val side = K.gap4.roundToPx()
                             val above = (topSpace + K.gap4).roundToPx()
                             val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth + 2 * side, MAP_HEIGHT.roundToPx()))
-                            // Closed, the pay button's room or none; at least a pixel, so the map counts as on screen
-                            // and goes on loading.
-                            val open = (MAP_WINDOW.roundToPx() - above).coerceAtLeast(0)
-                            val closed = if (payButton) 48.dp.roundToPx() else 1
-                            layout(c.maxWidth, closed + ((open - closed) * mapRoom.value).roundToInt()) { p.place(-side, -above) }
+                            layout(c.maxWidth, (MAP_WINDOW.roundToPx() - above).coerceAtLeast(0)) { p.place(-side, -above) }
                         }
                         .glassBackdrop(mapLiquid))
                 } else if (payButton) item(key = "pay-room") { Spacer(Modifier.height(48.dp)) }
@@ -174,7 +165,7 @@ internal fun HomeScreen(
                 }
                 ext?.let { extHomeStrip(it) }
                 item(key = "favourites") { KavPart("home.places", favourites, { JSONObject() }) {
-                  CompositionLocalProvider(LocalLiquidBackdrop provides if (mapOpen) mapLiquid else null) {
+                  CompositionLocalProvider(LocalLiquidBackdrop provides if (mapShown) mapLiquid else null) {
                     FavouriteStrip(
                         favourites,
                         // A trip to a saved place goes by the name it was saved under, with where it is under that.
@@ -184,7 +175,7 @@ internal fun HomeScreen(
                         horizontalPadding = 0.dp,
                         onReorder = { save(it) },
                         onRemove = { f -> save(favourites.filter { it.id != f.id }) },
-                        glass = mapOpen,
+                        glass = mapShown,
                     )
                   }
                 } }

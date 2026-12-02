@@ -8,7 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -90,7 +90,6 @@ internal object HomeMap {
 
     // The launch screen stays over Home until its map has a frame to show.
     var pending = false
-    var drawnOnce = false
     // Where the rider was last, kept in the cache folder: the map shows there from the first frame, before the phone
     // says where they are now. There is none until the rider's place has been known once.
     private var last: Pair<Double, Double>? = null
@@ -111,16 +110,9 @@ internal object HomeMap {
         withContext(Dispatchers.IO) { runCatching { file(ctx).writeText("${here.first},${here.second}") } }
     }
 
-    // Whether Home has a map: decided from the first frame.
+    // Whether Home leaves the map its room: decided from the first frame, so the list never moves when it comes.
     fun shown(ctx: Context, here: Pair<Double, Double>?) = (MapPacks.STANDARD.state is MapPack.State.Ready || BEFORE_PACK) &&
         uk.noammm.kav.hasLocationPermission(ctx) && (here != null || place(ctx) != null)
-
-    // Whether its room is open from the first frame, so the list never moves when it comes: a map drawn from the phone,
-    // which shows as the launch screen goes, or one coming back on its last still. One read online may not come at all
-    // (its pieces unreachable): its room opens once its streets have drawn.
-    fun opensAtOnce(ctx: Context, model: KavModel) = !MapFile.provider().online() || stillFor(ctx, model)
-
-    fun stillFor(ctx: Context, model: KavModel) = model.activeJourney == null && (model.here ?: place(ctx))?.let(MapStills::homeAt) != null
 }
 
 // Kav's zoom of Home's map with no trip, as it was before 516dbd4 (MapLibre 15.5 at 420 dpi: Kav's zoom less 1 and the density steps).
@@ -131,14 +123,14 @@ internal const val HOME_Z = 17.9f
 private const val HOME_TURN = 15f
 
 // The map, fading into the page at its foot. padding: what of it the search and the tiles cover, so what it shows is in
-// the part between them. Kav's pulse shows there if the map takes a while to draw.
-// room: how open Home has the map's room (Home.kt); opened here once the map has drawn. Until it opens nothing of the
-// map is drawn or read out, and it comes in from Home's own ground as its room opens.
+// the part between them. Its room is there from the first frame, but nothing of the map is drawn or read out until its
+// streets have (no ground, arrow or vehicles on their own): Home's own ground shows there, with Kav's pulse if the map
+// takes a while, or once a try has failed, that it didn't load and comes by itself. The map then comes in from that
+// ground, at once if the launch screen is still up.
 @Composable
-internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, room: Animatable<Float, AnimationVector1D>, modifier: Modifier = Modifier) {
+internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val ground = K.bg
     // The compass is on while it shows (MainActivity's heading).
     DisposableEffect(Unit) {
         model.homeMapShown = true
@@ -150,34 +142,49 @@ internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, room: Animatab
     LaunchedEffect(model.here) { model.here?.let { HomeMap.keep(ctx, it) } }
     var drawn by remember { mutableStateOf(false) }
     var slow by remember { mutableStateOf(false) }
+    var failing by remember { mutableStateOf(false) }
     // Coming back to Home, its map stands on its last still until it has drawn (MapStills.homeAt): no pulse over it.
-    val pictured = remember { HomeMap.stillFor(ctx, model) }
+    val pictured = remember { model.activeJourney == null && (model.here ?: HomeMap.place(ctx))?.let(MapStills::homeAt) != null }
+    val seen = drawn || pictured
+    // How much of the drawn map shows through Home's ground.
+    val reveal = remember { Animatable(if (pictured) 1f else 0f) }
+    val ground = K.bg
     LaunchedEffect(Unit) { delay(600); slow = true }
-    Box(modifier.drawWithContent {
-        val k = room.value
-        if (k > 0f) { drawContent(); if (k < 1f) drawRect(ground, alpha = 1f - k) }
-    }.then(if (room.targetValue > 0f) Modifier else Modifier.clearAndSetSemantics {})) {
-        AnimatedContent(model.activeJourney, contentKey = { it != null }, transitionSpec = {
-            fadeIn(tween(220)) togetherWith fadeOut(tween(180))
-        }, label = "homeTripMap") { journey ->
-            VeilMaps()
-            val ready = {
-                drawn = true; HomeMap.pending = false; HomeMap.drawnOnce = true
-                if (room.targetValue < 1f) scope.launch { room.animateTo(1f, tween(300)) }
+    Box(modifier) {
+        Box(Modifier.fillMaxSize()
+            .drawWithContent { if (seen) { drawContent(); if (reveal.value < 1f) drawRect(ground, alpha = 1f - reveal.value) } }
+            .then(if (seen) Modifier else Modifier.clearAndSetSemantics {})) {
+            AnimatedContent(model.activeJourney, contentKey = { it != null }, transitionSpec = {
+                fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+            }, label = "homeTripMap") { journey ->
+                VeilMaps()
+                val ready = {
+                    val launching = HomeMap.pending
+                    drawn = true; HomeMap.pending = false
+                    scope.launch { if (launching) reveal.snapTo(1f) else reveal.animateTo(1f, tween(250)) }
+                    Unit
+                }
+                val stuck = { f: Boolean -> failing = f }
+                if (journey != null) HomeTripMap(model, journey, model.heading?.let { ((it / HOME_TURN).roundToInt() * HOME_TURN) % 360f }, padding, ready, stuck)
+                else (model.here ?: HomeMap.place(ctx))?.let { HomeBusesMap(model, it, model.heading, padding, !pictured, ready, stuck) }
             }
-            if (journey != null) HomeTripMap(model, journey, model.heading?.let { ((it / HOME_TURN).roundToInt() * HOME_TURN) % 360f }, padding, ready)
-            else (model.here ?: HomeMap.place(ctx))?.let { HomeBusesMap(model, it, model.heading, padding, ready) }
         }
         Box(Modifier.fillMaxSize().backdrop { drawRect(Brush.verticalGradient(0.55f to K.bg.copy(alpha = 0f), 1f to K.bg)) })
-        AnimatedVisibility(slow && !drawn && !pictured, Modifier.fillMaxSize().padding(padding), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
-            Box(contentAlignment = Alignment.Center) { LoadingPulse(T("Loading the map", "טוענים את המפה")) }
+        // Gone at once as the map comes, so the two are never seen together.
+        AnimatedVisibility(slow && !seen, Modifier.fillMaxSize().padding(padding), enter = fadeIn(tween(200)), exit = ExitTransition.None) {
+            Box(contentAlignment = Alignment.Center) {
+                Crossfade(failing, animationSpec = tween(200), label = "homeMapFailing") {
+                    if (it) MapNotLoading() else LoadingPulse(T("Loading the map", "טוענים את המפה"))
+                }
+            }
         }
     }
 }
 
 // The trip's step on now, as the trip's map shows it, north up and centered on the rider throughout the trip.
 @Composable
-private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?, padding: PaddingValues, onDrawn: () -> Unit) {
+private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?, padding: PaddingValues, onDrawn: () -> Unit,
+    onFailing: (Boolean) -> Unit) {
     val steps = remember(journey.trip, journey.fromLabel, journey.toLabel) { buildSteps(journey.trip, journey.fromLabel, journey.toLabel) }
     val current = model.journeyStep.coerceIn(0, steps.lastIndex)
     val step = steps.getOrNull(current)
@@ -190,13 +197,15 @@ private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
     NavigateMap(journey.trip, journey.resolved, step, journey.chosen, waitingFor, model.here ?: HomeMap.place(LocalContext.current), seen, heading, now,
         riding = step is Step.Ride, modifier = Modifier.fillMaxSize(), contentPadding = padding, attribution = false,
-        still = true, onDrawn = onDrawn)
+        still = true, onDrawn = onDrawn, onFailing = onFailing, firstFrame = true)
 }
 
 // The vehicles around the rider, merged where they'd lie on one another as on the Live tab, asked about while Home is
-// in front as often as the Live tab asks. Kept for the Live tab too, which then opens with them (LiveMemory).
+// in front as often as the Live tab asks. Kept for the Live tab too, which then opens with them (LiveMemory). instant:
+// shown at once when drawn, under HomeLiveMap's own fade from Home's ground; else from the still it came with.
 @Composable
-private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: Float?, padding: PaddingValues, onDrawn: () -> Unit) {
+private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: Float?, padding: PaddingValues, instant: Boolean,
+    onDrawn: () -> Unit, onFailing: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -264,7 +273,6 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
     // They fade in as they come, not at once.
     val come = animateFloatAsState(if (area != null) 1f else 0f, tween(350), label = "homeVehicles")
     val me = remember(here, heading != null, density, K.look, MapInk.icons) { riderArrowGeometry(here, heading?.let { 0f }, density) }
-    val firstVisit = remember { !HomeMap.drawnOnce }
     val k = come.value
     val live = MapGeometry(
         markers = if (k < 1f) vehicles.markers.map { it.copy(alpha = it.alpha * k) } else vehicles.markers,
@@ -272,7 +280,7 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
     )
     TileMap(listOf(here), Modifier.fillMaxSize(), follow = Follow(here.first, here.second, 0f, HOME_Z, centered = true),
         contentPadding = padding, geometry = geometry, live = live, rider = me.markers.firstOrNull(), riderHeading = heading,
-        recenterControl = false, attribution = false, onDrawn = onDrawn, firstFrame = firstVisit, touch = false, name = "home",
+        recenterControl = false, attribution = false, onDrawn = onDrawn, onFailing = onFailing, firstFrame = instant, touch = false, name = "home",
         carryStill = true)
 }
 
@@ -353,10 +361,12 @@ internal fun MapPreview(height: Dp, modifier: Modifier = Modifier) {
                 delay(MapArrival.pause(tries++))
             }
         }
-        Crossfade(if (failed) null else shown, Modifier.fillMaxSize(), animationSpec = tween(250), label = "mapPreview") { image ->
+        val picture = if (failed) null else shown
+        Crossfade(picture, Modifier.fillMaxSize(), animationSpec = tween(250), label = "mapPreview") { image ->
             if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (failed) MapNotLoading() else LoadingTrack() }
         }
+        // Gone at once as the picture comes, so the two are never seen together.
+        if (picture == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (failed) MapNotLoading() else LoadingTrack() }
         val provider = MapFile.provider(type)
         Text(
             provider.credit, style = K.type.caption.copy(fontSize = 10.sp),

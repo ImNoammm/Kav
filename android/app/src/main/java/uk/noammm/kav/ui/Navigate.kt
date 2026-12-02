@@ -1352,6 +1352,8 @@ internal fun NavigateMap(
     // have the map drawn thirty times a second for as long as Home is open.
     still: Boolean = false,
     onDrawn: (() -> Unit)? = null,
+    onFailing: ((Boolean) -> Unit)? = null,
+    firstFrame: Boolean = false,
 ) {
     val picked = chosenLegs(trip, chosen)
     val legs = picked.filter { it.shape.size >= 2 }
@@ -1495,6 +1497,7 @@ internal fun NavigateMap(
             contentPadding = contentPadding, follow = follow,
             rider = me.markers.firstOrNull(), riderHeading = if (still) arrow else arrow ?: heading, headingUpOn = shownHere.takeIf { !still && following && !riding && step is Step.Walk },
             geometry = geometry, live = if (still) live.copy(halos = emptyList()) else live, attribution = attribution, onDrawn = onDrawn,
+            onFailing = onFailing, firstFrame = firstFrame,
             onTap = { at, proj ->
                 onTap(vehicles.map { it to (proj.point(it.lat, it.lon) - at).getDistance() }
                     .filter { it.second <= reach }.minByOrNull { it.second }?.first?.tripId
