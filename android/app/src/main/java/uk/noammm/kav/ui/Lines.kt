@@ -216,6 +216,10 @@ private fun LineList(model: KavModel, net: Net, list: LineListState, note: Strin
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(
             start = K.gap4, end = K.gap4, bottom = LocalBottomBarInset.current + K.gap4,
         )) {
+            if (note != null) item(key = "note") { NoteCard(note, Modifier.animateItem().padding(bottom = K.gap3)) }
+            item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
+            // Under the search, where the list's sections start: above it, a row that comes once the list is up would be
+            // over the top of the screen, the list keeping the search where it was.
             if (riding != null) item(key = "riding") {
                 Box(Modifier.animateItem()) {
                     RideNowSection {
@@ -226,8 +230,6 @@ private fun LineList(model: KavModel, net: Net, list: LineListState, note: Strin
                     }
                 }
             }
-            if (note != null) item(key = "note") { NoteCard(note, Modifier.animateItem().padding(bottom = K.gap3)) }
-            item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
             lead.forEach { (label, rows) ->
                 item(key = "lead-$label") { Box(Modifier.animateItem()) { SectionLabel(label) } }
                 itemsIndexed(rows, key = { _, it -> "lead-$label-${it.route}" }) { i, row -> Box(Modifier.animateItem()) { KavPart("lines.row", row.route, { lineRowArgs(net, row) }) { LineRowCard(model, net, row, i == 0, i == rows.lastIndex, twins) } } }
@@ -361,7 +363,7 @@ private fun openRideNow(model: KavModel, net: Net, now: RideNow) =
 @Composable
 private fun RideNowSection(row: @Composable () -> Unit) {
     Column {
-        SectionLabel(T("Your ride", "הנסיעה שלך"))
+        SectionLabel(T("Your ride", "הנסיעה שלכם"))
         row()
     }
 }
@@ -1405,6 +1407,13 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
             LazyColumn(Modifier.fillMaxSize(), state = state.scroll, contentPadding = PaddingValues(
                 start = K.gap4, end = K.gap4, bottom = LocalBottomBarInset.current + K.gap4,
             )) {
+                item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
+                item(key = "count") {
+                    LiveText(
+                        T("From ${sourceName(Schedules.source)}", "מ־${sourceName(Schedules.source)}"),
+                        style = K.type.caption.tabular, modifier = Modifier.padding(horizontal = K.gap4),
+                    )
+                }
                 if (riding != null) item(key = "riding") {
                     Box(Modifier.animateItem()) {
                         RideNowSection {
@@ -1416,13 +1425,6 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
                             }
                         }
                     }
-                }
-                item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
-                item(key = "count") {
-                    LiveText(
-                        T("From ${sourceName(Schedules.source)}", "מ־${sourceName(Schedules.source)}"),
-                        style = K.type.caption.tabular, modifier = Modifier.padding(horizontal = K.gap4),
-                    )
                 }
                 lead.forEach { (label, rows) ->
                     item(key = "lead-$label") { Box(Modifier.animateItem()) { SectionLabel(label) } }
