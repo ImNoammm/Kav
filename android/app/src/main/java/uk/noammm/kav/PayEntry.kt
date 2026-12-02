@@ -196,17 +196,30 @@ internal object TicketNotice {
 
     private fun posted(ctx: Context) = ctx.getSharedPreferences("ticket-notice", Context.MODE_PRIVATE)
 
+    // What it does now. CLEAR: gone and its ticket forgotten, with no live ticket, paying off or notifications off, and when
+    // a trip's notification takes its place, so it comes back as the trip ends. HIDE: gone while a trip's notification
+    // shows, still remembering a ticket the rider swiped away, so the trip ending doesn't bring it back. STAY: swiped away,
+    // not again for the same ticket. POST: shown.
+    enum class Step { CLEAR, HIDE, STAY, POST }
+
+    fun step(live: String?, on: Boolean, trip: Boolean, up: Boolean, posted: String?): Step = when {
+        live == null || !on -> Step.CLEAR
+        trip -> if (up) Step.CLEAR else Step.HIDE
+        !up && posted == live -> Step.STAY
+        else -> Step.POST
+    }
+
     fun update(ctx: Context) {
         val nm = NotificationManagerCompat.from(ctx)
         val live = TicketTimes.latest(TicketStore.kept, System.currentTimeMillis())
-        if (live == null || !PayEntry.on(ctx) || TripService.showing || !nm.areNotificationsEnabled()) {
-            nm.cancel(ID)
-            posted(ctx).edit().clear().apply()
-            return
-        }
         val up = runCatching { ctx.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == ID } }.getOrDefault(false)
-        // Swiped away: not again for the same ticket.
-        if (!up && posted(ctx).getString("key", null) == live.key) return
+        when (step(live?.key, PayEntry.on(ctx) && nm.areNotificationsEnabled(), TripService.showing, up, posted(ctx).getString("key", null))) {
+            Step.CLEAR -> { nm.cancel(ID); posted(ctx).edit().clear().apply(); return }
+            Step.HIDE -> { nm.cancel(ID); return }
+            Step.STAY -> return
+            Step.POST -> {}
+        }
+        if (live == null) return
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
                 .setName(PayEntry.t(ctx, "Live ticket", "כרטיס בתוקף"))
