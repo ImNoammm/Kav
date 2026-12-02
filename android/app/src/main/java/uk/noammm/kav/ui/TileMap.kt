@@ -397,7 +397,10 @@ private class LiveAlpha(private val style: Style) {
 
     private fun give(id: String) {
         val a = asked[id] ?: return
-        val hasOwn = own[LIVE_SOURCE[id]] ?: true
+        // Drawn whole, a layer reads the features' alphas whether they have any or not: going from a plain number to
+        // the features' and back has the map lay the layer out anew, and its marks blinked out for a moment each time
+        // the vehicles were grouped again after a zoom.
+        val hasOwn = (own[LIVE_SOURCE[id]] ?: true) || (id != "kav-mark" && a >= 1f)
         val near = if (id in OVER_LAYERS) over else emptyMap()
         val now = Triple(a, hasOwn, near)
         if (given[id] == now || !style.isFullyLoaded) return
@@ -779,6 +782,20 @@ private const val FLING_MAX_ZOOM = 4f
 private const val FLING_LIFT_MS = 100L
 // A frame at 120 Hz.
 private const val FLING_FIRST_FRAME_NS = 8_333_333L
+// Two taps' zoom in (MapCamera.zoomInAbout): one level, over this many ms.
+private const val DOUBLE_TAP_ZOOM_MS = 300
+// A tap, then a finger slid up or down (TileMap's two taps): a zoom level every this many dp.
+private const val SLIDE_ZOOM_DP = 110f
+
+// Two taps on the map (TileMap): when and where the last tap that may be the first of two lifted (upAt 0 for none),
+// whether the map's own tap took it (a vehicle, a group or an extension's shape opened, whose own move goes on, so it's
+// no first of two), and whether the tap lifting now was the second, which the map's own tap then leaves alone.
+private class TwoTaps {
+    var upAt = 0L
+    var at = Offset.Zero
+    var took = false
+    var second = false
+}
 // Google Maps' pinch easing (its camera's per-frame step at its 60 frames a second): of what's still to show, a frame
 // shows sign x min(|a|, k x a^2), k 10 for zoom levels and 0.1 for degrees of turn; once that step is under 0.0001 level
 // and 0.001 degree, the rest is dropped. Kav steps by the time that passed, in Google's frames, so it eases alike at 120 Hz.
@@ -1431,9 +1448,19 @@ private class MapCamera {
     // The map turned about a point on screen: the place under centroid goes to centroid + pan as it zooms by zoomChange
     // and turns by twist degrees.
     private fun turn(centroid: Offset, pan: Offset, zoomChange: Float, twist: Float, viewport: Viewport) {
-        val current = value ?: return
+        value = turned(value ?: return, centroid, pan, zoomChange, twist, viewport) ?: return
+    }
+
+    // Two taps on the map: in a level about the place tapped, which stays under the finger, as Google Maps does.
+    fun zoomInAbout(at: Offset, viewport: Viewport, scope: CoroutineScope) {
+        val target = turned(value ?: return, at, Offset.Zero, 2f, 0f, viewport) ?: return
+        manual = true
+        moveTo(target, scope, DOUBLE_TAP_ZOOM_MS)
+    }
+
+    private fun turned(current: Camera, centroid: Offset, pan: Offset, zoomChange: Float, twist: Float, viewport: Viewport): Camera? {
         // Never a place the map can't show: one NaN here and MapLibre refuses the camera.
-        if (!(centroid.x.isFinite() && centroid.y.isFinite() && pan.x.isFinite() && pan.y.isFinite() && zoomChange.isFinite() && twist.isFinite())) return
+        if (!(centroid.x.isFinite() && centroid.y.isFinite() && pan.x.isFinite() && pan.y.isFinite() && zoomChange.isFinite() && twist.isFinite())) return null
         val zoom = (current.zoom + ln(zoomChange.coerceAtLeast(0.01f)) / ln(2f))
             .coerceIn(Geo.MIN_Z.toFloat(), Geo.MAX_Z + Geo.OVER)
         val rotation = (((current.rotation - twist) % 360f) + 360f) % 360f
@@ -1450,7 +1477,7 @@ private class MapCamera {
         }
         val (cx, cy) = flat(centroid, current.rotation)
         val (px, py) = flat(centroid + pan, rotation)
-        value = Camera(
+        return Camera(
             current.worldX + cx / before - px / after,
             current.worldY + cy / before - py / after,
             zoom,
@@ -1740,6 +1767,7 @@ private val KAV_LAYERS = listOf(
 
 // Kav's own lines, marks and vehicles off a map, before it's kept for another screen.
 private fun Style.removeKavLayers() {
+    if (getLayer(PICKED_ID) != null) { removeLayer(PICKED_ID); removeSource(PICKED_ID) }
     for (id in KAV_LAYERS) removeLayer(id)
     for (id in listOf(SRC_LINES_OUT, SRC_LINES, SRC_LINES_IN, SRC_DOTS, SRC_MARKS, SRC_LIVE_HALOS, SRC_LIVE_DOTS, SRC_LIVE_MARKS, SRC_GLIDE_HALOS, SRC_GLIDE_MARKS, SRC_RIDER)) removeSource(id)
 }
@@ -1777,6 +1805,7 @@ fun TileMap(
     live: MapGeometry? = null,
     rider: MapMarker? = null,
     riderHeading: Float? = null,
+    selection: Pair<MapMarker, ImageBitmap>? = null,
     // Told each live geometry once the map has taken it all in, which of its vehicles go with a focus included: a focus
     // fading before then fades them as they were.
     onLiveTaken: ((MapGeometry) -> Unit)? = null,
@@ -2124,7 +2153,23 @@ fun TileMap(
         val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
         s.ensureKavLayers()
         s.ensureKavIcons()
-        s.placeRider(placedRider[0]?.let { it.lat to it.lon })
+        s.placeRider(placedRider[0]?.takeIf { live?.halos?.any { h -> h.id == "me:halo" } == true }?.let { it.lat to it.lon })
+    }
+    LaunchedEffect(style, selection) {
+        val s = style ?: return@LaunchedEffect
+        val source = s.getSourceAs<GeoJsonSource>(PICKED_ID)
+        if (selection == null) {
+            s.getLayer(PICKED_ID)?.setProperties(PropertyFactory.visibility(Property.NONE))
+        } else {
+            if (source == null) {
+                s.addSource(GeoJsonSource(PICKED_ID))
+                s.addLayer(markLayer(PICKED_ID, PICKED_ID, turns = false))
+            }
+            val (mark, image) = selection
+            s.addKavImage(mark.icon) { image.asAndroidBitmap() }
+            s.getSourceAs<GeoJsonSource>(PICKED_ID)?.setGeoJson(FeatureCollection.fromFeatures(markFeatures(listOf(mark))))
+            s.getLayer(PICKED_ID)?.setProperties(PropertyFactory.visibility(Property.VISIBLE))
+        }
     }
     val headingNow by rememberUpdatedState(riderHeading)
     LaunchedEffect(style, rider != null, inViewport) {
@@ -2133,6 +2178,7 @@ fun TileMap(
         s.ensureKavLayers()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
+                val arrowLayer = s.getLayer(RIDER_LAYER)
                 val turn = HeadingSpring(headingNow ?: 0f)
                 var last = 0L
                 while (true) {
@@ -2141,7 +2187,7 @@ fun TileMap(
                     turning.value = moving
                     if (moving) stirred()
                     last = at
-                    s.getLayer(RIDER_LAYER)?.setProperties(PropertyFactory.iconRotate(turn.value))
+                    arrowLayer?.setProperties(PropertyFactory.iconRotate(turn.value))
                     if (!moving) {
                         // Only a turn that shows (over 1.5 degrees, under a pixel at the arrow's tip): the compass jitters by
                         // more than a hundredth of a degree many times a second, and each step has the map drawn again,
@@ -2472,6 +2518,8 @@ fun TileMap(
         val drawn = HashMap<String, Pair<Double, Double>>()
         // Whether the gliding source holds far vehicles (together updates only), to empty it when none are far.
         var farSent = false
+        var previousHaloAlpha = false
+        var previousMarkAlpha = false
         // Each live mark's and halo's alpha as last sent, step by step, so an update that comes during a fade takes it on
         // from there; and the groups' marks shown (LiveGroups), which fade out where they are when their group splits.
         val shownAlpha = HashMap<String, Float>()
@@ -2538,8 +2586,13 @@ fun TileMap(
                 asked = stillTaken + 1
                 haloAsked = stillHalosTaken + 1
                 // Fading, its features have alphas of their own; with its last step, only those that end on one.
-                liveAlpha?.source(SRC_LIVE_HALOS, if (t >= 1f) f.features.ownHalosAfter else f.features.ownHalos)
-                liveAlpha?.source(SRC_LIVE_MARKS, if (t >= 1f) f.features.ownMarksAfter else f.features.ownMarks)
+                val haloAlpha = if (t >= 1f) f.features.ownHalosAfter else f.features.ownHalos
+                val markAlpha = if (t >= 1f) f.features.ownMarksAfter else f.features.ownMarks
+                // The previous features stay on screen until the new source reaches the renderer.
+                liveAlpha?.source(SRC_LIVE_HALOS, previousHaloAlpha || haloAlpha)
+                liveAlpha?.source(SRC_LIVE_MARKS, previousMarkAlpha || markAlpha)
+                previousHaloAlpha = haloAlpha
+                previousMarkAlpha = markAlpha
                 // Its dots only when they changed: sent with every step, the map laid their tiles out again at each one.
                 val dots = f.features.dots.takeIf { f.g.dots != liveSentDots }
                 liveSentDots = f.g.dots
@@ -2571,9 +2624,7 @@ fun TileMap(
                 // same: it leaves the map less to lay out for those frames, not more.
                 val fewer = g.together && g.markers.size * 2 < liveMarks
                 liveMarks = g.markers.size
-                // A stop picked or let go goes at once too, its ring with the tap rather than after the card it opens.
-                val picking = g.markers.any { m -> m.id?.startsWith(PICKED_ID) == true && m.alpha != (shownAlpha[m.id] ?: 0f) }
-                while (settling && !fewer && !picking) {
+                while (settling && !fewer) {
                     snapshotFlow { settling }.first { !it }
                     kotlinx.coroutines.delay(150)
                 }
@@ -2647,8 +2698,7 @@ fun TileMap(
                 val fading = glide && scale > 0f && update.halos.count { it.alpha > 0f } <= CROWD
                 val fades = HashMap<String, Pair<Float, Float>>()
                 if (g.together && fading) {
-                    // A picked stop's ring doesn't fade: it's there in the first step, sent at once, as the stop is tapped.
-                    for (m in update.markers) m.id?.let { id -> val was = shownAlpha[id] ?: 0f; if (was != m.alpha && !id.startsWith(PICKED_ID)) fades[id] = was to m.alpha }
+                    for (m in update.markers) m.id?.let { id -> val was = shownAlpha[id] ?: 0f; if (was != m.alpha) fades[id] = was to m.alpha }
                     for (d in update.halos) d.id?.let { id -> val was = shownAlpha[id] ?: 0f; if (was != d.alpha) fades[id] = was to d.alpha }
                 }
                 shownAlpha.clear()
@@ -3022,7 +3072,7 @@ fun TileMap(
         })
         // A map that takes a moment to draw (a trip's page as it opens) shows it's on its way, not an empty box: Kav's
         // loading track in the middle of what the map shows, gone as the map fades in. One with a still has that instead.
-        if (!warming && !firstFrame) {
+        if (!warming && !carryStill) {
             var slow by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); slow = true }
             val waiting by animateFloatAsState(if (slow && !drawn && still.image == null) 1f else 0f, tween(200), label = "mapLoading")
@@ -3034,17 +3084,39 @@ fun TileMap(
         val tap by rememberUpdatedState(onTap)
         val liveMarks by rememberUpdatedState(onLiveMarks)
         val markReach = with(density) { 22.dp.toPx() }
+        // Tilted, a place on screen isn't where the flat sums put it: the fingers' places go through
+        // MapLibre's own projection to where the flat map shows that ground, so the place under the fingers
+        // stays under them as they zoom and move. Flat, they're used as they are. Two taps go about the place
+        // under them alike.
+        fun flatAt(s: Offset): Offset {
+            val m = map ?: return s
+            if (tiltNow <= 0.5f) return s
+            val p = m.projection
+            val a = liveViewport.anchor
+            val l = p.fromScreenLocation(android.graphics.PointF(s.x, s.y))
+            val t = p.fromScreenLocation(android.graphics.PointF(a.x, a.y))
+            val k = Geo.SIZE * 2.0.pow(m.cameraPosition.zoom + 1.0 + ln(density.density.toDouble()) / ln(2.0))
+            val dx = (Geo.x(l.longitude) - Geo.x(t.longitude)) * k
+            val dy = (Geo.y(l.latitude) - Geo.y(t.latitude)) * k
+            val r = Math.toRadians(-m.cameraPosition.bearing)
+            val f = Offset((a.x + dx * cos(r) - dy * sin(r)).toFloat(), (a.y + dx * sin(r) + dy * cos(r)).toFloat())
+            return if (f.x.isFinite() && f.y.isFinite()) f else s
+        }
+        val twoTaps = remember { TwoTaps() }
         Box(
             Modifier.fillMaxSize()
                 // Still what's under the finger, taking nothing: the map's view under it gets none either.
                 .then(if (touch) Modifier else Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } })
                 .then(if (!touch || onTap == null && extOn == null) Modifier else Modifier.pointerInput(anchor) {
                     detectTapGestures { at ->
+                        // The second of two taps zoomed in (TwoTaps), and is nothing else.
+                        if (twoTaps.second) { twoTaps.second = false; return@detectTapGestures }
+                        twoTaps.took = false
                         // A native extension's shape under the finger is its tap, not the map's.
-                        if (extOn != null) map?.extShapeAt(at.x, at.y)?.takeIf(uk.noammm.kav.ext.NativeMap::takesTap)?.let { uk.noammm.kav.ext.NativeMap.tapped(it, ctx); return@detectTapGestures }
+                        if (extOn != null) map?.extShapeAt(at.x, at.y)?.takeIf(uk.noammm.kav.ext.NativeMap::takesTap)?.let { twoTaps.took = true; uk.noammm.kav.ext.NativeMap.tapped(it, ctx); return@detectTapGestures }
                         // A live mark drawn under the finger is what's tapped, wherever its vehicle's data has got to.
                         val marks = liveMarks?.let { map?.liveMarksAt(at.x, at.y, markReach) }.orEmpty()
-                        if (marks.isNotEmpty() && liveMarks?.invoke(marks) == true) return@detectTapGestures
+                        if (marks.isNotEmpty() && liveMarks?.invoke(marks) == true) { twoTaps.took = true; return@detectTapGestures }
                         val current = camera.value ?: return@detectTapGestures
                         val flat = MapProjection(current.worldX, current.worldY, current.pxPerWorld,
                             size.width.toFloat(), if (camera.ref > 0f) camera.ref else size.height.toFloat())
@@ -3063,36 +3135,64 @@ fun TileMap(
                         touching.value = false
                     }
                 }
+                // Two taps close together zoom in a level about the second (TwoTaps), seen before the map's own tap,
+                // which still has the first at once. A tap and then a finger kept down and slid zooms with one hand, as in
+                // Moovit: up in, down out, about where it came down (SLIDE_ZOOM_DP a level); the map doesn't move under it.
+                .pointerInput(camera) {
+                    val slop = android.view.ViewConfiguration.get(ctx).scaledDoubleTapSlop.toFloat()
+                    val perLevel = SLIDE_ZOOM_DP.dp.toPx()
+                    awaitEachGesture {
+                        val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
+                        twoTaps.second = false
+                        val second = twoTaps.upAt != 0L && !twoTaps.took && down.uptimeMillis - twoTaps.upAt <= viewConfiguration.doubleTapTimeoutMillis &&
+                            (down.position - twoTaps.at).getDistance() <= slop
+                        var one = true
+                        var sliding = false
+                        var lastY = down.position.y
+                        var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                        do {
+                            val e = awaitPointerEvent(pass)
+                            val c = e.changes.firstOrNull { it.id == down.id }
+                            if (e.changes.size > 1 || c == null) one = false
+                            else if (second && (sliding || abs(c.position.y - down.position.y) > viewConfiguration.touchSlop)) {
+                                if (!sliding) { sliding = true; lastY = down.position.y }
+                                val dy = c.position.y - lastY
+                                lastY = c.position.y
+                                if (dy != 0f) camera.gesture(flatAt(down.position), Offset.Zero, 2f.pow(-dy / perLevel), 0f, liveViewport, scope)
+                                c.consume()
+                                one = false
+                            } else if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) one = false
+                            if (c != null && !c.pressed) up = c
+                        } while (e.changes.any { it.pressed })
+                        val lift = up
+                        if (sliding || !one || lift == null || lift.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
+                            twoTaps.upAt = 0L
+                            return@awaitEachGesture
+                        }
+                        if (second) {
+                            twoTaps.upAt = 0L
+                            twoTaps.second = true
+                            camera.zoomInAbout(flatAt(lift.position), liveViewport, scope)
+                        } else {
+                            twoTaps.upAt = lift.uptimeMillis
+                            twoTaps.at = lift.position
+                        }
+                    }
+                }
                 .pointerInput(camera) {
                     val screenH = ctx.resources.displayMetrics.heightPixels.toFloat()
-                    // Tilted, a place on screen isn't where the flat sums put it: the fingers' places go through
-                    // MapLibre's own projection to where the flat map shows that ground, so the place under the fingers
-                    // stays under them as they zoom and move. Flat, they're used as they are.
-                    fun flat(s: Offset): Offset {
-                        val m = map ?: return s
-                        if (tiltNow <= 0.5f) return s
-                        val p = m.projection
-                        val a = liveViewport.anchor
-                        val l = p.fromScreenLocation(android.graphics.PointF(s.x, s.y))
-                        val t = p.fromScreenLocation(android.graphics.PointF(a.x, a.y))
-                        val k = Geo.SIZE * 2.0.pow(m.cameraPosition.zoom + 1.0 + ln(density.density.toDouble()) / ln(2.0))
-                        val dx = (Geo.x(l.longitude) - Geo.x(t.longitude)) * k
-                        val dy = (Geo.y(l.latitude) - Geo.y(t.latitude)) * k
-                        val r = Math.toRadians(-m.cameraPosition.bearing)
-                        val f = Offset((a.x + dx * cos(r) - dy * sin(r)).toFloat(), (a.y + dx * sin(r) + dy * cos(r)).toFloat())
-                        return if (f.x.isFinite() && f.y.isFinite()) f else s
-                    }
                     detectMapGestures(
                         onDown = camera::hold,
                         onGesture = { screenAt, screenPan, zoom, twist ->
-                            val centroid = flat(screenAt)
-                            val pan = flat(screenAt + screenPan) - centroid
+                            val centroid = flatAt(screenAt)
+                            val pan = flatAt(screenAt + screenPan) - centroid
                             camera.gesture(centroid, pan, zoom, twist, liveViewport, scope)
                         },
                         onRelease = { screenAt, screenVelocity, zoomVelocity, turnVelocity ->
                             // The fingers' speed as the flat map's, over the next 50 ms from where they let go.
-                            val centroid = flat(screenAt)
-                            val velocity = (flat(screenAt + screenVelocity * 0.05f) - centroid) / 0.05f
+                            val centroid = flatAt(screenAt)
+                            val velocity = (flatAt(screenAt + screenVelocity * 0.05f) - centroid) / 0.05f
                             camera.fling(centroid, velocity, zoomVelocity, turnVelocity, screenH, density.density, { liveViewport }, scope)
                         },
                     )
@@ -3238,8 +3338,8 @@ private fun MapGeometry.sameButRider(o: MapGeometry): Boolean {
 
 // The start of a group's mark id (LiveGroups): one mark for the vehicles merged there.
 internal const val GROUP_ID = "grp."
-// The start of a picked stop's mark id (LiveScreen).
-internal const val PICKED_ID = "stop-picked."
+// The selected stop has its own source and layer.
+private const val PICKED_ID = "kav-picked-stop"
 // How long the camera rests before its zoom is told (onZoom): a move or a glide in between changes nothing.
 private const val ZOOM_TOLD_AFTER_MS = 150L
 

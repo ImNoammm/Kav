@@ -441,19 +441,27 @@ private fun LiveScreenForSource(model: KavModel) {
     // timetable, and the bus's line from the snapshot, the stops in view or the stop that's open.
     val tripKey = focusVehicle?.arrival?.vehicleId.orEmpty()
     val tripLine = KavLive.routeOf(tripKey)?.let { route ->
-        area?.lines?.get(route) ?: stopLines[route] ?: board?.second?.lines?.get(route)
+        focusVehicle?.kav ?: area?.lines?.get(route) ?: stopLines[route] ?: board?.second?.lines?.get(route)
     }
+    // The road comes from the ministry's timetable, by the bus's route.
+    val route = rememberKavShape(focusVehicle?.arrival?.vehicleId?.let(KavLive::routeOf) ?: -1)
     val tripNet = model.net ?: uk.noammm.kav.Loaded.net
-    val lineStops by produceState(emptyList<Transit.Stop>(), tripKey, tripLine != null, tripNet != null) {
-        value = emptyList()
-        val a = focusVehicle?.arrival ?: return@produceState
-        val first = KavLive.firstOf(tripKey) ?: return@produceState
-        val net = tripNet ?: return@produceState
-        val line = tripLine ?: return@produceState
-        value = withContext(Dispatchers.Default) {
-            KavLive.tripStops(net, line.number, line.name, first, a.lat, a.lon, line.type)
-                .map { g -> Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g]) }
-        }
+    val boarding = (focus as? LiveFocus.Vehicle)?.from?.let { stopsById[it] ?: picked?.stop?.takeIf { stop -> stop.id == it } }
+    val focusBus = focusVehicle?.arrival?.takeIf { it.hasLocation }
+    val offRoute = remember(route, focusBus?.lat, focusBus?.lon) {
+        focusBus != null && route.size >= 2 && distanceToPath(focusBus.lat, focusBus.lon, route) > 1_500.0
+    }
+    val lineStops = androidx.compose.runtime.key(tripKey) {
+        produceState(emptyList<Transit.Stop>(), tripLine?.name, tripNet, boarding?.id, route, offRoute) {
+            val first = KavLive.firstOf(tripKey) ?: return@produceState
+            val net = tripNet ?: return@produceState
+            val line = tripLine ?: return@produceState
+            value = withContext(Dispatchers.Default) {
+                KavLive.mapTripStops(net, line, first, boarding?.let { it.lat to it.lon },
+                    focusBus?.takeUnless { offRoute }?.let { it.lat to it.lon }, route.firstOrNull())
+                    .map { g -> Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g]) }
+            }
+        }.value
     }
     // The bus's stops for a report: from Kav's timetable, with the codes on their signs.
     val reportStops = remember(lineStops, tripNet) {
@@ -461,20 +469,19 @@ private fun LiveScreenForSource(model: KavModel) {
             ReportStop(s.id, s.name, if (s.id < 0) tripNet?.code?.getOrNull(-s.id - 1)?.takeIf { it > 0 }?.toString() else null)
         }
     }
-    // The road comes from the ministry's timetable, by the bus's route.
-    val route = rememberKavShape(focusVehicle?.arrival?.vehicleId?.let(KavLive::routeOf) ?: -1)
     // How far along its stops the focused bus is, for the rail on its card.
-    val focusBus = focusVehicle?.arrival?.takeIf { it.hasLocation }
     // Where its stops are along its road, worked out once and off the main thread: on a long road, for each stop again
     // at each of the bus's moves, it would take the frames its card opens with.
     val placing by produceState<StopsOnRoute?>(null, route, lineStops) {
         value = if (route.size < 2 || lineStops.isEmpty()) null else withContext(Dispatchers.Default) { StopsOnRoute(route, lineStops) }
     }
     val onRoad = placing?.of(route, lineStops)
-    val progress = remember(lineStops, route, onRoad, focusBus?.lat, focusBus?.lon) { busProgress(lineStops, route, focusBus, onRoad) }
+    val progress = remember(lineStops, route, onRoad, focusBus?.lat, focusBus?.lon) {
+        if (offRoute) -1f else busProgress(lineStops, route, focusBus, onRoad)
+    }
     // How busy the bus usually is (GoogleCrowd), as the trip cards have it: at the stop it was opened from, else at the
     // stop ahead of it, by the code on that stop's sign in Kav's timetable.
-    val fromStop = (focus as? LiveFocus.Vehicle)?.from?.let { stopsById[it] }
+    val fromStop = boarding
     val ahead = if (progress >= 0f) progress.toInt() else -1
     val crowdAt = remember(lineStops, tripNet, fromStop, ahead) {
         val net = tripNet ?: return@remember null
@@ -651,7 +658,7 @@ private fun LiveScreenForSource(model: KavModel) {
         ) {
             CompositionLocalProvider(LocalLiquidBackdrop provides liveLiquid) {
                 LiveMap(
-                    here, riderAt, model.heading, near, vehicles, open, openStop, openVehicle, lineStops, route, onRoad, model.liveShow,
+                    here, riderAt, model.heading, near, vehicles, open, openStop, openVehicle, lineStops, route, onRoad, offRoute, model.liveShow,
                     stopsAway = !stopsOn,
                     keep = (focus as? LiveFocus.Vehicle)?.tripId,
                     onKept = { mapKept = it },
@@ -782,7 +789,7 @@ private fun LiveScreenForSource(model: KavModel) {
                                     is LiveFocus.Vehicle -> {
                                         val v = focusVehicle?.takeIf { it.tripId == f.tripId }
                                         KavPart("live.vehicle", f.tripId, { v?.let(::liveVehicleArgs) ?: org.json.JSONObject() }) {
-                                            LiveVehicleCard(v, now, lineStops, progress, reportStops, crowd, onReport = { model.openReport(it) }) {
+                                            LiveVehicleCard(v, now, lineStops, progress, reportStops, crowd, offRoute, onReport = { model.openReport(it) }) {
                                                 focus = f.from?.let { LiveFocus.Stop(it) }
                                             }
                                         }
@@ -890,9 +897,8 @@ private fun lineLook(
     val (driven, ahead) = if (bus != null && shaped) splitRoute(route, busAlong)
         else emptyList<Pair<Double, Double>>() to route
     val placed = stops.mapIndexed { i, st ->
-        if (!shaped) return@mapIndexed (st.lat to st.lon) to false
-        val along = onRoad?.along?.get(i) ?: alongRoute(st.lat to st.lon, route)
-        (onRoad?.points?.get(i) ?: pointOnRoute(route, along)) to (busAlong >= 0 && along < busAlong)
+        if (onRoad == null) (st.lat to st.lon) to false
+        else onRoad.points[i] to (busAlong >= 0 && onRoad.along[i] < busAlong)
     }
     return LineLook(tripId, tint, ahead, driven, placed, from?.let { onRoute(it.lat to it.lon, route) })
 }
@@ -910,6 +916,7 @@ private fun LiveMap(
     lineStops: List<Transit.Stop>,
     route: List<Pair<Double, Double>>,
     onRoad: StopsOnRoute?,
+    offRoute: Boolean,
     show: LiveShow,
     // The stops around are off (liveStopsOn): zoomed out too far, or a line picked. Those on the map go too.
     stopsAway: Boolean,
@@ -955,9 +962,9 @@ private fun LiveMap(
     val pinned = remember { arrayOf(spot) }
     if (following) pinned[0] = spot
     val where = pinned[0]
-    val points = remember(focus, route.isNotEmpty(), lineStops.isNotEmpty(), stops.isEmpty(), following, where, show) {
+    val points = remember(focus, route.isNotEmpty(), lineStops.isNotEmpty(), stops.isEmpty(), following, where, show, offRoute) {
         when {
-            focusVehicle != null -> listOfNotNull(focusVehicle.arrival.takeIf { it.hasLocation }?.let { it.lat to it.lon }) +
+            focusVehicle != null -> listOfNotNull(focusVehicle.arrival.takeIf { it.hasLocation && !offRoute }?.let { it.lat to it.lon }) +
                 listOfNotNull(from?.let { it.lat to it.lon }) + route.ifEmpty { lineStops.map { it.lat to it.lon } }
             focusStop != null && show == LiveShow.STOPS -> listOf(focusStop.lat to focusStop.lon)
             focusStop != null -> listOf(focusStop.lat to focusStop.lon) + vehicles
@@ -978,7 +985,7 @@ private fun LiveMap(
     val tint = focusVehicle?.let { v ->
         plateFor(v.routeType, v.line?.agencyId ?: -1)?.fill ?: v.operator()?.takeIf(::hued)?.let { onScreen(it, MapInk.light) } ?: MapInk.route
     }
-    val bus = focusVehicle?.arrival?.takeIf { it.hasLocation }
+    val bus = focusVehicle?.arrival?.takeIf { it.hasLocation && !offRoute }
     val current = remember(chosen, route, lineStops, onRoad, tint, bus, from) {
         if (chosen == null || tint == null) null else lineLook(chosen, route, lineStops, tint, bus, from, onRoad?.of(route, lineStops))
     }
@@ -1015,7 +1022,7 @@ private fun LiveMap(
     val extLook = uk.noammm.kav.ext.NativeMap.version.collectAsState().value
     // Every stop is drawn, none thinned out as the map zooms: Noam wants them all to stay and go together, at the zoom
     // where they're no longer looked up (stopsAway).
-    val geometry = remember(stops, center, MapInk.bg, MapInk.muted, MapInk.routeIdle, MapInk.accent, look, coming, focusStop, extLook) {
+    val geometry = remember(stops, center, MapInk.bg, MapInk.muted, MapInk.routeIdle, MapInk.accent, look, coming, extLook) {
         val lines = ArrayList<MapLine>()
         val dots = ArrayList<MapDot>()
         val marks = ArrayList<MapMarker>()
@@ -1097,35 +1104,22 @@ private fun LiveMap(
     val me = remember(riderAt, heading != null, density, K.look, MapInk.icons) {
         riderArrowGeometry(riderAt, heading?.let { 0f }, density)
     }
-    // The stop picked, drawn as it is on the map (Kav's ring, or an extension's pin, square or dot in its colour) a size
-    // up: a mark in the live layer, which fades it in, and out when it's let go (kept there at no alpha). The last few
-    // picked are kept for that.
-    val picked = remember { LinkedHashMap<Int, Transit.Stop>() }
-    if (focusStop != null && picked[focusStop.id]?.let { it === focusStop } != true) {
-        picked.remove(focusStop.id); picked[focusStop.id] = focusStop
-        while (picked.size > 3) picked.remove(picked.keys.first())
-    }
-    val selection = remember(focusStop, picked.size, extLook, MapInk.bg, MapInk.accent, MapInk.muted, density) {
-        val images = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
-        val marks = picked.values.map { st ->
+    // Selection updates independently of vehicle positions and group animations.
+    val selection = remember(focusStop, extLook, MapInk.bg, MapInk.accent, density) {
+        focusStop?.let { st ->
             val x = if (uk.noammm.kav.ext.NativeMap.hasStopLook) stopRef(st)?.let { uk.noammm.kav.ext.NativeMap.stopLook(it, st.name, st.lat, st.lon) } else null
             val (name, image) = pickedStopMark(x, density)
-            images[name] = image
-            MapMarker(st.lat, st.lon, name, alpha = if (st.id == focusStop?.id) 1f else 0f, id = "$PICKED_ID${st.id}")
+            MapMarker(st.lat, st.lon, name) to image
         }
-        marks to images
     }
     val restImages = remember { arrayOf<Map<String, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap()) }
-    val live = remember(moving, me, selection) {
-        // The rider's halo the vehicles' size here, so all the halos pulse by one plain radius (TileMap): a halo of
-        // another size made the map lay every halo out again at each step of the pulse, thirty times a second. Always
-        // that size, vehicles shown or not: taken from the first vehicle's, it shrank when Stops left none.
+    val live = remember(moving, me) {
         val meHalos = me.halos.map { it.copy(radius = VEHICLE_HALO_R) }
         // The rest's images stay named while one is drawn alone: the map lets go of images no update names, and has
         // every tile of every source laid out again when it does, then takes each one in again as they return.
         if (!alone) restImages[0] = moving.images
-        moving.copy(halos = moving.halos + meHalos, markers = moving.markers + selection.first,
-            images = (if (alone) restImages[0] else emptyMap()) + moving.images + me.images + selection.second, together = true)
+        moving.copy(halos = meHalos,
+            images = (if (alone) restImages[0] else emptyMap()) + moving.images + me.images, together = true)
             .also { grouping.byLive[it] = GroupsDrawn.Shown(grouping.groups, grouping.places, grouping.membership) }
     }
     // A merged mark tapped: in as far as it opens (into smaller groups or its vehicles), but never past where they all
@@ -1160,6 +1154,7 @@ private fun LiveMap(
         away = focus,
         moved = !following,
         live = live,
+        selection = selection,
         rider = me.markers.firstOrNull(),
         riderHeading = heading,
         // Taps go by the groups the map shows: those of the geometry it has taken, not ones worked out since.
@@ -1408,7 +1403,7 @@ private fun CardClose(onClose: () -> Unit) {
 @Composable
 private fun LiveVehicleCard(
     v: Tracked?, now: Long, stops: List<Transit.Stop>, progress: Float, reportStops: List<ReportStop>, crowd: uk.noammm.kav.data.GoogleCrowd.Crowd?,
-    onReport: (ReportFor) -> Unit, onClose: () -> Unit,
+    offRoute: Boolean, onReport: (ReportFor) -> Unit, onClose: () -> Unit,
 ) {
     var last by remember { mutableStateOf(v) }
     if (v != null) last = v
@@ -1474,6 +1469,7 @@ private fun LiveVehicleCard(
         val (headline, shade) = when {
             a.vehicleStatus == 3 -> T("Not departed yet", "טרם יצא") to K.dim
             !a.hasLocation -> T("No live location right now", "אין מיקום בזמן אמת כרגע") to K.dim
+            offRoute -> T("Reported location is off this route", "המיקום שדווח נמצא מחוץ למסלול הזה") to K.problem
             a.vehicleStatus == 2 -> T("Out of route", "מחוץ למסלול") to K.problem
             else -> locationHeadline(a.sampleUtc, now)
         }

@@ -1285,8 +1285,7 @@ private fun followFor(
             val at = recent ?: return null
             val path = step.leg.shape
             if (!onWalkNow(at.lat, at.lon, path, heldWalk)) return null
-            val along = bearingAlong(at.lat, at.lon, path)
-            Follow(at.lat, at.lon, heading ?: along ?: 0f, zoom = 19.1f)
+            Follow(at.lat, at.lon, heading ?: bearingAlong(at.lat, at.lon, path) ?: 0f, zoom = 19.1f)
         }
         // On board the map turns with the ride, not the phone: a seat facing backwards would point it the wrong way.
         is Step.Ride -> {
@@ -1338,7 +1337,7 @@ internal fun NavigateMap(
 ) {
     val picked = chosenLegs(trip, chosen)
     val legs = picked.filter { it.shape.size >= 2 }
-    if (legs.isEmpty()) return
+    if (legs.isEmpty() && !still) return
     val rideLegs = picked.filter { it.kind == Transit.LegKind.RIDE }
     val rideLegsShapes = legs.filter { it.kind != Transit.LegKind.WALK }
     val tints = routeTints(rideLegsShapes, r, MapInk.light, MapInk.route)
@@ -1370,18 +1369,23 @@ internal fun NavigateMap(
     }.orEmpty()
     val focus = chosenFocus.ifEmpty { step?.focus.orEmpty() }
         .ifEmpty { legs.flatMap { it.shape } }
-    val framedPoints = focus + listOfNotNull(focusedVehicle?.let { it.lat to it.lon })
+    val framedPoints = remember(focus, focusedVehicle?.lat, focusedVehicle?.lon) { focus + listOfNotNull(focusedVehicle?.let { it.lat to it.lon }) }
     val mePulse = animateFloatAsState(if (here == null) 0f else 1f, tween(350), label = "meReveal")
     val vehicleAlpha = animateFloatAsState(if (vehicles.isEmpty()) 0f else 1f, tween(350), label = "vehicleReveal")
     val heldWalk = remember(step) { mutableStateOf(false) }
     // Riding, the rider and the camera keep to the ride's road (RideRoad).
     // Only while the trip is on that ride: a rider looking at a ride's card from home stays where they are.
     val onRoad = (step as? Step.Ride)?.takeIf { riding }?.let { chosenRide }?.let { ride -> fix?.takeIf { it.isFresh(now) }?.let { RideRoad.place(ride, it) } }
-    val shownHere = onRoad?.let { it.lat to it.lon } ?: here
+    val shownHere = if (still) here else onRoad?.let { it.lat to it.lon } ?: here
     // A ride's card follows the rider whenever they are on it, even before the trip has moved on to it.
-    val followed = if (following || step is Step.Ride) followFor(step, chosenRide, onRoad ?: fix, heading, now, heldWalk.value) else null
+    val followFix = onRoad ?: fix
+    val walkHeading = step is Step.Walk && heading != null
+    val baseFollow = remember(step, chosenRide, followFix, now, following, heldWalk.value, walkHeading, if (step is Step.Ride) heading else null) {
+        if (following || step is Step.Ride) followFor(step, chosenRide, followFix, if (walkHeading) 0f else heading, now, heldWalk.value) else null
+    }
+    val followed = if (step is Step.Walk && heading != null) baseFollow?.copy(bearing = heading) else baseFollow
     // Only shown (Home), it stays north up with the rider in the middle: a picture of where they are, not navigation.
-    val follow = if (still) followed?.copy(bearing = 0f, centered = true) else followed
+    val follow = if (still) shownHere?.let { Follow(it.first, it.second, 0f, HOME_Z, centered = true) } else followed
     SideEffect { heldWalk.value = follow != null && step is Step.Walk }
     val fresh = fix?.takeIf { it.isFresh(now) }
 
@@ -1400,7 +1404,9 @@ internal fun NavigateMap(
     }
     // The ride's stops already passed, grey as its card's stop list has them (StopRail).
     // Unknown progress is -1: none passed then.
-    val passedCount = ridingLeg?.let { ride -> stopsProgress(ride, r.stops, busOn(ride, r, riderTrip(ride, r, fix, now)), fix, now).toInt().coerceAtLeast(0) } ?: 0
+    val passedCount = remember(ridingLeg, r, fix, now) {
+        ridingLeg?.let { ride -> stopsProgress(ride, r.stops, busOn(ride, r, riderTrip(ride, r, fix, now)), fix, now).toInt().coerceAtLeast(0) } ?: 0
+    }
     val passedPoints = remember(ridingLeg, passedCount, r.stops) {
         ridingLeg?.let { ride -> ride.stops.take(passedCount).mapNotNull { r.stops[it]?.point }.map { onRoute(it, ride.shape) }.toSet() }.orEmpty()
     }
@@ -1412,7 +1418,7 @@ internal fun NavigateMap(
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
     val geometry = remember(lineRoutes, lineStopPoints, legs, behind, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
-        val station = tripMarks(marks, legs.last().shape.lastOrNull(), entrance, exit, density, dir)
+        val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
             lines = lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true) } +
@@ -1423,8 +1429,8 @@ internal fun NavigateMap(
                 val (lat, lon) = at
                 listOf(MapDot(lat, lon, MapInk.bg, 6f), MapDot(lat, lon, Color.Transparent, 3.5f, if (at in passedPoints) MapInk.routeIdle else tints[ride], 2f))
             } + boardingMarkers(rideLegsShapes, tints, r, r.stops) + listOfNotNull(
-                legs.first().shape.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, MapInk.bg, 7f) },
-                legs.first().shape.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, Color.Transparent, 5f, MapInk.text, 2f) },
+                legs.firstOrNull()?.shape?.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, MapInk.bg, 7f) },
+                legs.firstOrNull()?.shape?.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, Color.Transparent, 5f, MapInk.text, 2f) },
             ),
             markers = station.markers,
             images = station.images,
@@ -1432,7 +1438,12 @@ internal fun NavigateMap(
     }
 
     // Walking, the arrow is the way the phone faces; riding, the way the vehicle goes.
-    val arrow = when (step) {
+    val arrow = if (still && ridingLeg != null) {
+        remember(ridingLeg, shownHere, focusedVehicle?.bearing) {
+            shownHere?.let { bearingAlong(it.first, it.second, ridingLeg.shape) }
+                ?: focusedVehicle?.bearing?.takeIf { it >= 0 }?.toFloat()
+        }
+    } else if (still) heading else when (step) {
         is Step.Walk -> heading
         is Step.Ride -> followed?.bearing
         else -> null
@@ -1442,11 +1453,11 @@ internal fun NavigateMap(
     val vehicleMarks = vehicles.map { v -> v to ringedMark(vehicleModes[v.tripId] ?: Mode.BUS, tintOf(v), 12f, 10f, density) }
     val headings = vehicles.filter { it.bearing >= 0 }.map { v -> v to headingMark(tintOf(v), 12f, density) }
     // The rider gliding from fix to fix, as the vehicles do (riderArrowGeometry).
-    val me = riderArrowGeometry(shownHere, arrow, density, mePulse.value)
+    val me = riderArrowGeometry(shownHere, arrow?.let { 0f }, density, mePulse.value)
     // Each vehicle by its id, as RouteMap names them: the map sends this layer as one, and only what has an id.
     fun idOf(v: Transit.Arrival) = "v" + v.vehicleId.ifEmpty { v.tripId.toString() }.replace(':', '.')
     val live = MapGeometry(
-        markers = me.markers + vehicleMarks.map { (v, mark) -> MapMarker(v.lat, v.lon, mark.first, alpha = vehicleAlpha.value, id = idOf(v)) } +
+        markers = vehicleMarks.map { (v, mark) -> MapMarker(v.lat, v.lon, mark.first, alpha = vehicleAlpha.value, id = idOf(v)) } +
             headings.map { (v, mark) ->
                 MapMarker(v.lat, v.lon, mark.first, v.bearing.toFloat(), vehicleAlpha.value, turns = true, id = "${idOf(v)}:turn")
             },
@@ -1464,7 +1475,7 @@ internal fun NavigateMap(
             showRouteControl = !still && step is Step.Ride && follow == null,
             recenterControl = !still, touch = !still,
             contentPadding = contentPadding, follow = follow,
-            riderHeading = heading, headingUpOn = shownHere.takeIf { !still && following && !riding && step is Step.Walk },
+            rider = me.markers.firstOrNull(), riderHeading = if (still) arrow else arrow ?: heading, headingUpOn = shownHere.takeIf { !still && following && !riding && step is Step.Walk },
             geometry = geometry, live = if (still) live.copy(halos = emptyList()) else live, attribution = attribution, onDrawn = onDrawn,
             onTap = { at, proj ->
                 onTap(vehicles.map { it to (proj.point(it.lat, it.lon) - at).getDistance() }
