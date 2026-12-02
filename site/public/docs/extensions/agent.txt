@@ -1428,6 +1428,7 @@ A card on a trip's page and a line under a search result are told about their ro
 | `dep`, `arr` | number | Seconds since 1970. |
 | `metres` | number | Its length. `0` when the planner gave none. |
 | `insideMetres` | number | For a walk: how many of its meters are inside a station. `0` when the planner gave none. |
+| `insideSeconds` | number | For a walk: how many of its seconds are the station's own time inside it, from its entrance to its platforms (a fixed time for each station, not its meters at a pace). `0` when the planner gave none. Kav 5.2.5 and older don't give it. |
 | `from`, `to` | object | Where it starts and ends: `{ stop, name, lat, lon }`. `stop` is a stop's reference (below) or `null` for a place that is not a stop; `name` the stop's name or `null`; `lat` and `lon` are degrees, to six decimals, and `0` when unknown. |
 | `line` | string or null | For a ride: its line's reference. `null` for every other leg. |
 | `lineNumber` | string or null | For a ride: the line's number as riders know it. May be `""`. `null` for every other leg. |

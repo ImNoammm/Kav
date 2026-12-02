@@ -201,6 +201,8 @@ object Transit {
         val visit: Visit? = null,
         // Of a walk's metres, those inside a station (a plan's "im"), for a walking model to time apart.
         val insideMeters: Int = 0,
+        // Of a walk's seconds, the station's own time inside it (a plan's "is"), from its entrance to its platforms.
+        val insideSeconds: Int = 0,
     ) {
         val options get() = alternatives.ifEmpty { listOf(this) }
         // Every line that can take the ride by when it leaves, as a route card lists them: the card's own first of those

@@ -114,7 +114,7 @@ internal fun followedWalk(trip: Transit.Itinerary, step: Step.Walk, walk: List<T
     val walked = Transit.Leg(
         Transit.LegKind.WALK, dep = now, arr = arrive, toStop = last.toStop, meters = walk.sumOf { it.meters },
         shape = walk.flatMap { it.shape }, turns = walk.flatMap { it.turns }, visit = first.visit,
-        insideMeters = walk.sumOf { it.insideMeters },
+        insideMeters = walk.sumOf { it.insideMeters }, insideSeconds = walk.sumOf { it.insideSeconds },
     )
     val shift = arrive - last.arr
     val end = step.legs.last
