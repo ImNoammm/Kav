@@ -53,14 +53,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.noammm.kav.ext.Capabilities
+import uk.noammm.kav.ext.Community
 import uk.noammm.kav.ext.ExtApp
 import uk.noammm.kav.ext.ExtLog
 import uk.noammm.kav.ext.ExtUses
-import uk.noammm.kav.ext.Extensions
 import uk.noammm.kav.ext.Hub
 import uk.noammm.kav.ext.GitHub
 import uk.noammm.kav.ext.Manifest
-import uk.noammm.kav.ext.Namespace
 import uk.noammm.kav.ext.PageSpecs
 import uk.noammm.kav.ext.Pipeline
 import uk.noammm.kav.ext.NativeGuard
@@ -152,8 +151,22 @@ private fun parts(vararg p: String?) = p.filterNotNull().joinToString(" · ", tr
 
 private fun date(s: Long) = if (s <= 0) "" else java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, T.locale).format(java.util.Date(s * 1000))
 
-// The kept picture of a source, when it has one.
-private fun imageOf(hub: Hub?, key: String?): java.io.File? = key?.let { hub?.images?.file(it) }
+// The source's own picture, or the community picture already on this phone.
+@Composable
+private fun imageOf(hub: Hub?, key: String?): java.io.File? {
+    if (hub == null || key == null) return null
+    ExtUi.tick
+    val local = hub.images?.file(key)?.takeIf { it.isFile }
+    if (local != null) return local
+    return key(hub, key) {
+        val picture by produceState<java.io.File?>(null) {
+            value = withContext(Dispatchers.IO) {
+                Community.cached(hub.dir).firstOrNull { it.key == key }?.let { Community.picture(hub.dir, it) }
+            }
+        }
+        picture
+    }
+}
 
 // Pictures arrive on a thread of their own: the screens draw again when one does.
 private fun watchImages(hub: Hub) {
@@ -471,7 +484,6 @@ private fun MainExtensions(hub: Hub, open: (String) -> Unit, addSource: () -> Un
     var restart by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
         SafeModeCard(hub) { restart = true }
-        PlannerChoice(hub)
         if (hub.sources.isEmpty()) KavCard {
             Column(Modifier.fillMaxWidth().padding(vertical = K.gap4), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(56.dp).clip(androidx.compose.foundation.shape.CircleShape).background(K.fill), contentAlignment = Alignment.Center) {
@@ -729,36 +741,6 @@ private fun SafeModeCard(hub: Hub, onRestart: () -> Unit) {
             if (kept != null) KavButton(T("Turn extensions back on", "הפעלת התוספים מחדש"), { SafeMode.set(hub.dir, false); ExtUi.changed(); onRestart() },
                 Modifier.padding(top = K.gap3), style = ButtonStyle.Secondary)
         }
-    }
-}
-
-// Each extension's planner the rider switched on, with a tab of its own on the results, and why it doesn't plan when it
-// doesn't. Its tab never quietly turns into Kav's.
-@Composable
-private fun PlannerChoice(hub: Hub) {
-    ExtUi.tick
-    for (ns in Selections.planners) PlannerCard(hub, ns)
-}
-
-@Composable
-private fun PlannerCard(hub: Hub, ns: Namespace) {
-    val ctx = LocalContext.current
-    val installed = hub.registry.installed.firstOrNull { it.namespace == ns }
-    val name = installed?.displayName ?: T.ltr(ns.key)
-    val why = when {
-        SafeMode.active -> T("Off while Kav is in safe mode.", "כבוי כל עוד Kav במצב בטוח.")
-        Extensions.registered(ns, Capabilities.PLAN) -> null
-        installed == null -> T("Not installed. Searches say so instead of planning.", "לא מותקן. החיפושים יודיעו על כך במקום לתכנן.")
-        hub.blocked(installed) != null -> T("Blocked by the security block list.", "חסום ברשימת החסימה האבטחתית.")
-        !hub.active(installed) -> T("Turned off.", "כבוי.")
-        else -> T("No planner Kav can run, so Kav doesn't ask this extension.", "אין כאן מתכנן ש-Kav יכולה להריץ, ולכן Kav לא פונה לתוסף הזה.")
-    }
-    KavCard {
-        Text(T("Plans trips in its own tab: ${named(name)}", "מתכנן מסלולים בלשונית משלו: ${named(name)}"), style = K.type.body)
-        Text(why ?: T("Ready.", "מוכן."), style = K.type.subhead, color = if (why == null) K.realtime else K.problem)
-        KavButton(T("Remove its tab", "הסרת הלשונית שלו"), {
-            Selections.setPlanner(ExtApp.dir(ctx), ns, false); ExtUi.changed()
-        }, Modifier.padding(top = K.gap3), style = ButtonStyle.Secondary)
     }
 }
 
@@ -1112,9 +1094,9 @@ private fun RemoveSourceDialog(hub: Hub, s: Hub.Source, dismiss: () -> Unit, onR
 // drawn in place would have no height to fill. scrolls: the whole sheet scrolls; off for one that keeps its buttons in
 // view and scrolls what's above them itself.
 @Composable
-internal fun Sheet(onDismiss: () -> Unit, scrolls: Boolean = true, content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit) {
+internal fun Sheet(onDismiss: () -> Unit, scrolls: Boolean = true, animateSize: Boolean = true, content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().statusBarsPadding()) { BottomSheet(onDismiss, scrolls = scrolls, content = content) }
+        Box(Modifier.fillMaxSize().statusBarsPadding()) { BottomSheet(onDismiss, scrolls = scrolls, animateSize = animateSize, content = content) }
     }
 }
 
@@ -1131,20 +1113,28 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
     val parsed = parts.map { it to GitHub.repoOf(it) }
     val bad = parsed.firstOrNull { it.second == null }?.first
     // The kept list at once, then a fresh one when the kept copy is a day old; nothing at all when there's none.
-    var listed by remember { mutableStateOf<List<uk.noammm.kav.ext.Community.Suggestion>>(emptyList()) }
+    var listed by remember { mutableStateOf<List<Community.Suggestion>>(emptyList()) }
     LaunchedEffect(Unit) {
-        listed = io { uk.noammm.kav.ext.Community.cached(hub.dir) }.getOrDefault(emptyList())
-        io { uk.noammm.kav.ext.Community.refresh(hub.dir, ExtApp.Http) }.onSuccess { listed = it }
+        listed = io { Community.cached(hub.dir) }.getOrDefault(emptyList())
+        io { Community.refresh(hub.dir, ExtApp.Http) }.onSuccess { listed = it }
     }
     ExtUi.tick
-    val suggested = uk.noammm.kav.ext.Community.suggest(listed, hub.sources.map { it.key }.toSet())
-    Sheet(onClose) { close ->
+    val suggested = Community.suggest(listed, hub.sources.map { it.key }.toSet())
+    Sheet(onClose, animateSize = false) { close ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
-            SheetHeader(T("Add a source", "הוספת מקור"), { close(onClose) })
+            SheetHeader(T("Add a source", "הוספת מקור"), { close(onClose) }) {
+                KavIconButton(
+                    Icons.Rounded.Lock,
+                    if (privateRepo) T("Hide GitHub token field", "הסתרת שדה הטוקן") else T("Private repository", "מאגר פרטי"),
+                    { privateRepo = !privateRepo },
+                    tint = if (privateRepo) K.accentInk else K.textSecondary,
+                    size = 36.dp,
+                )
+            }
             // The field and its Add as one row: the arrow at its end takes the accent once what's typed is a repository,
             // and the keyboard's own key adds too. The field's own hint says what to type.
             val ready = parts.isNotEmpty() && bad == null && queue.isEmpty()
-            val add = { if (ready) queue = parsed.mapNotNull { it.second }.map { it to token.trim() } }
+            val add = { if (ready) queue = parsed.mapNotNull { it.second }.map { it to if (privateRepo) token.trim() else "" } }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                 KavField(text, { text = it }, "github.com/owner/repo", Modifier.weight(1f), keyboard = androidx.compose.ui.text.input.KeyboardType.Uri,
                     ime = androidx.compose.ui.text.input.ImeAction.Go, onIme = add)
@@ -1157,12 +1147,6 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
                 ) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, T("Add", "הוספה"), tint = ink, modifier = Modifier.size(22.dp)) }
             }
             if (bad != null) Text(T("Not a GitHub repository: ", "לא מאגר GitHub: ") + T.ltr(bad.take(60)), style = K.type.subhead, color = K.problem)
-            // A private repository: its row unfolds a field for the token.
-            androidx.compose.animation.AnimatedVisibility(!privateRepo, enter = unfold, exit = fold) {
-                ListGroup {
-                    row { ListRow(T("Private repository", "מאגר פרטי"), leading = { Icon(Icons.Rounded.Lock, null, tint = K.dim) }, onClick = { privateRepo = true }, chevron = false) }
-                }
-            }
             androidx.compose.animation.AnimatedVisibility(privateRepo, enter = unfold, exit = fold) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
                     KavField(token, { token = it }, T("GitHub token", "טוקן של GitHub"), Modifier.fillMaxWidth(), secret = true)
@@ -1178,7 +1162,7 @@ private fun AddSourceSheet(hub: Hub, onFile: () -> Unit, onClose: () -> Unit) {
                         for (x in suggested) row {
                             key(x.key) {
                                 ListRow(x.name, subtitle = T.ltr("github.com/${x.repo}"), subtitleMaxLines = Int.MAX_VALUE,
-                                    leading = { SourceAvatar(uk.noammm.kav.ext.Community.picture(hub.dir, x), x.name, 40.dp, kav = ExtApp.kavMade(x.key)) },
+                                    leading = { SourceAvatar(Community.picture(hub.dir, x), x.name, 40.dp, kav = ExtApp.kavMade(x.key)) },
                                     onClick = { if (queue.isEmpty()) queue = listOf(x.repo to "") }, chevron = false,
                                     trailing = { Icon(Icons.Rounded.Add, T("Add", "הוספה"), tint = K.accentInk, modifier = Modifier.size(20.dp)) })
                             }
@@ -1222,6 +1206,7 @@ internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArr
         io { if (repo != null) ready.preview(repo, token) else ready.previewFile(file!!.first, file.second) }.onSuccess { p = it }.onFailure { failed = failure(it) }
     }
     val ready = p
+    val sourceKey = ready?.source?.key ?: repo?.let { Hub.Source.github(it) }
     val title = ready?.source?.name ?: if (failed != null) (repo ?: file?.first.orEmpty()) else T("Checking…", "בודקים…")
     val canAdd = ready != null && ready.blocked == null && !ready.already
     Popup({ done(false) }, {
@@ -1242,9 +1227,7 @@ internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArr
         CentredHeader(
             {
                 Box(contentAlignment = Alignment.Center) {
-                    // The picture its card will show: Kav's icon for Kav's own source, else the one its bundle brings
-                    // (read with the bundle, no request of its own).
-                    SourceAvatar(imageOf(h, ready?.source?.key), title, 72.dp, kav = ready?.let { ExtApp.kavMade(it.source.key) } == true, bytes = ready?.bundle?.icon)
+                    SourceAvatar(imageOf(h, sourceKey), title, 72.dp, kav = sourceKey?.let(ExtApp::kavMade) == true, bytes = ready?.bundle?.icon)
                     if (p == null && failed == null) Spinner(80.dp, track = androidx.compose.ui.graphics.Color.Transparent, arc = K.accent)
                 }
             },
