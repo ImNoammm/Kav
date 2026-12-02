@@ -594,12 +594,13 @@ fun NoteCard(text: String, modifier: Modifier = Modifier, color: Color = K.textS
 
 // A sheet's title row: its title, a line under it where there is one, and Close.
 @Composable
-fun SheetHeader(title: String, onClose: () -> Unit, subtitle: String? = null) {
+fun SheetHeader(title: String, onClose: () -> Unit, subtitle: String? = null, action: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
         Column(Modifier.weight(1f)) {
             Text(title, style = K.type.title)
             subtitle?.let { Text(it, style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
+        action?.invoke()
         KavIconButton(Icons.Rounded.Close, T("Close", "סגירה"), onClose, size = 36.dp)
     }
 }
