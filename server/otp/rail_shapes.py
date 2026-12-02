@@ -17,8 +17,10 @@ import zipfile
 RAIL = "2"
 # A stretch between two stations the match takes this much longer than the straight line, and kilometres more, went
 # round a gap in OpenStreetMap's tracks (one under works is left out): it's drawn straight, as the feed would have it.
+# A way round a gap goes by another line, tens of kilometres; a real track can loop a few kilometres between two
+# stations close together, as between Beersheba's North and Center, and is kept.
 DETOUR = 1.6
-DETOUR_M = 3000
+DETOUR_M = 10000
 
 
 def cut(where):

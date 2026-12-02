@@ -38,12 +38,15 @@ docker run --rm --user 1000:1000 --memory=4g -v "$PWD:/otp" -v "$PWD/../history:
 docker run --rm --user 1000:1000 -v "$PWD:/otp" -w /otp python:3.12-slim python3 clocks.py data/build
 cp build-config.json router-config.json data/build/
 # The trains' roads, which the ministry's feed has none of, matched to OpenStreetMap's tracks for the live map. A failure
-# keeps the last ones.
+# keeps the last ones. pfaedle takes a track's preferred direction (railway:preferred_direction) as one way only, but
+# trains here run either way on either track, and where OpenStreetMap marks both tracks of a stretch the same way the
+# trains the other way are sent round by another line: only a track marked oneway=yes is one way.
 mkdir -p realtime
 if docker run --rm --user 1000:1000 --memory=2g -v "$PWD:/otp" -w /otp python:3.12-slim python3 rail_shapes.py cut data/build &&
    rm -rf data/build/gtfs-out &&
    docker run --rm --user 1000:1000 --memory=4g -v "$PWD/data/build:/w" -w /w ghcr.io/ad-freiburg/pfaedle:latest \
-     -x israel.osm.pbf -m rail -i rail.zip > data/build/pfaedle.log 2>&1 &&
+     -x israel.osm.pbf -m rail -i rail.zip -P "$(printf '[rail]\nosm_filter_oneway_reverse:\nosm_filter_oneway: oneway=yes')" \
+     > data/build/pfaedle.log 2>&1 &&
    docker run --rm --user 1000:1000 --memory=2g -v "$PWD:/otp" -w /otp python:3.12-slim python3 rail_shapes.py write data/build realtime; then :
 else
   echo "rail shapes failing, the last ones kept"
