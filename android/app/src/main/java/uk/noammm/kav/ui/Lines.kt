@@ -914,9 +914,11 @@ internal fun usualTagAt(next: List<LineNext>): Int =
 // sure as the time is, else the signal struck through, the time grey.
 @Composable
 private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int? = null) {
-    // In Hebrew in the header's words: a sign beside a number reads the wrong way round from right to left.
+    // In Hebrew in the header's words: a sign beside a number reads the wrong way round from right to left. Unbroken
+    // spaces, so it wraps whole rather than inside its brackets.
     val usualTag = usual?.let { u ->
-        if (u > 0) T(" (usually +$u min)", " (בדרך כלל מאחר ב-$u דק׳)") else T(" (usually $u min)", " (בדרך כלל מקדים ב-${-u} דק׳)")
+        if (u > 0) T(" (usually\u00A0+$u\u00A0min)", " (בדרך\u00A0כלל\u00A0מאחר\u00A0ב-\u2060$u\u00A0דק׳)")
+        else T(" (usually\u00A0$u\u00A0min)", " (בדרך\u00A0כלל\u00A0מקדים\u00A0ב-\u2060${-u}\u00A0דק׳)")
     }
     val tagAt = if (usualTag == null) -1 else usualTagAt(next)
     LiveText(
