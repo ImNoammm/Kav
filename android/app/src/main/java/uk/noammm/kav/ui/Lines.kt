@@ -905,6 +905,11 @@ private fun rememberStopLive(net: Net, stop: Int): Pair<List<LiveAt>, Int> {
     return live to shownAt
 }
 
+// Which of a stop card's next times the usual lateness goes after: once, after the last timetable time (none on the
+// board, or one there not yet out, with no live time), -1 when all are live.
+internal fun usualTagAt(next: List<LineNext>): Int =
+    next.indexOfLast { it.live == null || it.live.state == Transit.TimeState.STATIC }
+
 // "Next:" and a line's next times at a stop, each with its mark as the stop's board has it: the live mark coloured as
 // sure as the time is, else the signal struck through, the time grey.
 @Composable
@@ -913,6 +918,7 @@ private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int
     val usualTag = usual?.let { u ->
         if (u > 0) T(" (usually +$u min)", " (בדרך כלל מאחר ב-$u דק׳)") else T(" (usually $u min)", " (בדרך כלל מקדים ב-${-u} דק׳)")
     }
+    val tagAt = if (usualTag == null) -1 else usualTagAt(next)
     LiveText(
         androidx.compose.ui.text.buildAnnotatedString {
             append(T("Next: ", "הבאים: "))
@@ -921,8 +927,7 @@ private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int
                 appendInlineContent("mark$i", "·")
                 withStyle(androidx.compose.ui.text.SpanStyle(color = n.live?.let(::depColour) ?: K.scheduled)) {
                     append(countdown(n.at, shownAt, clock) ?: hhmm(n.at))
-                    // A timetable time: none on the board, or one there not yet out, with no live time.
-                    if (usualTag != null && (n.live == null || n.live.state == Transit.TimeState.STATIC)) append(usualTag)
+                    if (i == tagAt && usualTag != null) append(usualTag)
                 }
             }
         },
