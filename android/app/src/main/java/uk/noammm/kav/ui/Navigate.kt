@@ -39,6 +39,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -305,6 +306,18 @@ fun NavigateScreen(
     // Where the map shows and follows you: the last sharp fix, or a rough one that came well after it.
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
     val currentStep = model.journeyStep.coerceIn(0, steps.lastIndex)
+    // The ticket read for a ride of this trip (the coming one first), when it has been paid for.
+    val liveNow = liveTickets()
+    val tripTicket = if (journey == null || !TicketView.supported()) null else run {
+        val rides = steps.filterIsInstance<Step.Ride>()
+        val order = rides.filter { steps.indexOf(it) >= currentStep } + rides.filter { steps.indexOf(it) < currentStep }
+        val resolved = journey.resolved
+        order.firstNotNullOfOrNull { st ->
+            val ride = boardingChoice(st.ride, st.wait, chosen[st.legIndex] ?: 0).first
+            liveNow.filter { TicketView.matches(it, RavPass.section(ride, resolved), resolved.line(ride.lineId)?.number, ride.dep * 1000) }
+                .maxByOrNull { it.readAt }
+        }
+    }
     // The ride waited for now, or next before any ride (walking to the stop counts), whichever page is looked at: on the
     // map its bus is the soonest of its line to come.
     val waitingFor = steps.drop(currentStep).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
@@ -477,6 +490,11 @@ fun NavigateScreen(
                         Text(T("Trip", "נסיעה"), style = K.type.headline)
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
+                    }
+                    // Paid for: the trip's ticket in one tap, for an inspector. Without a ticket for one of its rides, no button.
+                    tripTicket?.let { t ->
+                        KavIconButton(Icons.Rounded.QrCodeScanner, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, t.key) }, tint = K.text)
+                        Spacer(Modifier.width(K.gap3))
                     }
                     // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
                     // same way in Hebrew as the one in that sheet.
