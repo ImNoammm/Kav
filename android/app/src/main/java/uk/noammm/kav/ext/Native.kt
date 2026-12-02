@@ -166,13 +166,13 @@ object Native {
     fun listensToTrips(): Boolean = loaded.values.any { it.onTrip != null }
 
     // A trip event (TripEvents) to each extension listening that the rider allows to follow trips, or to one alone, on a
-    // thread of Kav's.
-    fun tripEvent(event: String, only: String? = null) {
+    // thread of Kav's. Events given together are told in their order, on one thread.
+    fun tripEvent(vararg events: String, only: String? = null) {
         for (l in loaded.values) {
             if (only != null && l.identity != only) continue
             val listener = l.onTrip ?: continue
             if (!TripAccess.allows(l.identity, TripAccess.FOLLOW)) continue
-            hooks.execute { NativeGuard.call(l.identity, "trip") { listener.trip(event) } }
+            hooks.execute { NativeGuard.call(l.identity, "trip") { events.forEach(listener::trip) } }
         }
     }
 

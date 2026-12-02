@@ -124,14 +124,15 @@ object TripEvents {
         return uk.noammm.kav.ui.rideTimes(ride, r, trip, r.stops, live, now).lastOrNull()?.utc ?: r.alightAt(ride)
     }
 
-    // What was last told, with its trip and step, so "eta" is told only as Kav's estimate of the arrival, or of
-    // getting off the step's ride, moves to another minute.
+    // What was last told, with its trip and step, so "eta" is told only as Kav's estimate of the arrival moves to
+    // another minute, and "alight" as its estimate of getting off the step's ride does.
     private class Told(val trip: Transit.Itinerary, val step: Int, val eta: Long, val alight: Long?)
     private var told: Told? = null
 
     // Kav working out the trip's arrival again (the trip service, every few seconds, with Kav in the background too):
-    // an "eta" event when it, or when the rider gets off the step's ride, moved to another minute. A trip just started
-    // or planned again on the way, or a step just begun, was told them with that event.
+    // an "eta" event when it moved to another minute, and an "alight" event when getting off the step's ride did ("eta"
+    // first when both did). A trip just started or planned again on the way, or a step just begun, was told them with
+    // that event.
     fun arrival(j: ActiveJourney, step: Int, fix: Fix?) {
         if (!Native.listensToTrips()) return
         val steps = uk.noammm.kav.ui.buildSteps(j.trip, j.fromLabel, j.toLabel)
@@ -140,9 +141,11 @@ object TripEvents {
         val alight = alightAt(steps.getOrNull(step), j, fix, now)
         val was = synchronized(this) { told.also { told = Told(j.trip, step, eta, alight) } }
         if (was == null || was.trip !== j.trip || was.step != step) return
-        if (was.eta / 60 == eta / 60 && was.alight?.div(60) == alight?.div(60)) return
+        val events = listOfNotNull("eta".takeIf { was.eta / 60 != eta / 60 }, "alight".takeIf { was.alight?.div(60) != alight?.div(60) })
+        if (events.isEmpty()) return
         val shown = uk.noammm.kav.TripBridge.shown?.invoke() ?: -1
-        Native.tripEvent(json("eta", j, step, steps, shown = shown, fix = fix, now = now).toString())
+        val e = json(events.first(), j, step, steps, shown = shown, fix = fix, now = now)
+        Native.tripEvent(*events.map { e.put("event", it).toString() }.toTypedArray())
     }
 
     // Each step of the trip, in navigation's order, so an extension knows what every one is: its kind, the index of its
@@ -199,6 +202,6 @@ object TripEvents {
         val steps = uk.noammm.kav.ui.buildSteps(j.trip, j.fromLabel, j.toLabel)
         val shown = uk.noammm.kav.TripBridge.shown?.invoke() ?: -1
         val fix = uk.noammm.kav.TripBridge.fixNow?.invoke()
-        Native.tripEvent(json("start", j, step, steps, shown = shown, fix = fix).toString(), identity)
+        Native.tripEvent(json("start", j, step, steps, shown = shown, fix = fix).toString(), only = identity)
     }
 }
