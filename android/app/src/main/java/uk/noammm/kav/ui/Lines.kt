@@ -837,9 +837,9 @@ private fun LineAtStop(
     }
 }
 
-// A day's times as chips with the whole time (08:17), four to a row (three with AM/PM), read left to right in either
-// language as the digits are. now: today's clock, so the times gone are dimmed and the next one is in the accent; -1 on
-// another day.
+// A day's times as chips with the whole time (08:17), four to a row (three with AM/PM), starting from the page's own
+// side as the day buttons above them do (the right in Hebrew). now: today's clock, so the times gone are dimmed and the
+// next one is in the accent; -1 on another day.
 @Composable
 private fun DayTimes(times: List<Int>, now: Int) {
     Column(
@@ -852,26 +852,24 @@ private fun DayTimes(times: List<Int>, now: Int) {
         }
         val next = if (now >= 0) times.firstOrNull { it >= now } else null
         val perRow = if (Shown.twelveHour) 3 else 4
-        CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-            for (row in times.chunked(perRow)) Row(horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
-                for (t in row) Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(K.rTile)).background(if (t == next) K.accent else K.fillStrong)
-                        .padding(vertical = K.gap2),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        hhmm(t), style = K.type.subhead.tabular.copy(fontWeight = if (t == next) FontWeight.SemiBold else FontWeight.Normal),
-                        maxLines = 1,
-                        color = when {
-                            t == next -> K.onAccent
-                            now >= 0 && t < now -> K.textTertiary
-                            else -> K.text
-                        },
-                    )
-                }
-                // A short last row keeps its chips the size of the rest.
-                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+        for (row in times.chunked(perRow)) Row(horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+            for (t in row) Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(K.rTile)).background(if (t == next) K.accent else K.fillStrong)
+                    .padding(vertical = K.gap2),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    hhmm(t), style = K.type.subhead.tabular.copy(fontWeight = if (t == next) FontWeight.SemiBold else FontWeight.Normal),
+                    maxLines = 1,
+                    color = when {
+                        t == next -> K.onAccent
+                        now >= 0 && t < now -> K.textTertiary
+                        else -> K.text
+                    },
+                )
             }
+            // A short last row keeps its chips the size of the rest.
+            repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
