@@ -125,7 +125,9 @@ internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modi
     // The compass is on while it shows (MainActivity's heading).
     DisposableEffect(Unit) {
         model.homeMapShown = true
-        HomeMap.pending = true
+        // The launch screen waits for a map drawn from the phone, which takes a moment; one read online could keep it
+        // up to its limit.
+        HomeMap.pending = MapPacks.STANDARD.state is MapPack.State.Ready
         onDispose { model.homeMapShown = false; HomeMap.pending = false }
     }
     LaunchedEffect(model.here) { model.here?.let { HomeMap.keep(ctx, it) } }

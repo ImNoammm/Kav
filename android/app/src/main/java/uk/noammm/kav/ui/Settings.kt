@@ -650,8 +650,9 @@ private fun MapDownload() {
                         Text(
                             when {
                                 failed != null -> T("Couldn't download. ${failed.why.text()}", "ההורדה לא הצליחה. ${failed.why.text()}").trim()
+                                !provider.fetchesPack -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
                                 MapFile.type == MapFile.Type.SATELLITE -> T("For the names on the photos · $size", "לשמות שעל התצלומים · $size")
-                                else -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
+                                else -> T("Works offline too · $size", "עובדת גם בלי אינטרנט · $size")
                             },
                             style = K.type.subhead, color = if (failed != null) K.critical else K.textSecondary,
                         )

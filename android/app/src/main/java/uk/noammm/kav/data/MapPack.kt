@@ -142,6 +142,9 @@ class MapPack(
             state = State.Failed(why)
             // Kav's file isn't what's there: it rests, Failed, until Kav starts again or the rider taps again.
             if (why == Why.NotTheFile && ++badFiles >= BAD_FILES) { asked = false; return }
+            // Only a change that comes during the pause ends it: the network's first word as Kav opens comes while
+            // the first try is going.
+            wake.tryReceive()
             withTimeoutOrNull(pause(++failures, firstPauseMs)) { wake.receive() }
             if (!asked && metered()) { state = State.Missing; return }
         }
