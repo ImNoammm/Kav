@@ -343,7 +343,8 @@ class TripService : Service() {
         tracking = null
         cached = null
         cachedAt = -1L
-        if (running === this) running = null
+        // As onDestroy does, which no longer sees itself as running: an extension's button change can't reach it.
+        if (running === this) { running = null; uk.noammm.kav.ext.TripButtons.changed = null }
         TripBridge.end?.invoke()
         JourneyFile.clear(this)
         NotificationManagerCompat.from(this).cancel(ID)
