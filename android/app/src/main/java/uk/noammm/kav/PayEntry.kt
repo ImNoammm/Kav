@@ -52,7 +52,7 @@ internal object PayEntry {
         return if (Prefs.lang(ctx) == Lang.HE) app.he else app.en
     }
 
-    // It with a Hebrew "in" / "from" folded in ("ברב-פס", "מ-egg"); in English the bare name serves.
+    // It with a Hebrew "in" / "from" folded in ("ברב-פס", "מegg"); in English the bare name serves.
     fun appIn(ctx: Context): String {
         val app = uk.noammm.kav.ui.PayApp.current
         return if (Prefs.lang(ctx) == Lang.HE) app.heIn else app.en

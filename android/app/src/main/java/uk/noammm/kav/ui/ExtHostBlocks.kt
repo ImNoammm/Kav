@@ -129,7 +129,7 @@ internal fun LineBlock(model: KavModel, number: String) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
         LinePlate(number)
-        Text(T("Find this line in Kav", "חיפוש הקו הזה ב-Kav"), style = K.type.body)
+        Text(T("Find this line in Kav", "חיפוש הקו הזה בKav"), style = K.type.body)
     }
 }
 

@@ -304,7 +304,7 @@ internal object PayOverlay {
             }
             frame.addView(content)
             // TalkBack reads the button by its own words and can press it.
-            frame.contentDescription = T("Back to Kav", "חזרה ל-Kav") + (line?.let { ", $it" } ?: "")
+            frame.contentDescription = T("Back to Kav", "חזרה לKav") + (line?.let { ", $it" } ?: "")
             frame.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             frame.setViewTreeLifecycleOwner(owner)
             frame.setViewTreeSavedStateRegistryOwner(owner)
@@ -462,7 +462,7 @@ private fun Pill(icon: ImageBitmap, line: String?, reading: PayOverlay.Reading) 
             }
             Column {
                 ChangingText(when (reading) {
-                    PayOverlay.Reading.NO -> T("Back to Kav", "חזרה ל-Kav")
+                    PayOverlay.Reading.NO -> T("Back to Kav", "חזרה לKav")
                     PayOverlay.Reading.READING -> T("Reading your ticket…", "קוראת את הכרטיס…")
                     PayOverlay.Reading.GOT -> T("Got it", "הכרטיס נקרא")
                 }) { Text(it, style = K.type.bodyStrong, color = K.text, maxLines = 1) }

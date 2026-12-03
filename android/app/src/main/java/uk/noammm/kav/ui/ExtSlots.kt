@@ -89,8 +89,8 @@ internal fun plannerProblemWords(ctx: android.content.Context, e: uk.noammm.kav.
         is uk.noammm.kav.ext.Outcome.Malformed -> if (o.reason == "infeasible") T("$n answered only routes that can't be ridden as given, so none are shown.",
             "$n החזיר רק מסלולים שאי אפשר לנסוע בהם כמו שהם, ולכן לא מוצג אף אחד מהם.")
         else if (o.reason == "too large") T("$n answered more than Kav takes from a planner, so no routes are shown.",
-            "$n החזיר יותר ממה ש-Kav מקבלת ממתכנן, ולכן לא מוצג אף מסלול.")
-        else T("$n answered something Kav can't read as routes.", "$n החזיר תשובה ש-Kav לא יכולה לקרוא כמסלולים.")
+            "$n החזיר יותר ממה שKav מקבלת ממתכנן, ולכן לא מוצג אף מסלול.")
+        else T("$n answered something Kav can't read as routes.", "$n החזיר תשובה שKav לא יכולה לקרוא כמסלולים.")
         else -> T("$n couldn't plan this trip.", "$n לא הצליח לתכנן את הנסיעה הזו.")
     }
 }

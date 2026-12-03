@@ -1460,7 +1460,7 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
                 item(key = "search") { LineSearch(q, { q = it }, types) { types = it } }
                 item(key = "count") {
                     LiveText(
-                        T("From ${sourceName(Schedules.source)}", "מ־${sourceName(Schedules.source)}"),
+                        T("From ${sourceName(Schedules.source)}", fromHe(sourceName(Schedules.source))),
                         style = K.type.caption.tabular, modifier = Modifier.padding(horizontal = K.gap4),
                     )
                 }
@@ -2152,7 +2152,7 @@ private fun LinePage(
                     ChangingText(
                         when {
                             way != null -> T.count(shown.size, "1 stop", "תחנה אחת", "stops", "תחנות") +
-                                T(" · from ${sourceName(source)}", " · מ־${sourceName(source)}")
+                                T(" · from ${sourceName(source)}", " · " + fromHe(sourceName(source)))
                             shown.isEmpty() -> T("No trips on this line in the loaded timetable", "אין נסיעות בקו הזה בלוח הזמנים הטעון")
                             else -> T.count(shown.size, "1 stop", "תחנה אחת", "stops", "תחנות") + T(" · full route", " · המסלול המלא")
                         },
@@ -2466,6 +2466,9 @@ private fun ScheduleAtStop(
         }
     }
 }
+
+// "From" and a source's name in Hebrew: joined straight onto a Latin name ("מKav"), with a maqaf before a Hebrew one.
+internal fun fromHe(name: String): String = if (name.first() in 'A'..'Z' || name.first() in 'a'..'z') "מ$name" else "מ־$name"
 
 // A line opened from elsewhere (a stop's board or a trip): the provider's when the timetable is a
 // provider's that lists it, else the week's. Opens the Lines tab.

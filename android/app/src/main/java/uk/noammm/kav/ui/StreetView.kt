@@ -219,7 +219,7 @@ private fun StopLookScreen(shown: StopLook, onClose: () -> Unit) {
             when (val now = state) {
                 PanoState.Looking -> Unit
                 PanoState.Failed -> PaneNote(
-                    T("Couldn't reach Google. Check the connection and try again.", "לא הצלחנו להגיע ל-Google. בדקו את החיבור ונסו שוב."),
+                    T("Couldn't reach Google. Check the connection and try again.", "לא הצלחנו להגיע לGoogle. בדקו את החיבור ונסו שוב."),
                 ) {
                     val ctx = LocalContext.current
                     KavButton(T("Try again", "נסו שוב"), { attempt++ }, style = ButtonStyle.Secondary)
@@ -228,7 +228,7 @@ private fun StopLookScreen(shown: StopLook, onClose: () -> Unit) {
                 PanoState.None -> {
                     StopLookMap(shown, null)
                     Text(
-                        T("Google has no Street View here", "ל-Google אין כאן Street View"), style = K.type.subhead, color = K.text,
+                        T("Google has no Street View here", "לGoogle אין כאן Street View"), style = K.type.subhead, color = K.text,
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = K.gap3)
                             .heightIn(min = 36.dp).glassSurface(K.pill(18.dp)).padding(horizontal = K.gap4, vertical = K.gap2),
                     )

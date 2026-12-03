@@ -179,7 +179,7 @@ private fun reasonWords(reason: String) = when (reason) {
     "malware" -> T("malware", "תוכנה זדונית")
     "credential-theft" -> T("stealing passwords or keys", "גניבת סיסמאות או מפתחות")
     "impersonation" -> T("pretending to be someone else", "התחזות")
-    "kav-bug-abuse" -> T("abusing a bug in Kav", "ניצול באג ב-Kav")
+    "kav-bug-abuse" -> T("abusing a bug in Kav", "ניצול באג בKav")
     else -> reason
 }
 
@@ -206,9 +206,9 @@ internal fun engineWords(message: String): String {
     val m = message.trim()
     BLOCKED.find(m)?.let { return T("on the security block list (", "ברשימת החסימה האבטחתית (") + reasonWords(it.groupValues[1]) + ")" }
     API.find(m)?.let { return T(m, "נבנה לגרסה אחרת של ממשק התוספים (\u2066${it.groupValues[1]}\u2069)") }
-    FOLDER.find(m)?.let { return T("${it.groupValues[1]}: the folder isn't named as the manifest names the extension", "${it.groupValues[1]}: שם התיקייה לא תואם לשם שבקובץ ה-manifest") }
-    UNSIGNED.find(m)?.let { return T("${it.groupValues[1]} isn't signed by a key Kav trusts for that", "${it.groupValues[1]} לא חתום במפתח ש-Kav סומכת עליו לזה") }
-    UNDECLARED.find(m)?.let { return T("code the manifest doesn't declare: ${it.groupValues[1]}", "קוד שלא מופיע בקובץ ה-manifest: ${it.groupValues[1]}") }
+    FOLDER.find(m)?.let { return T("${it.groupValues[1]}: the folder isn't named as the manifest names the extension", "${it.groupValues[1]}: שם התיקייה לא תואם לשם שבקובץ הmanifest") }
+    UNSIGNED.find(m)?.let { return T("${it.groupValues[1]} isn't signed by a key Kav trusts for that", "${it.groupValues[1]} לא חתום במפתח שKav סומכת עליו לזה") }
+    UNDECLARED.find(m)?.let { return T("code the manifest doesn't declare: ${it.groupValues[1]}", "קוד שלא מופיע בקובץ הmanifest: ‏${it.groupValues[1]}") }
     return when (m) {
         "needs a newer version of Kav" -> T(m, "דורש גרסה חדשה יותר של Kav")
         Manifest.OLDER -> T(m, "נבנה לגרסה ישנה יותר של Kav")
@@ -223,7 +223,7 @@ internal fun engineWords(message: String): String {
         "its icon isn't in it", "its icon isn't a picture in it" -> T("the icon isn't in the bundle", "הסמל לא נמצא בחבילה")
         "its icon isn't a PNG or JPEG of at most 256 KB and 1024 by 1024 pixels" -> T("the icon isn't a PNG or JPEG of at most 256 KB and 1024 by 1024 pixels", "הסמל אינו PNG או JPEG של עד ‎256 KB ו-‎1024×1024 פיקסלים")
         "a theme contribution without its theme" -> T("a theme contribution without a theme", "תרומת ערכת נושא בלי ערכת נושא")
-        "native: its dex isn't in the package" -> T("native: the dex file isn't in the package", "קובץ ה-dex לא נמצא בחבילה")
+        "native: its dex isn't in the package" -> T("native: the dex file isn't in the package", "קובץ הdex לא נמצא בחבילה")
         "couldn't place its code" -> T("couldn't place the extension's code", "אי אפשר היה לשמור את הקוד של התוסף")
         "a tab opens on its own, so it's an entry page" -> T("a tab page must be an entry page", "דף של לשונית חייב להיות דף כניסה")
         "preview it again" -> T("open the preview again", "יש לפתוח שוב את התצוגה המקדימה")
@@ -532,7 +532,7 @@ private fun MainExtensions(hub: Hub, open: (String) -> Unit, addSource: () -> Un
             InfoHeader(T("Options", "אפשרויות"), T(
                 "Security block list: Kav's signed list of sources and extensions found stealing, spreading malware, pretending to be someone else or abusing a bug in Kav. Security only.\n\n" +
                     "Safe mode: start Kav with every extension off.",
-                "רשימת חסימה אבטחתית: רשימה חתומה של Kav, עם מקורות ותוספים שנתפסו בגניבה, בהפצת תוכנה זדונית, בהתחזות או בניצול באג ב-Kav. רק מטעמי אבטחה.\n\n" +
+                "רשימת חסימה אבטחתית: רשימה חתומה של Kav, עם מקורות ותוספים שנתפסו בגניבה, בהפצת תוכנה זדונית, בהתחזות או בניצול באג בKav. רק מטעמי אבטחה.\n\n" +
                     "מצב בטוח: הפעלת Kav כשכל התוספים כבויים.",
             ))
             ListGroup {
@@ -628,7 +628,7 @@ private fun troubleOf(hub: Hub, i: Registry.Installed): String? = listOfNotNull(
     if (hub.blocked(i) != null) T("Blocked", "חסום") else null,
     if (i.identity in ExtUpdates.updating) T("Updating…", "מתעדכן…") else if (i.identity in ExtUpdates.outdated) T("Needs an update from its maker", "צריך עדכון מהיוצר שלו")
     else if (uk.noammm.kav.ext.MethodHooks.gaps.containsKey(i.identity)) T("Needs an update for this Kav", "צריך עדכון לגרסה הזו של Kav") else null,
-    if (i.problem == NativeGuard.CRASHED) T("Made Kav close", "גרם ל-Kav להיסגר") else if (i.problem.isNotEmpty()) engineWords(i.problem).replaceFirstChar { it.uppercase() } else null,
+    if (i.problem == NativeGuard.CRASHED) T("Made Kav close", "גרם לKav להיסגר") else if (i.problem.isNotEmpty()) engineWords(i.problem).replaceFirstChar { it.uppercase() } else null,
 ).takeIf { it.isNotEmpty() }?.joinToString(" · ", transform = ::iso)
 
 // Anything on its page's Settings card (ExtensionPage): what it adds (addsRows), its screens (extScreenRows), or settings
@@ -735,7 +735,7 @@ private fun SafeModeCard(hub: Hub, onRestart: () -> Unit) {
                     !SafeMode.active -> T("Kav starts with extensions off next time.", "Kav תיפתח עם תוספים כבויים בפעם הבאה.")
                     kept == "crashes" -> T("Kav closed with an error several times, so Kav started with every extension off.",
                         "Kav נסגרה בשגיאה כמה פעמים, ולכן היא נפתחה כשכל התוספים כבויים.")
-                    kept == null -> T("Extensions come back on the next time Kav opens.", "התוספים יחזרו לפעול בפעם הבאה ש-Kav תיפתח.")
+                    kept == null -> T("Extensions come back on the next time Kav opens.", "התוספים יחזרו לפעול בפעם הבאה שKav תיפתח.")
                     else -> T("Kav started with every extension off, as you asked.", "Kav נפתחה כשכל התוספים כבויים, כפי שביקשתם.")
                 },
                 style = K.type.subhead,
@@ -875,7 +875,7 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
         // Kav turned it off itself, after its code made Kav close twice (NativeGuard): said here, with the way back.
         if (i.problem == NativeGuard.CRASHED) Box(Modifier.padding(top = K.gap3)) {
             Notice(Icons.Rounded.PauseCircle, T("Turned off by Kav", "‏Kav כיבתה את התוסף"),
-                T("Made Kav close twice", "גרם ל-Kav להיסגר פעמיים"), T("Turn on", "הפעלה"),
+                T("Made Kav close twice", "גרם לKav להיסגר פעמיים"), T("Turn on", "הפעלה"),
             ) { switchOn(ctx, hub, i.identity, true) }
         }
         // One card for everything the rider sets: what it adds, its screens, then its own settings. Only while it's on: it
@@ -1053,7 +1053,7 @@ private fun clock(s: Long): String = java.text.SimpleDateFormat("d MMM HH:mm:ss"
 @Composable
 private fun TokenLine() = Text(
     T("A token that can read the repository's contents. It's kept on this phone and sent only to GitHub.",
-        "טוקן עם הרשאת קריאה לתוכן המאגר. הוא נשמר בטלפון הזה ונשלח רק ל-GitHub."),
+        "טוקן עם הרשאת קריאה לתוכן המאגר. הוא נשמר בטלפון הזה ונשלח רק לGitHub."),
     style = K.type.subhead,
 )
 
@@ -1356,7 +1356,7 @@ internal fun CrashedPrompt(items: List<Pair<String, String>>, onOk: () -> Unit, 
         }
     }) {
         for ((_, name) in items) Text(
-            T("${iso(name)} was turned off after making Kav close", "${iso(name)} כובה אחרי שגרם ל-Kav להיסגר"),
+            T("${iso(name)} was turned off after making Kav close", "${iso(name)} כובה אחרי שגרם לKav להיסגר"),
             style = K.type.headline,
         )
     }

@@ -31,7 +31,7 @@ internal fun AutomaticUpdates() {
     LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { mayInstall = Updates.canInstall(ctx) } }
     val info = T(
         "Kav asks GitHub when it opens and downloads a new version in the background. Nothing installs until you say so. GitHub sees your IP address.",
-        "Kav שואלת את GitHub כשהיא נפתחת ומורידה גרסה חדשה ברקע. שום דבר לא מותקן בלי אישור שלכם. GitHub רואה את כתובת ה-IP שלכם.",
+        "Kav שואלת את GitHub כשהיא נפתחת ומורידה גרסה חדשה ברקע. שום דבר לא מותקן בלי אישור שלכם. GitHub רואה את כתובת הIP שלכם.",
     )
     Column(Modifier.fillMaxWidth()) {
         // The rows are a card of their own under the update's, and the switch carries the (i).
