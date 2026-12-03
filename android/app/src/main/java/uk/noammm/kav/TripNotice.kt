@@ -96,6 +96,8 @@ private class Run(
 private class Say(
     val title: String, val text: String, val chip: String, val glyph: Glyph, val tint: Int,
     val dueText: String = "", val due: Transit.Departure? = null,
+    // How far the bus is from its timetable at your stop ("N min late"), for the arrival line; empty when on time or unknown.
+    val delay: String = "",
 )
 
 private fun lengthOf(leg: Transit.Leg): Double =
@@ -257,12 +259,23 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             }
             // Whether the time left goes by the bus's live times (or the rider aboard it) or by the timetable alone, as the
             // trip screen says it: the same stop times the minutes come from.
-            val timed = if (rideTimes(ride, r, riderTrip(ride, r, live, now), emptyMap(), live, now).lastOrNull()?.live == true)
-                T("Live", "בזמן אמת") else T("Scheduled", "מתוזמן")
+            val times = rideTimes(ride, r, riderTrip(ride, r, live, now), emptyMap(), live, now)
+            val isLive = times.lastOrNull()?.live == true
+            val timed = if (isLive) T("● Live", "● בזמן אמת") else T("Scheduled", "מתוזמן")
+            // Stops left up to and with the one you get off at, and how far the bus is from its timetable there.
+            val stopsLeft = times.count { it.utc > now }
+            val stopsText = if (stopsLeft <= 0) togo else if (stopsLeft == 1) T("1 stop left", "עוד תחנה אחת") else T("$stopsLeft stops left", "עוד $stopsLeft תחנות")
+            val offMin = times.lastOrNull()?.takeIf { isLive && ride.arr > 0 }?.let { (it.utc - ride.arr) / 60 } ?: 0L
+            val delay = when {
+                offMin >= 1 -> T("$offMin min late", "מאחר $offMin דק׳")
+                offMin <= -1 -> T("${-offMin} min early", "מקדים ${-offMin} דק׳")
+                else -> ""
+            }
             Say(
                 "$soon · ${place(ride.toStop)}",
-                T("On ${lineName(ride)} · $togo · $timed", "ב${lineName(ride)} · $togo · $timed"),
+                T("On ${lineName(ride)} · $stopsText · $timed", "ב${lineName(ride)} · $stopsText · $timed"),
                 soon, Glyph(legMode(ride, r)), colourOf(ride), soon, bus?.departure() ?: Transit.Departure(ride.tripId, ride.arr),
+                delay = delay,
             )
         }
         is Step.Taxi -> Say(
@@ -286,7 +299,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
     }
     val arrive = journeyArrival(journey, steps, index, live, now)
     return TripNotice(
-        say.title, say.text, T("Arrive ${time(arrive)}", "הגעה ב-${time(arrive)}"),
+        say.title, say.text, T("Arrive ${time(arrive)}", "הגעה ב-${time(arrive)}") + if (say.delay.isEmpty()) "" else " · ${say.delay}",
         say.chip, parts, progress, say.glyph, say.tint, dueText = say.dueText, due = say.due, stops = stops,
     )
 }
