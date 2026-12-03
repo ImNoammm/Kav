@@ -1433,12 +1433,15 @@ internal fun NavigateMap(
     // one joined in order (rememberApproachStops). Only on the waiting step, and not while the position is stale or the
     // bus is not yet out, or it is already at or past the stop; off its route, a straight dashed tie instead. It follows
     // for, so it moves on with a line or a leg picked on the card.
-    val approachStopPoints = rememberApproachStops(chosenRide?.takeIf { step is Step.Wait }, r)
+    val waitIndex = (step as? Step.Wait)?.let { chosenRide }
+        ?.let { ride -> rideLegs.indexOfFirst { it.lineId == ride.lineId && it.fromStop == ride.fromStop && it.toStop == ride.toStop } } ?: -1
+    // Only without the road: with it, rememberGreyRoad has looked the same stops up already.
+    val approachStopPoints = rememberApproachStops(chosenRide?.takeIf { waitIndex >= 0 && greys[waitIndex].road.size < 2 }, r)
     val approach = remember(step, chosenRide, arrivals, greys, approachStopPoints, now / 5) {
         val none = emptyList<Pair<Double, Double>>()
         if (step !is Step.Wait) return@remember none
         val ride = chosenRide ?: return@remember none
-        val i = rideLegs.indexOfFirst { it.lineId == ride.lineId && it.fromStop == ride.fromStop && it.toStop == ride.toStop }
+        val i = waitIndex
         val bus = arrivals.getOrNull(i)?.takeIf { it.hasLocation && it.vehicleStatus != 3 } ?: return@remember none
         if (freshnessOf(bus.sampleUtc, now) == Freshness.OFF) return@remember none
         val stop = r.stop(ride.fromStop)?.point ?: ride.shape.firstOrNull() ?: return@remember none
@@ -1476,7 +1479,7 @@ internal fun NavigateMap(
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
             lines = lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true) } +
-                listOf(MapLine(approach, approachInk, 3f, dashed = true)) +
+                listOf(MapLine(approach, approachInk, 3f, dashed = true, above = true)) +
                 walkLegs.map { MapLine(it.shape, MapInk.muted, 2f, dashed = true, fades = true) } +
                 rideLegsShapes.mapIndexed { i, l -> MapLine(l.shape, tints[i], 4f, casing = 8f, fades = true) } +
                 listOf(MapLine(behind, MapInk.routeIdle, 4f, casing = 8f)),
