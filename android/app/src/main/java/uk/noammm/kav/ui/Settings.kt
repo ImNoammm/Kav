@@ -1008,7 +1008,7 @@ internal fun StopPhotoChoice() {
         row {
             ToggleRow(T("Photos", "תמונות"), StopPhotos.enabled, { PhotoGlyph(toggleInk(StopPhotos.enabled)) }, info = T(
                 "A stop's is Street View facing it; a place's is from Google Maps. Google sees the stop or place, and your IP address.",
-                "תמונה של תחנה היא Street View שפונה אליה, ושל מקום מגיעה מGoogle Maps. Google רואה את התחנה או המקום, ואת כתובת הIP שלכם.",
+                "תמונה של תחנה היא Street View שפונה אליה, ושל מקום מגיעה מGoogle Maps. ‏Google רואה את התחנה או המקום, ואת כתובת הIP שלכם.",
             )) { on ->
                 StopPhotos.enabled = on; Prefs.setStopPhotos(ctx, on)
             }

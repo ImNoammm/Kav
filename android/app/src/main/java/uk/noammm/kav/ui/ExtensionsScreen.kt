@@ -208,7 +208,7 @@ internal fun engineWords(message: String): String {
     API.find(m)?.let { return T(m, "נבנה לגרסה אחרת של ממשק התוספים (\u2066${it.groupValues[1]}\u2069)") }
     FOLDER.find(m)?.let { return T("${it.groupValues[1]}: the folder isn't named as the manifest names the extension", "${it.groupValues[1]}: שם התיקייה לא תואם לשם שבקובץ הmanifest") }
     UNSIGNED.find(m)?.let { return T("${it.groupValues[1]} isn't signed by a key Kav trusts for that", "${it.groupValues[1]} לא חתום במפתח שKav סומכת עליו לזה") }
-    UNDECLARED.find(m)?.let { return T("code the manifest doesn't declare: ${it.groupValues[1]}", "קוד שלא מופיע בקובץ הmanifest: ${it.groupValues[1]}") }
+    UNDECLARED.find(m)?.let { return T("code the manifest doesn't declare: ${it.groupValues[1]}", "קוד שלא מופיע בקובץ הmanifest: ‏${it.groupValues[1]}") }
     return when (m) {
         "needs a newer version of Kav" -> T(m, "דורש גרסה חדשה יותר של Kav")
         Manifest.OLDER -> T(m, "נבנה לגרסה ישנה יותר של Kav")
