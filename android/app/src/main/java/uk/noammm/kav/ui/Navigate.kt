@@ -1428,6 +1428,34 @@ internal fun NavigateMap(
         }
         splitRoute(shape, RideAlong.of(ride, at)).first
     }
+    // Waiting for a bus that reports where it is: its way from there to the rider's stop, drawn dashed with chevrons.
+    // The way is the line's own road when the app has it (rememberGreyRoad), else the line's stops before the boarding
+    // one joined in order (rememberApproachStops). Only on the waiting step, and not while the position is stale or the
+    // bus is not yet out, or it is already at or past the stop; off its route, a straight dashed tie instead. It follows
+    // for, so it moves on with a line or a leg picked on the card.
+    val approachStopPoints = rememberApproachStops(chosenRide?.takeIf { step is Step.Wait }, r)
+    val approach = remember(step, chosenRide, arrivals, greys, approachStopPoints, now / 5) {
+        val none = emptyList<Pair<Double, Double>>()
+        if (step !is Step.Wait) return@remember none
+        val ride = chosenRide ?: return@remember none
+        val i = rideLegs.indexOfFirst { it.lineId == ride.lineId && it.fromStop == ride.fromStop && it.toStop == ride.toStop }
+        val bus = arrivals.getOrNull(i)?.takeIf { it.hasLocation && it.vehicleStatus != 3 } ?: return@remember none
+        if (freshnessOf(bus.sampleUtc, now) == Freshness.OFF) return@remember none
+        val stop = r.stop(ride.fromStop)?.point ?: ride.shape.firstOrNull() ?: return@remember none
+        // Off its route, the line's road can't anchor the way: a straight dashed tie from the bus to the rider's stop.
+        if (bus.vehicleStatus == 2) return@remember listOf(bus.lat to bus.lon, stop)
+        fun cut(path: List<Pair<Double, Double>>, reach: Double): List<Pair<Double, Double>> {
+            if (path.size < 2) return none
+            if (distanceToPath(bus.lat, bus.lon, path) > reach || distanceToPath(stop.first, stop.second, path) > 60.0) return none
+            val busAt = alongRoute(bus.lat to bus.lon, path)
+            val stopAt = alongRoute(stop, path)
+            if (stopAt <= busAt + 15.0) return none
+            return splitRoute(splitRoute(path, stopAt).first, busAt).second
+        }
+        cut(greys.getOrNull(i)?.road.orEmpty(), 80.0).ifEmpty { cut(approachStopPoints + stop, 150.0) }
+    }
+    val approachInk = androidx.compose.ui.graphics.lerp(MapInk.routeIdle, MapInk.text, 0.45f).copy(alpha = 0.85f)
+
     // The ride's stops already passed, grey as its card's stop list has them (StopRail).
     // Unknown progress is -1: none passed then.
     val passedCount = remember(ridingLeg, r, fix, now) {
@@ -1443,11 +1471,12 @@ internal fun NavigateMap(
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(lineRoutes, lineStopPoints, legs, behind, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(lineRoutes, lineStopPoints, legs, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
             lines = lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true) } +
+                listOf(MapLine(approach, approachInk, 3f, dashed = true)) +
                 walkLegs.map { MapLine(it.shape, MapInk.muted, 2f, dashed = true, fades = true) } +
                 rideLegsShapes.mapIndexed { i, l -> MapLine(l.shape, tints[i], 4f, casing = 8f, fades = true) } +
                 listOf(MapLine(behind, MapInk.routeIdle, 4f, casing = 8f)),
@@ -1458,8 +1487,8 @@ internal fun NavigateMap(
                 legs.firstOrNull()?.shape?.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, MapInk.bg, 7f) },
                 legs.firstOrNull()?.shape?.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, Color.Transparent, 5f, MapInk.text, 2f) },
             ),
-            markers = station.markers,
-            images = station.images,
+            markers = station.markers + approachChevrons(approach, approachMark(approachInk, density).first),
+            images = station.images + if (approach.size >= 2) mapOf(approachMark(approachInk, density)) else emptyMap(),
         )
     }
 
@@ -1728,4 +1757,30 @@ internal fun approachLines(
 ): List<uk.noammm.kav.data.Schedules.Line> {
     val same = lines.filter { it.number == number }
     return same.filter { routeName.isNotEmpty() && routeName in it.names }.ifEmpty { same.take(APPROACH_LINES_ASKED) }
+}
+
+// The line's stops before the one the rider boards at, in order, for a bus whose road the app doesn't have.
+@Composable
+internal fun rememberApproachStops(ride: Transit.Leg?, r: Transit.Resolved): List<Pair<Double, Double>> {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val net = uk.noammm.kav.Loaded.net
+    val stops by produceState(emptyList<Pair<Double, Double>>(), ride, net, uk.noammm.kav.data.Schedules.source) {
+        val number = if (ride == null) "" else ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }
+        val from = ride?.let { r.stop(it.fromStop)?.ministryCode() }
+        val to = ride?.let { r.stop(it.toStop)?.ministryCode() }
+        value = if (ride == null || number.isEmpty() || from == null || to == null) emptyList()
+        else withContext(Dispatchers.IO) { approachStops(ctx, net, number, r.line(ride.lineId)?.routeName.orEmpty(), from, to) }
+    }
+    return stops
+}
+
+// The chevrons along the bus's way to the stop, one about every 150 m, each turned the way the road goes there.
+internal fun approachChevrons(path: List<Pair<Double, Double>>, icon: String): List<MapMarker> {
+    if (path.size < 2) return emptyList()
+    val total = path.zipWithNext().sumOf { (a, b) -> metres(a.first, a.second, b.first, b.second) }
+    return generateSequence(75.0) { it + 150.0 }.takeWhile { it < total - 25.0 }.take(12).map { at ->
+        val here = pointOnRoute(path, at)
+        val ahead = pointOnRoute(path, at + 10.0)
+        MapMarker(here.first, here.second, icon, bearing(here.first, here.second, ahead.first, ahead.second), turns = true)
+    }.toList()
 }

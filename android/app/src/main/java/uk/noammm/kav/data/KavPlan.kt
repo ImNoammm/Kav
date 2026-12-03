@@ -462,6 +462,8 @@ object KavPlan {
         val alert = l.optJSONObject("alert")
         val alertText = alert?.optString("text").orEmpty().trim().take(2000)
         val alertCategory = if (alertText.isEmpty()) 0 else if (alert?.optBoolean("severe") == true) 4 else 3
+        // Notices behind the alert, where the planner names them: they open from the alert's row.
+        val alertIds = alert?.optJSONArray("ids")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
         // A train's headsign is its run number; its line's name describes the whole route.
         val label = l.optString("head").takeIf {
             types[lines[line]?.agencyId] == 2 && it.isNotBlank() && it.all(Char::isDigit)
@@ -469,11 +471,11 @@ object KavPlan {
         return Transit.Leg(
             Transit.LegKind.WAIT, lineId = line, dep = minOf(waitFrom, dep), arr = dep,
             fromStop = from, toStop = to, nextDeps = earlier + listOf(mine) + later,
-            alertCategory = alertCategory, alertText = alertText,
+            alertCategory = alertCategory, alertText = alertText, alertIds = alertIds,
         ) to Transit.Leg(
             Transit.LegKind.RIDE, lineId = line, tripId = trip, dep = dep, arr = arr, stops = ids,
             fromStop = from, toStop = to, nextDeps = listOf(mine), shortName = label,
-            alertCategory = alertCategory, alertText = alertText,
+            alertCategory = alertCategory, alertText = alertText, alertIds = alertIds,
             shape = shape.ifEmpty { ids.mapNotNull { stops[it]?.point } },
         )
     }

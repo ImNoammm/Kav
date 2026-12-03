@@ -633,7 +633,8 @@ fun AlertRow(shown: RideAlerts.Alert?) {
 @Composable
 private fun AlertTile(alert: RideAlerts.Alert) {
     val open = LocalServiceAlertOpener.current
-    val opens = alert.ids.isNotEmpty()
+    // Without notice ids the sheet still tells the alert's own words.
+    val opens = alert.ids.isNotEmpty() || alert.label.isNotBlank()
     // A quiet tile; the alert's colour comes with its warning glyph, and a chevron where it opens the notice.
     Row(
         Modifier.fillMaxWidth().padding(top = K.gap2)
@@ -675,7 +676,7 @@ fun ServiceAlerts(content: @Composable () -> Unit) {
 @Composable
 fun ServiceAlertSheet(alert: RideAlerts.Alert, onDismiss: () -> Unit) {
     // Kept ones open at once; others are fetched, and translated where they're read in English.
-    var notices by remember(alert, RideAlerts.language) { mutableStateOf(RideAlerts.cachedNotices(alert.ids, alert.source)?.let(RideAlerts::inLanguageKept)) }
+    var notices by remember(alert, RideAlerts.language) { mutableStateOf(if (alert.ids.isEmpty()) emptyList() else RideAlerts.cachedNotices(alert.ids, alert.source)?.let(RideAlerts::inLanguageKept)) }
     var failed by remember(alert) { mutableStateOf(false) }
     var tries by remember(alert) { mutableIntStateOf(0) }
     LaunchedEffect(alert, RideAlerts.language, tries) {
