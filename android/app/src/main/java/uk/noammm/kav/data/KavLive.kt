@@ -883,7 +883,9 @@ object KavLive {
     }
 
     // The point f (0 to 1) of the way from a to b along the track, where the shape has one between them, else straight;
-    // and the way it heads there, in degrees from north.
+    // and the way it heads there, in degrees from north. The shape is a ride's, which a train doesn't reach before the
+    // rider's station: a station farther than ON_TRACK_M from it isn't on it, and the way is straight, not out to the
+    // shape's nearest point and back (from Nahariya across the sea to Haifa and on to Akko, for one).
     internal fun along(
         shape: List<Pair<Double, Double>>, a: Pair<Double, Double>, b: Pair<Double, Double>, f: Double,
     ): Pair<Pair<Double, Double>, Int> {
@@ -893,6 +895,7 @@ object KavLive {
             val ia = shape.indices.minBy { apart(shape[it], a) }
             val ib = shape.indices.minBy { apart(shape[it], b) }
             when {
+                apart(shape[ia], a) > ON_TRACK_M || apart(shape[ib], b) > ON_TRACK_M -> listOf(a, b)
                 ia < ib -> listOf(a) + shape.subList(ia + 1, ib) + listOf(b)
                 ia > ib -> listOf(a) + shape.subList(ib + 1, ia).reversed() + listOf(b)
                 else -> listOf(a, b)
@@ -911,6 +914,10 @@ object KavLive {
         }
         return a to -1
     }
+
+    // How near a ride's shape a station is when the shape runs through it: every station is within about 130 m of its
+    // line's track.
+    private const val ON_TRACK_M = 500.0
 
     // Whether the timetable's trip goes on from that stop time of it to the stop.
     internal fun goesOn(net: Net, st: Int?, to: Int): Boolean =
