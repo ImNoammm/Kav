@@ -276,6 +276,28 @@ internal fun groupMark(count: Int, fill: Color, density: Density): Pair<String, 
         }
     }
 
+// The label by the bus coming to the rider on the map: how many stops it is away and in how many minutes, in a pill with
+// room under it, so its bottom edge sits above the bus's own ring.
+internal fun approachLabel(text: String, density: Density): Pair<String, ImageBitmap> =
+    with(density) {
+        val ink = MapInk.icons
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink.text.toArgb()
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            textSize = 13.dp.toPx()
+        }
+        val h = 26.dp.toPx()
+        val w = paint.measureText(text) + 20.dp.toPx()
+        val gap = 20.dp.toPx()
+        val name = "kav-approach-$text-${ink.bg.toArgb()}-${ink.text.toArgb()}"
+        icon(name, w, h + gap, density, LayoutDirection.Ltr) {
+            drawRoundRect(ink.bg, Offset.Zero, Size(w, h), CornerRadius(h / 2))
+            val baseline = h / 2 - (paint.descent() + paint.ascent()) / 2
+            drawContext.canvas.nativeCanvas.drawText(text, w / 2, baseline, paint)
+        }
+    }
+
 internal const val GROUP_MARK_R = 17f
 
 // Which way a bus is heading: an arrowhead just outside its ring, drawn pointing north for the map to turn.
@@ -294,6 +316,21 @@ internal fun headingMark(fill: Color, outer: Float, density: Density): Pair<Stri
             }
             drawPath(tip, bg, style = Stroke(2.dp.toPx()))
             drawPath(tip, fill)
+        }
+    }
+
+// A small chevron on the bus's way to the rider's stop, pointing north for the map to turn (NavigateMap's approach).
+internal fun approachMark(fill: Color, density: Density): Pair<String, ImageBitmap> =
+    with(density) {
+        val c = 7.dp.toPx(); val w = 4.dp.toPx(); val h = 4.dp.toPx()
+        val name = "kav-approach-${fill.toArgb()}"
+        icon(name, 2 * c, 2 * c, density, LayoutDirection.Ltr) {
+            val chevron = Path().apply {
+                moveTo(c - w, c + h * 0.6f)
+                lineTo(c, c - h * 0.8f)
+                lineTo(c + w, c + h * 0.6f)
+            }
+            drawPath(chevron, fill, style = Stroke(1.6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
         }
     }
 
