@@ -931,7 +931,7 @@ private fun CheckStep(d: Draft, named: (ReportStop) -> ReportStop, onFill: (Fill
     StepPage(
         T("Check it", "בדקו לפני המילוי"),
         T("Kav opens the ministry's form and fills it in. There you confirm your phone by a texted code and tap שליחה.",
-            "Kav פותחת את הטופס של משרד התחבורה וממלאת אותו. שם מאמתים את הטלפון בקוד שנשלח ב-SMS ומקישים על שליחה."),
+            "Kav פותחת את הטופס של משרד התחבורה וממלאת אותו. שם מאמתים את הטלפון בקוד שנשלח בSMS ומקישים על שליחה."),
         action = T("Fill in the ministry's form", "מילוי הטופס של משרד התחבורה"),
         // An extension holding report.send is told what is reported, never who reports it (the rider's name, phone and ID
         // and the photos stay in Kav's form).

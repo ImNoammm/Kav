@@ -592,7 +592,7 @@ private fun ExtStopBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Uni
             is Outcome.Unavailable -> if (ns != null && !Extensions.registered(ns, uk.noammm.kav.ext.Capabilities.BOARD))
                 T("The extension that gives this stop's times is off or not installed.", "התוסף שנותן את הזמנים של התחנה הזו כבוי או לא מותקן.")
                 else T("\u2068$name\u2069 isn't answering right now.", "\u2068$name\u2069 לא עונה כרגע.")
-            is Outcome.Malformed -> T("\u2068$name\u2069 gave times Kav couldn't read.", "\u2068$name\u2069 נתן זמנים ש-Kav לא הצליחה לקרוא.")
+            is Outcome.Malformed -> T("\u2068$name\u2069 gave times Kav couldn't read.", "\u2068$name\u2069 נתן זמנים שKav לא הצליחה לקרוא.")
             else -> T("\u2068$name\u2069 couldn't give its times right now.", "\u2068$name\u2069 לא הצליח לתת את הזמנים שלו כרגע.")
         }
         if (note != null) NoteCard(note, Modifier.padding(horizontal = K.gap4, vertical = K.gap2))

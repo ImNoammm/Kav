@@ -101,7 +101,7 @@ private fun WelcomeStep(button: @Composable () -> Unit) {
                     AppIcon(96.dp)
                     Spacer(Modifier.height(K.gap6))
                     Text(
-                        T("Welcome to Kav", "ברוכים הבאים ל-Kav"),
+                        T("Welcome to Kav", "ברוכים הבאים לKav"),
                         style = K.type.largeTitle, textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(K.gap3))

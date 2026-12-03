@@ -222,14 +222,14 @@ private fun GetRavPass() {
     Title(T("${PayApp.current.label()} is required", "נדרשת ${PayApp.current.he}"))
     Spacer(Modifier.height(K.gap2))
     Text(T("Install it, sign in and add a way to pay, then come back to Kav.",
-        "התקינו אותה, התחברו והוסיפו אמצעי תשלום, ואז חזרו ל-Kav."),
+        "התקינו אותה, התחברו והוסיפו אמצעי תשלום, ואז חזרו לKav."),
         style = K.type.body, color = K.textSecondary, textAlign = TextAlign.Center)
     Spacer(Modifier.height(K.gap5))
     KavButton(when (store) {
-        RavPass.Store.PLAY -> T("Open in Play Store", "פתיחה ב-Play Store")
-        RavPass.Store.AURORA -> T("Open in Aurora Store", "פתיחה ב-Aurora Store")
-        RavPass.Store.APKMIRROR -> if (PayApp.current == PayApp.RAV_PASS) T("Download from APKMirror", "הורדה מ-APKMirror")
-            else T("Open the Play Store page", "פתיחת הדף ב-Play Store")
+        RavPass.Store.PLAY -> T("Open in Play Store", "פתיחה בPlay Store")
+        RavPass.Store.AURORA -> T("Open in Aurora Store", "פתיחה בAurora Store")
+        RavPass.Store.APKMIRROR -> if (PayApp.current == PayApp.RAV_PASS) T("Download from APKMirror", "הורדה מAPKMirror")
+            else T("Open the Play Store page", "פתיחת הדף בPlay Store")
     }, onClick = { RavPass.get(ctx, store) }, wide = true, image = icon)
 }
 
@@ -245,11 +245,11 @@ private fun Allow(rows: List<Need>, missing: List<Need>, greyed: Need?, onOverla
             when (n) {
                 Need.OVERLAY -> ToggleRow(T("Show over other apps", "הצגה מעל אפליקציות אחרות"), on,
                     { Icon(Icons.Rounded.Layers, contentDescription = null, tint = toggleInk(on), modifier = Modifier.size(22.dp)) },
-                    subtitle = T("Brings you back to Kav after paying", "מחזיר אתכם ל-Kav אחרי התשלום"), subtitleMaxLines = 2,
+                    subtitle = T("Brings you back to Kav after paying", "מחזיר אתכם לKav אחרי התשלום"), subtitleMaxLines = 2,
                 ) { if (it) onOverlay() }
                 Need.READER -> ToggleRow(T("Kav's ticket reader", "קורא הכרטיסים של Kav"), on,
                     { Icon(Icons.Rounded.ConfirmationNumber, contentDescription = null, tint = toggleInk(on), modifier = Modifier.size(22.dp)) },
-                    subtitle = T("Shows your ${PayApp.current.label()} ticket in Kav", "מציג את הכרטיס שלכם ${PayApp.current.heFrom} ב-Kav"), subtitleMaxLines = 2,
+                    subtitle = T("Shows your ${PayApp.current.label()} ticket in Kav", "מציג את הכרטיס שלכם ${PayApp.current.heFrom} בKav"), subtitleMaxLines = 2,
                 ) { if (it) onReader() }
                 Need.APP -> {}
             }
@@ -284,7 +284,7 @@ private fun AboutReader(onAgree: () -> Unit, onBack: () -> Unit) {
         for ((icon, line) in listOf(
             Icons.Rounded.ConfirmationNumber to T("Reads only ${PayApp.current.en}'s ticket screens", "קורא רק את מסכי הכרטיס ${PayApp.current.heOf}"),
             Icons.Rounded.CloudOff to T("Fully offline, never sent to Kav's servers", "אופליין לגמרי, לא נשלח לשרתים של Kav"),
-            Icons.Rounded.Replay to T("Brings you back to Kav after you pay", "מחזיר אתכם ל-Kav אחרי התשלום"),
+            Icons.Rounded.Replay to T("Brings you back to Kav after you pay", "מחזיר אתכם לKav אחרי התשלום"),
         )) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
             Icon(icon, contentDescription = null, tint = K.accentInk, modifier = Modifier.size(22.dp))
             Text(line, style = K.type.body, color = K.text, modifier = Modifier.weight(1f))

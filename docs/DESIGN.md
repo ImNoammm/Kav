@@ -538,7 +538,8 @@ map stay as they are.
   Actions as a noun or an infinitive ("הורדה", "מחיקה"), the rider addressed in the plural ("אתם"). Kav takes
   feminine verbs ("Kav שומרת").
 - English reads as English too, not as a translation of the Hebrew.
-- A one-letter Hebrew prefix before a Latin word takes a hyphen: "ב-Kav", "מ-Google".
+- A Hebrew prefix before a Latin word is joined to it, with no hyphen: "בKav", "מGoogle". Before a number the hyphen
+  stays: "ב-5 דקות".
 - Latin text, versions and addresses inside Hebrew are wrapped with `T.ltr()`; text from outside Kav with `T.iso()`,
   so neither can reorder the sentence.
 - Hebrew abbreviations use the Hebrew marks: "דק׳", "ק״מ".

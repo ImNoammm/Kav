@@ -163,7 +163,7 @@ internal fun CrowdLevel(crowd: uk.noammm.kav.data.GoogleCrowd.Crowd) {
         }
         uk.noammm.kav.data.GoogleCrowd.Crowd.Asking -> T("Checking how busy…", "בודקים כמה עמוס…")
         uk.noammm.kav.data.GoogleCrowd.Crowd.Failed -> T("Couldn't check how busy", "לא הצלחנו לבדוק כמה עמוס")
-        uk.noammm.kav.data.GoogleCrowd.Crowd.Unknown -> T("Google has no estimate for this one", "ל-Google אין הערכה לנסיעה הזו")
+        uk.noammm.kav.data.GoogleCrowd.Crowd.Unknown -> T("Google has no estimate for this one", "לGoogle אין הערכה לנסיעה הזו")
         is uk.noammm.kav.data.GoogleCrowd.Crowd.Usual -> usualWords(crowd)
     }
     val said = if (level > 0 && usual == null) T("$words, $level of 5, as Google predicts", "$words, $level מתוך 5, לפי Google") else words
@@ -1315,7 +1315,7 @@ private fun StopMark(size: Dp, mode: Mode) {
 private fun NoPhoto(thumb: Dp, look: StopLook) {
     Box(
         Modifier.size(thumb).clip(RoundedCornerShape(K.rTile)).background(K.fill)
-            .semantics { contentDescription = T("No photo of this stop. See it in Street View", "אין תמונה של התחנה. צפייה ב-Street View") }
+            .semantics { contentDescription = T("No photo of this stop. See it in Street View", "אין תמונה של התחנה. צפייה בStreet View") }
             .clickable(role = Role.Button) { openStreet(look) },
         contentAlignment = Alignment.Center,
     ) { Canvas(Modifier.size(thumb * .5f)) { streetGlyph(K.muted) } }

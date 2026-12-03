@@ -102,7 +102,7 @@ internal object NextBuses {
     fun content(got: Got?, saved: Boolean, now: Long, clock: (Long) -> String): Pair<Widgets.Content, List<Boolean>> {
         if (got == null) {
             val empty = if (saved) T("Open Kav to set it up.", "פתחו את Kav כדי להגדיר אותה.")
-                else T("Save a stop in Kav to see its buses here.", "שמרו תחנה ב-Kav כדי לראות כאן את האוטובוסים שלה.")
+                else T("Save a stop in Kav to see its buses here.", "שמרו תחנה בKav כדי לראות כאן את האוטובוסים שלה.")
             return Widgets.Content("Kav", emptyList(), null, empty, null, 0) to emptyList()
         }
         val shown = due(got.deps, now)

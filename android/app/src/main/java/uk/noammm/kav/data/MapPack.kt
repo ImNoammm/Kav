@@ -60,7 +60,7 @@ class MapPack(
             Connection -> T("Check the connection and try again.", "בדקו את החיבור ונסו שוב.")
             Space -> T("There isn't enough space on the phone. Free some and try again.", "אין מספיק מקום בטלפון. פנו מקום ונסו שוב.")
             NotTheFile -> T("The download wasn't the file Kav expects, so it was thrown away. Try again.",
-                "ההורדה לא הייתה הקובץ ש-Kav מצפה לו, ולכן נמחקה. נסו שוב.")
+                "ההורדה לא הייתה הקובץ שKav מצפה לו, ולכן נמחקה. נסו שוב.")
             NotKept -> T("Could not keep the download", "לא ניתן היה לשמור את ההורדה")
             is Http -> T("Download HTTP $code", "הורדה נכשלה, שגיאת HTTP $code")
             is Cut -> T("Interrupted at $mb MB, try again", "ההורדה נקטעה אחרי ${megabytes(mb)}, נסו שוב")

@@ -815,7 +815,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         updateProgress = 0f
         try {
             // Checked as the background check's download is (AutoUpdate.accept); one turned away isn't fetched again.
-            fun notKav() = Updates.Said("This update isn't signed as the Kav on this phone is", "העדכון הזה לא חתום כמו ה-Kav שבטלפון")
+            fun notKav() = Updates.Said("This update isn't signed as the Kav on this phone is", "העדכון הזה לא חתום כמו הKav שבטלפון")
             val file = withContext(Dispatchers.IO) {
                 if (AutoUpdate.refused(ctx, release)) throw notKav()
                 Updates.download(ctx, release) { done, total ->

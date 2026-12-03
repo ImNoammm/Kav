@@ -71,9 +71,9 @@ internal enum class PayApp(
 
     fun label(): String = T(en, he)
 
-    // The Hebrew name with a one-letter prefix joined to it: straight onto a Hebrew name (ברב-פס), with a hyphen before a
-    // Latin one, as Kav's Hebrew writes ב-Kav (ב-egg).
-    fun heWith(prefix: String): String = if (he.first() in 'א'..'ת') prefix + he else "$prefix-$he"
+    // The Hebrew name with a one-letter prefix joined straight onto it, Hebrew or Latin, as Kav's Hebrew writes בKav
+    // (ברב-פס, בegg).
+    fun heWith(prefix: String): String = prefix + he
     val heIn: String get() = heWith("ב")
     val heFrom: String get() = heWith("מ")
     val heOf: String get() = "של $he"
@@ -386,7 +386,7 @@ private fun PayRow(ctx: Context, section: RavPass.Section, carmelit: Boolean, bo
                 section == RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
                 else -> T("Pay for this ride", "תשלום על הנסיעה")
             }, style = K.type.bodyStrong)
-            Text(if (section == RavPass.Section.BUS || section == RavPass.Section.ANY) T("Scan the QR code on the bus", "סורקים את קוד ה-QR באוטובוס")
+            Text(if (section == RavPass.Section.BUS || section == RavPass.Section.ANY) T("Scan the QR code on the bus", "סורקים את קוד הQR באוטובוס")
                 else board ?: T("At the station", "בתחנה"), style = K.type.subhead)
         }
     }
@@ -488,7 +488,7 @@ private fun PayModeRow() {
         subtitle = if (action) T("Action required", "נדרשת פעולה") else null,
         subtitleMaxLines = 2, subtitleColor = if (action) K.problem else null,
         info = T("Pay buttons on Home and on each ride open ${app.label()}. Kav asks for two permissions: a button back to Kav over it, and reading its ticket screens.",
-            "כפתורי התשלום במסך הבית ובכל נסיעה פותחים את ${app.he}. Kav מבקשת שתי הרשאות: כפתור חזרה ל-Kav מעליה, וקריאת מסכי הכרטיס שלה.")) { want ->
+            "כפתורי התשלום במסך הבית ובכל נסיעה פותחים את ${app.he}. Kav מבקשת שתי הרשאות: כפתור חזרה לKav מעליה, וקריאת מסכי הכרטיס שלה.")) { want ->
         when {
             action -> PaySetup.show(offerOff = true)
             else -> payMode(ctx, want, "settings")
@@ -557,7 +557,7 @@ internal fun PayingSettings() {
         Place(T("Top up a Rav-Kav", "טעינת רב-קו"), Icons.Rounded.Wallet, RavPass.ravKavTopUp),
         Place(T("Support", "שירות לקוחות"), Icons.Rounded.SupportAgent, RavPass.support),
     ))
-    SectionHeader(T("In Kav", "ב-Kav"))
+    SectionHeader(T("In Kav", "בKav"))
     var clearing by remember { mutableStateOf(false) }
     // Kav's own for "pay.history.clear": the question, while this page is open.
     SideEffect { uk.noammm.kav.ext.Actions.own("pay.history.clear") { _, _ -> if (TicketStore.history.isNotEmpty()) clearing = true } }
@@ -612,7 +612,7 @@ private fun PayAppRow() {
         Text(T("Payment app", "אפליקציית התשלום"), style = K.type.title, color = K.text)
         Spacer(Modifier.height(K.gap2))
         Text(T("Pay buttons open the app you choose. Both work the same in Kav.",
-            "כפתורי התשלום פותחים את האפליקציה שתבחרו. שתיהן עובדות באותה צורה ב-Kav."),
+            "כפתורי התשלום פותחים את האפליקציה שתבחרו. שתיהן עובדות באותה צורה בKav."),
             style = K.type.body, color = K.textSecondary)
         Spacer(Modifier.height(K.gap4))
         for (app in PayApp.entries) {

@@ -277,7 +277,7 @@ object ExtWidgets {
             Widgets.Show.Choose -> message(kav, T("Choose which extension's widget this shows.", "בחרו איזה ווידג׳ט של תוסף יוצג כאן."), T("Choose", "בחירה"), setup(app, id))
             Widgets.Show.Gone -> message(kav, T("The extension this showed was removed.", "התוסף שהוצג כאן הוסר."), T("Choose another", "בחירת ווידג׳ט אחר"), setup(app, id))
             Widgets.Show.SafeMode -> message(kav, T("Kav started without extensions (safe mode).", "‏Kav נפתחה בלי תוספים (מצב בטוח)."), T("Open Kav", "פתיחת Kav"), open(app, id, ROW_WIDGET))
-            is Widgets.Show.Off -> message(name(show.name), T("This extension is off.", "התוסף הזה כבוי."), T("Open in Kav", "פתיחה ב-Kav"), open(app, id, ROW_PAGE))
+            is Widgets.Show.Off -> message(name(show.name), T("This extension is off.", "התוסף הזה כבוי."), T("Open in Kav", "פתיחה בKav"), open(app, id, ROW_PAGE))
             is Widgets.Show.Waiting -> message(name(show.name), T("Open Kav to load it.", "פתחו את Kav כדי לטעון אותו."), null, open(app, id, ROW_WIDGET))
             is Widgets.Show.Shows -> content(app, rv, id, show.content, size, ink, own)
         }
