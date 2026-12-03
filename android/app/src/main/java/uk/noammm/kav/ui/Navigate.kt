@@ -1777,11 +1777,13 @@ internal fun rememberApproachStops(ride: Transit.Leg?, r: Transit.Resolved): Lis
     return stops
 }
 
-// The chevrons along the bus's way to the stop, one about every 150 m, each turned the way the road goes there.
+// The chevrons along the bus's way to the stop, one about every 150 m, each turned the way the road goes there. On a
+// longer way, twelve spread over all of it: the map then shows the whole way, where 150 m apart they'd pile up by the bus.
 internal fun approachChevrons(path: List<Pair<Double, Double>>, icon: String): List<MapMarker> {
     if (path.size < 2) return emptyList()
     val total = path.zipWithNext().sumOf { (a, b) -> metres(a.first, a.second, b.first, b.second) }
-    return generateSequence(75.0) { it + 150.0 }.takeWhile { it < total - 25.0 }.take(12).map { at ->
+    val every = maxOf(150.0, total / 12)
+    return generateSequence(every / 2) { it + every }.takeWhile { it < total - 25.0 }.take(12).map { at ->
         val here = pointOnRoute(path, at)
         val ahead = pointOnRoute(path, at + 10.0)
         MapMarker(here.first, here.second, icon, bearing(here.first, here.second, ahead.first, ahead.second), turns = true)
