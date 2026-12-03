@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -306,16 +307,17 @@ fun NavigateScreen(
     // Where the map shows and follows you: the last sharp fix, or a rough one that came well after it.
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
     val currentStep = model.journeyStep.coerceIn(0, steps.lastIndex)
-    // The ticket read for a ride of this trip (the coming one first), when it has been paid for.
+    // The ride the top bar's pay button is for: the one being ridden, else the next, else (all done) the last. Its ticket when
+    // Kav has read one for it (paid), else null (not paid yet).
     val liveNow = liveTickets()
-    val tripTicket = if (journey == null || !TicketView.supported()) null else run {
+    val tripPay: Pair<Transit.Leg, uk.noammm.kav.data.Ticket?>? = if (journey == null || !Shown.payments) null else run {
         val rides = steps.filterIsInstance<Step.Ride>()
-        val order = rides.filter { steps.indexOf(it) >= currentStep } + rides.filter { steps.indexOf(it) < currentStep }
+        val st = rides.firstOrNull { steps.indexOf(it) >= currentStep } ?: rides.lastOrNull()
         val resolved = journey.resolved
-        order.firstNotNullOfOrNull { st ->
-            val ride = boardingChoice(st.ride, st.wait, chosen[st.legIndex] ?: 0).first
-            liveNow.filter { TicketView.matches(it, RavPass.section(ride, resolved), resolved.line(ride.lineId)?.number, ride.dep * 1000) }
-                .maxByOrNull { it.readAt }
+        st?.let {
+            val ride = boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first
+            ride to liveNow.filter { t -> TicketView.matches(t, RavPass.section(ride, resolved), resolved.line(ride.lineId)?.number, ride.dep * 1000) }
+                .maxByOrNull { t -> t.readAt }
         }
     }
     // The ride waited for now, or next before any ride (walking to the stop counts), whichever page is looked at: on the
@@ -497,9 +499,15 @@ fun NavigateScreen(
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
                     }
-                    // Paid for: the trip's ticket in one tap, for an inspector. Without a ticket for one of its rides, no button.
-                    tripTicket?.let { t ->
-                        KavIconButton(Icons.Rounded.QrCodeScanner, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, t.key) }, tint = K.text)
+                    // Always there while paying is on: paid, the ticket and its code in one tap; not paid, the pay app's
+                    // QR scanner (the configured app: an extension's, Zuzu, Rav-Pass or egg).
+                    tripPay?.let { (ride, t) ->
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        if (t != null) KavIconButton(Icons.Rounded.QrCode2, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, t.key) }, tint = K.text)
+                        else KavIconButton(Icons.Rounded.QrCodeScanner, T("Pay for this ride", "תשלום על הנסיעה"), {
+                            val resolved = journey!!.resolved
+                            RavPass.open(ctx, RavPass.section(ride, resolved), PayFor(resolved.line(ride.lineId)?.number, resolved.stopName(ride.toStop), RavPass.ride(ride, resolved).toString()))
+                        }, tint = K.accent)
                         Spacer(Modifier.width(K.gap3))
                     }
                     // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
