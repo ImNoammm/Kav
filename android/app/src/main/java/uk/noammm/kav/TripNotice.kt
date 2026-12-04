@@ -262,9 +262,16 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             val times = rideTimes(ride, r, riderTrip(ride, r, live, now), emptyMap(), live, now)
             val isLive = times.lastOrNull()?.live == true
             val timed = if (isLive) T("● Live", "● בזמן אמת") else T("Scheduled", "מתוזמן")
-            // Stops left up to and with the one you get off at, and how far the bus is from its timetable there.
-            val stopsLeft = times.count { it.utc > now }
-            val stopsText = if (stopsLeft <= 0) togo else if (stopsLeft == 1) T("1 stop left", "עוד תחנה אחת") else T("$stopsLeft stops left", "עוד $stopsLeft תחנות")
+            // Stops left up to and with the one you get off at, counted as the ride's card counts them down ("Get off in 3
+            // stops"): by where the bus is, not by the clock, which a late bus with no live times would run ahead of. Not
+            // yet known (before the first stop is passed), the distance. And how far the bus is from its plan there.
+            val passed = stopsProgress(ride, r.stops, busOn(ride, r, riderTrip(ride, r, live, now)), live, now)
+            val stopsLeft = ride.stops.size - passed.toInt()
+            val stopsText = when {
+                passed < 1f -> togo
+                stopsLeft <= 1 -> T("1 stop left", "עוד תחנה אחת")
+                else -> T("$stopsLeft stops left", "עוד $stopsLeft תחנות")
+            }
             val offMin = times.lastOrNull()?.takeIf { isLive && ride.arr > 0 }?.let { (it.utc - ride.arr) / 60 } ?: 0L
             val delay = when {
                 offMin >= 1 -> T("$offMin min late", "מאחר $offMin דק׳")
