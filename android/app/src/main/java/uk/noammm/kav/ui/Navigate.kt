@@ -1468,7 +1468,9 @@ internal fun NavigateMap(
             .filter { (lat, lon) -> distanceToPath(lat, lon, approach) < 25.0 }
             .filter { (lat, lon) -> metres(lat, lon, approach.first().first, approach.first().second) > 25.0 && metres(lat, lon, approach.last().first, approach.last().second) > 25.0 }
     }
-    val approachText = if (approach.size < 2 || approachBus == null) null else {
+    // None once the rider's stop is the bus's next: the label would sit on that stop's own mark, and the wait card says
+    // the minutes.
+    val approachText = if (approach.size < 2 || approachBus == null || approachBetween.isEmpty()) null else {
         val n = approachBetween.size + 1
         val at = approachBus.rtUtc.takeIf { it > 0 } ?: approachBus.staticUtc
         if (at <= 0L) T("$n stops", "$n תחנות") else T("$n stops · ~${minsLeft(at - now)} min", "$n תחנות · ~${minsLeft(at - now)} דק׳")

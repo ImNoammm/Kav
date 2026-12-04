@@ -264,7 +264,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             val timed = if (isLive) T("● Live", "● בזמן אמת") else T("Scheduled", "מתוזמן")
             // Stops left up to and with the one you get off at, counted as the ride's card counts them down ("Get off in 3
             // stops"): by where the bus is, not by the clock, which a late bus with no live times would run ahead of. Not
-            // yet known (before the first stop is passed), the distance. And how far the bus is from its plan there.
+            // yet known (before the first stop is passed), the distance.
             val passed = stopsProgress(ride, r.stops, busOn(ride, r, riderTrip(ride, r, live, now)), live, now)
             val stopsLeft = ride.stops.size - passed.toInt()
             val stopsText = when {
@@ -272,7 +272,10 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
                 stopsLeft <= 1 -> T("1 stop left", "עוד תחנה אחת")
                 else -> T("$stopsLeft stops left", "עוד $stopsLeft תחנות")
             }
-            val offMin = times.lastOrNull()?.takeIf { isLive && ride.arr > 0 }?.let { (it.utc - ride.arr) / 60 } ?: 0L
+            // How late or early the bus the rider is on runs against its own timetable, by its live time at the stop
+            // nearest theirs that has one (bus); nothing without one. Not against the plan's time: the rider may be on
+            // another bus of the line than the plan's, an earlier one running late.
+            val offMin = bus?.takeIf { it.staticUtc > 0 }?.let { (it.rtUtc - it.staticUtc) / 60 } ?: 0L
             val delay = when {
                 offMin >= 1 -> T("$offMin min late", "מאחר $offMin דק׳")
                 offMin <= -1 -> T("${-offMin} min early", "מקדים ${-offMin} דק׳")
