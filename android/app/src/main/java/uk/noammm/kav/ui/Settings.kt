@@ -75,6 +75,7 @@ import uk.noammm.kav.data.RideAlerts
 import androidx.compose.ui.draw.alpha
 import uk.noammm.kav.data.RiderProxy
 import uk.noammm.kav.data.ExtraPrivacy
+import uk.noammm.kav.data.ShapePack
 import uk.noammm.kav.data.GoogleCrowd
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Place
@@ -2275,6 +2276,27 @@ internal fun ClockChoice(ctx: android.content.Context, modifier: Modifier = Modi
     )
 }
 
+// Every route's road on the phone, from Kav's open data: downloaded only when tapped, about 28 MB, kept as about 25 MB.
+@Composable
+internal fun ShapePackRow() {
+    val p = ShapePack.phase
+    val mb = { b: Long -> "${b / 1_000_000} MB" }
+    val title = T("Download all route shapes", "הורדת כל צורות המסלולים")
+    when {
+        ShapePack.busy -> ListRow(title, subtitle = when (p) {
+            ShapePack.Phase.Downloading -> T("Downloading… ${(ShapePack.progress * 100).toInt()}%", "מוריד… ${(ShapePack.progress * 100).toInt()}%")
+            ShapePack.Phase.Verifying -> T("Checking the file…", "בודק את הקובץ…")
+            else -> T("Preparing…", "מכין…")
+        }, chevron = false)
+        ShapePack.ready -> ListRow(title, subtitle = T("On the phone: ${ShapePack.routes} routes, ${mb(ShapePack.bytes)}. Tap to delete.",
+            "בטלפון: ${ShapePack.routes} מסלולים, ${mb(ShapePack.bytes)}. הקשה למחיקה."), subtitleMaxLines = 2, chevron = false, onClick = { ShapePack.delete() })
+        else -> ListRow(title, subtitle = (if (p == ShapePack.Phase.Failed) T("Didn't finish. ", "לא הסתיים. ") else "") +
+            T("About 28 MB, from Kav's open data, only when you tap. Then no request for a road at all.",
+                "כ-28 MB, מהנתונים הפתוחים של Kav, רק כשמקישים. אחרי זה אין בקשה בכלל למסלול."),
+            subtitleMaxLines = 3, chevron = false, onClick = { ShapePack.start() })
+    }
+}
+
 // Extra Privacy (it was an extension): a master switch, and under it the three choices it has, which only it unlocks.
 @Composable
 internal fun ExtraPrivacyChoice() {
@@ -2287,6 +2309,7 @@ internal fun ExtraPrivacyChoice() {
         row { SwitchRow(T("Extra privacy", "אקסטרה פרטיות"), on) { ExtraPrivacy.setMaster(it) } }
         row { SwitchRow(T("Keep route shapes on the phone", "שמירת צורת המסלול בטלפון"), ExtraPrivacy.keepShapes && on,
             T("Shown from the phone with no request, even with no internet", "מוצג מהטלפון בלי בקשה, גם בלי אינטרנט")) { if (on) ExtraPrivacy.setKeepShapes(it) } }
+        row { ShapePackRow() }
         row { SwitchRow(T("Live bus positions only while the line runs", "מיקומי אוטובוסים בזמן אמת רק כשהקו פעיל"), ExtraPrivacy.serviceHours && on) { if (on) ExtraPrivacy.setServiceHours(it) } }
     }
     val days = listOf(7, 30, 90, 365)

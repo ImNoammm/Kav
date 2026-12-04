@@ -48,6 +48,7 @@ object ExtraPrivacy {
     // The answer to a request: from the phone when it can be, else what `fetch` gets (kept when it's a shape or a line).
     fun around(path: String, at: String, fetch: () -> String): String {
         val d = dir
+        if (path.startsWith("shape/")) path.substring(6).toIntOrNull()?.let { ShapePack.answer(it) }?.let { return it }
         if (!master || d == null || !(path.startsWith("shape/") || path.startsWith("line/"))) return fetch()
         val shape = path.startsWith("shape/")
         val f = File(d, (if (shape) "shapes/" else "lines/") + path.replace('/', '_') + "_" + at.hashCode() + ".json")

@@ -8,6 +8,7 @@ class KavApp : Application() {
         super.onCreate()
         uk.noammm.kav.data.RiderProxy.install(this)
         uk.noammm.kav.data.ExtraPrivacy.load(this)
+        uk.noammm.kav.data.ShapePack.load(this)
         // The rider's payment app, once for every part of Kav in this process (the ticket reader, the quick settings tile
         // and the ticket's notification run without Kav's screens); choosing another updates it (PayApp.choose).
         uk.noammm.kav.ui.PayApp.refresh(this)
