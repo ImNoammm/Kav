@@ -55,6 +55,9 @@ DWELL_AT = {"17038": 120}
 # (live.py's TRAIN_CHANGE), a 2-minute change it found could push out the right route, which was then left out.
 # A change between trains takes 3 minutes at the least.
 TRAIN_CHANGE = 180
+# The ministry's feed now and then has stop_times.txt name a few trips trips.txt doesn't list (54 trains beside 407,355
+# listed trips on 3 Dec 2026), which retime leaves out. Above this share of the trips it isn't a few.
+UNLISTED_MOST = 0.01
 # Israel Railways' own timetable (rail-api.rail.co.il, with the public key its website sends, as server/live.py asks it
 # for platforms) for the next RAILWAY_DAYS days puts right the trains the ministry's feed has otherwise (a line cut
 # short for works, evening specials the feed hasn't). On a day the railway runs a train otherwise,
@@ -495,21 +498,30 @@ def tangled_times(src, points):
     return out
 
 
-def retime(f, g, times, order=()):
+def retime(f, g, times, order=(), listed=None):
     """stop_times.txt copied byte for byte but for the clocks in `times`: one for both, or (arrival, departure), and the
-    rows of the trips in `order`, which go in stop_sequence order."""
+    rows of the trips in `order`, which go in stop_sequence order. The rows of a trip not in `listed`, the trips
+    trips.txt has, are left out, since the planner refuses a whole feed over one; how many such trips is returned. More
+    than UNLISTED_MOST of the trips that way is no slip of the ministry's but the two tables naming trips differently,
+    and leaving those out would empty the timetable: that feed is refused here."""
     head = f.readline()
     g.write(head)
     cols = head.decode("utf-8-sig").rstrip("\r\n").split(",")
     t, arr, dep, seq = (cols.index(k) for k in ("trip_id", "arrival_time", "departure_time", "stop_sequence"))
     trips = {trip.encode() for trip, _ in times}
     order = {trip.encode() for trip in order}
-    out, held = [], []
+    listed = None if listed is None else {trip.encode() for trip in listed}
+    out, held, kept, unlisted = [], [], set(), set()
     for line in f:
         trip = line.split(b",", t + 1)[t]
         if held and trip != held[0][0]:
             out.extend(l for _, _, l in sorted(held))
             held = []
+        if listed is not None:
+            if trip not in listed:
+                unlisted.add(trip)
+                continue
+            kept.add(trip)
         if trip in trips:
             body = line.rstrip(b"\r\n")
             r = body.decode().split(",")
@@ -525,6 +537,9 @@ def retime(f, g, times, order=()):
             out = []
     out.extend(l for _, _, l in sorted(held))
     g.write(b"".join(out))
+    if len(unlisted) > UNLISTED_MOST * (len(kept) + len(unlisted)):
+        raise ValueError("stop_times.txt names %d trips trips.txt doesn't list, beside %d it does" % (len(unlisted), len(kept)))
+    return len(unlisted)
 
 
 def read_stations(path=STATIONS):
@@ -754,8 +769,10 @@ def rail_plan(src, stops, routes, trips, railway):
     without = {}
     for trip, ons in sorted(changes.items()):
         r = rail_trips[trip]
-        stops_by = {station.get(code_of.get(s)): s for _, _, _, s in calls[trip]}
-        came = {station.get(code_of.get(s)): a for _, a, _, s in calls[trip]}
+        # A train the feed lists with no stops of its own (none in calls) runs as the railway has it, at the stops the
+        # ministry's other trains use.
+        stops_by = {station.get(code_of.get(s)): s for _, _, _, s in calls.get(trip, ())}
+        came = {station.get(code_of.get(s)): a for _, a, _, s in calls.get(trip, ())}
         made = []
         for day, run in ons:
             copy = "%s~rail%s" % (trip, day.strftime("%Y%m%d"))
@@ -915,13 +932,14 @@ def clean(raw, out, entrances=None, extra=None, railway=None):
             dst.writestr("transfers.txt", text([["from_stop_id", "to_stop_id", "transfer_type", "min_transfer_time"]] +
                                                [[x, x, "2", str(TRAIN_CHANGE)] for x in sorted(stops_of_trips(src, rail_trips))]))
         done = {"stops.txt", "agency.txt", "routes.txt", "trips.txt", "translations.txt", "pathways.txt"}
+        unlisted = 0
         for info in src.infolist():
             if info.filename in done:
                 continue
             with src.open(info) as f, dst.open(info.filename, "w", force_zip64=True) as g:
                 tail = Tail(g)
-                if info.filename == "stop_times.txt" and times:
-                    retime(f, tail, times, {trip for trip, _ in tangled})
+                if info.filename == "stop_times.txt":
+                    unlisted = retime(f, tail, times, {trip for trip, _ in tangled}, {r[t_id] for r in trips[1:]})
                 else:
                     shutil.copyfileobj(f, tail, 1 << 20)
                 if naim.get(info.filename):
@@ -945,6 +963,7 @@ def clean(raw, out, entrances=None, extra=None, railway=None):
     copies = sum(1 for r in fixed["trips.txt"] if r["trip_id"].split("~rail")[0] in moved)
     return {"stations turned into stops": len(used), "station entrances": sum(1 for r in added if r[kind] == "2"),
             "trips put in order": len({trip for trip, _ in tangled}), "trips listed twice": repeated,
+            "trips timed but not listed": unlisted,
             "Israel Railways' days": sorted(d.isoformat() for d in railway or {}),
             "train runs put right": copies, "trains added": len(fixed["trips.txt"]) - copies}
 
