@@ -307,18 +307,12 @@ fun NavigateScreen(
     // Where the map shows and follows you: the last sharp fix, or a rough one that came well after it.
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
     val currentStep = model.journeyStep.coerceIn(0, steps.lastIndex)
-    // The ride the top bar's pay button is for: the one being ridden, else the next, else (all done) the last. Its ticket when
-    // Kav has read one for it (paid), else null (not paid yet).
+    // The top bar's pay button, by the same rule as the trip notification's Pay and Show ticket (tripPay): for the ride
+    // waited for or ridden (and one paid at its station's gates on the way there), its ticket once Kav has read one for
+    // it, else the pay app; none aboard a train or light rail, paid at the gates.
     val liveNow = liveTickets()
-    val tripPay: Pair<Transit.Leg, uk.noammm.kav.data.Ticket?>? = if (journey == null || !Shown.payments) null else run {
-        val rides = steps.filterIsInstance<Step.Ride>()
-        val st = rides.firstOrNull { steps.indexOf(it) >= currentStep } ?: rides.lastOrNull()
-        val resolved = journey.resolved
-        st?.let {
-            val ride = boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first
-            ride to liveNow.filter { t -> TicketView.matches(t, RavPass.section(ride, resolved), resolved.line(ride.lineId)?.number, ride.dep * 1000) }
-                .maxByOrNull { t -> t.readAt }
-        }
+    val payNow = remember(journey, currentStep, liveNow, Shown.payments) {
+        if (journey == null || !Shown.payments) null else uk.noammm.kav.tripPay(journey, currentStep, liveNow, System.currentTimeMillis())
     }
     // The ride waited for now, or next before any ride (walking to the stop counts), whichever page is looked at: on the
     // map its bus is the soonest of its line to come.
@@ -499,15 +493,16 @@ fun NavigateScreen(
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
                     }
-                    // Always there while paying is on: paid, the ticket and its code in one tap; not paid, the pay app's
-                    // QR scanner (the configured app: an extension's, Zuzu, Rav-Pass or egg).
-                    tripPay?.let { (ride, t) ->
+                    // Paid: the ticket and its code in one tap, for an inspector. Not yet: the pay app, as Home's pay button.
+                    payNow?.let { pay ->
                         val ctx = androidx.compose.ui.platform.LocalContext.current
-                        if (t != null) KavIconButton(Icons.Rounded.QrCode2, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, t.key) }, tint = K.text)
-                        else KavIconButton(Icons.Rounded.QrCodeScanner, T("Pay for this ride", "תשלום על הנסיעה"), {
-                            val resolved = journey!!.resolved
-                            RavPass.open(ctx, RavPass.section(ride, resolved), PayFor(resolved.line(ride.lineId)?.number, resolved.stopName(ride.toStop), RavPass.ride(ride, resolved).toString()))
-                        }, tint = K.accent)
+                        val ticket = pay.ticket
+                        if (ticket != null) KavIconButton(Icons.Rounded.QrCode2, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, ticket) }, tint = K.text)
+                        else KavIconButton(Icons.Rounded.QrCodeScanner, when (pay.section) {
+                            RavPass.Section.TRAIN -> T("Pay at the train station", "תשלום בתחנת הרכבת")
+                            RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
+                            else -> T("Pay for this ride", "תשלום על הנסיעה")
+                        }, { RavPass.open(ctx, pay.section, pay.ride) }, tint = K.text)
                         Spacer(Modifier.width(K.gap3))
                     }
                     // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
