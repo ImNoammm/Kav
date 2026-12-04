@@ -88,7 +88,7 @@ internal object ExtUi {
     var headerCheck by mutableStateOf<(() -> Unit)?>(null)
     var checking by mutableStateOf(false)
     var wanted by mutableStateOf<String?>(null)
-    // The source cards open on the main page, by key, while Kav runs (null: none, every card closed).
+    // The source cards open on the main page, by key, while Kav runs (null: a lone source's, else none).
     var opened by mutableStateOf<String?>(null)
     // The Settings page a step was opened from (Look's themes): Back from that step returns there.
     var returnTo by mutableStateOf<String?>(null)
@@ -498,9 +498,9 @@ private fun MainExtensions(hub: Hub, open: (String) -> Unit, addSource: () -> Un
         // A bundle file of a source's own name (a test of its next release) stands in for that source while it has
         // nothing of its own yet, so the same name never shows twice.
         val shown = hub.sources.filter { s -> !(s.kind == Hub.Kind.GITHUB && s.bundle.isEmpty() && hub.sources.any { it.kind == Hub.Kind.FILE && it.name == s.name }) }
-        // Which cards are open, by source key, kept while the rider goes into a page and back; every card is closed
-        // to start with.
-        val opened = ExtUi.opened.orEmpty()
+        // Which cards are open, by source key, kept while the rider goes into a page and back. To start with, a lone
+        // source's card is open, so its extensions show at once; with more, every card is closed and all are in sight.
+        val opened = ExtUi.opened ?: if (shown.size == 1) shown.first().key else ""
         for (s in shown) key(s.key) {
             SourceCard(hub, s, opened.split('\n').contains(s.key),
                 onToggle = { ExtUi.opened = opened.split('\n').filter { it.isNotEmpty() }.let { if (s.key in it) it - s.key else it + s.key }.joinToString("\n") },
