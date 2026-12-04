@@ -1458,22 +1458,12 @@ internal fun NavigateMap(
         cut(greys.getOrNull(i)?.road.orEmpty(), 80.0).ifEmpty { cut(approachStopPoints + stop, 150.0) }
     }
     val approachInk = androidx.compose.ui.graphics.lerp(MapInk.routeIdle, MapInk.text, 0.45f).copy(alpha = 0.85f)
-    // The stops it passes before the rider's, ringed on the line, and a label by the bus: how many stops away and in how
-    // many minutes. Only on the road the line itself has (a straight tie off its route has no stops between).
-    val approachBus = remember(waitIndex, arrivals, now / 5) {
-        arrivals.getOrNull(waitIndex)?.takeIf { it.hasLocation && it.vehicleStatus == 0 }
-    }
+    // The stops it passes before the rider's, ringed on its way. Words about it (stops, minutes) are the wait card's: the
+    // map has none of its own.
     val approachBetween = remember(approach, lineStopPoints, approachStopPoints) {
         if (approach.size < 2) emptyList() else (lineStopPoints + approachStopPoints).distinct()
             .filter { (lat, lon) -> distanceToPath(lat, lon, approach) < 25.0 }
             .filter { (lat, lon) -> metres(lat, lon, approach.first().first, approach.first().second) > 25.0 && metres(lat, lon, approach.last().first, approach.last().second) > 25.0 }
-    }
-    // None once the rider's stop is the bus's next: the label would sit on that stop's own mark, and the wait card says
-    // the minutes.
-    val approachText = if (approach.size < 2 || approachBus == null || approachBetween.isEmpty()) null else {
-        val n = approachBetween.size + 1
-        val at = approachBus.rtUtc.takeIf { it > 0 } ?: approachBus.staticUtc
-        if (at <= 0L) T("$n stops", "$n תחנות") else T("$n stops · ~${minsLeft(at - now)} min", "$n תחנות · ~${minsLeft(at - now)} דק׳")
     }
 
     // The ride's stops already passed, grey as its card's stop list has them (StopRail).
@@ -1491,7 +1481,7 @@ internal fun NavigateMap(
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(lineRoutes, lineStopPoints, legs, behind, approach, approachInk, approachBetween, approachText, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(lineRoutes, lineStopPoints, legs, behind, approach, approachInk, approachBetween, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
@@ -1509,10 +1499,8 @@ internal fun NavigateMap(
                 legs.firstOrNull()?.shape?.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, MapInk.bg, 7f) },
                 legs.firstOrNull()?.shape?.firstOrNull()?.let { (lat, lon) -> MapDot(lat, lon, Color.Transparent, 5f, MapInk.text, 2f) },
             ),
-            markers = station.markers + approachChevrons(approach, approachMark(approachInk, density).first) +
-                listOfNotNull(approachText?.let { MapMarker(approach.first().first, approach.first().second, approachLabel(it, density).first, bottom = true) }),
-            images = station.images + (if (approach.size >= 2) mapOf(approachMark(approachInk, density)) else emptyMap()) +
-                listOfNotNull(approachText?.let { approachLabel(it, density) }),
+            markers = station.markers + approachChevrons(approach, approachMark(approachInk, density).first),
+            images = station.images + if (approach.size >= 2) mapOf(approachMark(approachInk, density)) else emptyMap(),
         )
     }
 
