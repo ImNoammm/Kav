@@ -40,7 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -493,11 +493,12 @@ fun NavigateScreen(
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
                     }
-                    // Paid: the ticket and its code in one tap, for an inspector. Not yet: the pay app, as Home's pay button.
+                    // Paid: the ticket and its code in one tap, for an inspector, by the ticket mark Kav's live tickets have. Not yet: the
+                    // pay app, as Home's pay button.
                     payNow?.let { pay ->
                         val ctx = androidx.compose.ui.platform.LocalContext.current
                         val ticket = pay.ticket
-                        if (ticket != null) KavIconButton(Icons.Rounded.QrCode2, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, ticket) }, tint = K.text)
+                        if (ticket != null) KavIconButton(Icons.Rounded.ConfirmationNumber, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, ticket) }, tint = K.text)
                         else KavIconButton(Icons.Rounded.QrCodeScanner, when (pay.section) {
                             RavPass.Section.TRAIN -> T("Pay at the train station", "תשלום בתחנת הרכבת")
                             RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
