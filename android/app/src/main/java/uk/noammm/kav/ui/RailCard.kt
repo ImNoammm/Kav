@@ -293,3 +293,4 @@ internal fun lateBy(d: Transit.Departure): Int? =
     d.takeIf { it.rtUtc > 0 && it.staticUtc > 0 }?.let { ((it.rtUtc - it.staticUtc) / 60).toInt() }?.takeIf { it > 0 }
 
 internal fun lateLabel(minutes: Int): String = T("$minutes min late", "באיחור של $minutes דק׳")
+internal fun earlyLabel(minutes: Int): String = T("$minutes min early", "בהקדמה של $minutes דק׳")

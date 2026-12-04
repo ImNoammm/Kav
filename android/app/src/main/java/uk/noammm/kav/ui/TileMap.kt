@@ -104,7 +104,8 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 
 // fades: comes and goes as the stops do (TileMap's dots), so a road changed for another fades with its own stops
-// instead of going at once and leaving them behind.
+// instead of going at once and leaving them behind. above: a dashed line drawn over the solid ones, for a way along a
+// road already drawn (other dashed lines go under them).
 data class MapLine(
     val points: List<Pair<Double, Double>>,
     val colour: Color,
@@ -112,6 +113,7 @@ data class MapLine(
     val casing: Float = 0f,
     val dashed: Boolean = false,
     val fades: Boolean = false,
+    val above: Boolean = false,
 )
 
 // id: the same dot wherever it is, for one that moves, like the rider's own location: it's drawn in its new place at
@@ -180,8 +182,9 @@ private const val SRC_LINES = "kav-lines"
 private const val SRC_LINES_IN = "kav-lines-in"
 private const val SRC_LINES_OUT = "kav-lines-out"
 // Each line source's layers: dashed, casing, line. The fading ones have them twice: under the main ones, for a line that
-// stays under one of theirs, and over them (MapLine.fades).
-private val LINES = listOf("kav-line-dash", "kav-line-casing", "kav-line")
+// stays under one of theirs, and over them (MapLine.fades). The main one has a fourth, its dashed lines over the rest
+// (MapLine.above).
+private val LINES = listOf("kav-line-dash", "kav-line-casing", "kav-line", "kav-line-dash-above")
 private val LINES_IN = listOf("kav-line-in-dash", "kav-line-in-casing", "kav-line-in",
     "kav-line-in-over-dash", "kav-line-in-over-casing", "kav-line-in-over")
 private val LINES_OUT = listOf("kav-line-out-dash", "kav-line-out-casing", "kav-line-out",
@@ -251,11 +254,14 @@ private fun Style.ensureKavLayers() {
         val (dashId, casingId, lineId) = ids
         fun only(filter: Expression) =
             if (over == null) filter else Expression.all(filter, Expression.eq(Expression.get("over"), Expression.literal(over)))
+        val dashed = Expression.eq(Expression.get("dashed"), Expression.literal(true))
+        // The main source's dashed lines over the rest (MapLine.above) are its fourth layer's, after its lines.
+        fun above(on: Boolean) = Expression.all(dashed, Expression.eq(Expression.get("above"), Expression.literal(on)))
         addLayer(LineLayer(dashId, source).withProperties(
             PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(width),
             PropertyFactory.lineDasharray(arrayOf(1.5f, 2.5f)),
             PropertyFactory.lineSortKey(sort), round, join,
-        ).withFilter(only(Expression.eq(Expression.get("dashed"), Expression.literal(true)))).apply { lineOpacityTransition = snap })
+        ).withFilter(only(if (over == null) above(false) else dashed)).apply { lineOpacityTransition = snap })
         addLayer(LineLayer(casingId, source).withProperties(
             PropertyFactory.lineColor(Expression.toColor(Expression.get("casingColour"))),
             PropertyFactory.lineWidth(Expression.toNumber(Expression.get("casing"))),
@@ -268,6 +274,11 @@ private fun Style.ensureKavLayers() {
             PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(width),
             PropertyFactory.lineSortKey(sort), round, join,
         ).withFilter(only(Expression.eq(Expression.get("dashed"), Expression.literal(false)))).apply { lineOpacityTransition = snap })
+        if (over == null) addLayer(LineLayer(ids[3], source).withProperties(
+            PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(width),
+            PropertyFactory.lineDasharray(arrayOf(1.5f, 2.5f)),
+            PropertyFactory.lineSortKey(sort), round, join,
+        ).withFilter(above(true)).apply { lineOpacityTransition = snap })
     }
     // Each fade (MapDot.fade) in its own layer, so a focus coming in only changes their opacities: nothing is sent or
     // laid out again, and every frame of it is drawn at once.
@@ -291,6 +302,8 @@ private fun Style.ensureKavLayers() {
     addLayer(markLayer("kav-mark", SRC_MARKS, turns = false).withProperties(
         PropertyFactory.symbolSortKey(Expression.toNumber(Expression.get("order"))),
     ))
+    // A route's marks that turn with the map, as the chevrons on a bus's way to the rider's stop.
+    addLayer(markLayer("kav-mark-turn", SRC_MARKS, turns = true))
     // Each step of the pulse is drawn at once, as a radius read from the features always is: a plain number would
     // otherwise ease to it over the map's default 300 ms.
     val rider = Expression.has("rider")
@@ -365,7 +378,7 @@ private val LIVE_SOURCE = mapOf(
     HALO_OUT to SRC_LIVE_HALOS, GLIDE_HALO_OUT to SRC_GLIDE_HALOS,
     MARK_OUT to SRC_LIVE_MARKS, TURN_OUT to SRC_LIVE_MARKS, "kav-live-mark" to SRC_LIVE_MARKS, "kav-live-turn" to SRC_LIVE_MARKS,
     GLIDE_MARK_OUT to SRC_GLIDE_MARKS, GLIDE_TURN_OUT to SRC_GLIDE_MARKS, GLIDE_MARK to SRC_GLIDE_MARKS, GLIDE_TURN to SRC_GLIDE_MARKS,
-    "kav-mark" to SRC_MARKS,
+    "kav-mark" to SRC_MARKS, "kav-mark-turn" to SRC_MARKS,
 )
 
 // The opacity of the live layers that fade as layers (a focus coming in, All, Vehicles and Stops, their first showing).
@@ -540,6 +553,7 @@ private fun lineFeatures(lines: List<MapLine>, over: (MapLine) -> Boolean = { fa
             addNumberProperty("width", l.width)
             addNumberProperty("casing", l.casing)
             addBooleanProperty("dashed", l.dashed)
+            addBooleanProperty("above", l.above)
             addNumberProperty("sort", i)
             addBooleanProperty("over", over(l))
         }
@@ -1760,7 +1774,7 @@ internal object SpareMap {
 }
 
 private val KAV_LAYERS = listOf(
-    *LINES_OUT.toTypedArray(), *LINES_IN.toTypedArray(), *LINES.toTypedArray(), DOT_OUT, DOT_IN, "kav-dot", "kav-mark", *HALO_LAYERS.toTypedArray(), "kav-live-dot",
+    *LINES_OUT.toTypedArray(), *LINES_IN.toTypedArray(), *LINES.toTypedArray(), DOT_OUT, DOT_IN, "kav-dot", "kav-mark", "kav-mark-turn", *HALO_LAYERS.toTypedArray(), "kav-live-dot",
     MARK_OUT, TURN_OUT, GLIDE_MARK_OUT, GLIDE_TURN_OUT, "kav-live-mark", "kav-live-turn", GLIDE_MARK, GLIDE_TURN, RIDER_LAYER,
 )
 
@@ -2892,7 +2906,7 @@ fun TileMap(
         snapshotFlow { marksFade.value * (outStopsNow?.invoke() ?: 1f) to liveFade.value }.collect { (marksA, liveA) ->
             if (!s.isFullyLoaded) return@collect
             stirred()
-            liveAlpha?.layer("kav-mark", marksA)
+            for (id in listOf("kav-mark", "kav-mark-turn")) liveAlpha?.layer(id, marksA)
             (s.getLayer("kav-live-dot") as? CircleLayer)?.setProperties(PropertyFactory.circleOpacity(liveA), PropertyFactory.circleStrokeOpacity(liveA))
             for (id in listOf("kav-live-mark", "kav-live-turn", GLIDE_MARK, GLIDE_TURN)) liveAlpha?.layer(id, liveA)
             // The rider's halo is a layer of its own (RIDER_HALO), so this is one plain number.
