@@ -232,11 +232,14 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             ) else {
                 val mins = minsLeft(dep.timeUtc - now)
                 val leaves = whenLabel(dep.timeUtc, now)
+                // Another train of the line than the plan's can leave from another platform: its own, when known.
+                val platform = if (dep.tripId == ride.tripId || !r.isTrain(ride)) r.platform(ride, wait)
+                    else r.live[Transit.ArrivalKey(ride.fromStop, dep.tripId)]?.platform?.ifBlank { null } ?: dep.platform
                 Say(
                     "${lineName(ride)} · $leaves",
                     listOfNotNull(
                         r.stopName(ride.fromStop)?.takeIf { it.isNotBlank() },
-                        r.platform(ride, wait).takeIf { it.isNotBlank() }?.let { T("Platform $it", "רציף $it") },
+                        platform.takeIf { it.isNotBlank() }?.let { T("Platform $it", "רציף $it") },
                         if (dep.live && r.live[Transit.ArrivalKey(ride.fromStop, dep.tripId)] != null) T("Live", "בזמן אמת") else T("Scheduled", "מתוזמן"),
                     ).joinToString(" · "),
                     if (mins == 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳"),
