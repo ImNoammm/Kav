@@ -35,6 +35,8 @@ import uk.noammm.kav.ui.drawModeMark
 import uk.noammm.kav.ui.drawWalker
 import uk.noammm.kav.ui.isFresh
 import uk.noammm.kav.ui.legMode
+import uk.noammm.kav.ui.earlyLabel
+import uk.noammm.kav.ui.lateLabel
 import uk.noammm.kav.ui.nextTurn
 import uk.noammm.kav.ui.turnText
 import uk.noammm.kav.ui.walkTo
@@ -96,8 +98,6 @@ private class Run(
 private class Say(
     val title: String, val text: String, val chip: String, val glyph: Glyph, val tint: Int,
     val dueText: String = "", val due: Transit.Departure? = null,
-    // How far the bus is from its timetable at your stop ("N min late"), for the arrival line; empty when on time or unknown.
-    val delay: String = "",
 )
 
 private fun lengthOf(leg: Transit.Leg): Double =
@@ -261,7 +261,6 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             // trip screen says it: the same stop times the minutes come from.
             val times = rideTimes(ride, r, riderTrip(ride, r, live, now), emptyMap(), live, now)
             val isLive = times.lastOrNull()?.live == true
-            val timed = if (isLive) T("● Live", "● בזמן אמת") else T("Scheduled", "מתוזמן")
             // Stops left up to and with the one you get off at, counted as the ride's card counts them down ("Get off in 3
             // stops"): by where the bus is, not by the clock, which a late bus with no live times would run ahead of. Not
             // yet known (before the first stop is passed), the distance.
@@ -273,19 +272,20 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
                 else -> T("$stopsLeft stops left", "עוד $stopsLeft תחנות")
             }
             // How late or early the bus the rider is on runs against its own timetable, by its live time at the stop
-            // nearest theirs that has one (bus); nothing without one. Not against the plan's time: the rider may be on
-            // another bus of the line than the plan's, an earlier one running late.
-            val offMin = bus?.takeIf { it.staticUtc > 0 }?.let { (it.rtUtc - it.staticUtc) / 60 } ?: 0L
-            val delay = when {
-                offMin >= 1 -> T("$offMin min late", "מאחר $offMin דק׳")
-                offMin <= -1 -> T("${-offMin} min early", "מקדים ${-offMin} דק׳")
-                else -> ""
+            // nearest theirs that has one (bus). Not against the plan's time: the rider may be on another bus of the line
+            // than the plan's, an earlier one running late. A delay already says the time is live, so it takes the live
+            // word's place.
+            val offMin = bus?.takeIf { it.staticUtc > 0 }?.let { ((it.rtUtc - it.staticUtc) / 60).toInt() } ?: 0
+            val timed = when {
+                !isLive -> T("Scheduled", "מתוזמן")
+                offMin >= 1 -> lateLabel(offMin)
+                offMin <= -1 -> earlyLabel(-offMin)
+                else -> T("Live", "בזמן אמת")
             }
             Say(
                 "$soon · ${place(ride.toStop)}",
                 T("On ${lineName(ride)} · $stopsText · $timed", "ב${lineName(ride)} · $stopsText · $timed"),
                 soon, Glyph(legMode(ride, r)), colourOf(ride), soon, bus?.departure() ?: Transit.Departure(ride.tripId, ride.arr),
-                delay = delay,
             )
         }
         is Step.Taxi -> Say(
@@ -309,7 +309,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
     }
     val arrive = journeyArrival(journey, steps, index, live, now)
     return TripNotice(
-        say.title, say.text, T("Arrive ${time(arrive)}", "הגעה ב-${time(arrive)}") + if (say.delay.isEmpty()) "" else " · ${say.delay}",
+        say.title, say.text, T("Arrive ${time(arrive)}", "הגעה ב-${time(arrive)}"),
         say.chip, parts, progress, say.glyph, say.tint, dueText = say.dueText, due = say.due, stops = stops,
     )
 }
