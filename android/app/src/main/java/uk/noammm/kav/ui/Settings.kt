@@ -221,7 +221,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         }
         // With the page's other sections: its header on their line, its list on a card as theirs are.
         Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
-            Sub(T("Not in Kav", "מה שאין ב-Kav"))
+            Sub(T("Not in Kav", "מה שאין בKav"))
             Column(Modifier.fillMaxWidth().panel(K.rCard).padding(vertical = K.gap2)) {
                 Absent(T("No account", "אין חשבון"))
                 Absent(T("No ads", "אין פרסומות"))
@@ -306,7 +306,7 @@ internal fun SeenPlacePicker(model: KavModel, open: Boolean, onClose: () -> Unit
     androidx.compose.animation.AnimatedVisibility(open, enter = modalIn(), exit = modalOut()) {
         var q by remember { mutableStateOf("") }
         PlacePicker(
-            title = T("A place for Google to see", "מקום ש-Google יראה"),
+            title = T("A place for Google to see", "מקום שGoogle יראה"),
             here = null,
             allowMyLocation = false,
             onMyLocation = {},
@@ -490,7 +490,7 @@ private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, 
             ToggleRow(
                 T("Recognize the bus", "זיהוי האוטובוס"), suggestBus, { ModeGlyph(Mode.BUS, toggleInk(suggestBus), 18.dp) }, info = T(
                     "While Kav is open and you move with a bus, Home offers to follow it. Kav's server is asked for the buses around you.",
-                    "כש-Kav פתוחה ואתם נוסעים עם אוטובוס, מסך הבית מציע לעקוב אחריו. השרת של Kav נשאל על האוטובוסים סביבכם.",
+                    "כשKav פתוחה ואתם נוסעים עם אוטובוס, מסך הבית מציע לעקוב אחריו. השרת של Kav נשאל על האוטובוסים סביבכם.",
                 ), onChange = onSuggestBus,
             )
         }
@@ -608,9 +608,9 @@ private fun mapSummary(): String {
     return listOf(
         mapName(type),
         when {
-            type == MapFile.Type.SATELLITE -> T("photos from Esri", "תצלומים מ-Esri")
-            p is uk.noammm.kav.data.GovMap -> T("loads from GovMap", "נטענת מ-GovMap")
-            p is uk.noammm.kav.data.MapTileProvider.OpenFreeMap && p.online() -> T("loads from OpenFreeMap", "נטענת מ-OpenFreeMap")
+            type == MapFile.Type.SATELLITE -> T("photos from Esri", "תצלומים מEsri")
+            p is uk.noammm.kav.data.GovMap -> T("loads from GovMap", "נטענת מGovMap")
+            p is uk.noammm.kav.data.MapTileProvider.OpenFreeMap && p.online() -> T("loads from OpenFreeMap", "נטענת מOpenFreeMap")
             p.pack.state is MapPack.State.Ready -> T("on your phone", "בטלפון")
             else -> T("not downloaded yet", "עוד לא הורדה")
         },
@@ -863,7 +863,7 @@ private fun fareProfileName(profile: uk.noammm.kav.data.FareProfile): String = w
 // header of its own, apart from the app's own discount profile above it.
 @Composable
 internal fun FareProfileGroup(header: Boolean = false) {
-    if (header) SectionHeader(T("Prices in Kav", "מחירים ב-Kav"))
+    if (header) SectionHeader(T("Prices in Kav", "מחירים בKav"))
     ListGroup(if (header) Modifier else Modifier.padding(top = K.gap6)) { row { FareProfileChoice() } }
 }
 
@@ -943,7 +943,7 @@ internal fun CrowdChoice() {
         )
         Prefs.CROWD_GOOGLE -> T(
             "Google Maps' prediction. Google sees the stop you board at and your IP address.",
-            "התחזית של Google Maps. Google רואה את תחנת העלייה ואת כתובת ה-IP שלכם.",
+            "התחזית של Google Maps. Google רואה את תחנת העלייה ואת כתובת הIP שלכם.",
         )
         else -> T("Nothing is shown, and no one is asked.", "לא מוצג דבר, ואף אחד לא נשאל.")
     }
@@ -968,11 +968,11 @@ private fun AlertsSource() {
             when (s) {
                 Source.GOOGLE -> T(
                     "Asked from your phone for each ride of a trip you open. Google sees the stops you board and leave at, and your IP address.",
-                    "Google נשאלת מהטלפון על כל קו במסלול שפתחתם. היא רואה את התחנות שבהן אתם עולים ויורדים, ואת כתובת ה-IP שלכם.",
+                    "Google נשאלת מהטלפון על כל קו במסלול שפתחתם. היא רואה את התחנות שבהן אתם עולים ויורדים, ואת כתובת הIP שלכם.",
                 )
                 Source.KAV -> T(
                     "Kav's server sends the whole country's list, so it sees your IP address but not your trip.",
-                    "השרת של Kav שולח את הרשימה של כל הארץ, ולכן הוא רואה את כתובת ה-IP שלכם אבל לא את הנסיעה.",
+                    "השרת של Kav שולח את הרשימה של כל הארץ, ולכן הוא רואה את כתובת הIP שלכם אבל לא את הנסיעה.",
                 )
                 Source.OWN -> T(
                     "Your own server sends the whole list the same way.",
@@ -1008,7 +1008,7 @@ internal fun StopPhotoChoice() {
         row {
             ToggleRow(T("Photos", "תמונות"), StopPhotos.enabled, { PhotoGlyph(toggleInk(StopPhotos.enabled)) }, info = T(
                 "A stop's is Street View facing it; a place's is from Google Maps. Google sees the stop or place, and your IP address.",
-                "תמונה של תחנה היא Street View שפונה אליה, ושל מקום מגיעה מ-Google Maps. Google רואה את התחנה או המקום, ואת כתובת ה-IP שלכם.",
+                "תמונה של תחנה היא Street View שפונה אליה, ושל מקום מגיעה מGoogle Maps. ‏Google רואה את התחנה או המקום, ואת כתובת הIP שלכם.",
             )) { on ->
                 StopPhotos.enabled = on; Prefs.setStopPhotos(ctx, on)
             }
@@ -1024,7 +1024,7 @@ internal fun ProxyChoice() {
     val saved = RiderProxy.setting
     InfoHeader(T("Proxy", "פרוקסי"), T(
         "Everything Kav asks for goes through your proxy, so servers see its address, not yours. If it can't be reached, nothing loads.",
-        "כל מה ש-Kav מבקשת עובר דרך הפרוקסי שלכם, כך שהשרתים רואים את הכתובת שלו ולא את שלכם. אם אי אפשר להגיע אליו, שום דבר לא נטען.",
+        "כל מה שKav מבקשת עובר דרך הפרוקסי שלכם, כך שהשרתים רואים את הכתובת שלו ולא את שלכם. אם אי אפשר להגיע אליו, שום דבר לא נטען.",
     ))
     val kinds = RiderProxy.Kind.entries
     var kind by remember { mutableStateOf(saved.kind) }
@@ -1083,7 +1083,7 @@ internal fun ProxyChoice() {
             }
             if (!RiderProxy.pagesFollow) Text(
                 T("This phone's WebView can't use a proxy: pages shown in Kav connect directly.",
-                    "ה-WebView בטלפון הזה לא תומך בפרוקסי: עמודים שמוצגים ב-Kav מתחברים ישירות."),
+                    "הWebView בטלפון הזה לא תומך בפרוקסי: עמודים שמוצגים בKav מתחברים ישירות."),
                 style = K.type.subhead, color = K.problem,
             )
         }
@@ -1100,7 +1100,7 @@ internal fun LiveSource() {
                 Source.GOOGLE -> ""
                 Source.KAV -> T(
                     "From the Ministry of Transport, with Kav's arrival times. The server sees the lines and area you look at, not your IP address.",
-                    "ממשרד התחבורה, עם זמני ההגעה של Kav. השרת רואה את הקווים והאזור שאתם צופים בהם, לא את כתובת ה-IP שלכם.",
+                    "ממשרד התחבורה, עם זמני ההגעה של Kav. השרת רואה את הקווים והאזור שאתם צופים בהם, לא את כתובת הIP שלכם.",
                 )
                 Source.OWN -> T("Your own copy of Kav's server. ", "עותק משלכם של השרת של Kav. ") + kavStill()
             }
@@ -1136,7 +1136,7 @@ internal fun PlanningSource() {
                 Source.GOOGLE -> ""
                 Source.KAV -> T(
                     "Kav's server plans the trips you search for. It sees each trip's two points and time, not your IP address.",
-                    "השרת של Kav מתכנן את המסלולים שאתם מחפשים. הוא רואה את שתי הנקודות והשעה של כל מסלול, לא את כתובת ה-IP שלכם.",
+                    "השרת של Kav מתכנן את המסלולים שאתם מחפשים. הוא רואה את שתי הנקודות והשעה של כל מסלול, לא את כתובת הIP שלכם.",
                 )
                 Source.OWN -> T("Your own copy of Kav's server plans your trips. ", "עותק משלכם של השרת של Kav מתכנן את המסלולים שלכם. ") + kavStill()
             }
@@ -1205,7 +1205,7 @@ internal fun TimetableSource() {
         // Set up above already when live locations or trip planning come from it too.
         fields = KavLive.source != Source.OWN && KavPlan.source != Source.OWN,
         note = if (Schedules.source == Source.OWN && KavLive.ownServer.isEmpty() && (KavLive.source == Source.OWN || KavPlan.source == Source.OWN)) {
-            T("Set up your server above. Until then, the week comes from GitHub.", "הגדירו את השרת שלכם למעלה. עד אז, השבוע מגיע מ-GitHub.")
+            T("Set up your server above. Until then, the week comes from GitHub.", "הגדירו את השרת שלכם למעלה. עד אז, השבוע מגיע מGitHub.")
         } else null,
     ) { c ->
         val answers = c as? KavLive.Check.Answers
@@ -1467,7 +1467,7 @@ private fun SourceChoice(
                 // once; connected straight away.
                 var scanning by remember { mutableStateOf(false) }
                 val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> scanning = ok }
-                KavButton(T("Scan the server's QR code", "סריקת קוד ה-QR של השרת"), {
+                KavButton(T("Scan the server's QR code", "סריקת קוד הQR של השרת"), {
                     if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.CAMERA) ==
                         android.content.pm.PackageManager.PERMISSION_GRANTED) scanning = true
                     else askCamera.launch(android.Manifest.permission.CAMERA)
@@ -1552,7 +1552,7 @@ private fun CheckLines(c: KavLive.Check) {
     val lines: List<Pair<Boolean, String>> = when (c) {
         is KavLive.Check.Unreached -> listOf(false to when (c.why) {
             KavLive.Check.Why.NO_SUCH_HOST -> T("No server found at that address.", "לא נמצא שרת בכתובת הזו.")
-            KavLive.Check.Why.HTTPS -> T("Its HTTPS certificate isn't valid, so Kav won't use it.", "תעודת ה-HTTPS שלו לא תקינה, ולכן Kav לא תשתמש בו.")
+            KavLive.Check.Why.HTTPS -> T("Its HTTPS certificate isn't valid, so Kav won't use it.", "תעודת הHTTPS שלו לא תקינה, ולכן Kav לא תשתמש בו.")
             KavLive.Check.Why.TIMEOUT -> T("It didn't answer in time.", "הוא לא ענה בזמן.")
             KavLive.Check.Why.NO_ANSWER -> T("Nothing answers at that address.", "שום דבר לא עונה בכתובת הזו.")
         })
@@ -1623,7 +1623,7 @@ internal fun LinkOptions(onChange: () -> Unit) {
     val kavTheme = K.look.name.lowercase()
     ListGroup(Modifier.padding(top = K.gap6)) {
         row {
-            ToggleRow(T("Page matches my Kav", "כמו ה-Kav שלי"), matching,
+            ToggleRow(T("Page matches my Kav", "כמו הKav שלי"), matching,
                 { Icon(Icons.Rounded.Sync, null, tint = toggleInk(matching), modifier = Modifier.size(20.dp)) },
                 info = T("The shared page's language, stop names and colors.",
                     "השפה, שמות התחנות והצבעים של העמוד המשותף.")) { on ->
@@ -1741,11 +1741,11 @@ internal fun TimetableUpdates() {
     var mobile by remember { mutableStateOf(Prefs.timetableOnMobile(ctx)) }
     ListGroup(Modifier.padding(top = K.gap6)) {
         row {
-            val from = if (KavLive.timetableServer != null) T("From your server", "מהשרת שלכם") else T("From GitHub", "מ-GitHub")
+            val from = if (KavLive.timetableServer != null) T("From your server", "מהשרת שלכם") else T("From GitHub", "מGitHub")
             ListRow(
                 T("Timetable updates", "עדכון לוח הזמנים"),
                 Modifier.semantics { toggleableState = if (on) ToggleableState.On else ToggleableState.Off },
-                subtitle = if (mobile) from else from + T(", on Wi-Fi", ", ב-Wi-Fi"),
+                subtitle = if (mobile) from else from + T(", on Wi-Fi", ", בWi-Fi"),
                 trailing = { KavSwitch(on) }, onClick = { on = !on; Prefs.setTimetableUpdates(ctx, on) }, chevron = false,
                 info = T("The week of departures on your phone, for stop boards and planning without signal.",
                     "שבוע היציאות שבטלפון, ללוחות התחנות ולתכנון בלי קליטה."),
@@ -1893,7 +1893,7 @@ internal fun PlaceSearchChoice() {
     val ctx = LocalContext.current
     InfoHeader(T("Search places with", "חיפוש מקומות עם"), T(
         "Google finds the most places. OpenStreetMap's are mapped by people, and Photon searches them. Either gets what you type.",
-        "ל-Google יש הכי הרבה מקומות. המקומות של OpenStreetMap ממופים בידי אנשים, ו-Photon מחפש בהם. שניהם מקבלים את מה שאתם מקלידים.",
+        "לGoogle יש הכי הרבה מקומות. המקומות של OpenStreetMap ממופים בידי אנשים, וPhoton מחפש בהם. שניהם מקבלים את מה שאתם מקלידים.",
     ))
     KavSegmented(
         listOf("Google", "OpenStreetMap"), selected = uk.noammm.kav.data.Search.ALL.indexOf(uk.noammm.kav.data.Search.provider),
@@ -2237,7 +2237,7 @@ private fun Credits() {
             SheetHeader(T("Credits", "קרדיטים"), { close { open = false } })
             Absent(
                 T("How busy", "עומס"),
-                T("The Ministry of Transport's count of Rav-Kav taps, from data.gov.il.", "ספירת תיקופי הרב-קו של משרד התחבורה, מ-data.gov.il."),
+                T("The Ministry of Transport's count of Rav-Kav taps, from data.gov.il.", "ספירת תיקופי הרב-קו של משרד התחבורה, מdata.gov.il."),
             )
             Absent(
                 T("Maps", "מפות"),
@@ -2247,7 +2247,7 @@ private fun Credits() {
                         "Fiord Color (MapTiler, OpenMapTiles, Mapbox, CARTO, Maputnik), Noto fonts (SIL Open Font License). " +
                         "Road numbers drawn as the Ministry of Transport's route markers.",
                     "נתוני המפה © תורמי OpenStreetMap, Protomaps. צילומי הלוויין: Esri, Vantor, Earthstar Geographics. " +
-                        "מפות OpenFreeMap: ‏OpenFreeMap, © OpenMapTiles, בסגנונות על פי OSM Bright, ‏OSM Liberty, ‏Dark Matter ו-Fiord " +
+                        "מפות OpenFreeMap: ‏OpenFreeMap, © OpenMapTiles, בסגנונות על פי OSM Bright, ‏OSM Liberty, ‏Dark Matter וFiord " +
                         "Color ‏(MapTiler, OpenMapTiles, Mapbox, CARTO, Maputnik), גופני Noto ‏(SIL Open Font License). " +
                         "מספרי הדרכים מצוירים כתמרורי מספר הדרך של משרד התחבורה.",
                 ),
@@ -2255,7 +2255,7 @@ private fun Credits() {
             Absent(
                 T("Buses", "אוטובוסים"),
                 T("The Ministry of Transport's file of the operators' buses, from data.gov.il.",
-                    "קובץ ציי האוטובוסים של המפעילים, של משרד התחבורה, מ-data.gov.il."),
+                    "קובץ ציי האוטובוסים של המפעילים, של משרד התחבורה, מdata.gov.il."),
             )
         }
     }

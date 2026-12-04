@@ -379,7 +379,7 @@ private fun NoticeCard(onContinue: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(K.gap3)) {
                     NoticeRow(Icons.Rounded.Groups, T("Extensions are made by other people, not by Kav.", "תוספים נוצרים על ידי אנשים אחרים, לא על ידי Kav."))
                     NoticeRow(Icons.Rounded.VerifiedUser, T("Kav doesn't review them and isn't responsible for what they do.", "‏Kav לא בוחנת אותם ואינה אחראית למה שהם עושים."))
-                    NoticeRow(Icons.Rounded.Android, T("They're someone else's code, and can do anything Kav can on this phone.", "הם קוד של מישהו אחר, ויכולים לעשות בטלפון הזה כל מה ש-Kav יכולה."))
+                    NoticeRow(Icons.Rounded.Android, T("They're someone else's code, and can do anything Kav can on this phone.", "הם קוד של מישהו אחר, ויכולים לעשות בטלפון הזה כל מה שKav יכולה."))
                     NoticeRow(Icons.Rounded.Gavel, T("Installing one is your own call.", "ההחלטה להתקין תוסף היא שלכם בלבד."))
                 }
                 KavButton(T("Continue", "המשך"), onContinue, wide = true)

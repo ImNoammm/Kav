@@ -72,7 +72,7 @@ internal fun openGettOwn(context: Context, link: String) {
 internal fun OrderGett(link: String?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     KavButton(
-        if (link == null) T("Taxi details unavailable", "פרטי המונית לא זמינים") else T("Order with Gett", "הזמנה ב-Gett"),
+        if (link == null) T("Taxi details unavailable", "פרטי המונית לא זמינים") else T("Order with Gett", "הזמנה בGett"),
         onClick = { link?.let { openGett(context, it) } },
         modifier = modifier, style = ButtonStyle.Secondary, icon = Icons.AutoMirrored.Rounded.OpenInNew, enabled = link != null,
     )
@@ -89,7 +89,7 @@ fun GettPill(leg: Transit.Leg) {
     val link = gettLink(leg)
     Row(
         Modifier.height(28.dp).clip(K.capsule).background(Ink.fill)
-            .then(if (link != null) Modifier.clickable(role = Role.Button, onClickLabel = T("Order with Gett", "הזמנה ב-Gett")) { openGett(context, link) } else Modifier)
+            .then(if (link != null) Modifier.clickable(role = Role.Button, onClickLabel = T("Order with Gett", "הזמנה בGett")) { openGett(context, link) } else Modifier)
             .padding(horizontal = K.gap2),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap1),

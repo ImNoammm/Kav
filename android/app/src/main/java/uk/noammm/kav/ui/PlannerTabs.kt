@@ -104,8 +104,8 @@ private fun EveryPlannerRows(theirs: List<String>) {
         T(
             if (KavPlan.askOnOpen) "Each planner gets a search when you open its tab: the trip's two points and time, and your IP address."
             else "Each search goes to every planner with a tab. Each gets the trip's two points and time, and your IP address.",
-            if (KavPlan.askOnOpen) "כל מתכנן מקבל חיפוש כשפותחים את הלשונית שלו: את שתי הנקודות והשעה של המסלול, ואת כתובת ה-IP שלכם."
-            else "כל חיפוש נשלח לכל מתכנן שיש לו לשונית. כל אחד מקבל את שתי הנקודות והשעה של המסלול, ואת כתובת ה-IP שלכם.",
+            if (KavPlan.askOnOpen) "כל מתכנן מקבל חיפוש כשפותחים את הלשונית שלו: את שתי הנקודות והשעה של המסלול, ואת כתובת הIP שלכם."
+            else "כל חיפוש נשלח לכל מתכנן שיש לו לשונית. כל אחד מקבל את שתי הנקודות והשעה של המסלול, ואת כתובת הIP שלכם.",
         ),
     )
     val dir = uk.noammm.kav.ext.ExtApp.dir(ctx)

@@ -70,9 +70,9 @@ internal object FareFromRavPass {
         val app = PayApp.current
         return when (p[0]) {
             "nofare" -> T("${app.label()} shows “$shown”, which Kav has no fare profile for. Choose one by hand.",
-                "${app.heIn} מופיע “$shown”, ול-Kav אין פרופיל הנחה כזה. בחרו פרופיל ידנית.")
+                "${app.heIn} מופיע “$shown”, ולKav אין פרופיל הנחה כזה. בחרו פרופיל ידנית.")
             "unknown" -> T("${app.label()} shows “$shown”, which Kav doesn't know. Choose one by hand.",
-                "${app.heIn} מופיע “$shown”, ש-Kav לא מכירה. בחרו פרופיל ידנית.")
+                "${app.heIn} מופיע “$shown”, שKav לא מכירה. בחרו פרופיל ידנית.")
             "several" -> T("${app.label()} shows more than one profile (“$shown”). Choose one by hand.",
                 "${app.heIn} מופיע יותר מפרופיל אחד (“$shown”). בחרו פרופיל ידנית.")
             "nothing" -> T("${app.label()} shows no discount profile. Choose one by hand.", "${app.heIn} לא מופיע פרופיל הנחה. בחרו פרופיל ידנית.")

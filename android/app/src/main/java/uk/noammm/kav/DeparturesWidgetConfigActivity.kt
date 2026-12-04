@@ -80,7 +80,7 @@ class DeparturesWidgetConfigActivity : ComponentActivity() {
                                 list == null -> {}
                                 list.isEmpty() -> {
                                     Text(
-                                        T("Save a stop in Kav first.", "שמרו קודם תחנה ב-Kav."),
+                                        T("Save a stop in Kav first.", "שמרו קודם תחנה בKav."),
                                         style = K.type.body, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap3),
                                     )
                                     KavButton(T("Open Kav", "פתיחת Kav"), {
