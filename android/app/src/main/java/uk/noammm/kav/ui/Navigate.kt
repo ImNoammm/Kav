@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -194,6 +195,13 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
 }
 
 // Waiting for a train: paid at the station's gates, unless the rider is already inside, off another train.
+// What the top bar offers of the trip's paying: the ride's ticket whenever Kav has read it, and Pay only where the card in
+// sight has no pay control of its own. A train is paid at the gates by the start, walk and wait cards' own row, in sight,
+// and a change between trains is already inside them: the bar never offers paying for one. A bus or a light rail ride has
+// no such row before it's boarded, and aboard, the ride card's scrolls away with its stops.
+internal fun barPay(pay: uk.noammm.kav.TripPay?): uk.noammm.kav.TripPay? =
+    pay?.takeIf { it.ticket != null || it.section != RavPass.Section.TRAIN }
+
 internal fun paysAtGates(step: Step.Wait, ride: Transit.Leg, r: Transit.Resolved): Boolean =
     RavPass.section(ride, r) == RavPass.Section.TRAIN && step.after?.let { RavPass.section(it, r) } != RavPass.Section.TRAIN
 
@@ -306,17 +314,11 @@ fun NavigateScreen(
     // Where the map shows and follows you: the last sharp fix, or a rough one that came well after it.
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
     val currentStep = model.journeyStep.coerceIn(0, steps.lastIndex)
-    // The ticket read for a ride of this trip (the coming one first), when it has been paid for.
+    // The top bar's pay button, for the ride the trip notification pays for (tripPay): its ticket once Kav has read one for
+    // it, else the pay app where the card has no pay control of its own (barPay).
     val liveNow = liveTickets()
-    val tripTicket = if (journey == null || !TicketView.supported()) null else run {
-        val rides = steps.filterIsInstance<Step.Ride>()
-        val order = rides.filter { steps.indexOf(it) >= currentStep } + rides.filter { steps.indexOf(it) < currentStep }
-        val resolved = journey.resolved
-        order.firstNotNullOfOrNull { st ->
-            val ride = boardingChoice(st.ride, st.wait, chosen[st.legIndex] ?: 0).first
-            liveNow.filter { TicketView.matches(it, RavPass.section(ride, resolved), resolved.line(ride.lineId)?.number, ride.dep * 1000) }
-                .maxByOrNull { it.readAt }
-        }
+    val payNow = remember(journey, currentStep, liveNow, Shown.payments) {
+        if (journey == null || !Shown.payments) null else barPay(uk.noammm.kav.tripPay(journey, currentStep, liveNow, System.currentTimeMillis()))
     }
     // The ride waited for now, or next before any ride (walking to the stop counts), whichever page is looked at: on the
     // map its bus is the soonest of its line to come.
@@ -497,9 +499,17 @@ fun NavigateScreen(
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
                     }
-                    // Paid for: the trip's ticket in one tap, for an inspector. Without a ticket for one of its rides, no button.
-                    tripTicket?.let { t ->
-                        KavIconButton(Icons.Rounded.QrCodeScanner, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, t.key) }, tint = K.text)
+                    // Paid: the ticket and its code in one tap, for an inspector, by the ticket mark Kav's live tickets have. Not yet: the
+                    // pay app, as Home's pay button.
+                    payNow?.let { pay ->
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val ticket = pay.ticket
+                        if (ticket != null) KavIconButton(Icons.Rounded.ConfirmationNumber, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, ticket) }, tint = K.text)
+                        else KavIconButton(Icons.Rounded.QrCodeScanner, when (pay.section) {
+                            RavPass.Section.TRAIN -> T("Pay at the train station", "תשלום בתחנת הרכבת")
+                            RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
+                            else -> T("Pay for this ride", "תשלום על הנסיעה")
+                        }, { RavPass.open(ctx, pay.section, pay.ride) }, tint = K.text)
                         Spacer(Modifier.width(K.gap3))
                     }
                     // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
