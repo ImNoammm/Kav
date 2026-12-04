@@ -339,6 +339,8 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                                     }
                                 }),
                                 chevron = false,
+                                // Beside the handle a stop's long name takes a second line rather than being cut.
+                                titleMaxLines = 2,
                             )
                         }
                     }
