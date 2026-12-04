@@ -15,6 +15,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -136,6 +140,16 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
     val yours = remember(net, model.savedStops, model.lineAlerts) {
         (model.savedStops + model.lineAlerts.map { it.stop }).distinct().map { net.stopOfKey(it) }.filter { it >= 0 }
     }
+    // The saved stops in the rider's own order, which they can change: a stop moves up or down among Kav's, and an
+    // extension's stop keeps its place in the saved list.
+    var arranging by remember { mutableStateOf(false) }
+    val ownSaved = remember(net, model.savedStops) { model.savedStops.filter { net.stopOfKey(it) >= 0 } }
+    fun moveSaved(key: String, by: Int) {
+        val i = ownSaved.indexOf(key); val j = i + by
+        if (i < 0 || j !in ownSaved.indices) return
+        val next = ownSaved.toMutableList().apply { add(j, removeAt(i)) }.iterator()
+        model.saveStops(ctx, model.savedStops.map { if (it in ownSaved && next.hasNext()) next.next() else it })
+    }
     // Extensions' saved stops, after Kav's, their providers' stop lists asked off the main thread (known then counts up).
     val yoursExt = remember(model.savedStops) { model.savedStops.mapNotNull { Extensions.savedHandle(it) } }
     var known by remember { mutableIntStateOf(0) }
@@ -241,8 +255,37 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                 }
             } else {
                 if (yours.isNotEmpty() || yoursExt.isNotEmpty()) {
-                    item(key = "saved") { SectionHeader(T("Saved", "שמורות"), listMotion(quick = true)) }
-                    itemsIndexed(yours, key = { _, s -> "saved-$s" }) { i, s ->
+                    item(key = "saved") {
+                        SectionHeader(T("Saved", "שמורות"), listMotion(quick = true),
+                            action = if (ownSaved.size > 1) (if (arranging) T("Done", "סיום") else T("Reorder", "סידור")) else null,
+                            onAction = { arranging = !arranging })
+                    }
+                    if (arranging) itemsIndexed(ownSaved, key = { _, k -> "arrange-$k" }) { i, k ->
+                        val stop = net.stopOfKey(k)
+                        Box(listMotion(quick = true)) {
+                            ListRow(
+                                net.stopName(stop), Modifier.groupItem(i == 0, i == ownSaved.lastIndex, inset = RowInset),
+                                subtitle = stopDetail(net, stop, true).ifBlank { null },
+                                leading = { StationThumb(net, stop) },
+                                trailing = {
+                                    Row {
+                                        androidx.compose.material3.Icon(
+                                            androidx.compose.material.icons.Icons.Rounded.ArrowUpward, T("Move up", "הזזה למעלה"),
+                                            tint = if (i > 0) K.text else K.dim,
+                                            modifier = Modifier.size(48.dp).clip(CircleShape).clickable(enabled = i > 0, role = Role.Button) { moveSaved(k, -1) }.padding(12.dp),
+                                        )
+                                        androidx.compose.material3.Icon(
+                                            androidx.compose.material.icons.Icons.Rounded.ArrowDownward, T("Move down", "הזזה למטה"),
+                                            tint = if (i < ownSaved.lastIndex) K.text else K.dim,
+                                            modifier = Modifier.size(48.dp).clip(CircleShape).clickable(enabled = i < ownSaved.lastIndex, role = Role.Button) { moveSaved(k, 1) }.padding(12.dp),
+                                        )
+                                    }
+                                },
+                                chevron = false,
+                            )
+                        }
+                    }
+                    else itemsIndexed(yours, key = { _, s -> "saved-$s" }) { i, s ->
                         Box(listMotion(quick = true)) { KavPart("stops.row", s, { stopArgs(net, s).put("list", "saved") }) {
                             SavedStopRow(
                                 net, s, yoursLive[s].orEmpty(), shownAt, model.lineAlerts.filter { it.stop == net.stopKey(s) },
