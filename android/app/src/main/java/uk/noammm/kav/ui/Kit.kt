@@ -539,11 +539,14 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier, action: String? =
     ) {
         Text(text, style = K.type.header, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
-            Text(
-                action, style = K.type.caption, color = K.accentInk,
-                modifier = Modifier.overlapsHeight().minimumInteractiveComponentSize().clip(K.capsule)
-                    .clickable(role = Role.Button, onClick = onAction).padding(horizontal = K.gap2),
-            )
+            // An action that changes its words (Reorder, then Done) fades from one to the other.
+            ChangingText(action) {
+                Text(
+                    it, style = K.type.caption, color = K.accentInk,
+                    modifier = Modifier.overlapsHeight().minimumInteractiveComponentSize().clip(K.capsule)
+                        .clickable(role = Role.Button, onClick = onAction).padding(horizontal = K.gap2),
+                )
+            }
         }
     }
 }
