@@ -195,6 +195,13 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
 }
 
 // Waiting for a train: paid at the station's gates, unless the rider is already inside, off another train.
+// What the top bar offers of the trip's paying: the ride's ticket whenever Kav has read it, and Pay only where the card in
+// sight has no pay control of its own. A train is paid at the gates by the start, walk and wait cards' own row, in sight,
+// and a change between trains is already inside them: the bar never offers paying for one. A bus or a light rail ride has
+// no such row before it's boarded, and aboard, the ride card's scrolls away with its stops.
+internal fun barPay(pay: uk.noammm.kav.TripPay?): uk.noammm.kav.TripPay? =
+    pay?.takeIf { it.ticket != null || it.section != RavPass.Section.TRAIN }
+
 internal fun paysAtGates(step: Step.Wait, ride: Transit.Leg, r: Transit.Resolved): Boolean =
     RavPass.section(ride, r) == RavPass.Section.TRAIN && step.after?.let { RavPass.section(it, r) } != RavPass.Section.TRAIN
 
@@ -307,12 +314,11 @@ fun NavigateScreen(
     // Where the map shows and follows you: the last sharp fix, or a rough one that came well after it.
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
     val currentStep = model.journeyStep.coerceIn(0, steps.lastIndex)
-    // The top bar's pay button, by the same rule as the trip notification's Pay and Show ticket (tripPay): for the ride
-    // waited for or ridden (and one paid at its station's gates on the way there), its ticket once Kav has read one for
-    // it, else the pay app; none aboard a train or light rail, paid at the gates.
+    // The top bar's pay button, for the ride the trip notification pays for (tripPay): its ticket once Kav has read one for
+    // it, else the pay app where the card has no pay control of its own (barPay).
     val liveNow = liveTickets()
     val payNow = remember(journey, currentStep, liveNow, Shown.payments) {
-        if (journey == null || !Shown.payments) null else uk.noammm.kav.tripPay(journey, currentStep, liveNow, System.currentTimeMillis())
+        if (journey == null || !Shown.payments) null else barPay(uk.noammm.kav.tripPay(journey, currentStep, liveNow, System.currentTimeMillis()))
     }
     // The ride waited for now, or next before any ride (walking to the stop counts), whichever page is looked at: on the
     // map its bus is the soonest of its line to come.
