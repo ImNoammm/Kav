@@ -47,8 +47,12 @@ class TripService : Service() {
     private var cachedAt = -1L
 
     private val handler = Handler(Looper.getMainLooper())
+    // Set once the trip is ended from the notification: nothing this service still has queued (a fix a second while
+    // walking, the tick, the alert watch) may post the notification again before it is stopped.
+    @Volatile private var ending = false
     private val tick = object : Runnable {
         override fun run() {
+            if (ending) return
             alertIfDue()
             advance()
             retune()
@@ -67,6 +71,7 @@ class TripService : Service() {
     private var lastAlert = ""
     private val watch = object : Runnable {
         override fun run() {
+            if (ending) return
             alertIfDue()
             handler.postDelayed(this, ALERT_MS)
         }
@@ -149,6 +154,7 @@ class TripService : Service() {
     }
 
     private fun onFix(location: Location) {
+        if (ending) return
         val f = Fix(location.latitude, location.longitude, location.fixTime(), location.speed, location.fixAccuracy())
         fix = f
         // The watch timer stops while the screen sleeps, and the fix can carry the trip past the last stop's
@@ -160,6 +166,7 @@ class TripService : Service() {
     }
 
     private fun onRough(location: Location) {
+        if (ending) return
         val f = Fix(location.latitude, location.longitude, location.fixTime(), location.speed, location.fixAccuracy())
         rough = f
         alertIfDue()
@@ -312,7 +319,7 @@ class TripService : Service() {
     }
 
     private fun post(force: Boolean = false) {
-        if (!foreground) return
+        if (!foreground || ending) return
         val wait = MIN_GAP_MS - (System.currentTimeMillis() - postedAt)
         if (!force && wait > 0) {
             handler.removeCallbacks(settle)
@@ -329,8 +336,18 @@ class TripService : Service() {
     }
 
     private fun end() {
+        // First, so no fix, tick or alert queued behind this one can post the notification again.
+        ending = true
+        handler.removeCallbacksAndMessages(null)
+        tracking?.invoke()
+        tracking = null
+        cached = null
+        cachedAt = -1L
+        // As onDestroy does, which no longer sees itself as running: an extension's button change can't reach it.
+        if (running === this) { running = null; uk.noammm.kav.ext.TripButtons.changed = null }
         TripBridge.end?.invoke()
         JourneyFile.clear(this)
+        NotificationManagerCompat.from(this).cancel(ID)
         finish()
     }
 
