@@ -174,9 +174,9 @@ fun modalOut(): ExitTransition = slideOutVertically(spring(dampingRatio = 1f, st
 
 // A list's card or row as it comes, goes or moves, the same in every list: it fades in and out and glides to its place.
 // quick: a row of a list that changes as it's typed into or picked from, which fades in as the one it replaces fades out,
-// with no pause that would leave a hole in the card.
-fun androidx.compose.foundation.lazy.LazyItemScope.listMotion(quick: Boolean = false): Modifier = Modifier.animateItem(
+// with no pause that would leave a hole in the card. glide false: placed where it's put, as a row being dragged is.
+fun androidx.compose.foundation.lazy.LazyItemScope.listMotion(quick: Boolean = false, glide: Boolean = true): Modifier = Modifier.animateItem(
     fadeInSpec = if (quick) tween(120) else tween(220, delayMillis = 60),
     fadeOutSpec = tween(if (quick) 120 else 150),
-    placementSpec = spring(dampingRatio = 1f, stiffness = 500f, visibilityThreshold = IntOffset.VisibilityThreshold),
+    placementSpec = if (glide) spring(dampingRatio = 1f, stiffness = 500f, visibilityThreshold = IntOffset.VisibilityThreshold) else null,
 )
