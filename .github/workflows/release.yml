@@ -98,6 +98,9 @@ jobs:
             cat extension-compatibility.txt
             [ "$PUBLISH_REPORT" = true ] || exit 1
             echo "::warning::Third-party hook compatibility failed; see the attached extension-compatibility.txt."
+          else
+            # All passed: the report would say nothing, so it doesn't go on the release.
+            rm extension-compatibility.txt
           fi
 
       - uses: actions/attest-build-provenance@v4
@@ -109,4 +112,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$RELEASE_TAG" > /dev/null 2>&1 || gh release create "$RELEASE_TAG" --draft --title "Kav ${RELEASE_TAG#v}" --notes ''
-          gh release upload "$RELEASE_TAG" "$APK" extension-compatibility.txt --clobber
+          gh release upload "$RELEASE_TAG" "$APK" $(ls extension-compatibility.txt 2>/dev/null) --clobber
