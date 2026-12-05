@@ -15,6 +15,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -136,6 +144,34 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
     val yours = remember(net, model.savedStops, model.lineAlerts) {
         (model.savedStops + model.lineAlerts.map { it.stop }).distinct().map { net.stopOfKey(it) }.filter { it >= 0 }
     }
+    // The saved stops in the rider's own order, which they can change by dragging a row (by its handle, or by holding
+    // the row): a stop moves among Kav's, and an extension's stop keeps its place in the saved list. The order is saved
+    // when the row is let go.
+    var arranging by remember { mutableStateOf(false) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val ownSaved = remember(net, model.savedStops) { model.savedStops.filter { net.stopOfKey(it) >= 0 } }
+    var order by remember { mutableStateOf<List<String>?>(null) }
+    var held by remember { mutableStateOf<String?>(null) }
+    var byHandle by remember { mutableStateOf(false) }
+    var dy by remember { mutableFloatStateOf(0f) }
+    var rowPx by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(ownSaved) { if (held == null) order = null }
+    fun dragSaved(amount: Float) {
+        dy += amount
+        val k = held ?: return
+        val cur = (order ?: ownSaved).toMutableList()
+        val at = cur.indexOf(k)
+        if (at < 0) return
+        if (dy > rowPx / 2 && at < cur.lastIndex) { cur.add(at + 1, cur.removeAt(at)); order = cur; dy -= rowPx }
+        else if (dy < -rowPx / 2 && at > 0) { cur.add(at - 1, cur.removeAt(at)); order = cur; dy += rowPx }
+    }
+    fun dropSaved() {
+        val next = order
+        held = null; dy = 0f; byHandle = false
+        if (next == null || next == ownSaved) { order = null; return }
+        val it = next.iterator()
+        model.saveStops(ctx, model.savedStops.map { k -> if (k in ownSaved && it.hasNext()) it.next() else k })
+    }
     // Extensions' saved stops, after Kav's, their providers' stop lists asked off the main thread (known then counts up).
     val yoursExt = remember(model.savedStops) { model.savedStops.mapNotNull { Extensions.savedHandle(it) } }
     var known by remember { mutableIntStateOf(0) }
@@ -241,8 +277,66 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                 }
             } else {
                 if (yours.isNotEmpty() || yoursExt.isNotEmpty()) {
-                    item(key = "saved") { SectionHeader(T("Saved", "שמורות"), listMotion(quick = true)) }
-                    itemsIndexed(yours, key = { _, s -> "saved-$s" }) { i, s ->
+                    item(key = "saved") {
+                        SectionHeader(T("Saved", "שמורות"), listMotion(quick = true),
+                            action = if (ownSaved.size > 1) (if (arranging) T("Done", "סיום") else T("Reorder", "סידור")) else null,
+                            onAction = { arranging = !arranging })
+                    }
+                    if (arranging) {
+                        val shown = order ?: ownSaved
+                        itemsIndexed(shown, key = { _, k -> "arrange-$k" }) { i, k ->
+                            val stop = net.stopOfKey(k)
+                            val lifted = held == k
+                            val lift by androidx.compose.animation.core.animateFloatAsState(
+                                if (lifted) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 600f), label = "lift",
+                            )
+                            Box(
+                                (if (lifted) Modifier else listMotion(quick = true))
+                                    .zIndex(if (lifted) 1f else lift)
+                                    .graphicsLayer {
+                                        translationY = if (lifted) dy else 0f
+                                        scaleX = 1f + .03f * lift; scaleY = 1f + .03f * lift
+                                        shadowElevation = 8f * lift
+                                    }
+                                    .onSizeChanged { rowPx = it.height.toFloat().coerceAtLeast(1f) }
+                                    .pointerInput(k) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                held = k; dy = 0f
+                                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                            },
+                                            onDragEnd = { if (!byHandle) dropSaved() },
+                                            onDragCancel = { if (!byHandle) dropSaved() },
+                                        ) { change, amount -> change.consume(); dragSaved(amount.y) }
+                                    },
+                            ) {
+                                ListRow(
+                                    net.stopName(stop), Modifier.groupItem(i == 0, i == shown.lastIndex, inset = RowInset),
+                                    subtitle = stopDetail(net, stop, true).ifBlank { null },
+                                    leading = { StationThumb(net, stop) },
+                                    trailing = {
+                                        Box(
+                                            Modifier.size(48.dp).pointerInput(k) {
+                                                detectVerticalDragGestures(
+                                                    onDragStart = { byHandle = true; held = k; dy = 0f },
+                                                    onDragEnd = { dropSaved() },
+                                                    onDragCancel = { dropSaved() },
+                                                ) { change, amount -> change.consume(); dragSaved(amount) }
+                                            }.semantics { contentDescription = T("Drag to reorder", "גררו לשינוי הסדר") },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            androidx.compose.material3.Icon(
+                                                androidx.compose.material.icons.Icons.Rounded.DragHandle, contentDescription = null,
+                                                tint = K.textTertiary, modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    },
+                                    chevron = false,
+                                )
+                            }
+                        }
+                    }
+                    else itemsIndexed(yours, key = { _, s -> "saved-$s" }) { i, s ->
                         Box(listMotion(quick = true)) { KavPart("stops.row", s, { stopArgs(net, s).put("list", "saved") }) {
                             SavedStopRow(
                                 net, s, yoursLive[s].orEmpty(), shownAt, model.lineAlerts.filter { it.stop == net.stopKey(s) },
