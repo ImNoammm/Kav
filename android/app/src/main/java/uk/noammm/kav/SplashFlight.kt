@@ -29,6 +29,10 @@ class SplashFlight(context: Context, private val icon: View, played: Long, priva
     // Time into the exit, ms (0 to TOTAL), set by MainActivity's animator.
     var t = 0f
 
+    // Whether it has drawn its arrow yet (it can't before the icon it takes over from is laid out).
+    var drawn = false
+        private set
+
     // How much of the launch screen's color is still there, 1 to 0.
     val backdrop get() = 1 - fastOutSlowIn.getInterpolation(((t - 60) / 240).coerceIn(0f, 1f))
 
@@ -37,7 +41,6 @@ class SplashFlight(context: Context, private val icon: View, played: Long, priva
     private val grown = LINE_GROWTH.map { (from, length) -> fastOutSlowIn.getInterpolation(((played - from) / length).coerceIn(0f, 1f)) }
     private val lift = 7 * fastOutSlowIn.getInterpolation(((played - 100) / 300f).coerceIn(0f, 1f))
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink }
-    private val glow = ColorUtils.setAlphaComponent(accent, 0xCC)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeWidth = 1.6f; color = if (ink == android.graphics.Color.WHITE) android.graphics.Color.BLACK else android.graphics.Color.WHITE
     }
@@ -64,6 +67,7 @@ class SplashFlight(context: Context, private val icon: View, played: Long, priva
         // The icon's 72 visible units (18 to 90 of its 108) fill the icon view, centered on it.
         val unit = icon.width / 72f
         if (unit <= 0f) return
+        drawn = true
         val sx = icon.x + icon.width / 2f
         val sy = icon.y + icon.height / 2f - lift * unit
         val d = min(width, height).toFloat()
@@ -105,7 +109,11 @@ class SplashFlight(context: Context, private val icon: View, played: Long, priva
                 edge.alpha = (0xD9 * outline).toInt()
                 canvas.drawPath(arrow, edge)
             }
-            fill.setShadowLayer(6f, 0f, 0f, glow)
+            // The glow comes on with the tilt and keeps growing into the flight, over GLOW on the flight's own clock:
+            // Android's icon has none, so at once, or over the tilt alone, it just appeared.
+            val g = (t / GLOW).coerceIn(0f, 1f)
+            val glow = g * g * (3 - 2 * g)
+            if (glow > 0f) fill.setShadowLayer(6f, 0f, 0f, ColorUtils.setAlphaComponent(accent, (0xCC * glow).toInt())) else fill.clearShadowLayer()
             canvas.drawPath(arrow, fill)
             canvas.restore()
         }
@@ -150,9 +158,10 @@ class SplashFlight(context: Context, private val icon: View, played: Long, priva
     }
 
     companion object {
-        // The exit's timeline, ms: the arrow tilts over TILT, sets off at GO and flies for TRAVEL, accelerating; the
-        // trail drains TAIL after it, off screen.
+        // The exit's timeline, ms: the arrow tilts over TILT, its glow grows over GLOW, it sets off at GO and flies
+        // for TRAVEL, accelerating; the trail drains TAIL after it, off screen.
         const val TILT = 110f
+        const val GLOW = 240f
         const val GO = 40f
         const val TRAVEL = 290f
         const val TAIL = 100f

@@ -12,12 +12,10 @@ import uk.noammm.kav.data.RavPassProfiles
 
 // The fare profile from Rav-Pass (Noam, 19 Nov 2026): "Get it from Rav-Pass" opens Rav-Pass's Profile tab, and only within
 // WAIT_MS of that tap, and only on that screen, the ticket reader reads the profile name it shows (its view profile_type)
-// and nothing else (TicketReader.readFare). The name is matched against Rav-Pass's own list (RavPassProfiles); the match
+// and nothing else (Kav payments' TicketReader.readFare, which hands it to done through PayBridge). The name is matched against Rav-Pass's own list (RavPassProfiles); the match
 // sets Kav's fare profile and the rider is brought back. No match leaves the choice by hand, which is always there.
 internal object FareFromRavPass {
     const val WAIT_MS = 2 * 60_000L
-    val PROFILE_TYPE: String get() = "${PayApp.current.pkg}:id/profile_type"
-    val PROFILE_TYPE_TITLE: String get() = "${PayApp.current.pkg}:id/profile_type_title"
 
     // What was found last, read again whenever it changes.
     var found by mutableStateOf<String?>(null)

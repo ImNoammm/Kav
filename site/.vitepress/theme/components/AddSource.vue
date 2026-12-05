@@ -96,15 +96,15 @@ onMounted(() => {
       </a>
 
       <template v-if="phone">
-        <p class="kav-add__question">{{ t('Add this source to Kav?', 'להוסיף את המקור הזה ל-Kav?') }}</p>
+        <p class="kav-add__question">{{ t('Add this source to Kav?', 'להוסיף את המקור הזה לKav?') }}</p>
         <a class="kav-add__btn kav-add__btn--primary" :href="open">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z" /></svg>
-          {{ t('Add to Kav', 'הוספה ל-Kav') }}
+          {{ t('Add to Kav', 'הוספה לKav') }}
         </a>
       </template>
       <div v-else class="kav-add__scan">
         <div v-if="qr" class="kav-add__qr" v-html="qr" />
-        <p class="kav-add__hint">{{ t('Scan with your phone to add it to Kav', 'סרקו בטלפון כדי להוסיף ל-Kav') }}</p>
+        <p class="kav-add__hint">{{ t('Scan with your phone to add it to Kav', 'סרקו בטלפון כדי להוסיף לKav') }}</p>
       </div>
       <a v-if="!phone" class="kav-add__btn kav-add__btn--primary" :href="withBase(he ? '/he/download' : '/download')">{{ t('Download Kav', 'הורדת Kav') }}</a>
       <button type="button" class="kav-add__btn kav-add__btn--secondary" @click="copy">

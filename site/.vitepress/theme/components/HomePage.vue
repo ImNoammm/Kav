@@ -11,7 +11,7 @@ const features = [
     title: 'Trips, step by step',
     text: 'A few ways there, then a guide that moves on by itself as you walk and ride, with the map turning with you.',
     heTitle: 'מהדלת עד היעד',
-    heText: 'בוחרים מסלול, ו-Kav מלווה אתכם כל הדרך, ברגל ובאוטובוס.',
+    heText: 'בוחרים מסלול, וKav מלווה אתכם כל הדרך, ברגל ובאוטובוס.',
     glyph: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm12-10a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM8 17h6.5a3.5 3.5 0 0 0 0-7h-5a3.5 3.5 0 0 1 0-7H16',
   },
   {
@@ -46,7 +46,7 @@ const features = [
     title: 'Your choice of source',
     text: 'Plan with Kav or your own server. Choose OpenStreetMap or Google for place search.',
     heTitle: 'הבחירה שלכם',
-    heText: 'מתכננים דרך השרת של Kav או דרך שרת משלכם, ומחפשים מקומות ב-OpenStreetMap או ב-Google.',
+    heText: 'מתכננים דרך השרת של Kav או דרך שרת משלכם, ומחפשים מקומות בOpenStreetMap או בGoogle.',
     glyph: 'M4 7h10m4 0h2M4 17h4m4 0h8M14 5v4m-6 6v4',
   },
 ]
@@ -61,7 +61,7 @@ const features = [
       <div class="kav-hero__actions kav-enter" style="--i: 3">
         <DownloadButton caption />
       </div>
-      <a class="kav-link-chevron kav-enter" style="--i: 4" :href="REPO">{{ he ? 'הקוד ב-GitHub' : 'Explore on GitHub' }}</a>
+      <a class="kav-link-chevron kav-enter" style="--i: 4" :href="REPO">{{ he ? 'הקוד בGitHub' : 'Explore on GitHub' }}</a>
     </section>
 
     <section class="kav-features" :aria-label="he ? 'מה אפשר לעשות עם Kav' : 'What Kav does'">

@@ -11,12 +11,16 @@ for what it can't know itself: where the buses are now, and trips planned agains
 ## On the phone
 
 - **The map** is a vector map of Israel from OpenStreetMap (the Protomaps build, about 176 MB), downloaded once from
-  GitHub and drawn with MapLibre. It works without signal. The satellite view loads from Esri when you use it.
+  GitHub if you keep it on the phone, and read from there as you look until then, drawn with MapLibre. Kept, it works
+  without signal. The satellite view loads from Esri when you use it.
 - **The timetable** for the coming week, compiled every night from the Ministry of Transport's GTFS feed by GitHub
   Actions and downloaded in the background. Departure boards, line pages and timetables read it, with or without
   signal.
 - **Your places**, favorites, recent trips and settings never leave the phone, except in a `.kav` backup you save
   yourself.
+- **Paying** opens Rav-Pass or egg. On Android 11 or newer, the separate Kav payments app reads tickets from the app
+  you chose and draws the button back to Kav. It passes the tickets to Kav on the phone.
+  See the [privacy policy](/privacy-policy#tickets-from-rav-pass).
 
 ## Sources you pick
 
@@ -40,10 +44,10 @@ and alerts), off until you turn them on:
 
 ## How busy
 
-How busy the next bus or train usually is at that hour, as Google Maps predicts it, on trips, in navigation and on a
-line's page. It's on unless you turn it off, in setup or in Settings › Privacy › How busy. Kav asks Google from your
-phone about the stop you board at, at most every ten minutes, so Google sees that stop and your IP address. It's Google's
-prediction for the line at that hour, not a count of who's on board.
+How busy the next bus or train usually is at that hour, on trips, in navigation and on a line's page. Kav uses Rav-Kav
+tap counts by default. In Settings › Privacy › Live times and trips, choose Custom and set How busy to Kav, Google or Off.
+If you choose Google, Kav asks Google Maps from your phone about the stop you board at, at most every ten minutes, so
+Google sees that stop and your IP address. It's Google's prediction for the line at that hour, not a count of who's on board.
 
 ## Your own proxy
 

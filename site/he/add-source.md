@@ -1,6 +1,6 @@
 ---
 title: הוספת מקור
-description: מקור תוספים של צד שלישי שמישהו שיתף איתכם, להוספה ל-Kav.
+description: מקור תוספים של צד שלישי שמישהו שיתף איתכם, להוספה לKav.
 aside: false
 editLink: false
 keepQuery: true

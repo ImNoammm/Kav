@@ -9,7 +9,7 @@ editLink: false
 
 # For your agent
 
-Everything an AI coding agent needs to build an extension for Kav, the Android transit app for Israel, in one file. Nothing else is needed. The same file as a page: https://kavapp.link/docs/extensions/agent. Covers API levels 3–5. API 5 requires Kav 5.2 or newer (minKav 48).
+Everything an AI coding agent needs to build an extension for Kav, the Android transit app for Israel, in one file. Nothing else is needed. The same file as a page: https://kavapp.link/docs/extensions/agent. Covers API levels 3 to 5. API 5 requires Kav 5.2 or newer (minKav 48).
 
 ## What a Kav extension is
 
@@ -154,7 +154,7 @@ declares it too:
 | `kav.onTrip(...)` | `"api": 5` and a contribution `trips.follow` (the same) |
 | `kav.widget("next", ...)`, `kav.refreshWidget("next")` | `"api": 5`, a contribution `widget.provide` and the widget `{"id": "next", ...}` under `widgets` ([screens.md](https://kavapp.link/docs/extensions/screens#home-screen-widgets)) |
 | `kav.part("screen.overlay", "after", ...)` | `"api": 5` and a contribution `part.screen.overlay` ([below](#over-the-whole-screen)) |
-| `kav.capture(...)`, `kav.captureBehind(...)` | `"api": 5` and a contribution `screen.capture` (the same) |
+| `kav.capture(...)`, `kav.captureBehind(...)`, `kav.pieces()` | `"api": 5` and a contribution `screen.capture` (the same) |
 | `kav.settings()`, `kav.onSettings(...)` | `settings` ([screens.md](https://kavapp.link/docs/extensions/screens)) |
 | `kav.map()`, `kav.settingsScreen(...)`, notifications, location | nothing, but say so in `adds` so riders are told |
 
@@ -209,6 +209,7 @@ class Hello : KavExtension {
 | `pickFile(types, picked)` | API 5: Android's photo or file picker over Kav's screen; told the file chosen, or `null` (the same) |
 | `capture(captured)` | API 5: a picture of Kav's screen as it shows now and the boxes of its pieces, on the main thread ([below](#over-the-whole-screen)) |
 | `captureBehind(captured)` | API 5: the same, and with it the screen without its pieces (the same) |
+| `pieces()` | API 5: the boxes of Kav's screen's pieces as they are now, at once and without a picture, on the main thread; not in Kav 5.2.5 and older (the same) |
 | `card(on, card)` | a card on Kav's `"home"`, a line under each search result (`"results"`), a card on a trip's page (`"trip"`) or on a stop's board (`"stop"`) |
 | `screen(page, screen)` | a screen for one of your pages |
 | `home(screen)` | your Home body |
@@ -527,7 +528,7 @@ The ride `pay` is told, from a ride's own Pay button and the trip's notification
 ```
 
 `section` is `bus`, `train`, `lightrail` or `any`; `mode` the GTFS route type; `dep` in seconds. With an extension
-on `pay`, Kav's Pay buttons show without Rav-Pass, its permissions or the ticket reader (the trip notification's Pay,
+on `pay`, Kav's Pay buttons show without Rav-Pass, egg or Kav payments (the trip notification's Pay,
 the Pay tile and the reminder to make a train's exit ticket too), and Settings' Paying says "With &lt;your name>".
 
 #### Screen parts
@@ -603,7 +604,7 @@ when the part next shows.
 | `nav.wait.details` | `{"trip", "leg", "index", "option"}` | In a step's Wait for card, after how busy the line usually is, once for each line the rider can take there. `leg` is that line's ride, `index` its place in `trip.legs`, `option` the line's place among them (0 the planned one). Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:876` |
 | `nav.ride.details` | `{"trip", "leg", "index"}` | In a step's Ride card, after the line's row and above paying. `leg` is the ride the rider chose, `index` its place in `trip.legs`. Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:922` |
 | `nav.banner` | `{"trip", "step", "kind", "leg", "index", "shown"}` | Under navigation's row of step dots, as wide as the row. `step` is the step the trip is on (from zero) and `kind` its kind (as in [trip events](https://kavapp.link/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)); `leg` is that step's leg, for a wait or a ride the line the rider chose, and `index` its place in `trip.legs` (`null` and `-1` for a step with no leg of its own, as a walk, the start and the end); `shown` is the step whose card the rider swiped to (Kav 5.2). Made again as the trip moves on to another step, the rider picks another line or swipes to another card. Kav draws nothing here itself: each view sits on a glass card as wide as the row of dots, since it's over the map, and with no view navigation looks as it always did. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:464` |
-| `ride.pay` | `{"trip", "leg", "index"}` | The pay row of a ride's card, on a trip's page, in navigation's cards and on Home's current trip card: "Pay for this ride" (or a station's) and what to do, under which Kav shows the ride's ticket instead once it has one (and then no part). `leg` is the ride, `index` its place in `trip.legs`. Replaced, your view sits in Kav's own rounded row and is all of it, so its taps are yours. Kav 5.1 and older have no such part, and `kav.part` throws there. | `ui/RavPass.kt:337` |
+| `ride.pay` | `{"trip", "leg", "index"}` | The pay row of a ride's card, on a trip's page, in navigation's cards and on Home's current trip card: "Pay for this ride" (or a station's) and what to do, under which Kav shows the ride's ticket instead once it has one (and then no part). `leg` is the ride, `index` its place in `trip.legs`. Replaced, your view sits in Kav's own rounded row and is all of it, so its taps are yours. On navigation's ride card a bus ride's own row is a pay button beside its line instead: your views before and after it sit under the line, in that rounded row, and a replacement takes the button's place too. Kav 5.1 and older have no such part, and `kav.part` throws there. | `ui/RavPass.kt:337` |
 | `share.targets` | `{"link"}` | The share sheet's row of targets. | `ui/ShareSheet.kt:588` |
 | `ticket.codes` | `ticket.header`'s, with `"code"` and `"codes"` | The ticket's codes and the line under them. `code` is the one shown, from zero. | `ui/TicketCard.kt:311` |
 | `pay.setup` | `{"page": "get" \| "allow" \| "reader" \| "done"}` | The paying setup popup's page. | `ui/PaySetup.kt:137` |
@@ -653,11 +654,13 @@ while you ask, for Kav's screen alone), and its pieces as JSON text:
 Each box is in the picture's pixels, which are your overlay view's. `kind` is `button` (it takes a tap, a long press
 or a toggle; what it holds is part of it), `field` (text can be typed in it), `card` (a surface that draws its own
 background, like a card, the tab bar or a sheet; what it holds is part of it, so no empty background is left behind),
-`text` or `image`, in the order the screen has them, at most 300. A piece smaller than 4 px isn't given, nor a button
-or field taking more than half of the screen, or a card more than nine tenths of it (those are looked into for their
-own pieces), nor one all covered by what is drawn over it, like a page open over another. The picture
-is `null` and the pieces `[]` when Kav isn't in front or the picture couldn't be taken. The picture is yours:
-`recycle()` it when you're done.
+`text` or `image`, in the order the screen has them, at most 300. A box cut off by what holds the piece (a list's edge
+it slides past, under a title) or by the screen's edge says where in `cut`, a list of its sides (`"cut": ["top"]`): the
+box's edge there is no edge anyone sees. A whole box has no `cut`, and Kav 5.2.5 and older never give one. A piece
+smaller than 4 px isn't given, nor a button or field taking more than half of the screen, or a card more than nine
+tenths of it (those are looked into for their own pieces), nor one all covered by what is drawn over it, like a page
+open over another. The picture is `null` and the pieces `[]` when Kav isn't in front or the picture couldn't be taken.
+The picture is yours: `recycle()` it when you're done.
 
 What you are never given: a piece's text, description or value, and what is typed. Each field's inside is painted
 over in its own color in the picture, so a search, a name or a password typed in Kav isn't in it. Everything else
@@ -688,6 +691,18 @@ Kav's screen you hide; draw nothing and take no touch when you're done.
 kav.part("screen.overlay", "after", (context, about) -> overlay = new MyOverlay(context));
 // Later, on a shake:
 kav.captureBehind((picture, behind, pieces) -> { if (picture != null) overlay.start(picture, behind, new JSONArray(pieces)); });
+```
+
+`kav.pieces()` gives the pieces as `capture` does, at once and without a picture, as JSON text. Taking no picture, it
+costs little enough to ask on each frame your view draws while Kav's screen moves, so what you draw on a piece moves
+with it. Ask it in your view's `onDraw`: Kav has laid its screen out for that frame by then, so the boxes are where
+Kav draws them in the same frame. Only on the main thread; `"[]"` when Kav isn't in front. Ask `capture` when you need
+the picture too, and not on every frame: it copies the whole screen. Kav 5.2.5 and older don't have `pieces()`; there
+the call throws `NoSuchMethodError` or `AbstractMethodError`, so catch `LinkageError` and use `capture` instead:
+
+```java
+String pieces;
+try { pieces = kav.pieces(); } catch (LinkageError older) { pieces = null; /* ask kav.capture(...) now and then */ }
 ```
 
 #### The trip notification's buttons
@@ -722,8 +737,8 @@ kav.addTicket(new JSONObject()
     .toString());
 ```
 
-The ticket goes into Kav's own tickets, as one Kav read from Rav-Pass does: on Home's pay card, on its ride, as the
-live ticket notification, in Settings › Paying › Ride history and Home's "This month". From any thread. `key` is
+The ticket goes into Kav's own tickets, as one Kav payments read from Rav-Pass or egg does: on Home's pay card, on
+its ride, as the live ticket notification, in Settings › Paying › Ride history and Home's "This month". From any thread. `key` is
 your own id for it; Kav keeps it as `"ext:<your id()>:<key>"`, the key `ticket.open` names, and the same key again
 updates it. `kind` is `BUS`, `TRAIN` or `LIGHT_RAIL`; a train ticket with `needsExit` is an entrance, which the next
 bus's Pay asks about. Times are in milliseconds; `price` in agorot. Each code is a passenger's QR code, drawn by
@@ -877,7 +892,7 @@ import android.content.Context;
  */
 public interface Kav {
     /** This API's version. A newer Kav keeps every method of an older one. 2: map, provide, home, onSettings, pickPlace, settingsScreen.
-     *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind,
+     *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
      *  plan, switchTrip, alarm, onAlarm, pickFile. */
     int API = 5;
 
@@ -957,7 +972,9 @@ public interface Kav {
      *  throws. Told on the main thread: the picture, the size of the screen.overlay part's views, with Kav's maps and
      *  what those views draw in it; and pieces, a JSON array of {"x", "y", "w", "h", "kind"}, the box of each piece in
      *  the picture's pixels, kind "button", "field", "card" (a surface with its own background, whole with what it holds),
-     *  "text" or "image". Never a piece's text, and never what is typed:
+     *  "text" or "image"; and "cut", the sides ("top", "bottom", "left", "right") where the box is cut off by what holds
+     *  the piece (a list's edge it slides past) or by the screen's edge, so its edge there is no edge on the screen; a
+     *  whole box has none. Kav 5.2.5 and older don't give "cut". Never a piece's text, and never what is typed:
      *  each field's inside is painted over in the picture. null and "[]" when Kav isn't in front or the picture couldn't be taken. The picture is yours: recycle it
      *  when you're done. From any thread. */
     default void capture(Captured captured) {}
@@ -973,6 +990,13 @@ public interface Kav {
      *  own, and a piece with nothing of its own (a box only over the map) isn't given. null, null and "[]" as with
      *  capture. From any thread. */
     default void captureBehind(CapturedBehind captured) {}
+
+    /** API 5. Where the pieces of Kav's screen are now, as capture gives them, without a picture: so cheap that a view
+     *  that rides on them can ask on each frame it draws while the screen moves. Asked from a screen.overlay view's
+     *  onDraw, they are where Kav draws them in that same frame. Needs a contribution with capability "screen.capture";
+     *  without it, it throws. On the main thread only, elsewhere it throws. "[]" when Kav isn't in front. Kav 5.2.5
+     *  and older don't have it (it throws NoSuchMethodError or AbstractMethodError there): use capture on those. */
+    default String pieces() { return "[]"; }
 
     /** API 5. Kav's own trip planner, as Kav's search asks it. query, as JSON text: {"from": [lat, lon], "to": [lat, lon],
      *  "at", "way", "settings", "modes"}: at in seconds since 1970 (0 or none for now), way "d" to leave at it or "a" to
@@ -2464,7 +2488,7 @@ At most 64 KB.
   "minKav": 45,
   "api": 2,
   "description": "Your speed on Home, from the phone's GPS.",
-  "descriptionHe": "המהירות שלך במסך הבית, לפי ה-GPS של הטלפון.",
+  "descriptionHe": "המהירות שלך במסך הבית, לפי הGPS של הטלפון.",
   "native": { "dex": "classes.dex", "entry": "org.example.speed.Speed" },
   "adds": ["location", "notifications"],
   "contributions": [{ "id": "card", "capability": "slot.home" }]
@@ -2858,9 +2882,9 @@ A Home card of yours has your extension's name as its title. Nothing else of you
 | Shown without &lt;name>: Kav couldn't ask it about these routes. | המסלולים מוצגים בלי &lt;name>, כי Kav לא הצליחה לשאול אותו על המסלולים האלה. | under a search, when what Kav would send an optional rule is more than one call carries |
 | Can't use your walking rules (&lt;name>) right now, so no routes are shown. | אי אפשר להשתמש כרגע בכללי ההליכה שלכם (&lt;name>), ולכן לא מוצגים מסלולים. | a required rule failed; also "your transfer rules", "your route filter". With "Try again" and "Show routes without this check" |
 | &lt;name> couldn't plan this trip. | &lt;name> לא הצליח לתכנן את הנסיעה הזו. | the planner failed; Kav's own planner isn't asked instead |
-| &lt;name> answered something Kav can't read as routes. | &lt;name> החזיר תשובה ש-Kav לא יכולה לקרוא כמסלולים. | the planner's answer was refused |
+| &lt;name> answered something Kav can't read as routes. | &lt;name> החזיר תשובה שKav לא יכולה לקרוא כמסלולים. | the planner's answer was refused |
 | Kav turned it off | Kav כיבתה אותו | on the extension's page, with "It made Kav close twice" and a "Turn on" button |
-| It made Kav close | הוא גרם ל-Kav להיסגר | on the Extensions screen, under that extension |
+| It made Kav close | הוא גרם לKav להיסגר | on the Extensions screen, under that extension |
 
 Under "&lt;n> routes hidden by &lt;name>" Kav puts the reasons your filter or transfer rule gave, in a small line, as you
 wrote them. With two extensions it names both ("by &lt;one> and &lt;other>"); with more, "by &lt;n> extensions" ("על ידי &lt;n>

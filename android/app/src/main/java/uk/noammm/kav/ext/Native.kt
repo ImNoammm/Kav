@@ -360,6 +360,13 @@ object Native {
             }
         }
 
+        // And the pieces' boxes alone, at once: no picture taken.
+        override fun pieces(): String {
+            declares("pieces", ScreenPieces.CAPABILITY)
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw IllegalStateException("pieces: call it on the main thread")
+            return uk.noammm.kav.ui.ScreenOverlay.pieces()
+        }
+
         // API 5: Kav's own planner (KavPlans), the trip under way changed to one of its routes, its alarms, and a file
         // the rider picks.
         override fun plan(query: String): String? {

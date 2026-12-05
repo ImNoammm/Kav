@@ -12,8 +12,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.OverscrollEffect
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -34,6 +41,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -111,11 +119,16 @@ private fun ReleasePrompt(
             Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap4)) {
-                AppIcon(56.dp)
-                Column {
-                    Text(title, style = K.type.title)
-                    Text(T.ltr(versions), style = K.type.subhead.tabular)
+            // The icon and versions line up with the notes under them: left to right over English notes, as the notes'
+            // own text decides it.
+            val notesWay = remember(release) { readingWay(release.notes.ifBlank { release.name }) }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides (notesWay ?: androidx.compose.ui.platform.LocalLayoutDirection.current)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap4)) {
+                    AppIcon(56.dp)
+                    Column {
+                        Text(title, style = K.type.title)
+                        Text(T.ltr(versions), style = K.type.subhead.tabular)
+                    }
                 }
             }
             ReleaseNotes(release, maxHeight = 260.dp)
@@ -126,6 +139,16 @@ private fun ReleasePrompt(
             }
         }
     }
+}
+
+// The way a text reads, by its first strong character, as the text itself is laid out; null when it has none.
+internal fun readingWay(text: String): androidx.compose.ui.unit.LayoutDirection? {
+    // By code point: an emoji's two halves would each count as left to right.
+    for (c in text.codePoints()) when (Character.getDirectionality(c)) {
+        Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return androidx.compose.ui.unit.LayoutDirection.Ltr
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return androidx.compose.ui.unit.LayoutDirection.Rtl
+    }
+    return null
 }
 
 @Composable
@@ -145,7 +168,13 @@ internal fun AppIcon(size: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun ReleaseNotes(release: Updates.Release, maxHeight: androidx.compose.ui.unit.Dp) {
     val notes = release.notes.trim().ifBlank { release.name.ifBlank { T("No release notes.", "אין הערות גרסה.") } }
-    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
+    // Long notes scroll on their own: a drag or fling on them never carries on into the page around them (Settings), as
+    // a long step card's doesn't (Navigate.kt). What is left at their ends goes to their own stretch, so they still show
+    // where they end, as they do in the update prompt.
+    val scroll = rememberScrollState()
+    val stretch = rememberOverscrollEffect()
+    val own = remember(scroll, stretch) { NotesScroll(scroll, stretch) }
+    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).nestedScroll(own).verticalScroll(scroll, own.stretch)) {
         Separator(0.dp)
         Spacer(Modifier.height(K.gap3))
         // The notes are GitHub's, in the language they were written in: each line reads in its own direction, so English
@@ -155,6 +184,29 @@ private fun ReleaseNotes(release: Updates.Release, maxHeight: androidx.compose.u
             remember(notes, link) { releaseNotesText(notes, SpanStyle(color = link)) }, Modifier.fillMaxWidth(),
             style = K.type.subhead.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content),
         )
+    }
+}
+
+// The notes' scroll (ReleaseNotes): what a drag or fling leaves at their ends is kept from the page around them and given
+// to their own overscroll instead.
+private class NotesScroll(private val scroll: ScrollState, effect: OverscrollEffect?) : NestedScrollConnection {
+    private var kept = Offset.Zero
+    private var keptFling = Velocity.Zero
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        if (scroll.maxValue > 0) available.copy(x = 0f).also { kept = it } else Offset.Zero
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
+        if (scroll.maxValue > 0) available.copy(x = 0f).also { keptFling = it } else Velocity.Zero
+
+    val stretch: OverscrollEffect? = effect?.let { e ->
+        object : OverscrollEffect by e {
+            override fun applyToScroll(delta: Offset, source: NestedScrollSource, performScroll: (Offset) -> Offset) =
+                e.applyToScroll(delta, source) { kept = Offset.Zero; performScroll(it) - kept }
+
+            override suspend fun applyToFling(velocity: Velocity, performFling: suspend (Velocity) -> Velocity) =
+                e.applyToFling(velocity) { keptFling = Velocity.Zero; performFling(it) - keptFling }
+        }
     }
 }
 

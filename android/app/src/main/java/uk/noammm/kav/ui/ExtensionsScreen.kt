@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.noammm.kav.ext.Capabilities
@@ -258,15 +259,30 @@ private fun ExtensionsMain() {
     ExtUi.tick
     var path by rememberSaveable { mutableStateOf("") }
     val steps = path.split('\n').filter { it.isNotEmpty() }
-    fun open(step: String) { path = (steps + step).joinToString("\n") }
+    // Every step is on Settings' one page, which scrolls: each keeps its own place on it (StepPlaces), so a short step
+    // doesn't pull the page up under the one the rider leaves, and Back finds that one where it was.
+    val scroll = LocalSettingsScroll.current
+    val places = remember { StepPlaces() }
+    var place by remember { mutableStateOf<Int?>(null) }
+    var arriving by remember { mutableStateOf<String?>(null) }
+    fun go(to: String) { if (scroll != null) { place = places.move(path, scroll.value, to); arriving = to }; path = to }
+    fun open(step: String) { go((steps + step).joinToString("\n")) }
     fun back() {
         val from = ExtUi.returnTo
         if (steps.size == 1 && from != null) { ExtUi.returnTo = null; SettingsNav.backward = true; SettingsNav.wanted = from }
-        else path = steps.dropLast(1).joinToString("\n")
+        else go(steps.dropLast(1).joinToString("\n"))
     }
     androidx.activity.compose.BackHandler(steps.isNotEmpty()) { back() }
     // A step asked from outside (the crash popup's Open): taken once.
-    ExtUi.wanted?.let { w -> LaunchedEffect(w) { path = w; ExtUi.wanted = null } }
+    ExtUi.wanted?.let { w -> LaunchedEffect(w) { go(w); ExtUi.wanted = null } }
+    // The step gone to at its place, once the page is long enough for it (its first layout); till then it is drawn there.
+    LaunchedEffect(path) {
+        val to = place ?: return@LaunchedEffect
+        if (scroll == null) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(500) { snapshotFlow { scroll.maxValue }.first { it >= to } }
+        scroll.scrollTo(to)
+        arriving = null
+    }
     var adding by remember { mutableStateOf(false) }
     // A bundle file the rider picked (its name and bytes), shown before it's added.
     var file by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
@@ -301,10 +317,20 @@ private fun ExtensionsMain() {
     DisposableEffect(Unit) { onDispose { ExtUi.title = null; ExtUi.headerAdd = null; ExtUi.headerCheck = null; ExtUi.opened = null; ExtUi.returnTo = null } }
     androidx.compose.animation.AnimatedContent(
         path,
-        transitionSpec = { if (depth(targetState) >= depth(initialState)) forward() else backward() },
+        // The page takes the new step's length at once, so it can be at that step's place from the start; the step
+        // going out isn't cut to it as it fades.
+        transitionSpec = {
+            (if (depth(targetState) >= depth(initialState)) forward() else backward()) using
+                androidx.compose.animation.SizeTransform(clip = false) { _, _ -> androidx.compose.animation.core.snap() }
+        },
         label = "extStep",
     ) { at ->
         val step = at.substringAfterLast('\n').ifEmpty { null }
+        // The step going out stays where it was on the screen while it fades, though the page moved to the next one's
+        // place; the one coming in is drawn at its place from its first frame, before the page gets there.
+        val leaving = transition.targetState == androidx.compose.animation.EnterExitState.PostExit
+        val held = if (leaving) places.left(at) else place?.takeIf { at == arriving }
+        Box(if (held != null && scroll != null) Modifier.graphicsLayer { translationY = (scroll.value - held).toFloat() } else Modifier) {
         when {
             step == null -> MainExtensions(hub, ::open) { adding = true }
             step == "sources" -> SourcesScreen(hub, ::open)
@@ -313,6 +339,7 @@ private fun ExtensionsMain() {
                 ?.let { SourcePage(hub, it, ::open, ::back) } ?: LaunchedEffect(step) { back() }
             else -> hub.registry.get(step.removePrefix("e:"))
                 ?.let { ExtensionPage(hub, it) } ?: LaunchedEffect(step) { back() }
+        }
         }
     }
     file?.let { f -> key(f) { AddSourcePopup(hub, null, f) { file = null } } }
@@ -357,6 +384,25 @@ internal fun ExtCheckButton(onCheck: () -> Unit) {
 }
 
 private fun depth(path: String) = if (path.isEmpty()) 0 else path.count { it == '\n' } + 1
+
+// Where each step inside Extensions was on the page (a path, as ExtensionsMain keeps it), while Extensions is open.
+internal class StepPlaces {
+    private val at = HashMap<String, Int>()
+    private var last: Pair<String, Int>? = null
+
+    // The rider goes from one step to another with the page at place: where the step gone to goes. A step back is where
+    // it was left; a step opened starts at its top, also one opened before, since only the steps on the way to the one
+    // gone to are kept.
+    fun move(from: String, place: Int, to: String): Int {
+        at[from] = place
+        last = from to place
+        at.keys.retainAll { it.isEmpty() || it == to || to.startsWith(it + "\n") }
+        return at[to] ?: 0
+    }
+
+    // Where the step last left was on the page, if it is this one.
+    fun left(path: String): Int? = last?.takeIf { it.first == path }?.second
+}
 
 private class SourceRow(val key: String, val name: String, val picture: java.io.File?, val line: String?, val problem: Boolean)
 

@@ -69,7 +69,7 @@ internal object PayEntry {
 
     // A ticket, or the latest live one when none is named (a shortcut kept from before).
     fun ticket(ctx: Context, key: String?): Intent = Intent(ctx, MainActivity::class.java).setAction(ACTION_TICKET)
-        .apply { key?.let { putExtra(TicketReader.EXTRA_TICKET, it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .apply { key?.let { putExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET, it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun pending(ctx: Context, i: Intent, code: Int): PendingIntent =
         PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -88,7 +88,7 @@ internal object PayEntry {
         }
         ACTION_TICKET -> {
             TicketStore.load(ctx)
-            val key = intent.getStringExtra(TicketReader.EXTRA_TICKET)
+            val key = intent.getStringExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET)
             // As any ticket opened: an extension holding ticket.open goes first.
             (key?.takeIf { k -> TicketStore.kept.any { it.key == k } } ?: TicketTimes.latest(TicketStore.kept, System.currentTimeMillis())?.key)
                 ?.let { uk.noammm.kav.ui.openTicket(ctx, it) }

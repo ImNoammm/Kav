@@ -13,14 +13,14 @@ Kav, גם האפליקציה וגם השרת, היא תוכנה חופשית ב�
 ## על מה Kav בנויה {#built-with}
 
 - נתוני המפה © תורמי [OpenStreetMap](https://www.openstreetmap.org/copyright), מהבנייה של
-  [Protomaps](https://protomaps.com), והמפה מוצגת עם [MapLibre](https://maplibre.org). תמונות הלוויין מ-Esri.
+  [Protomaps](https://protomaps.com), והמפה מוצגת עם [MapLibre](https://maplibre.org). תמונות הלוויין מEsri.
 - לוחות הזמנים והאוטובוסים בזמן אמת מגיעים ממשרד התחבורה. [OpenTripPlanner](https://github.com/opentripplanner/OpenTripPlanner)
-  מתכנן מסלולים על בסיס לוח הזמנים הזה ו-OpenStreetMap.
+  מתכנן מסלולים על בסיס לוח הזמנים הזה וOpenStreetMap.
 - העומס של Kav סופר את תיקופי הרב-קו של משרד התחבורה לפי קו ושעה, מ-[data.gov.il](https://data.gov.il/dataset/tikufim-2021).
-- ה-shaders של הזכוכית הנוזלית לקוחים מ-[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)
+- הshaders של הזכוכית הנוזלית לקוחים מ-[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)
   של Kyant0 (רישיון Apache 2.0).
-- הוראות החיפוש של מקומות לקוחות מ-[Vela Maps](https://github.com/PimpinPumpkin/Vela) (GPL-3.0). גם ההתראות מ-Google
-  והעומס פונים ל-Google Maps כמו ש-GoogleSession ו-BrowserHeaders של Vela עושים.
+- הוראות החיפוש של מקומות לקוחות מ-[Vela Maps](https://github.com/PimpinPumpkin/Vela) (GPL-3.0). גם ההתראות מGoogle
+  והעומס פונים לGoogle Maps כמו שGoogleSession וBrowserHeaders של Vela עושים.
 - התראות הקווים מתורגמות לאנגלית עם [opus-mt-tc-big-he-en](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-he-en)
   של Helsinki-NLP (OPUS-MT, CC-BY 4.0), שרץ על [CTranslate2](https://github.com/OpenNMT/CTranslate2) (MIT).
 - צבעי המפעילים מגיעים מענף route_colors של [@szaionz](https://github.com/szaionz).

@@ -63,7 +63,7 @@ class MapPack(
                 "ההורדה לא הייתה הקובץ שKav מצפה לו, ולכן נמחקה. נסו שוב.")
             NotKept -> T("Could not keep the download", "לא ניתן היה לשמור את ההורדה")
             is Http -> T("Download HTTP $code", "הורדה נכשלה, שגיאת HTTP $code")
-            is Cut -> T("Interrupted at $mb MB, try again", "ההורדה נקטעה אחרי ${megabytes(mb)}, נסו שוב")
+            is Cut -> T("Interrupted at $mb\u00A0MB, try again", "ההורדה נקטעה אחרי ${megabytes(mb)}, נסו שוב")
         }
     }
 
@@ -115,7 +115,29 @@ class MapPack(
         start(files)
     }
 
+    // The rider doesn't keep it (MapFile.keep): a download going stops, and what's on the phone of it goes, the file and
+    // a download stopped half way, so its space is free at once.
+    @Volatile private var stopped = false
+
+    fun remove(files: File) {
+        synchronized(this) {
+            stopped = true
+            asked = false
+            badFiles = 0
+            job?.cancel()
+        }
+        MapPacks.scope.launch {
+            // After a download going lets go of the file, at its next piece.
+            synchronized(fetching) {
+                if (!stopped) return@launch
+                dir(files).deleteRecursively()
+            }
+            state = if (onPhone(files)) State.Ready else State.Missing
+        }
+    }
+
     private fun start(files: File) = synchronized(this) {
+        stopped = false
         if (job?.isActive == true) { wake.trySend(Unit); return@synchronized }
         if (onPhone(files)) { state = State.Ready; return@synchronized }
         if (!asked && (metered() || badFiles >= BAD_FILES)) return@synchronized
@@ -134,6 +156,7 @@ class MapPack(
             } catch (e: Exception) {
                 e
             }
+            if (stopped) { state = State.Missing; return }
             if (failed == null) { state = State.Ready; return }
             // Mobile data came in place of Wi-Fi: what came stays, for the next network that isn't metered.
             if (failed is Paused) { state = State.Missing; return }
@@ -154,6 +177,7 @@ class MapPack(
     fun fetchOnce(files: File, metered: () -> Boolean) {
         synchronized(this) {
             if (job?.isActive == true || onPhone(files) || metered() || badFiles >= BAD_FILES) return
+            stopped = false
             this.metered = metered
         }
         try {
@@ -172,8 +196,9 @@ class MapPack(
     private fun fetchAll(files: File) = synchronized(fetching) {
         var done = 0L
         for (part in parts) {
+            if (stopped) throw Paused()
             if (!has(files, part)) fetch(files, part) { got ->
-                if (!asked && metered()) throw Paused()
+                if (stopped || !asked && metered()) throw Paused()
                 state = State.Downloading(((done + got).toFloat() / bytes).coerceIn(0f, 1f))
             }
             done += part.bytes
@@ -247,7 +272,7 @@ class MapPack(
 
     // A failure Kav knows the reason for; what the system throws is in English (why).
     private class Said(val why: Why) : IOException(why.toString())
-    // A download the rider didn't ask for, stopped as the network became metered.
+    // A download the rider didn't ask for, stopped as the network became metered, or one the rider no longer keeps.
     private class Paused : IOException("metered")
 
     companion object {

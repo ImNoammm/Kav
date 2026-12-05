@@ -14,15 +14,15 @@ import java.util.TimeZone
 // ipsdk_fragment_train_entrance, ipsdk_fragment_train_exit, ipsdk_fragment_other_trains_entrance and the boarding pass
 // list items; kav-payment-research/RAVPASS-TICKET.md). A screen that doesn't match exactly is not a ticket screen.
 internal object TicketScreens {
-    // The app whose ticket screens are read: the rider's chosen payment app (PayApp). Rav-Pass and egg are the same
+    // The app whose ticket screens are read: the rider's chosen payment app (PayTarget). Rav-Pass and egg are the same
     // HopOn platform, so the screens are the same and only the package (the view ids' prefix), the signer and the
     // checked versions differ.
-    val PACKAGE: String get() = uk.noammm.kav.ui.PayApp.current.pkg
+    val PACKAGE: String get() = PayTarget.current().pkg
     const val VERIFIED = "Rav-Pass 10.2.16, 10.2.30; egg assumed the same HopOn build"
     // The same versions as the app names them (its versionName): another one says Kav may not read its tickets.
-    val VERSIONS: Set<String> get() = uk.noammm.kav.ui.PayApp.current.versions
+    val VERSIONS: Set<String> get() = PayTarget.current().versions
     // The chosen app's signing certificate (SHA-256, from its links host's assetlinks.json): only that app is read.
-    val SIGNER: String get() = uk.noammm.kav.ui.PayApp.current.signer
+    val SIGNER: String get() = PayTarget.current().signer
 
     enum class Kind { BUS, TRAIN_ENTRANCE, TRAIN_EXIT, LIGHT_RAIL }
 
@@ -45,15 +45,17 @@ internal object TicketScreens {
     private val CARDS = setOf("boarding_pass_bus_card", "boarding_pass_train_card")
     private val CODES = setOf("boarding_pass_qr", "boarding_pass_train_qr", "boarding_pass_train")
 
-    // Where Kav's button over Rav-Pass may never rest (PayOverlay.clearY): the bus scanner's camera frame, every ticket
-    // code, and the top bar's buttons (ipsdk_fragment_scan_barcode_scanner_card_view, ipsdk_toolbar_pay, the scan screen's
-    // account button), by id.
     // Rav-Pass's Profile tab (ipsdk_fragment_profile): the only screen with both its payment and coupons rows.
     fun profileTab(root: Node): Boolean {
         val ids = HashSet<String>()
         walk(root) { n -> name(n)?.let { ids += it } }
         return "payment_method_wrapper" in ids && "coupons_wrapper" in ids
     }
+
+    // Rav-Pass's Profile tab's profile type and that row's title: the fare profile Kav reads when the rider asks
+    // (FareFromRavPass), and nothing else of that screen.
+    val PROFILE_TYPE: String get() = "${PREFIX}profile_type"
+    val PROFILE_TYPE_TITLE: String get() = "${PREFIX}profile_type_title"
 
     val NO_GO = CODES + setOf("cv_barcode_view_wrapper", "h_barcode_scanner", "toolbar_cancel", "toolbar_search_button",
         "toolbar_menu_button", "toolbar_route_card", "account_selection_button")

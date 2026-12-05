@@ -51,7 +51,7 @@ const submit = computed(() => {
             </span>
           </p>
           <div class="kav-source__actions">
-            <a class="kav-button kav-button--primary" :href="withBase((he ? '/he' : '') + '/add-source') + '?' + s.add">{{ t('Add to Kav', 'הוספה ל-Kav') }}</a>
+            <a class="kav-button kav-button--primary" :href="withBase((he ? '/he' : '') + '/add-source') + '?' + s.add">{{ t('Add to Kav', 'הוספה לKav') }}</a>
             <a :href="s.page" rel="noopener nofollow ugc">{{ t('Source code', 'קוד המקור') }}</a>
           </div>
         </div>
@@ -65,7 +65,7 @@ const submit = computed(() => {
         :aria-label="t('Your source', 'המקור שלכם')">
       <p v-if="typed && !repo" class="kav-caption">{{ t('Not a GitHub repository.', 'זה לא מאגר GitHub.') }}</p>
       <p class="kav-add__actions">
-        <a v-if="submit" class="kav-button kav-button--primary" :href="submit" rel="noopener">{{ t('Submit on GitHub', 'שליחה ב-GitHub') }}</a>
+        <a v-if="submit" class="kav-button kav-button--primary" :href="submit" rel="noopener">{{ t('Submit on GitHub', 'שליחה בGitHub') }}</a>
       </p>
     </div>
     <p class="kav-caption">{{ t('Or give the repository the kav-extension topic.', 'או הוסיפו למאגר את הנושא kav-extension.') }}</p>

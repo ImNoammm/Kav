@@ -81,7 +81,7 @@ At most 64 KB.
   "minKav": 45,
   "api": 2,
   "description": "Your speed on Home, from the phone's GPS.",
-  "descriptionHe": "המהירות שלך במסך הבית, לפי ה-GPS של הטלפון.",
+  "descriptionHe": "המהירות שלך במסך הבית, לפי הGPS של הטלפון.",
   "native": { "dex": "classes.dex", "entry": "org.example.speed.Speed" },
   "adds": ["location", "notifications"],
   "contributions": [{ "id": "card", "capability": "slot.home" }]

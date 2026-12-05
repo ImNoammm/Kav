@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Kav's ticket reader (TicketReader.kt): the chosen payment app alone (Rav-Pass or egg, the same HopOn platform),
+<!-- Kav payments' ticket reader (TicketReader.kt): the chosen payment app alone (Rav-Pass or egg, the same HopOn platform),
      its window's views and their ids to recognise its ticket
      screens, and a screenshot only to read a recognised ticket's code. One accessibility click, the inspection drawer's bar
      right after a purchase (no gesture), so its code can be read. No gestures, no key events, no other app.
@@ -16,4 +16,4 @@
     android:canRequestFilterKeyEvents="false"
     android:notificationTimeout="100"
     android:isAccessibilityTool="false"
-    android:description="@string/ticket_reader_description" />
+    android:description="@string/reader_description" />

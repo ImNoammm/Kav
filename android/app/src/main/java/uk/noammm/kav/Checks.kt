@@ -85,8 +85,9 @@ class Checks : JobService() {
             Prefs.loadSources(ctx)
             runCatching { GoogleRecipe.refresh(ctx) }.onFailure { Log.w("KavChecks", "vela", it) }
             runCatching { uk.noammm.kav.data.Timetable.refresh(ctx) }.onFailure { Log.w("KavChecks", "timetable", it) }
-            // Kav's own map, if it isn't on the phone yet, on a network that isn't metered: from where it got to.
-            runCatching { uk.noammm.kav.data.MapFile.fetchInBackground(ctx, Prefs.mapType(ctx)) }.onFailure { Log.w("KavChecks", "map", it) }
+            // Kav's own map, if the rider keeps it and it isn't on the phone yet, on a network that isn't metered: from where
+            // it got to.
+            if (Prefs.keepMap(ctx) == true) runCatching { uk.noammm.kav.data.MapFile.fetchInBackground(ctx, Prefs.mapType(ctx)) }.onFailure { Log.w("KavChecks", "map", it) }
             // Extension sources, their updates and the security block list, only once the rider added any (ExtApp.check).
             if (java.io.File(ctx.filesDir, "ext").isDirectory) runCatching { uk.noammm.kav.ext.ExtApp.check(ctx) }.onFailure { Log.w("KavChecks", "extensions", it) }
             val auto = Prefs.autoUpdate(ctx)

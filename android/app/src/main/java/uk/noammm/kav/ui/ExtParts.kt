@@ -26,8 +26,13 @@ import uk.noammm.kav.ext.SafeMode
 // banner, over the map, is on glass as the step dots are).
 @Composable
 internal fun KavPart(name: String, of: Any?, about: () -> JSONObject, inset: Dp = 0.dp, ownGap: Boolean = false,
-    surface: Modifier = Modifier, content: @Composable () -> Unit) {
-    val part = rememberPart(name, of, about)
+    surface: Modifier = Modifier, content: @Composable () -> Unit) =
+    KavPart(rememberPart(name, of, about), inset, ownGap, surface, content)
+
+// A part whose views were already made (rememberPart), for a screen that also needs to know whether one replaces it.
+@Composable
+internal fun KavPart(part: PartViews?, inset: Dp = 0.dp, ownGap: Boolean = false, surface: Modifier = Modifier,
+    content: @Composable () -> Unit) {
     if (part == null) { content(); return }
     val at = Modifier.padding(start = inset, end = inset, top = if (ownGap) K.gap4 else 0.dp).then(surface)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (ownGap) 0.dp else K.gap4)) {

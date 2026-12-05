@@ -33,13 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.MultiFormatWriter
 import com.google.zxing.common.BitMatrix
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import uk.noammm.kav.Prefs
-import uk.noammm.kav.TicketReader
 import uk.noammm.kav.TicketStore
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.Ticket
@@ -47,7 +42,7 @@ import uk.noammm.kav.data.TicketScreens
 import uk.noammm.kav.data.TicketTimes
 import uk.noammm.kav.data.Tickets
 
-// The ticket the rider bought in Rav-Pass, as Kav read it there (TicketReader): in Kav's own look, saying where it came
+// The ticket the rider bought in Rav-Pass, as Kav read it there (Kav payments' reader): in Kav's own look, saying where it
 // from and when, with its code drawn by Kav from what the code says, and a running clock as its sign of life.
 internal object TicketView {
     fun supported(sdk: Int = Build.VERSION.SDK_INT) = sdk >= Build.VERSION_CODES.R
@@ -64,28 +59,17 @@ internal object TicketView {
         return (t.paidAt ?: t.shownAt ?: t.readAt) in (dep - 60 * Ticket.MINUTE)..(dep + 60 * Ticket.MINUTE)
     }
 
-    // The code as a grid of modules, drawn by Kav: the same content, in the kind of code Rav-Pass showed, with its
-    // character set where it named one. None for a code Kav couldn't redraw exactly (its kind ends in "!": TicketReader).
-    fun matrix(content: String, format: String): BitMatrix? = runCatching {
-        if (format.endsWith("!")) return null
-        val (kind, charset) = format.split('/', limit = 2).let { it[0] to it.getOrNull(1) }
-        val f = if (kind == BarcodeFormat.AZTEC.name) BarcodeFormat.AZTEC else BarcodeFormat.QR_CODE
-        val hints = HashMap<EncodeHintType, Any>().apply {
-            put(EncodeHintType.MARGIN, 0)
-            if (f == BarcodeFormat.QR_CODE) put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M)
-            charset?.let { put(EncodeHintType.CHARACTER_SET, it) }
-        }
-        MultiFormatWriter().encode(content, f, 0, 0, hints)
-    }.getOrNull()
+    // The code as a grid of modules, drawn by Kav (TicketCode).
+    fun matrix(content: String, format: String): BitMatrix? = uk.noammm.kav.data.TicketCode.matrix(content, format)
 
     fun drawable(format: String) = !format.endsWith("!")
 
-    // The reader turned on in Android's accessibility settings, read from that setting, not from what Android has bound
+    // Kav payments' reader turned on in Android's accessibility settings, read from that setting, not from what Android has bound
     // this moment: right after Kav is updated (or force-stopped) the service is on but not yet bound again, and paying must
     // not look switched off then (Noam, 19 Nov 2026: paying showed as off after an update).
     fun enabled(ctx: Context): Boolean = Tickets.readerOn(true,
         android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
-        ctx.packageName, TicketReader::class.java.name)
+        uk.noammm.kav.BuildConfig.PAY_PACKAGE, uk.noammm.kav.data.PayCalls.READER_CLASS)
 }
 
 @Composable
@@ -474,11 +458,16 @@ private fun Code(content: String, format: String, modifier: Modifier = Modifier)
 // A ride's ticket on the trip page, as the old one sat in the ride's paying card: its row. True when there is one.
 @Composable
 internal fun RideTicketRow(section: RavPass.Section, line: String?, depMs: Long): Boolean {
-    if (!TicketView.supported()) return false
-    val t = liveTickets().filter { TicketView.matches(it, section, line, depMs) }.maxByOrNull { it.readAt } ?: return false
+    val t = rideTicket(section, line, depMs) ?: return false
     TicketRow(t, inset = K.gap3) { openTicket(null, t.key) }
     return true
 }
+
+// The ticket Kav has for a ride, the latest read: null where there is none, or none can be read on this phone.
+@Composable
+internal fun rideTicket(section: RavPass.Section, line: String?, depMs: Long): Ticket? =
+    if (!TicketView.supported()) null
+    else liveTickets().filter { TicketView.matches(it, section, line, depMs) }.maxByOrNull { it.readAt }
 
 // Home's tickets, as the old ones were: rows inside the Pay card, under its own row.
 @Composable
@@ -491,7 +480,7 @@ internal fun HomeTicketRows() {
     }
 }
 
-// Back from Rav-Pass after a bus ticket (TicketReader.back): Kav opens on it.
+// Back from Rav-Pass after a bus ticket (Kav payments' TicketReader.back): Kav opens on it.
 @Composable
 internal fun TicketOpenHost(model: uk.noammm.kav.KavModel? = null) {
     val shown = TicketStore.opened?.let { key -> liveTickets().firstOrNull { it.key == key } }
@@ -505,11 +494,11 @@ internal fun TicketOpenHost(model: uk.noammm.kav.KavModel? = null) {
 
 // ---- Turning it off, and Settings ----
 
-// Turned off from Kav: what it kept goes, and the service stops itself.
+// Turned off from Kav: what it kept goes, and Kav payments' reader stops itself.
 internal fun turnTicketsOff(ctx: Context) {
     Prefs.setTickets(ctx, false)
     TicketStore.erase(ctx)
-    TicketReader.running?.disableSelf()
+    KavPay.off(ctx)
 }
 
 // On the Paying page: the tickets live on this phone now.

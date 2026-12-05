@@ -13,6 +13,11 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +138,7 @@ private fun planArgs(from: Place?, to: Place?, fromLL: Pair<Double, Double>?, to
         .put("way", timeWay(type))
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun DirectionsOnline(model: KavModel) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -166,6 +172,13 @@ fun DirectionsOnline(model: KavModel) {
     var checking by remember { mutableStateOf(false) }
     // Bumped by Try again after a plan failed, to plan the same trip again.
     var planAgain by remember { mutableIntStateOf(0) }
+    // A pull on the results asking for the same trip again (the routes stay until it answers), and, when it couldn't,
+    // what is said above them.
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshFailed by remember { mutableStateOf<(() -> String)?>(null) }
+    // What the route cards' coming in follows (popIn): the routes, except those a pull brought in place of others, where
+    // only a new card comes in and the rest stay as they are.
+    var popKey by remember { mutableStateOf<Any?>(null) }
     var resolved by remember { mutableStateOf(Transit.Resolved()) }
 
     var open by remember { mutableStateOf<OpenTrip?>(null) }
@@ -414,24 +427,29 @@ fun DirectionsOnline(model: KavModel) {
     val planKey = listOf(fromLL, toLL, departAt, timeType, filters, stopovers, planner, settings)
     var plannedFor by remember { mutableStateOf<List<Any?>?>(null) }
     LaunchedEffect(showResults, fromLL, toLL, departAt, timeType, filters, stopovers, openingLink, planAgain, planner, settings) {
+        // A pull asks again for the trip on screen; anything else changed since makes it a search.
+        val refresh = refreshing && showResults && !openingLink && plannedFor == planKey && raw.isNotEmpty()
+        refreshing = refresh
         if (!showResults || openingLink) { planning = false; return@LaunchedEffect }
         if (departAt != 0L && departAt < System.currentTimeMillis() && timeType != Transit.TIME_LAST) {
             departAt = 0L; timeType = Transit.TIME_DEPARTURE
             return@LaunchedEffect
         }
-        raw = emptyList(); resolved = Transit.Resolved(); error = null
-        ruleNote = null; ruleFailure = null; unchecked = emptyList(); checking = false; hiddenRoutes = emptyList(); showHidden = false
-        launch { leaving.snapTo(0f); leaving.animateTo(1f, androidx.compose.animation.core.tween(150)) }
+        if (!refresh) {
+            raw = emptyList(); resolved = Transit.Resolved(); error = null; refreshFailed = null; popKey = null
+            ruleNote = null; ruleFailure = null; unchecked = emptyList(); checking = false; hiddenRoutes = emptyList(); showHidden = false
+            launch { leaving.snapTo(0f); leaving.animateTo(1f, androidx.compose.animation.core.tween(150)) }
+        }
         if (fromLL == null || toLL == null) { planning = false; return@LaunchedEffect }
         if (metres(fromLL.first, fromLL.second, toLL.first, toLL.second) < TOO_CLOSE_M) {
             error = TOO_CLOSE; planning = false; linkTrip = null; return@LaunchedEffect
         }
         // An extension holding "plan" goes first: one that takes the search closes the results, and Kav plans nothing.
         val own = planOwn.also { planOwn = false }
-        if (!own && uk.noammm.kav.ext.Actions.take(ctx, "plan") { planArgs(fromPlace, toPlace, fromLL, toLL, departAt, timeType) }) {
+        if (!own && !refresh && uk.noammm.kav.ext.Actions.take(ctx, "plan") { planArgs(fromPlace, toPlace, fromLL, toLL, departAt, timeType) }) {
             planning = false; showResults = false; return@LaunchedEffect
         }
-        planning = true
+        if (!refresh) planning = true
         if (departAt != 0L) delay(250)
         try {
             // The server chosen to plan, Kav's or the rider's own, plans the trip; when it can't, the rider is told and
@@ -458,15 +476,25 @@ fun DirectionsOnline(model: KavModel) {
                 withContext(Dispatchers.IO) { KavPlan.plan(fromLL, toLL, departAt, timeType, types, taxi, stopovers, at, settings = settings) }
             }
             val res = kav.plan
-            plan = res
-            raw = res.laidOut()
+            var planned = res.laidOut()
             linkTrip?.let { named ->
-                if (raw.none { exactTrip(it, named) }) {
+                if (planned.none { exactTrip(it, named) }) {
                     res.itineraries.firstOrNull { exactTrip(it, named) }
-                        ?.let { raw = listOf(it) + raw }
+                        ?.let { planned = listOf(it) + planned }
                 }
             }
-            resolved = kav.resolved
+            var known = kav.resolved
+            var note: (() -> String?)? = null
+            var hidden = emptyList<uk.noammm.kav.ext.Pipeline.Hidden>()
+            var failure: uk.noammm.kav.ext.Pipeline.Failure? = null
+            var notChecked = emptyList<Transit.Itinerary>()
+            // A search shows its routes as they come; a pull keeps the ones on screen, and tappable, until the new ones
+            // are all in, and they come together.
+            fun show() {
+                plan = res; raw = planned; resolved = known
+                ruleNote = note; hiddenRoutes = hidden; ruleFailure = failure; unchecked = notChecked
+            }
+            if (!refresh) show()
             val q = uk.noammm.kav.ext.Pipeline.Query(
                 way = when (timeType) { Transit.TIME_ARRIVAL -> 'a'; Transit.TIME_LAST -> 'l'; else -> 'd' },
                 atS = (if (departAt > 0) departAt else System.currentTimeMillis()) / 1000, nowS = System.currentTimeMillis() / 1000,
@@ -474,24 +502,25 @@ fun DirectionsOnline(model: KavModel) {
             )
             // The rider's route rules judge the routes once Kav's are on screen, so a slow extension never holds them
             // up; their changes come within the pipeline's deadline (PLAN.md section 4).
-            if (uk.noammm.kav.ext.Hooks.hasRules() && raw.isNotEmpty()) {
-                planning = false; plannedFor = planKey; checking = true
-                val kavRoutes = raw
-                val checked = withContext(Dispatchers.IO) { uk.noammm.kav.ext.Hooks.check(kavRoutes, resolved, q) }
+            if (uk.noammm.kav.ext.Hooks.hasRules() && planned.isNotEmpty()) {
+                if (!refresh) { planning = false; plannedFor = planKey; checking = true }
+                val kavRoutes = planned
+                val checked = withContext(Dispatchers.IO) { uk.noammm.kav.ext.Hooks.check(kavRoutes, known, q) }
                 checking = false
-                if (checked.failure != null) { unchecked = kavRoutes; raw = emptyList(); ruleFailure = checked.failure }
-                else { raw = checked.routes; ruleNote = { rulesSaid(checked) }; hiddenRoutes = checked.hiddenRoutes }
+                if (checked.failure != null) { notChecked = kavRoutes; planned = emptyList(); failure = checked.failure }
+                else { planned = checked.routes; note = { rulesSaid(checked) }; hidden = checked.hiddenRoutes }
+                if (!refresh) show()
             }
             // Extensions that add routes (ext/KavPlans.kt) are asked once Kav's own planner's routes are on screen, for a
             // search without stops on the way; theirs go first, judged by the rider's route rules too.
             if (link == null && pinned == null && planner == KavPlan.source.key && timeType != Transit.TIME_LAST && stopovers.isEmpty() &&
-                raw.isNotEmpty() && ruleFailure == null && uk.noammm.kav.ext.KavPlans.wanted()) {
-                planning = false; plannedFor = planKey
-                val kavRoutes = raw
+                planned.isNotEmpty() && failure == null && uk.noammm.kav.ext.KavPlans.wanted()) {
+                if (!refresh) { planning = false; plannedFor = planKey }
+                val kavRoutes = planned
                 // "at" is 0 for a search for now, as in Kav.plan, so an extension can tell it from one for a time picked.
                 val asked = uk.noammm.kav.ext.KavPlans.Query(fromLL, toLL, departAt / 1000, if (q.way == 'a') 'a' else 'd', settings, types)
                 val added = withContext(Dispatchers.IO) {
-                    runCatching { uk.noammm.kav.ext.KavPlans.ask("search", asked, q.nowS, kavRoutes.filterNot(res::isTaxiCard), resolved) }.getOrNull()
+                    runCatching { uk.noammm.kav.ext.KavPlans.ask("search", asked, q.nowS, kavRoutes.filterNot(res::isTaxiCard), known) }.getOrNull()
                         ?.let { a ->
                             val routes = if (!uk.noammm.kav.ext.Hooks.hasRules()) a.routes
                                 else uk.noammm.kav.ext.Hooks.check(a.routes, a.resolved, q).takeIf { it.failure == null }?.routes.orEmpty()
@@ -499,9 +528,16 @@ fun DirectionsOnline(model: KavModel) {
                         }
                 }
                 if (added != null && added.routes.isNotEmpty()) {
-                    resolved = added.resolved
-                    raw = uk.noammm.kav.ext.Pipeline.retag(added.routes + kavRoutes)
+                    known = added.resolved
+                    planned = uk.noammm.kav.ext.Pipeline.retag(added.routes + kavRoutes)
+                    if (!refresh) show()
                 }
+            }
+            if (refresh) {
+                // The cards already on screen stay as they are; only a route that wasn't there comes in.
+                popKey = popKey ?: raw
+                refreshFailed = null
+                show()
             }
             model.activeJourney?.takeIf { active -> raw.any { it === active.trip } }?.let {
                 model.activeJourney = it.copy(resolved = Transit.Resolved(
@@ -538,6 +574,7 @@ fun DirectionsOnline(model: KavModel) {
             throw e
         } catch (e: Transit.PlannerRefusal) {
             android.util.Log.i("KavPlan", "planner refused: ${e.code} ${e.title}")
+            if (refresh) { refreshFailed = couldntRefresh(ctx); refreshing = false; return@LaunchedEffect }
             error = if (e.code == Transit.PLAN_TOO_CLOSE) TOO_CLOSE else ({ when (e.code) {
                 Transit.PLAN_NO_ROUTES -> T(
                     "Nothing is running for this trip at that time. Try another departure time.",
@@ -558,6 +595,7 @@ fun DirectionsOnline(model: KavModel) {
             planning = false
         } catch (e: uk.noammm.kav.ext.ProviderProblem) {
             android.util.Log.i("KavPlan", "extension planner: ${e.message}")
+            if (refresh) { refreshFailed = couldntRefresh(ctx); refreshing = false; return@LaunchedEffect }
             error = { if (e.off) T(
                 "Extensions are off in safe mode, so your planner extension wasn't asked.",
                 "התוספים כבויים במצב בטוח, ולכן תוסף התכנון שלכם לא נשאל.",
@@ -568,6 +606,7 @@ fun DirectionsOnline(model: KavModel) {
             planning = false
         } catch (e: Exception) {
             android.util.Log.e("KavPlan", "online plan failed", e)
+            if (refresh) { refreshFailed = couldntRefresh(ctx); refreshing = false; return@LaunchedEffect }
             // What failed is settled now; only its words wait for where they're shown.
             val offline = !uk.noammm.kav.hasNetwork(ctx)
             val asked = planner
@@ -591,6 +630,7 @@ fun DirectionsOnline(model: KavModel) {
         plannedFor = planKey
         linkTrip = null
         againTrip = null
+        refreshing = false
     }
 
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -780,9 +820,18 @@ fun DirectionsOnline(model: KavModel) {
 
     val resultsState = androidx.compose.foundation.lazy.rememberLazyListState()
     FreshAlerts()
-    Box(Modifier.fillMaxSize()) {
+    // Pulled down, routes listed for what's asked are asked for again, as of now, or for the time picked. Not while
+    // they are being found or judged, and a second pull while one asks does nothing.
+    val canRefresh = error == null && ruleFailure == null && toLL != null && fromLL != null && !planning && !checking &&
+        plannedFor == planKey
+    fun refresh() { if (canRefresh && !refreshing) { refreshing = true; planAgain++ } }
+    val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    val refreshWords = T("Refresh", "רענון")
+    Box(Modifier.fillMaxSize().clipToBounds().pullToRefresh(refreshing, pull, canRefresh, PULL_REACH) { refresh() }) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            // The list follows the finger down, and holds the room for Kav's track while it asks.
+            Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PULL_REACH.toPx() }
+                .semantics { if (canRefresh) customActions = listOf(CustomAccessibilityAction(refreshWords) { refresh(); true }) },
             state = resultsState,
             contentPadding = PaddingValues(bottom = K.gap6 + LocalBottomBarInset.current),
             verticalArrangement = Arrangement.spacedBy(K.gap3),
@@ -972,6 +1021,9 @@ fun DirectionsOnline(model: KavModel) {
                 }
                 else -> {
                     tabsRow()
+                    refreshFailed?.let { said ->
+                        item(key = "refresh-failed") { NoteCard(said(), listMotion().padding(horizontal = K.gap4, vertical = K.gap2)) }
+                    }
                     ruleNote?.invoke()?.let { note ->
                         item(key = "rules") { NoteCard(note, listMotion().padding(horizontal = K.gap4, vertical = K.gap2)) }
                     }
@@ -993,7 +1045,7 @@ fun DirectionsOnline(model: KavModel) {
                                 t.rides.firstOrNull(resolved::isTrain)?.let { resolved.line(it.lineId)?.agencyId }
                             } ?: KavPlan.agencyId(2, 2)
                             Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = androidx.compose.animation.core.tween(150), placementSpec = null)
-                                .popIn(0, raw to sort)) {
+                                .popIn(0, (popKey ?: raw) to sort)) {
                                 // A train route opens from the timetable: tapped once the week is on the phone.
                                 val week = uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready
                                 RailCard(model.net, rail, Modifier.padding(horizontal = K.gap4), onJourney = if (!week) null else { journey ->
@@ -1064,7 +1116,7 @@ fun DirectionsOnline(model: KavModel) {
                             ) { SectionHeader(sentenceCase(headed)) }
                             // The taxi card orders its ride with Gett, between the search's own From and To.
                             val taxi = shown[i].legs.firstOrNull { it.kind == Transit.LegKind.TAXI }?.takeIf { plan.isTaxiCard(shown[i]) }
-                            Box(Modifier.popIn(i, raw to sort)) {
+                            Box(Modifier.popIn(i, (popKey ?: raw) to sort)) {
                                 KavPart("results.route", shown[i], { org.json.JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(shown[i], resolved)).put("index", i) }) {
                                 // Leaving at a time, a card lists no bus from before it: the rider didn't ask about those.
                                 ItineraryCard(shown[i], resolved, if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L, footer = resultFooter(model, taxi?.let { leg ->
@@ -1098,6 +1150,7 @@ fun DirectionsOnline(model: KavModel) {
                 }
             }
         }
+        PullTrack({ pull.distanceFraction }, refreshing, PULL_REACH, Modifier.align(Alignment.TopCenter))
         ScrollEdge(resultsState.canScrollBackward)
     }
 
@@ -1238,6 +1291,16 @@ internal fun loadingTime(departAt: Long, nowMs: Long = System.currentTimeMillis(
 // What the rider's route rules did to a search, in a line; null when they changed nothing worth saying.
 // What the results' notes are told (results.empty): why there are no routes to show, "none", "filtered" (the rider's
 // filters hide them all), "shabbat", "error" or "too_close".
+// How far the results are pulled down before letting go asks for them again, and the room Kav's track holds meanwhile.
+private val PULL_REACH = 64.dp
+
+// A pull on the results that got no answer: said above the routes it kept, in Kav's words for what didn't update.
+private fun couldntRefresh(ctx: android.content.Context): () -> String {
+    val offline = !uk.noammm.kav.hasNetwork(ctx)
+    return { if (offline) T("Couldn't update the routes: no connection", "המסלולים לא עודכנו: אין חיבור לאינטרנט")
+        else T("Couldn't update the routes", "המסלולים לא עודכנו") }
+}
+
 private fun emptyArgs(reason: String) = org.json.JSONObject().put("reason", reason)
 
 // And the row of hidden routes (results.hidden): how many the rules left out, and why, each reason once.

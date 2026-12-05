@@ -124,9 +124,9 @@ A Home card of yours has your extension's name as its title. Nothing else of you
 | Shown without &lt;name>: Kav couldn't ask it about these routes. | המסלולים מוצגים בלי &lt;name>, כי Kav לא הצליחה לשאול אותו על המסלולים האלה. | under a search, when what Kav would send an optional rule is more than one call carries |
 | Can't use your walking rules (&lt;name>) right now, so no routes are shown. | אי אפשר להשתמש כרגע בכללי ההליכה שלכם (&lt;name>), ולכן לא מוצגים מסלולים. | a required rule failed; also "your transfer rules", "your route filter". With "Try again" and "Show routes without this check" |
 | &lt;name> couldn't plan this trip. | &lt;name> לא הצליח לתכנן את הנסיעה הזו. | the planner failed; Kav's own planner isn't asked instead |
-| &lt;name> answered something Kav can't read as routes. | &lt;name> החזיר תשובה ש-Kav לא יכולה לקרוא כמסלולים. | the planner's answer was refused |
+| &lt;name> answered something Kav can't read as routes. | &lt;name> החזיר תשובה שKav לא יכולה לקרוא כמסלולים. | the planner's answer was refused |
 | Kav turned it off | Kav כיבתה אותו | on the extension's page, with "It made Kav close twice" and a "Turn on" button |
-| It made Kav close | הוא גרם ל-Kav להיסגר | on the Extensions screen, under that extension |
+| It made Kav close | הוא גרם לKav להיסגר | on the Extensions screen, under that extension |
 
 Under "&lt;n> routes hidden by &lt;name>" Kav puts the reasons your filter or transfer rule gave, in a small line, as you
 wrote them. With two extensions it names both ("by &lt;one> and &lt;other>"); with more, "by &lt;n> extensions" ("על ידי &lt;n>

@@ -1,9 +1,10 @@
-package uk.noammm.kav
+package uk.noammm.kav.pay
 
-import uk.noammm.kav.ui.FareFromRavPass
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -14,47 +15,49 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.Result
-import com.google.zxing.ResultMetadataType
-import com.google.zxing.common.BitMatrix
-import com.google.zxing.common.HybridBinarizer
+import androidx.core.content.ContextCompat
+import uk.noammm.kav.data.PayCalls
 import uk.noammm.kav.data.Ticket
+import uk.noammm.kav.data.TicketCode
 import uk.noammm.kav.data.TicketScreens
 import uk.noammm.kav.data.Tickets
-import uk.noammm.kav.data.Ride
-import uk.noammm.kav.data.RideHistory
-import uk.noammm.kav.ui.PayOverlay
-import uk.noammm.kav.ui.TicketView
-import java.io.File
 import java.util.concurrent.Executors
 
-// Kav's ticket reader: an accessibility service Android lets watch Rav-Pass alone (res/xml/ticket_reader.xml), turned on
-// by the rider after Kav's own sheet says what it does (PaySetup). Right after a purchase it saw, it taps Rav-Pass's
+// Kav payments' ticket reader: an accessibility service Android lets watch Rav-Pass alone (res/xml/ticket_reader.xml), turned
+// on by the rider after Kav's own sheet says what it does (Kav's PaySetup). What it reads goes to Kav alone, through Kav's
+// PayBridge (Bridge), and Kav keeps it; nothing is kept here. Right after a purchase it saw, it taps Rav-Pass's
 // inspection drawer open once to read the code (an accessibility click on that bar alone, Noam's yes of 19 Nov); it never
 // taps anything else, types, scrolls or gestures in Rav-Pass. On a screen that isn't one of Rav-Pass's ticket screens (TicketScreens, by view ids) it reads no
 // text, keeps nothing and takes no picture. On a ticket screen it reads the cards' texts and takes a picture (of Rav-Pass's
 // window alone from Android 14), crops it to each code, decodes the code on the phone and lets the picture go at once:
-// Kav keeps what the code says, never an image of Rav-Pass's screen.
+// Kav keeps what the code says, never an image of Rav-Pass's screen. The same service draws the button back to Kav over
+// Rav-Pass (BackButton).
 class TicketReader : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private val work = Executors.newSingleThreadExecutor()
     private var busySince = 0L
 
-    override fun onServiceConnected() {
-        running = this
-        before = null
-        runCatching { TicketStore.load(this); schedulePrune() }
+    // Kav turning paying off (PayCalls.ACTION_OFF, only Kav can send it), or Kav removed: the reader turns itself off.
+    private val off = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent?) {
+            if (intent?.action == PayCalls.ACTION_OFF || Bridge.kavGone(ctx)) disableSelf()
+        }
     }
 
-    override fun onDestroy() { if (running === this) running = null; main.removeCallbacksAndMessages(null); work.shutdown(); super.onDestroy() }
+    override fun onServiceConnected() {
+        before = null
+        if (Bridge.kavGone(this)) { disableSelf(); return }
+        ContextCompat.registerReceiver(this, off, IntentFilter(PayCalls.ACTION_OFF), PayCalls.permission(BuildConfig.KAV_PACKAGE), null,
+            ContextCompat.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(this, off, IntentFilter(Intent.ACTION_PACKAGE_FULLY_REMOVED).apply { addDataScheme("package") },
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(off) }
+        BackButton.disarm()
+        main.removeCallbacksAndMessages(null); work.shutdown(); super.onDestroy()
+    }
 
     override fun onInterrupt() {}
 
@@ -63,8 +66,12 @@ class TicketReader : AccessibilityService() {
     private var pendingSince = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // An event from the payment app that isn't chosen (PayApp) is ignored, as every other app's is.
-        if (event?.packageName != TicketScreens.PACKAGE || !Prefs.tickets(this) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        // An event from the payment app that isn't the one chosen in Kav (asked each time, Bridge.state) is ignored, as every
+        // other app's is.
+        if (event?.packageName != Bridge.state(this).app.pkg || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        // The payment app coming up after a Pay tap in Kav: the button back to Kav.
+        BackButton.watch(this)
+        if (!Bridge.on(this)) return
         val now = System.currentTimeMillis()
         if (pendingSince == 0L) pendingSince = now
         main.removeCallbacks(look)
@@ -83,7 +90,7 @@ class TicketReader : AccessibilityService() {
     // Timing only (step names and milliseconds since the Pay tap, never anything read), in a build made with
     // -PkavTicketTiming=true; release builds have it off.
     private fun timing(step: String) {
-        if (BuildConfig.TICKET_TIMING) android.util.Log.d("KavTicketTiming", "$step +${System.currentTimeMillis() - TicketStore.payTapped(this)} ms")
+        if (BuildConfig.TICKET_TIMING) android.util.Log.d("KavTicketTiming", "$step +${System.currentTimeMillis() - Bridge.state(this).payTapped} ms")
     }
 
     // Only the chosen app, signed by its own certificate, is read (a debug build reads Kav's test stand-in too).
@@ -104,7 +111,7 @@ class TicketReader : AccessibilityService() {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun lookNow() {
         val root = rootInActiveWindow
-        if (root == null || root.packageName != TicketScreens.PACKAGE || !genuine() || !TicketStore.on(this)) { noTicketSince = 0L; return }
+        if (root == null || root.packageName != TicketScreens.PACKAGE || !genuine() || !Bridge.on(this)) { noTicketSince = 0L; return }
         val viewed = Viewed(root)
         timing("look")
         // 1. A purchase: Rav-Pass's Done screen seen to appear after another of its screens. No code needed for it.
@@ -112,7 +119,7 @@ class TicketReader : AccessibilityService() {
         // the active one in a state between screens (seen on the emulator: a Done screen then "appeared" twice).
         val front = inFront(root)
         // 0. Sent by "Get it from Rav-Pass" (FareFromRavPass): its Profile tab's profile name, and nothing else of it.
-        if (front && FareFromRavPass.asked(this)) readFare(viewed)
+        if (front && Bridge.state(this).fareAsked) readFare(viewed)
         val seen = if (front) TicketScreens.seen(viewed) else TicketScreens.Seen.NONE
         if (front) backFromPlace(viewed)
         if (seen == TicketScreens.Seen.INSPECT) inspectedAt = System.currentTimeMillis()
@@ -133,9 +140,9 @@ class TicketReader : AccessibilityService() {
         if (gone == null) noTicketSince = 0L
         else if (noTicketSince == 0L) { noTicketSince = now0; lookAgain(NO_TICKET_MS) }
         else if (now0 - noTicketSince < NO_TICKET_MS) lookAgain(NO_TICKET_MS - (now0 - noTicketSince))
-        else { TicketStore.end(this, gone, noTicketSince); schedulePrune() }
+        else Bridge.end(this, gone, noTicketSince)
         // Sent here by a ticket's "Open in Rav-Pass": its inspection drawer opened for the rider, once (Noam, 19 Nov).
-        val asked = TicketStore.showAsked
+        val asked = Bridge.state(this).showAsked
         if (front && asked > 0 && System.currentTimeMillis() - asked < SHOW_MS && TicketScreens.handle(viewed) != null) tapDrawer("show:$asked")
         // 2. A code: the inspection drawer's list open with a code on screen, on the Done screen or the scan screen.
         // While a purchase waits for its code after the reader's tap, it keeps looking on its own (Rav-Pass's events
@@ -167,13 +174,12 @@ class TicketReader : AccessibilityService() {
             busySince = 0L
             timing("picture-decoded ${codes.count { it != null }}/${codes.size}")
             runCatching {
-                if (!TicketStore.on(this)) return@runCatching
+                if (!Bridge.on(this)) return@runCatching
                 val read = Ticket.from(screen, codes, System.currentTimeMillis())
                 if (read == null) { if (++tries < 10) lookAgain(500); return@runCatching }
                 readAreas = areas
-                val (stored, new) = TicketStore.add(this, read) ?: return@runCatching
+                val (stored, new) = Bridge.add(this, read) ?: return@runCatching
                 timing(if (new) "code-kept-new" else "code-kept-with-its-ticket")
-                schedulePrune()
                 // A group with passengers' codes still to read: Rav-Pass's list of cards moved on to the next one by itself
                 // (the accessibility scroll action, no gesture), until every code is read or no card more can be reached.
                 if (!stored.complete && pages < stored.expected - 1 && scrollCards(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
@@ -187,21 +193,21 @@ class TicketReader : AccessibilityService() {
                 // The purchase waiting for its code before the rider is brought back: now, code and all.
                 if (stored.key == waiting) {
                     waiting = null; main.removeCallbacks(deadline)
-                    PayOverlay.reading = PayOverlay.Reading.GOT
+                    BackButton.reading = BackButton.Reading.GOT
                     returnIfStillThere(stored.key)
                 }
             }
         }
     }
 
-    // Only within FareFromRavPass.WAIT_MS of "Get it from Rav-Pass", only on Rav-Pass's Profile tab (its profile type and
+    // Only within a while of "Get it from Rav-Pass" in Kav (Kav's FareFromRavPass.WAIT_MS), only on Rav-Pass's Profile tab (its profile type and
     // that row's title both there): the text of its profile type alone. Rav-Pass fills it in once its server answers, so
     // an empty one is looked at again for a few seconds before it counts as no profile. Then the rider is brought back.
     private var fareEmptySince = 0L
 
     private fun readFare(viewed: Viewed) {
-        if (find(viewed, FareFromRavPass.PROFILE_TYPE_TITLE) == null) return
-        val type = find(viewed, FareFromRavPass.PROFILE_TYPE) ?: return
+        if (find(viewed, TicketScreens.PROFILE_TYPE_TITLE) == null) return
+        val type = find(viewed, TicketScreens.PROFILE_TYPE) ?: return
         val text = type.text?.trim().orEmpty()
         val now = System.currentTimeMillis()
         if (text.isEmpty()) {
@@ -209,7 +215,8 @@ class TicketReader : AccessibilityService() {
             if (now - fareEmptySince < FARE_EMPTY_MS) { lookAgain(500); return }
         }
         fareEmptySince = 0L
-        FareFromRavPass.done(this, uk.noammm.kav.data.RavPassProfiles.read(text))
+        // Kav matches it against Rav-Pass's own list of profiles and keeps it.
+        Bridge.fare(this, text)
         back(this, null)
     }
 
@@ -243,20 +250,19 @@ class TicketReader : AccessibilityService() {
         // The drawer tapped open first, before the purchase is kept (saving it brings Kav's shortcuts and notification up
         // to date, which took the main thread 0.4 s on the emulator): its code is what the rider waits for.
         val bought = Ticket.purchase(d, now, reach, quoted)
-        if (TicketStore.on(this) && bought.overAt > now) runCatching { tapDrawer(bought.key) }
-        val (stored, new) = TicketStore.add(this, bought) ?: return
-        schedulePrune()
+        if (Bridge.on(this) && bought.overAt > now) runCatching { tapDrawer(bought.key) }
+        val (stored, new) = Bridge.add(this, bought) ?: return
         if (!new) return
-        if (Tickets.handedOff(now, TicketStore.payTapped(this)) && Tickets.returns(stored, new)) {
+        if (Tickets.handedOff(now, Bridge.state(this).payTapped) && Tickets.returns(stored, new)) {
             waiting = stored.key
-            // The button over Rav-Pass says Kav has it, until the code is kept (PayOverlay.reading).
-            PayOverlay.reading = PayOverlay.Reading.READING
+            // The button over Rav-Pass says Kav has it, until the code is kept (BackButton.reading).
+            BackButton.reading = BackButton.Reading.READING
             main.removeCallbacks(deadline)
             deadline = Runnable {
                 if (waiting != stored.key) return@Runnable
                 // A picture already on its way is waited for (a little): the code is that close.
                 if (busySince != 0L && System.currentTimeMillis() - busySince < PICTURE_WAIT_MS) { main.postDelayed(deadline, 200); return@Runnable }
-                waiting = null; timing("code-wait-over"); PayOverlay.reading = PayOverlay.Reading.NO; scrollBack()
+                waiting = null; timing("code-wait-over"); BackButton.reading = BackButton.Reading.NO; scrollBack()
                 runCatching { returnIfStillThere(stored.key) }
             }
             // Counted again from the tap itself once it's made (tapDrawer).
@@ -281,12 +287,12 @@ class TicketReader : AccessibilityService() {
     private var sawPlace = false
 
     private fun backFromPlace(viewed: Viewed) {
-        val at = placeOpenedAt
+        val at = Bridge.state(this).placeOpenedAt
         if (at == 0L || System.currentTimeMillis() - at > PLACE_MS) { sawPlace = false; return }
         val tab = TicketScreens.profileTab(viewed)
         if (!tab) { sawPlace = true; return }
         if (!sawPlace) return
-        placeOpenedAt = 0L; sawPlace = false
+        Bridge.placeDone(this); sawPlace = false
         timing("back-from-place")
         back(this, null)
     }
@@ -316,7 +322,7 @@ class TicketReader : AccessibilityService() {
     private fun tapDrawer(key: String) {
         if (tappedFor == key) return
         val root = rootInActiveWindow ?: return
-        if (root.packageName != TicketScreens.PACKAGE || !inFront(root) || !TicketStore.on(this)) return
+        if (root.packageName != TicketScreens.PACKAGE || !inFront(root) || !Bridge.on(this)) return
         val bar = (TicketScreens.handle(Viewed(root)) as? Viewed)?.n ?: run { timing("tap-no-drawer"); return }
         tappedFor = key
         val target = if (bar.isClickable) bar else bar.findAccessibilityNodeInfosByViewId("${TicketScreens.PACKAGE}:id/card_validity_open_close")
@@ -337,9 +343,9 @@ class TicketReader : AccessibilityService() {
         if (root.packageName != TicketScreens.PACKAGE || !inFront(root)) { timing("no-return-not-in-front"); return }
         val viewed = Viewed(root)
         if (TicketScreens.done(viewed) == null && TicketScreens.read(viewed) == null) return
-        if (!TicketStore.on(this) || TicketStore.returnedBefore(key)) return
+        if (!Bridge.on(this) || Bridge.returnedBefore(this, key)) return
         if (!confirmed) { main.postDelayed({ runCatching { returnIfStillThere(key, true) } }, CONFIRM_MS); return }
-        TicketStore.markReturned(this, key)
+        Bridge.markReturned(this, key)
         timing("back-to-kav")
         back(this, key)
     }
@@ -348,15 +354,6 @@ class TicketReader : AccessibilityService() {
     // the focus while Rav-Pass's window can still be the "active" one. Only Rav-Pass's window is asked; unknown is no.
     private fun inFront(root: AccessibilityNodeInfo?): Boolean =
         runCatching { root?.window.let { Tickets.frontApp(it?.isFocused, it?.type) } }.getOrDefault(false)
-
-    // What is kept is deleted when each ticket ends, without Kav being opened: the service runs while it's on.
-    private val pruner = Runnable { runCatching { TicketStore.prune(this); schedulePrune() } }
-
-    private fun schedulePrune() {
-        main.removeCallbacks(pruner)
-        val next = TicketStore.kept.minOfOrNull { it.overAt } ?: return
-        main.postDelayed(pruner, (next - System.currentTimeMillis()).coerceAtLeast(0) + 1_000)
-    }
 
     // The picture, each card's code cut out of it and decoded, and the picture let go. From Android 14, of Rav-Pass's window
     // alone; before, of the display, and kept only if Rav-Pass's same ticket screen is still in front when it arrives.
@@ -425,11 +422,9 @@ class TicketReader : AccessibilityService() {
         const val SHOW_MS = 15_000L
         // How long Rav-Pass's profile type may stay empty before it counts as no profile.
         const val FARE_EMPTY_MS = 4_000L
-        const val EXTRA_TICKET = "uk.noammm.kav.TICKET"
 
-        @Volatile var running: TicketReader? = null
-        // When Kav last opened one of Rav-Pass's places that sit over its Profile tab (RavPass.place), for backFromPlace.
-        @Volatile var placeOpenedAt = 0L
+        // How long after Kav opened one of Rav-Pass's places that sit over its Profile tab (Kav's RavPass.place) backFromPlace
+        // still brings the rider back.
         const val PLACE_MS = 10 * 60_000L
 
         // A code cut out of the picture (with a margin, as a reader needs its quiet zone), decoded: what it says and its kind.
@@ -441,200 +436,18 @@ class TicketReader : AccessibilityService() {
             val px = IntArray(cut.width * cut.height).also { cut.getPixels(it, 0, cut.width, 0, 0, cut.width, cut.height) }
             val w = cut.width; val h = cut.height
             cut.recycle()
-            decodePixels(px, w, h)
-        }.getOrNull()
-
-        // A quick pass first, as a code drawn sharp on a screen needs; the slower thorough one only when that fails.
-        private fun read(px: IntArray, w: Int, h: Int): Result? = read(px, w, h, false) ?: read(px, w, h, true)
-
-        private fun read(px: IntArray, w: Int, h: Int, harder: Boolean): Result? = runCatching {
-            MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w, h, px))), buildMap {
-                put(DecodeHintType.POSSIBLE_FORMATS, listOf(BarcodeFormat.QR_CODE, BarcodeFormat.AZTEC))
-                if (harder) put(DecodeHintType.TRY_HARDER, true)
-            })
-        }.getOrNull()
-
-        @Suppress("UNCHECKED_CAST")
-        private fun bytes(r: Result): List<Byte>? =
-            (r.resultMetadata?.get(ResultMetadataType.BYTE_SEGMENTS) as? List<ByteArray>)?.flatMap { it.toList() }
-
-        // What a reader gets from the code: its text, its bytes, and whether it declares a character set.
-        private fun same(a: Result, b: Result?) = b != null && a.barcodeFormat == b.barcodeFormat && a.text == b.text &&
-            bytes(a) == bytes(b) && a.resultMetadata?.get(ResultMetadataType.SYMBOLOGY_IDENTIFIER) == b.resultMetadata?.get(ResultMetadataType.SYMBOLOGY_IDENTIFIER)
-
-        internal fun pixels(m: BitMatrix, cell: Int = 6): Triple<IntArray, Int, Int> {
-            val quiet = 4 * cell
-            val w = m.width * cell + 2 * quiet; val h = m.height * cell + 2 * quiet
-            val px = IntArray(w * h) { -1 }
-            for (y in 0 until m.height) for (x in 0 until m.width) if (m.get(x, y))
-                for (dy in 0 until cell) for (dx in 0 until cell) px[(quiet + y * cell + dy) * w + quiet + x * cell + dx] = 0xFF000000.toInt()
-            return Triple(px, w, h)
-        }
-
-        // The code read, as the content and kind Kav redraws it from: the first way of writing it that a reader reads back
-        // exactly as it read the original (the same text, the same bytes, the same character-set mark). When none does,
-        // the kind ends in "!", and Kav doesn't draw it but sends the rider to Rav-Pass's own.
-        internal fun decodePixels(px: IntArray, w: Int, h: Int): Pair<String, String>? = runCatching {
-            val r = read(px, w, h) ?: return null
-            val f = r.barcodeFormat.name
-            val raw = bytes(r)?.toByteArray()?.let { String(it, Charsets.ISO_8859_1) }
-            val ways = listOfNotNull(r.text to f, r.text to "$f/UTF-8", raw?.let { it to f }).distinct()
-            ways.firstOrNull { (content, kind) ->
-                val m = TicketView.matrix(content, kind) ?: return@firstOrNull false
-                val (p, pw, ph) = pixels(m)
-                same(r, read(p, pw, ph))
-            } ?: (r.text to "$f!")
+            TicketCode.decodePixels(px, w, h)
         }.getOrNull()
 
         // Kav's own screen to the front of its task, opened on the ticket (or as it was left, for none); nothing is pressed
-        // in Rav-Pass.
+        // in Rav-Pass. Android lets an accessibility service start another app's screen from the background.
         fun back(ctx: Context, key: String?) {
+            BackButton.disarm()
             runCatching {
-                ctx.startActivity(Intent(ctx, MainActivity::class.java)
+                ctx.startActivity(Intent().setClassName(BuildConfig.KAV_PACKAGE, "uk.noammm.kav.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .apply { key?.let { putExtra(EXTRA_TICKET, it) } })
+                    .apply { key?.let { putExtra(PayCalls.EXTRA_TICKET, it) } })
             }
         }
-    }
-}
-
-// The tickets read, kept in Kav's no-backup storage only, and dropped once over.
-internal object TicketStore {
-    var kept by mutableStateOf<List<Ticket>>(emptyList())
-        private set
-    // The ticket Kav was brought back to show (TicketReader.back), until its sheet is closed.
-    var opened by mutableStateOf<String?>(null)
-    // When the rider last tapped a ticket's "Open in Rav-Pass": the reader opens Rav-Pass's inspection drawer for them.
-    @Volatile var showAsked = 0L
-    private var loaded = false
-    // When a Pay tap last opened Rav-Pass, kept in Kav's prefs so it outlives Kav's process.
-    fun payTapped(ctx: Context): Long = Prefs.payTappedAt(ctx)
-
-    private fun file(ctx: Context) = File(ctx.noBackupFilesDir, "rav-pass-tickets.json")
-
-    // The rides of the tickets kept, for the ride history (RideHistory): kept after their tickets end, until paying is turned
-    // off or the rider clears them.
-    var history by mutableStateOf<List<Ride>>(emptyList())
-        private set
-    private fun historyFile(ctx: Context) = File(ctx.noBackupFilesDir, "ride-history.json")
-
-    fun on(ctx: Context): Boolean = Tickets.readerOn(
-        Prefs.tickets(ctx),
-        android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
-        ctx.packageName, TicketReader::class.java.name,
-    )
-
-    // A ticket read is kept until it ends or the rider turns off "Pay with Rav-Pass" (turnTicketsOff); its ride stays in the
-    // history after it ends. The reader switched off
-    // by Android (a force stop) or in its accessibility settings only stops new readings (coordinator, 19 Nov 00:20).
-    fun load(ctx: Context) {
-        if (loaded) return prune(ctx)
-        loaded = true
-        val text = runCatching { file(ctx).readText() }.getOrNull()
-        val read = Tickets.list(text)
-        kept = Tickets.current(Tickets.fold(Tickets.live(read, System.currentTimeMillis())))
-        history = RideHistory.list(runCatching { historyFile(ctx).readText() }.getOrNull())
-        // Tickets kept before there was a history: their rides begin it.
-        if (!historyFile(ctx).exists() && kept.isNotEmpty()) { history = kept.fold(history, RideHistory::record); runCatching { saveHistory(ctx) } }
-        // A file that doesn't read is left as it is, never replaced by nothing at once.
-        if (text == null || read.isNotEmpty() || text.isBlank()) save(ctx)
-    }
-
-    fun prune(ctx: Context) {
-        val live = Tickets.live(kept, System.currentTimeMillis())
-        if (live.size != kept.size) { kept = live; save(ctx) }
-    }
-
-    // A ticket read: kept (with "paid at" only for a purchase Kav saw), and whether it's new. Null when nothing was kept.
-    fun add(ctx: Context, read: Ticket): Pair<Ticket, Boolean>? {
-        load(ctx)
-        if (!on(ctx)) return null
-        val t = read
-        val (all, new) = Tickets.merge(Tickets.live(kept, System.currentTimeMillis()), t)
-        kept = all
-        runCatching { save(ctx) }
-        val stored = all.firstOrNull { it.key == t.key || it.passengers.any { p -> t.passengers.any { q -> q.code == p.code } } } ?: return null
-        history = RideHistory.record(history, stored)
-        runCatching { saveHistory(ctx) }
-        return stored to new
-    }
-
-    // A ticket an extension sold (ExtTickets): kept as a read one is, with or without the reader, and its ride in the
-    // history. The same key again replaces it. One already over isn't kept.
-    fun put(ctx: Context, t: Ticket) {
-        load(ctx)
-        val now = System.currentTimeMillis()
-        if (t.overAt <= now) return
-        kept = Tickets.current(Tickets.live(kept.filter { it.key != t.key }, now) + t)
-        runCatching { save(ctx) }
-        history = RideHistory.record(history, t)
-        runCatching { saveHistory(ctx) }
-    }
-
-    // Rides an extension put in the history (Kav.addRides), each already there by its key brought up to date, and those it
-    // took out (removed: their keys).
-    fun putRides(ctx: Context, rides: List<Ride>, removed: Set<String> = emptySet()) {
-        load(ctx)
-        val next = uk.noammm.kav.ext.KavData.withRides(history, rides, removed)
-        if (next == history) return
-        history = next
-        runCatching { saveHistory(ctx) }
-    }
-
-    // Rav-Pass says it has no active ticket of these kinds (TicketReader).
-    fun end(ctx: Context, kinds: Set<TicketScreens.Kind>, since: Long) {
-        val left = Tickets.end(kept, kinds, since)
-        if (left.size != kept.size) { kept = left; runCatching { save(ctx) } }
-    }
-
-    fun returnedBefore(key: String) = kept.any { it.key == key && it.returned }
-
-    fun markReturned(ctx: Context, key: String) {
-        kept = kept.map { if (it.key == key) it.copy(returned = true) else it }
-        runCatching { save(ctx) }
-    }
-
-    fun erase(ctx: Context) {
-        kept = emptyList()
-        opened = null
-        file(ctx).delete()
-        history = emptyList()
-        historyFile(ctx).delete()
-        PayEntry.sync(ctx)
-    }
-
-    // Cleared by the rider: an empty history, kept as a file so the tickets still live don't begin it again (load).
-    fun clearHistory(ctx: Context) {
-        history = emptyList()
-        runCatching { saveHistory(ctx) }
-    }
-
-    private fun saveHistory(ctx: Context) = uk.noammm.kav.ext.Files.replace(historyFile(ctx), RideHistory.text(history).toByteArray())
-
-    private fun save(ctx: Context) {
-        // Written beside and moved into place: Kav closed mid-write (another thread's crash, Android ending it) leaves
-        // the tickets as they were, not a cut file.
-        if (kept.isEmpty()) file(ctx).delete() else uk.noammm.kav.ext.Files.replace(file(ctx), Tickets.text(kept).toByteArray())
-        runCatching { scheduleEnd(ctx.applicationContext) }
-        // After what the reader is doing now (its drawer tap, its picture): the shortcuts and notification can wait a moment.
-        android.os.Handler(android.os.Looper.getMainLooper()).post { PayEntry.sync(ctx) }
-    }
-
-    // Each ticket deleted when it ends even with the reader off and Kav closed: Android's alarm at the next end, to
-    // TicketEnd. (After a force stop Android drops every alarm of the app until it's opened; then it goes at Kav's next
-    // start, and is never shown past its end either way.)
-    fun scheduleEnd(ctx: Context) {
-        val am = ctx.getSystemService(android.app.AlarmManager::class.java) ?: return
-        val pi = android.app.PendingIntent.getBroadcast(ctx, 0, Intent(ctx, TicketEnd::class.java),
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-        val next = kept.minOfOrNull { it.overAt }
-        if (next == null) am.cancel(pi) else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, next + 1_000, pi)
-    }
-}
-
-// A ticket's end (TicketStore.scheduleEnd), a restart or an update: the ended ones deleted, the next end set again.
-class TicketEnd : android.content.BroadcastReceiver() {
-    override fun onReceive(ctx: Context, intent: Intent?) {
-        runCatching { TicketStore.load(ctx); TicketStore.prune(ctx); TicketStore.scheduleEnd(ctx.applicationContext) }
     }
 }

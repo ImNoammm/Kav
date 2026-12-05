@@ -14,8 +14,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import uk.noammm.kav.KavModel
@@ -24,15 +31,47 @@ import uk.noammm.kav.Prefs
 @Composable
 fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
     val ctx = LocalContext.current
-    // Only what Kav can't guess: a welcome that asks for the location (the language is a chip on it), the look, and
-    // paying, which asks for its own permissions. Everything else starts at Kav's own settings and is in Settings.
-    val steps = listOf(SetupPart.WELCOME, SetupPart.LOOK, SetupPart.PAYING)
+    // Only what Kav can't guess: a welcome that asks for the location (the language is a chip on it), the look, whether
+    // the map is kept on the phone, and paying, which asks for its own permissions and so comes last. Everything else
+    // starts at Kav's own settings and is in Settings.
+    val steps = listOf(SetupPart.WELCOME, SetupPart.LOOK, SetupPart.MAP, SetupPart.PAYING)
     var page by rememberSaveable { mutableIntStateOf(0) }
+    val shot = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.activity.compose.BackHandler(enabled = page > 0) { page -= 1 }
-    // Leaving the look's step keeps the look picked there.
-    fun leave() { if (steps.getOrNull(page) == SetupPart.LOOK) Prefs.lookPicked(ctx) }
+    // The logo arrives on Welcome once, the launch screen's arrow flying on into it, and then goes with the rider.
+    var arrived by rememberSaveable { mutableStateOf(false) }
+    val logo = remember {
+        val scale = android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        SetupLogo(page, arrived || page > 0, SetupMotion.still(scale))
+    }
+    // Look's first build is slow the first time its code runs, which the logo's flight to it would show: it is built
+    // once out of sight, under Welcome, two frames after the arrival.
+    var warm by remember { mutableStateOf(false) }
+    LaunchedEffect(Openings.launched) {
+        if (!Openings.launched) return@LaunchedEffect
+        arrived = true
+        logo.arrive()
+        kotlinx.coroutines.delay(250)
+        if (page != 0) return@LaunchedEffect
+        warm = true
+        repeat(3) { withFrameNanos { } }
+        warm = false
+    }
+    LaunchedEffect(page) { logo.goTo(page) }
+    // Kept on the phone unless the rider says otherwise; nothing of it comes before the answer.
+    var keepMap by rememberSaveable { mutableStateOf(uk.noammm.kav.data.MapFile.keep ?: true) }
+    // Leaving the look's step keeps the look picked there, and leaving the map's its answer, which starts the map
+    // coming or not.
+    fun leave() {
+        when (steps.getOrNull(page)) {
+            SetupPart.LOOK -> Prefs.lookPicked(ctx)
+            SetupPart.MAP -> keepMap(ctx, keepMap)
+            else -> {}
+        }
+    }
     // Setup ends with the last choice.
-    val done: @Composable () -> Unit = { OnboardingButton(T("Done", "סיום")) { leave(); onDone() } }
+    val done: @Composable () -> Unit = { OnboardingButton(T("Done", "סיום")) { leave(); logo.handOver(scope, shot) { onDone() } } }
     val next: @Composable () -> Unit = { OnboardingButton(T("Next", "הבא")) { leave(); page += 1 } }
     // Let's get started asks for the location, once, and goes on whatever the answer is.
     val askLocation = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -47,43 +86,66 @@ fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
             else { uk.noammm.kav.locationAskedThisRun = true; askLocation.launch(uk.noammm.kav.LOCATION_PERMISSIONS) }
         }
     }
-    AnimatedContent(
-        page, transitionSpec = { if (targetState > initialState) forward() else backward() }, label = "onboarding",
-        modifier = Modifier.fillMaxSize().background(K.bg),
-    ) { p ->
-        VeilMaps()
-        val button = if (p == steps.size - 1) done else next
-        when (steps[p]) {
-            SetupPart.WELCOME -> WelcomeStep(welcomed)
-            // The preview is the step: the look and the color under it show on it, so nothing needs saying. The glass is in
-            // Settings' Look.
-            SetupPart.LOOK -> SetupStep(T("Look", "מראה"), button = button) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
-                    AccentPreview()
-                    Spacer(Modifier.height(K.gap5))
-                    LookRow(0.dp)
-                    Spacer(Modifier.height(K.gap5))
-                    AccentPicker { Prefs.setAccent(ctx, it.toArgb()) }
+    val look: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
+            AccentPreview()
+            Spacer(Modifier.height(K.gap5))
+            LookRow(0.dp)
+            Spacer(Modifier.height(K.gap5))
+            AccentPicker { Prefs.setAccent(ctx, it.toArgb()) }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        // Under the pages, which hide it, and takes no touch.
+        if (warm) Box(
+            Modifier.fillMaxSize().clearAndSetSemantics { }.pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+            },
+        ) { look() }
+        AnimatedContent(
+            page, transitionSpec = { if (targetState > initialState) forward() else backward() }, label = "onboarding",
+            // Drawn through `shot`, which setup's end makes a picture of to fade into Home.
+            modifier = Modifier.fillMaxSize()
+                .onGloballyPositioned { logo.pageAt = it.positionInRoot() }
+                .drawWithContent { shot.record { this@drawWithContent.drawContent() }; drawLayer(shot) }
+                .background(K.bg),
+        ) { p ->
+            VeilMaps()
+            val button = if (p == steps.size - 1) done else next
+            when (steps[p]) {
+                SetupPart.WELCOME -> WelcomeStep(welcomed, logo)
+                // The preview is the step: the look and the color under it show on it, so nothing needs saying. The glass is in
+                // Settings' Look.
+                SetupPart.LOOK -> SetupStep(T("Look", "מראה"), logo, p, button = button) { look() }
+                // The one choice, as in Settings' Map, where the Paying step has its switch. No picture of the map over
+                // it: on a new phone nothing of the map is there yet, and the step would open on an empty box.
+                SetupPart.MAP -> SetupStep(T("Map", "מפה"), logo, p, button = button) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
+                        ListGroup(Modifier.padding(top = K.gap6)) { row { KeepMapRow(keepMap) { keepMap = it } } }
+                    }
+                }
+                // Paying with Rav-Pass and its permissions, through the same popup as Settings (Root hosts it).
+                SetupPart.PAYING -> SetupStep(T("Paying", "תשלום"), logo, p, button = button) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) { PayingSetup() }
                 }
             }
-            // Paying with Rav-Pass and its permissions, through the same popup as Settings (Root hosts it).
-            SetupPart.PAYING -> SetupStep(T("Paying", "תשלום"), button = button) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) { PayingSetup() }
-            }
         }
+        SetupLogoLayer(logo)
     }
 }
 
 // The parts of setup, in their order.
-private enum class SetupPart { WELCOME, LOOK, PAYING }
+private enum class SetupPart { WELCOME, LOOK, MAP, PAYING }
 
-// Kav's icon, a welcome and what it does with the location, and Let's get started in the same place as every step's button.
+// Kav's icon, a welcome, and Let's get started in the same place as every step's button.
 // A fresh install starts in Hebrew; the chip at the top shows the language and opens the choice in a sheet. The clock
 // is the phone's own (Settings can change it).
 @Composable
-private fun WelcomeStep(button: @Composable () -> Unit) {
+private fun WelcomeStep(button: @Composable () -> Unit, logo: SetupLogo) {
     val ctx = LocalContext.current
     var languages by rememberSaveable { mutableStateOf(false) }
+    // The language sheet comes over the logo at rest: one still arriving lands at once.
+    LaunchedEffect(languages) { if (languages) logo.settle() }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap3), horizontalArrangement = Arrangement.End) {
@@ -98,18 +160,15 @@ private fun WelcomeStep(button: @Composable () -> Unit) {
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = K.gap5),
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    AppIcon(96.dp)
+                    SetupLogoSpot(logo, 0, 96.dp)
                     Spacer(Modifier.height(K.gap6))
                     Text(
                         T("Welcome to Kav", "ברוכים הבאים לKav"),
                         style = K.type.largeTitle, textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(K.gap3))
-                    // True as the code is: the location finds what's near (Live, the nearest station, search sees only
-                    // the town) and plans the rider's own trips on Kav's server, and nothing else.
                     Text(
-                        T("No account needed. Your location only finds what's near you and plans your trips.",
-                            "בלי חשבון. המיקום שלכם משמש רק כדי למצוא מה שקרוב אליכם ולתכנן את הנסיעות שלכם."),
+                        T("Public transit, no noise.", "תחבורה ציבורית, בלי רעש."),
                         style = K.type.subhead, color = K.textSecondary, textAlign = TextAlign.Center,
                     )
                 }
@@ -127,11 +186,16 @@ private fun WelcomeStep(button: @Composable () -> Unit) {
 // One step of setup: its title and its choices scroll, and its button stays at the bottom, in the same place on every
 // step. The choices sit as on Settings' pages.
 @Composable
-private fun SetupStep(title: String, button: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun SetupStep(title: String, logo: SetupLogo, page: Int, button: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = K.gap1)) {
             Spacer(Modifier.height(K.gap6))
-            Text(title, style = K.type.largeTitle, modifier = Modifier.padding(horizontal = K.gap3).padding(bottom = K.gap2))
+            // The logo that came from Welcome on the title's line, before it in the reading direction, as tall as the line.
+            Row(Modifier.padding(horizontal = K.gap3).padding(bottom = K.gap2), verticalAlignment = Alignment.CenterVertically) {
+                SetupLogoSpot(logo, page, 36.dp)
+                Spacer(Modifier.width(K.gap3))
+                Text(title, style = K.type.largeTitle)
+            }
             Spacer(Modifier.height(K.gap3))
             content()
             Spacer(Modifier.height(K.gap6))

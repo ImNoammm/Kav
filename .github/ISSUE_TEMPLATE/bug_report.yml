@@ -1,5 +1,5 @@
 name: Bug report / דיווח על באג
-description: Something in Kav doesn't work the way it should. / משהו ב-Kav לא עובד כמו שצריך.
+description: Something in Kav doesn't work the way it should. / משהו בKav לא עובד כמו שצריך.
 title: "bug: "
 labels: [bug]
 body:
@@ -10,7 +10,7 @@ body:
         Opened from Kav, the version, Android, phone and setup at the bottom are filled in if you chose to add them.
 
         תודה על הדיווח. אפשר לכתוב באנגלית או בעברית, מה שנוח לכם.
-        אם פתחתם את הטופס מתוך Kav ובחרתם להוסיף את הפרטים, הגרסה, ה-Android, הטלפון וההגדרות למטה כבר מולאו.
+        אם פתחתם את הטופס מתוך Kav ובחרתם להוסיף את הפרטים, הגרסה, הAndroid, הטלפון וההגדרות למטה כבר מולאו.
   - type: textarea
     id: what
     attributes:

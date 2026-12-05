@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Kav's PayBridge answers only apps that hold this, and only Kav's own key can give it. Both apps declare it, so it
+         exists whichever was installed first. -->
+    <permission
+        android:name="${kavPackage}.permission.PAY_BRIDGE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${kavPackage}.permission.PAY_BRIDGE" />
+
+    <queries>
+        <!-- Kav, which it reads its state from and brings back to the front. -->
+        <package android:name="${kavPackage}" />
+        <!-- The payment apps whose ticket screens it reads, to check each is signed by its own maker (TicketReader.genuine). -->
+        <package android:name="co.hopon.client" />
+        <package android:name="com.egged.egg" />
+    </queries>
+
+    <!-- No screen of its own and no launcher icon: Kav sets it up, and Android's settings turn it on or off. -->
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+        <!-- The ticket reader (TicketReader.kt): the payment app's ticket screens only, off until the rider turns it on in
+             Android's accessibility settings after Kav's own sheet. It also draws the button back to Kav over that app. -->
+        <service
+            android:name=".TicketReader"
+            android:exported="true"
+            android:label="@string/reader_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/ticket_reader" />
+        </service>
+    </application>
+</manifest>

@@ -25,6 +25,10 @@ object MapFile {
     // Buildings standing up in 3D on the standard map, close in (Settings, Map).
     var buildings3d by mutableStateOf(false)
 
+    // Kav's own map kept on this phone (Prefs.keepMap): only then does its file come by itself. Null while setup hasn't
+    // asked.
+    var keep by mutableStateOf<Boolean?>(null)
+
     private val openFreeMap = mapOf(
         Type.LIBERTY to MapTileProvider.OpenFreeMap("liberty", lightGround = true),
         Type.BRIGHT to MapTileProvider.OpenFreeMap("bright", lightGround = true),
@@ -48,17 +52,25 @@ object MapFile {
     fun init(ctx: Context) {
         MapPacks.init(ctx.applicationContext.filesDir)
         watch(ctx.applicationContext)
+        if (keep == false) MapPacks.STANDARD.remove(ctx.applicationContext.filesDir)
         fetch(ctx)
+    }
+
+    // The rider's answer, in setup or in Settings: the file starts coming, or what there is of it goes at once.
+    fun keep(ctx: Context, on: Boolean) {
+        keep = on
+        if (on) fetch(ctx) else MapPacks.STANDARD.remove(ctx.applicationContext.filesDir)
     }
 
     // The network Kav is on now is metered (mobile data), as the phone said last.
     @Volatile private var metered = true
     private var watching = false
 
-    // The map picked comes to the phone by itself when its pack does (MapTileProvider.fetchesPack), on a network that
-    // isn't metered: as Kav opens, when the map is picked, and when the network changes, which also ends a failed
-    // download's pause.
+    // The map picked comes to the phone by itself when its pack does (MapTileProvider.fetchesPack) and the rider keeps it,
+    // on a network that isn't metered: as Kav opens, when the map is picked, and when the network changes, which also
+    // ends a failed download's pause.
     fun fetch(ctx: Context) {
+        if (keep != true) return
         provider().takeIf { it.fetchesPack }?.pack?.fetchByItself(ctx.applicationContext.filesDir) { metered }
     }
 

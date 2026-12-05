@@ -8,7 +8,7 @@ editLink: false
 
 Kav has no ads, no account, no analytics and no crash reporting. Nothing in it reports on how you use it. This page
 lists every place the app talks to, and what each one gets. It applies to the Kav app from
-[GitHub](https://github.com/ImNoammm/kav/releases), Kav's server and this website.
+[GitHub](https://github.com/ImNoammm/kav/releases), its Kav payments app, Kav's server and this website.
 
 ## Kav's server
 
@@ -55,21 +55,23 @@ you visit:
   sends Israel's whole list, and your lines are found in it on your phone, so it learns nothing of your trip. Google Maps is asked about each ride of a trip you open, at most every five minutes: it
   gets the stop you board at and the stop you leave at, without a key or an account. For these requests only, Kav keeps
   the cookies Google sets (as a browser would), on your phone.
-- **How busy**, from the source you pick in setup or Settings (new installs start on Kav's; an install from before Kav 5
+- **How busy**, from the source you pick in Settings (new installs start on Kav's; an install from before Kav 5
   keeps the choice it had). Kav's: whichever source your live buses come from, Kav's server (or your own, when your live
   buses come from it) is asked how busy the lines you look at usually are, so it learns which lines; the levels come from
   the Ministry of Transport's count of Rav-Kav taps, and nothing goes to Google. Google's: Google Maps is asked about the
   stop you board at while a trip, navigation or a line's page is open, at most every ten minutes, with the same cookies.
   The first time for a stop, it's also asked for directions from that stop to one further along the line, which is how
   Kav finds Google's own id for it.
-- **Searching for a place**: Google or OpenStreetMap's Photon search, whichever you choose in setup or Settings,
+- **Searching for a place**: Google or OpenStreetMap's Photon search, whichever you choose in Settings,
   without a key, an account or cookies. It gets what you typed and the area around you: with private search
-  (on by default) only the center of your town, or a place you pick. House numbers neither finds are looked up on
-  GovMap, the Survey of Israel's map, with just the typed text.
+  (on by default) only the center of your town, or a place you pick. If your search provider doesn't find a house number,
+  Kav looks it up on GovMap, the Survey of Israel's map. If Exact house numbers is on, Kav also asks GovMap to check the
+  address. In both cases GovMap gets only what you typed.
 - **Photos of stops and places, and Street View**: Google, for the stop or place being shown (a place's name and where it
   is), unless photos are off in Settings. Each photo is kept on your phone once it's fetched.
 - **Train times and platforms**: Israel Railways, with the two stations and the day, when you open that card or trip.
-- **Satellite map**: Esri, for the area on screen. Its names come from Kav's own map on your phone.
+- **Satellite map**: Esri, for the area on screen. Its names come from Kav's own map, on your phone or read from GitHub
+  (below).
 - **GovMap streets and aerial maps**: the Survey of Israel, for the area on screen. These maps load online,
   and are not saved as offline maps.
 - **OpenFreeMap maps** (Liberty, Bright, Dark and Fiord): OpenFreeMap, for the area on screen, until you download them in
@@ -83,87 +85,98 @@ instead of yours, and the proxy sees which services Kav connects to. Its address
 
 ## GitHub
 
-Kav downloads its offline map, the OpenFreeMap maps if you ask for them, the timetable and its own updates from GitHub,
+Kav downloads its offline map if you keep it on your phone (in setup or Settings), the OpenFreeMap maps if you ask for them, the timetable and its own updates from GitHub,
 and checks GitHub for a new version each time it opens, unless both "New version alerts" and "Automatic updates" are off in Settings; daily timetable updates can be turned off there too. Once a day it also reads the
 signed search recipe Vela Maps publishes on GitHub. GitHub sees your IP address for these downloads, not where you look.
-Until the offline map is downloaded, the preview of it in setup and in Settings is read from GitHub for one spot in Tel
-Aviv.
+Until the offline map is on your phone, or if you don't keep it there, Kav's map is read from GitHub a piece at a time as
+you look at it, so GitHub sees roughly the area you view. The preview in Settings uses the same map for
+one spot in Tel Aviv.
 
 Report a bug and Ask for a feature in Settings open GitHub's forms blank. For a bug, Kav first shows what it can add
 (its version, Android's, your phone's model and Kav's setup) and adds them only if you choose to.
 
-## Rav-Pass
+## Rav-Pass and egg {#rav-pass}
 
-You can't pay inside Kav. Paying with Rav-Pass is one setting, Pay with Rav-Pass on the Paying page in Settings, off
-until you turn it on. Turning it on asks Android for two permissions in a row: showing over other apps, used only for a
-small button back to Kav over Rav-Pass while you pay, and Kav's ticket reader, an accessibility service that reads only
-Rav-Pass's ticket screens and the few lines named below. The button needs Android 12L or newer and the reader Android 11
-or newer; an older phone pays without them. It counts as on only once both are granted, and then everything that comes
-with it is on, with no separate switches: the Pay buttons, the button back to Kav, the ticket read into Kav, Kav coming
-back by itself after a bus ticket bought from its Pay button, and a quiet notification while a ticket is live. Turning
-it off removes all of that, stops the reader, and deletes the tickets and the ride history Kav kept.
+You can't pay inside Kav. Choose Rav-Pass or egg under Payment app on the Paying page in Settings. Paying is off on a
+new install. On Android 11 or newer, turning on Pay with Rav-Pass or Pay with egg asks you to install Kav payments
+and turn it on in Android's accessibility settings. Kav payments uses that service to read tickets and draw the small
+button back to Kav. Kav itself has no accessibility service and doesn't ask to show over other apps. On Android 8
+through 10, the Pay buttons open your payment app without Kav payments, the reader or the button back.
 
-The Pay buttons, on the home screen and on each ride of a trip, open the Rav-Pass app on your phone so you can pay
-there. Kav tells it only which of its screens to open (bus, train or light rail), nothing about you or your trip, and
-asks no server anything for it. Settings opens places in your Rav-Pass account (your profile, payment cards, discount
-profile and others) the same way, and tells Rav-Pass nothing else. What you do in Rav-Pass is between you and HopOn, the
-company that makes it.
+Kav from GitHub carries the Kav payments installer and checks its SHA-256 against the value packed with it before
+handing it to Android's installer. Android may first ask you to allow Kav to install unknown apps. Kav uses that
+permission for Kav payments and its own updates. If a Kav update needs a newer Kav payments, paying setup offers the
+packed update. Android may still ask you to confirm. The F-Droid build opens the store for Kav payments instead of
+packing it.
 
-To set paying up, Kav checks on your phone whether Rav-Pass is installed. If it isn't, Kav's setup popup offers one way
-to get it, by what the phone has: Rav-Pass's page in the Play Store, else in Aurora Store, else on APKMirror in your
-browser. That store or website sees your IP address, as any would.
+If you had paying on before updating, on Android 11 or newer Kav opens the setup popup once when it finds Kav payments
+is missing or needs an update. Paying works again once the chosen payment app is installed, Kav payments is ready
+and its reader is on. Kav can then show a quiet notification while a ticket is live.
 
-Kav draws the button back to Kav over Rav-Pass after you tap Pay, and when you open a Rav-Pass place from Kav's
-Settings. For this button Kav reads nothing of Rav-Pass's screen but where its scanner, codes and top bar buttons are,
-through the ticket reader. The button takes no touch but its own, and you can drag it anywhere except over those.
+Turning off paying removes the Pay buttons, the button back and the ticket notification, stops the reader, and deletes
+the tickets and ride history Kav kept. Kav payments stays installed. You can open its App info from Remove Kav payments
+on the Paying page and uninstall it there. Uninstalling Kav also leaves Kav payments installed, but its reader turns
+itself off.
 
-### Tickets from Rav-Pass
+The Pay buttons, on the home screen and on rides where you can pay, open the chosen payment app so you can pay there.
+Kav tells it only which screen to open (bus, train or light rail), shares nothing about you or your trip with it, and
+asks no server for it. Settings opens places in your payment account (your profile, payment cards, discount profile
+and others) the same way.
 
-Kav's ticket reader is an Android accessibility service, and Android lets it watch Rav-Pass alone. It reads Rav-Pass's
-ticket screens (the one that says your ride is paid, and the ticket for inspection when you open it) whenever one is
-open: the line, the stations, the time, the ticket number, the passengers' names and the ticket's code. It reads the code
-from a picture of the screen (from Android 14, of Rav-Pass's window only), taken each time a ticket screen changes until
-every code is read, and let go at once.
+To set paying up, Kav checks on your phone whether the chosen payment app is installed. If it isn't, Kav's setup popup
+offers its page in the Play Store, else in Aurora Store. If neither is available, it offers Rav-Pass's APKMirror page or
+egg's Play Store page in your browser. That store or website sees your IP address, as any would.
 
-Besides the ticket screens, it reads only these few lines, and nothing else on those screens:
+Kav payments draws the button back to Kav over the chosen payment app when Kav opens a Pay or Settings link there.
+For this button the reader checks only where the scanner, codes and top bar buttons are. The button takes only touches
+on itself, and you can drag it out of the way.
 
-- the bar on Rav-Pass's scan and train screens that says you have no active ticket, so Kav ends the tickets it kept for
-  those rides;
-- the fare's distance and the price Rav-Pass quotes on the screen where you approve a bus ride, kept with the ticket you
-  then buy and in the ride history;
-- your discount profile's name on Rav-Pass's Profile tab, only within two minutes of tapping Get it from Rav-Pass under
-  Fare profile. Kav sets your fare profile from it and keeps it on this phone only.
+### Tickets from Rav-Pass and egg {#tickets-from-rav-pass}
 
-On every other Rav-Pass screen, like signing in or your card, it reads no text and takes no picture: it only looks at
-how the screen is built, to tell which screen it is and where its scanner, codes and top bar buttons are, so the button
-back to Kav never sits on them. In every other app it reads nothing. It can tell which app is in front, so that it never
-acts under another app or the notification shade.
+Android sends Kav payments events from Rav-Pass and egg. The reader uses only events from the payment app you chose in
+Kav and checks that the app is signed by its own maker. On a recognized ticket screen (the one that says your ride is
+paid or the ticket for inspection), it reads whichever details are available: the line, the stations, the time, the
+ticket number, the passengers' names and the ticket's code. To read the code, it takes a picture of the payment app's window
+on Android 14 or newer, or of the display on Android 11 through 13. It decodes only the code areas and lets the picture
+go at once.
 
-It taps one thing, Rav-Pass's ticket drawer, which it opens once right after a purchase so the code can be read, and
-once after you tap Open in Rav-Pass on a ticket in Kav. On a ticket for several passengers it also moves Rav-Pass's list
-of tickets on to each passenger's card to read its code, then back to the first. After Kav opens one of Rav-Pass's
-screens that sit over its Profile tab (Discount profile, Passengers, Coupons, Support, Payment cards), the reader
-notices that tab coming up after a Back and brings you to Kav at once. It never buys, confirms or types.
+Besides the ticket screens, it reads only these few lines:
 
-When you turn the reader on, Android warns that it would get full control of your phone: that it could read everything
-on the screen, show things over other apps, and act in apps for you. Android shows this warning for every accessibility
-service, whatever it does. Kav's reader asks for less: Android tells it only about Rav-Pass, it can make no gestures or
-key presses, and it draws nothing on the screen (the button back to Kav uses the other permission). Reading no more than
-this page says is up to Kav's own code, which anyone can check.
+- the bar that says you have no active ticket, so Kav ends the tickets it kept for that kind of ride;
+- the fare's distance and the quoted price on the screen where you approve a bus ride, kept with the ticket you then
+  buy and in the ride history;
+- the name of your discount profile on the payment app's Profile tab, only within two minutes of tapping Get it from
+  Rav-Pass or Get it from egg under Fare profile. If it matches a fare profile Kav knows, Kav sets that profile.
+  A backup you save can include the chosen fare profile.
 
-What it reads stays on your phone, and isn't sent anywhere by Kav or put in backups. A ticket is kept until it ends (6
-hours after a bus ticket's time, 3 after a light rail ticket's, 4 after a train entrance, or when its exit is read, and
-an hour after a train exit is read), until Rav-Pass shows you have no active ticket of that kind, or until you turn off
-Pay with Rav-Pass. After a ticket ends, its ride stays on your phone, in the ride history on the Paying page and in
-Home's monthly summary: the line, the stations, the time, how many passengers, the fare's distance and the price
-Rav-Pass quoted, never the ticket's code, its number or the passengers' names. The ride history is deleted only when you
-tap Clear history there or turn off Pay with Rav-Pass. Turning the reader off in Android's accessibility settings stops
-the reading; what was already read is deleted when the ticket ends, and its ride stays in the history. An extension you
-switch on can reach your tickets, your ride history and the reader too ([Extensions](#extensions)).
+On other screens of the chosen payment app the reader looks at the layout to recognize the screen and place the button
+back to Kav. It reads no screens in other apps. Before taking a picture or bringing you back, it checks that the payment
+app's window is in front.
 
-After a bus ticket bought from Kav's Pay button, Kav comes back to the front by itself once the ticket's code is read, or
-a few seconds after Rav-Pass says it's done, and opens on the ticket. While the reader is on, Android keeps Kav running
-in the background.
+It taps only the payment app's ticket drawer, once after a purchase it sees and once after you tap Open in Rav-Pass or
+Open in egg on a ticket in Kav. For several passengers it also moves through the ticket cards to read their codes,
+then back toward the first. After Kav opens one of the payment app's pages over its Profile tab (Discount profile,
+Passengers, Coupons, Support, Payment cards), the reader brings you to Kav when it sees the Profile tab again. It never
+buys, confirms or types. The service doesn't request gestures or key events.
+
+Kav payments passes what it reads to Kav on the phone through an Android content provider. It also asks Kav for the
+chosen payment app and the settings and state it needs for reading and drawing the button. Kav checks the caller's
+package name, signing certificate and a permission reserved for apps signed with the same key. Kav payments checks
+the provider's package name and signing certificate before it calls it.
+
+Kav keeps tickets and ride history on your phone and leaves both out of backups. The built-in reader and ride history
+stay offline. Kav keeps a bus ticket for 6 hours, a light rail ticket for 3 and a train entrance for 4, from the time
+shown or the time it was read. Reading a train exit ends its entrance ticket, and Kav keeps the exit for an hour
+after reading it. A ticket can also end when the payment app shows there is no active ticket of that kind or when you
+turn off paying. After a ticket ends, its ride stays on your phone, in the ride history on the Paying page and in Home's
+monthly summary. Kav keeps the line, stations, time, passenger count, fare distance and quoted price there, without the
+ticket code, number or passenger names. You can delete the ride history with Clear history or by turning off paying.
+Turning the reader off in Android's accessibility settings stops new readings. The tickets already read still expire
+and the ride history stays. An extension you switch on can reach the tickets and history Kav keeps
+([Extensions](#extensions)).
+
+After a bus ticket bought from Kav's Pay button, Kav comes back by itself once the code is read, or a few seconds
+after the payment app says it's done, if its ticket screen is still in front. Kav opens on the ticket.
 
 ## Extensions
 
@@ -175,12 +188,13 @@ Kav adds that source the first time you open Settings › Extensions or add a so
 it on.
 
 **What Kav asks for them.** For a source on GitHub, when you add it, and each time Kav's background check runs or you
-tap Check now, Kav asks GitHub's public API for the repository's latest release, without signing in. It's a conditional
+tap Check now, Kav asks GitHub's API for the repository's latest release. For public repositories, it does this without
+signing in. For a private repository, it sends the access token you provided to GitHub. It's a conditional
 request, so GitHub sends the release again only when it has changed. When there's a newer bundle, Kav downloads it from
 GitHub. For a source whose bundle has no picture of its own, Kav also asks GitHub for the picture of the repository's
-owner. Nothing about you or your trips goes with these requests. GitHub sees your IP address and which repository is
-asked for, as with any web request. Kav doesn't check a bundle file you added from your phone for updates. Kav reads its
-own source from GitHub the same way. In the same check, and when you tap Check now, Kav asks GitHub for its security
+owner. Nothing else about you, and nothing about your trips, goes with these requests. GitHub sees your IP address and
+which repository is asked for, as with any web request. Kav doesn't check a bundle file you added from your phone for
+updates. Kav reads its own source from GitHub the same way. In the same check, and when you tap Check now, Kav asks GitHub for its security
 block list, as it does for its own updates; nothing about you goes with it. With the list's switch off, Kav doesn't ask
 for it or apply it. Today the list is empty. While Add a source is open, Kav asks this website, at most once a day, for
 the [community list](/community) and its sources' pictures, to suggest a few sources there; nothing about you goes with
@@ -189,8 +203,8 @@ it, and this website keeps no access logs.
 **What an extension can reach.** Every extension comes in off. Its page lists, under Details, what its publisher
 declares it does. Once you switch one on, it runs at once, inside Kav, with full access, whatever its page says:
 anything Kav can do, it can do. That includes your location, the camera, notifications and the internet, everything Kav
-keeps on your phone (your places, favorites, recent trips and settings, and tickets and the ride history read from
-Rav-Pass), and Kav's ticket reader while it's on. It can send any of this to any server, and that server gets your IP
+keeps on your phone (your places, favorites, recent trips and settings, and tickets and ride history from
+Rav-Pass or egg). It can send any of this to any server, and that server gets your IP
 address too. Kav can't limit or see what an extension does.
 
 For each extension, Kav keeps a log on your phone, shown on its page: the lines the extension writes there itself, and
@@ -210,8 +224,8 @@ Glyph alerts and trip progress on supported Nothing phones run on the phone and 
 ## This website
 
 kavapp.link uses no cookies, no analytics and no fonts or scripts from anyone else, and keeps no access logs. The
-Download button and the version history ask GitHub's API for the latest release from your browser, so GitHub sees that
-request. The APK itself downloads from GitHub.
+Download button and version history use the release list your browser requests from GitHub, so GitHub sees that request.
+The APK itself downloads from GitHub.
 
 ## Questions
 

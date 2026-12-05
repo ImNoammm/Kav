@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ImNoammm/kav/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ImNoammm/kav?label=release&color=9ABEFF"></a>
+  <a href="https://github.com/ImNoammm/kav/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ImNoammm/kav?label=release&color=C8A8FF"></a>
   <img alt="Android 8.0 or newer" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white">
   <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-lightgrey"></a>
 </p>
@@ -82,7 +82,7 @@ Installing, using Kav and running your own server are all covered on
   sends the whole country's list, so it never learns your lines.
 - How busy your next bus usually is, from Kav's server by the Ministry of
   Transport's count of Rav-Kav taps, or as Google Maps predicts it, or not at
-  all: your choice in setup or Settings. A live bus's card says what kind of bus
+  all: your choice in Settings. A live bus's card says what kind of bus
   it is.
 - A line's page says how late it usually runs at that time of the week.
 - Your own HTTP or SOCKS5 proxy for everything Kav asks for, so the services it
@@ -91,15 +91,16 @@ Installing, using Kav and running your own server are all covered on
   to a `.kav` file.
 - Private search, on by default, keeps your exact location out of searches:
   Google or OpenStreetMap's Photon search sees only the center of the town
-  you're in, or a place you pick. Choose the search provider in setup or Settings.
+  you're in, or a place you pick. Choose the search provider in Settings.
   Exact house numbers, off until you turn it on, also asks GovMap, the Survey of
   Israel's map, so a typed address lands on the right house. GovMap gets only the
   typed text.
-- Pay with Rav-Pass or Egged's egg: "Pay for a ride" opens the app on its bus
-  scanner or its train or light rail section, a button over it brings you back,
-  and Kav reads your ticket off the app's screen to show it in Kav, every
-  passenger's code included, with a ride history on your phone. You can't pay
-  inside Kav, and Kav tells the app nothing about you or the ride.
+- Pay with Rav-Pass or Egged's egg: Kav opens the app to pay for a bus, train
+  or light rail ride. On Android 11 or newer, setup offers to install Kav
+  payments, the separate app that reads your ticket and draws the button back
+  to Kav. Kav shows the ticket and any passenger codes the reader finds, with a
+  ride history on your phone. You can't pay inside Kav, and Kav tells the
+  payment app nothing about you or the ride.
 - Reports a driver, a bus, an inspector or a train to the Ministry of Transport
   on its own form. Kav fills it in from your ride, and you check it and send it
   yourself. Your details stay on the phone and only go into that form.
@@ -128,35 +129,30 @@ gh attestation verify kav-5.2.apk --repo ImNoammm/kav
 
 ### If Play Protect blocks installation
 
-Kav's optional Rav-Pass ticket reader uses Android's accessibility service.
-Google's [fraud protection](https://developers.google.com/android/play-protect/warning-dev-guidance)
-can block a sideloaded app that declares this capability, even before you enable
-the reader. This protection applies in selected markets.
+Kav payments has the optional ticket reader, which is an Android accessibility
+service. Play Protect may stop its installation. If Android reports a
+verification failure and Kav can open Play Protect, Kav asks whether it
+blocked the install or you chose not to install it. If you say it was blocked,
+the setup sheet shows how to pause scanning and try again. Kav opens Play
+Protect for you and leaves the setting up to you. If you pause scanning, Kav
+reminds you to turn it back on when setup finishes or you leave it.
 
-If a warning offers **More details > Install anyway**, that lets you request
-installation despite that warning. It does not guarantee installation will succeed.
-If **App blocked to protect your device** appears with only **Got it**, there is
-no install override in that dialog, even if an earlier prompt offered one.
-
-If you trust the APK from the official links above and choose to proceed, you can
-try temporarily turning off scanning:
-
-1. Open **Play Store > profile picture > Play Protect**, then tap the **Settings** gear at the top right.
-2. Turn off **Scan apps with Play Protect**, then reopen the APK and retry.
-3. Turn scanning back on immediately afterward, whether installation worked or not.
-
-This reduces protection for all apps while it is off. The switch may be unavailable,
-and it is not a guaranteed workaround for every device or block. See
-[Google's instructions](https://support.google.com/googleplay/answer/2812853).
+After installing Kav payments, use the setup sheet to turn it on in Android's
+accessibility settings. If Android denies access, return to Kav and choose
+**Yes, Android stopped me**. Tap **Open App info** for Kav payments and choose
+**Allow restricted settings** in the three-dot menu, if Android offers it.
+Then return to Kav and turn on Kav payments in Android's accessibility settings.
 
 ### Maps and timetable
 
-Setup downloads the map (about 176 MB once) and timetable (about 6 MB) from
-GitHub. Both stay on the phone for offline use. GitHub builds the timetable
-nightly, and Kav checks for it in the background. Daily updates can be turned
-off in Settings. Until the map is downloaded, the preview of it in setup and in
-Settings is read from GitHub for one spot in Tel Aviv. Every download is checked
-against the SHA-256 the app was built with before it's used.
+Setup asks whether to keep the map on the phone (about 176 MB once, on Wi-Fi,
+in the background) and downloads the timetable (about 6 MB), both from GitHub,
+for offline use. GitHub builds the timetable nightly, and Kav checks for it in
+the background. Daily updates can be turned off in Settings. Until the map is on
+the phone, or if it isn't kept there, it's read from GitHub as you look, so
+GitHub sees roughly the area on screen. The preview in Settings uses the
+same map for one spot in Tel Aviv. Every download is checked against
+the SHA-256 the app was built with before it's used.
 
 The satellite map loads its photos from Esri as you look, so Esri sees your IP
 address and the area on screen. The OpenFreeMap maps load from OpenFreeMap the

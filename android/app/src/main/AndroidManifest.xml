@@ -43,9 +43,13 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Display over other apps, only if the rider turns it on (PayOverlay.kt): one button over Rav-Pass, after a Pay tap,
-         that brings them back to Kav. Asked at the first Pay tap or in Settings, never at install or start. -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Kav payments, the second app paying needs (it reads Rav-Pass's tickets and draws the button back to Kav), talks to
+         Kav through PayBridge, which answers only an app holding this: only an app signed by Kav's own key can. Kav holds
+         it too, to tell Kav payments that paying was turned off. -->
+    <permission
+        android:name="${applicationId}.permission.PAY_BRIDGE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.PAY_BRIDGE" />
 
     <!-- Deliberately NOT declared, and why each one is refused:
            ADVERTISING_ID            - there is no advertising
@@ -59,8 +63,14 @@
         <package android:name="co.hopon.client" />
         <!-- egg, Egged's app on the same HopOn platform, the other payment app the rider can choose (PayApp). -->
         <package android:name="com.egged.egg" />
+        <!-- Kav payments: whether it's installed, which version, and whether its reader is on (KavPay). -->
+        <package android:name="${payPackage}" />
         <!-- Zuzu, the IDF's app for soldiers, which an extension can open (a soldiers' extension pays with it). -->
         <package android:name="il.idf.zuzu" />
+        <!-- Play Protect's settings, which paying's setup opens when Play Protect blocks Kav payments (PlayProtect). -->
+        <intent>
+            <action android:name="com.google.android.gms.settings.VERIFY_APPS_SETTINGS" />
+        </intent>
         <!-- The apps that open Rav-Pass's store link, to offer the Play Store or Aurora Store for getting it (RavPass.store). -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -311,21 +321,13 @@
 
         <!-- the background check that asks GitHub for Kav's recipes and a new version, never
              because Kav opened, and what Android's installer says about an update Kav handed it -->
-        <!-- The ticket reader (TicketReader.kt): Rav-Pass's ticket screens only, read-only, off until the rider turns it on
-             in Android's accessibility settings after Kav's own sheet (TicketAskHost). -->
-        <service
-            android:name=".TicketReader"
-            android:enabled="@bool/ticket_reader"
+        <!-- What Kav and Kav payments say to each other (PayBridge.kt): Kav payments alone is answered. Android lets only
+             an app holding Kav's permission reach it; PayBridge also checks the caller's name and signer. -->
+        <provider
+            android:name=".PayBridge"
+            android:authorities="${applicationId}.paybridge"
             android:exported="true"
-            android:label="@string/ticket_reader_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/ticket_reader" />
-        </service>
+            android:permission="${applicationId}.permission.PAY_BRIDGE" />
         <!-- Quick settings: pay for a ride, or show the live ticket. On only while paying is (PayEntry.sync). -->
         <service
             android:name=".PayTile"
@@ -345,6 +347,10 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".InstallStatus"
+            android:exported="false" />
+        <!-- what Android's installer says about Kav payments, which Kav installs when paying is turned on (KavPay) -->
+        <receiver
+            android:name=".ui.KavPay$Status"
             android:exported="false" />
         <!-- an extension's alarm, set by Kav.alarm -->
         <receiver

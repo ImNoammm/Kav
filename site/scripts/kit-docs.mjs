@@ -126,7 +126,7 @@ const api = readdirSync(apiDir).filter((f) => f.endsWith('.java')).sort()
 const agent = [
   '# Building a Kav extension',
   '',
-  `Everything an AI coding agent needs to build an extension for Kav, the Android transit app for Israel, in one file. Nothing else is needed. The same file as a page: ${SITE}/docs/extensions/agent. Covers API levels 3–5. API 5 requires Kav 5.2 or newer (minKav 48).`,
+  `Everything an AI coding agent needs to build an extension for Kav, the Android transit app for Israel, in one file. Nothing else is needed. The same file as a page: ${SITE}/docs/extensions/agent. Covers API levels 3 to 5. API 5 requires Kav 5.2 or newer (minKav 48).`,
   '',
   '## What a Kav extension is',
   '',

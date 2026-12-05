@@ -508,7 +508,7 @@ internal fun weekWays(net: Net, route: Int, ends: Map<Int, Pair<Int, Int>>): Lis
     }
 }
 
-// The routes a line's page shows its way through: its own and its variants' — the other routes the timetable keeps for
+// The routes a line's page shows its way through: its own and its variants', the other routes the timetable keeps for
 // the same way of the same line, so a line whose evening or Saturday buses run on another route of the timetable still
 // shows them (issue #138). The other direction's routes stay out: the page's buttons switch to them.
 private fun wayRoutes(

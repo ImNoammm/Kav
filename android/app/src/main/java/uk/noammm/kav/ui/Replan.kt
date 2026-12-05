@@ -343,12 +343,27 @@ internal fun failureText(f: Failure, r: Transit.Resolved, now: Long): String? {
     return listOfNotNull(change, next).joinToString("") { "$it. " }.trimEnd().ifEmpty { null }
 }
 
+// What the card's one tap does, said as it turns out: with a later bus there known (next), the planner's route from here
+// is that bus or a better way, and the route is updated; with none known, it's a new route from here. The card's button,
+// the alert's line, and the card's line when the planner found none. While it asks, the button keeps its words.
+internal class ReplanWords(val button: String, val alert: String, val failed: String)
+
+internal fun replanWords(f: Failure): ReplanWords = if (f.next > 0) ReplanWords(
+    T("Update the route", "עדכון המסלול"),
+    T("Tap to update the route", "הקישו לעדכון המסלול"),
+    T("Couldn't update the route. Try again.", "המסלול לא עודכן. נסו שוב."),
+) else ReplanWords(
+    T("New route from here", "מסלול חדש מכאן"),
+    T("Tap for a new route from here", "הקישו למסלול חדש מכאן"),
+    T("Couldn't find a new route. Try again.", "לא נמצא מסלול חדש. נסו שוב."),
+)
+
 // The trip alert for a plan that stopped working, once per failure; the app's card has the new route.
 internal fun replanAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long): TripAlert? {
     val steps = buildSteps(journey.trip, journey.fromLabel, journey.toLabel)
     val f = planFailure(steps, current, journey.trip, journey.resolved, journey.chosen, fix, now) ?: return null
     val title = failureTitle(f, journey.resolved)
-    return TripAlert("replan-${f.key}", title, T("Tap for a new route from here", "הקישו למסלול חדש מכאן"), title)
+    return TripAlert("replan-${f.key}", title, replanWords(f).alert, title)
 }
 
 // On a ride's card with a change: how long after the bus the plan changes to the next one of its lines leaves there.

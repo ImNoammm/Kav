@@ -1,6 +1,6 @@
 ---
 title: מקורות מהקהילה
-description: מקורות של תוספים ל-Kav, שנוספים לרשימה אוטומטית על ידי סקריפט.
+description: מקורות של תוספים לKav, שנוספים לרשימה אוטומטית על ידי סקריפט.
 aside: false
 outline: false
 editLink: false

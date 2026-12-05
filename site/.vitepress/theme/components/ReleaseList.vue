@@ -28,7 +28,7 @@ onUpdated(reveal)
       <p class="kav-release__links">
         <a v-if="release.apk" :href="release.apk.url">{{ release.apk.name }}</a>
         <span v-if="release.apk" class="kav-muted"> · {{ megabytes(release.apk.size) }} · </span>
-        <a :href="release.url">{{ he ? 'לגרסה ב-GitHub' : 'Release on GitHub' }}</a>
+        <a :href="release.url">{{ he ? 'לגרסה בGitHub' : 'Release on GitHub' }}</a>
       </p>
     </article>
     <p v-if="!releases.length" class="kav-muted">

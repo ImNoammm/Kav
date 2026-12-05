@@ -39,7 +39,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.text.font.FontWeight
 
-val DefaultAccent = Color(0xFF9ABEFF)
+// Kav's color until the rider picks one: the presets' Violet.
+val DefaultAccent = Color(0xFFC8A8FF)
 
 // The slider's strength for a colour picked from white, about the presets'.
 private const val SLIDER_SAT = 0.42f

@@ -9,6 +9,7 @@
 
     <application>
         <receiver android:name=".InstallStatus" tools:node="remove" />
+        <receiver android:name=".ui.KavPay$Status" tools:node="remove" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" tools:node="remove" />
     </application>
 </manifest>

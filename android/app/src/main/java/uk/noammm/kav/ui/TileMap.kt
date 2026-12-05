@@ -104,8 +104,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 
 // fades: comes and goes as the stops do (TileMap's dots), so a road changed for another fades with its own stops
-// instead of going at once and leaving them behind. above: a dashed line drawn over the solid ones, for a way along a
-// road already drawn (other dashed lines go under them).
+// instead of going at once and leaving them behind.
 data class MapLine(
     val points: List<Pair<Double, Double>>,
     val colour: Color,
@@ -113,7 +112,6 @@ data class MapLine(
     val casing: Float = 0f,
     val dashed: Boolean = false,
     val fades: Boolean = false,
-    val above: Boolean = false,
 )
 
 // id: the same dot wherever it is, for one that moves, like the rider's own location: it's drawn in its new place at
@@ -182,9 +180,8 @@ private const val SRC_LINES = "kav-lines"
 private const val SRC_LINES_IN = "kav-lines-in"
 private const val SRC_LINES_OUT = "kav-lines-out"
 // Each line source's layers: dashed, casing, line. The fading ones have them twice: under the main ones, for a line that
-// stays under one of theirs, and over them (MapLine.fades). The main one has a fourth, its dashed lines over the rest
-// (MapLine.above).
-private val LINES = listOf("kav-line-dash", "kav-line-casing", "kav-line", "kav-line-dash-above")
+// stays under one of theirs, and over them (MapLine.fades).
+private val LINES = listOf("kav-line-dash", "kav-line-casing", "kav-line")
 private val LINES_IN = listOf("kav-line-in-dash", "kav-line-in-casing", "kav-line-in",
     "kav-line-in-over-dash", "kav-line-in-over-casing", "kav-line-in-over")
 private val LINES_OUT = listOf("kav-line-out-dash", "kav-line-out-casing", "kav-line-out",
@@ -254,14 +251,11 @@ private fun Style.ensureKavLayers() {
         val (dashId, casingId, lineId) = ids
         fun only(filter: Expression) =
             if (over == null) filter else Expression.all(filter, Expression.eq(Expression.get("over"), Expression.literal(over)))
-        val dashed = Expression.eq(Expression.get("dashed"), Expression.literal(true))
-        // The main source's dashed lines over the rest (MapLine.above) are its fourth layer's, after its lines.
-        fun above(on: Boolean) = Expression.all(dashed, Expression.eq(Expression.get("above"), Expression.literal(on)))
         addLayer(LineLayer(dashId, source).withProperties(
             PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(width),
             PropertyFactory.lineDasharray(arrayOf(1.5f, 2.5f)),
             PropertyFactory.lineSortKey(sort), round, join,
-        ).withFilter(only(if (over == null) above(false) else dashed)).apply { lineOpacityTransition = snap })
+        ).withFilter(only(Expression.eq(Expression.get("dashed"), Expression.literal(true)))).apply { lineOpacityTransition = snap })
         addLayer(LineLayer(casingId, source).withProperties(
             PropertyFactory.lineColor(Expression.toColor(Expression.get("casingColour"))),
             PropertyFactory.lineWidth(Expression.toNumber(Expression.get("casing"))),
@@ -274,11 +268,6 @@ private fun Style.ensureKavLayers() {
             PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(width),
             PropertyFactory.lineSortKey(sort), round, join,
         ).withFilter(only(Expression.eq(Expression.get("dashed"), Expression.literal(false)))).apply { lineOpacityTransition = snap })
-        if (over == null) addLayer(LineLayer(ids[3], source).withProperties(
-            PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(width),
-            PropertyFactory.lineDasharray(arrayOf(1.5f, 2.5f)),
-            PropertyFactory.lineSortKey(sort), round, join,
-        ).withFilter(above(true)).apply { lineOpacityTransition = snap })
     }
     // Each fade (MapDot.fade) in its own layer, so a focus coming in only changes their opacities: nothing is sent or
     // laid out again, and every frame of it is drawn at once.
@@ -553,7 +542,6 @@ private fun lineFeatures(lines: List<MapLine>, over: (MapLine) -> Boolean = { fa
             addNumberProperty("width", l.width)
             addNumberProperty("casing", l.casing)
             addBooleanProperty("dashed", l.dashed)
-            addBooleanProperty("above", l.above)
             addNumberProperty("sort", i)
             addBooleanProperty("over", over(l))
         }
@@ -1773,6 +1761,10 @@ internal object SpareMap {
     fun back() { MapPool.resting = false }
 }
 
+// Whether the map looks only at places outside Kav's maps' area (MapArrival.outside), where none of their pieces are.
+private fun outsideMaps(map: MapLibreMap?): Boolean =
+    map?.projection?.visibleRegion?.latLngBounds?.let { MapArrival.outside(it.latitudeSouth, it.longitudeWest, it.latitudeNorth, it.longitudeEast) } ?: false
+
 private val KAV_LAYERS = listOf(
     *LINES_OUT.toTypedArray(), *LINES_IN.toTypedArray(), *LINES.toTypedArray(), DOT_OUT, DOT_IN, "kav-dot", "kav-mark", "kav-mark-turn", *HALO_LAYERS.toTypedArray(), "kav-live-dot",
     MARK_OUT, TURN_OUT, GLIDE_MARK_OUT, GLIDE_TURN_OUT, "kav-live-mark", "kav-live-turn", GLIDE_MARK, GLIDE_TURN, RIDER_LAYER,
@@ -1929,6 +1921,12 @@ fun TileMap(
     // at a time. Once: a new look's style comes in under the theme's own fade. One whose streets don't come stays
     // hidden and is loaded again by itself (arrival, tries).
     var drawn by remember { mutableStateOf(false) }
+    // Whether its loading shows (the box below), so the map comes in place of it (MapReveal), not as one drawn at once.
+    val loadingShows = remember { booleanArrayOf(false) }
+    // Coming so, it comes from the box's ground: its own still, taken as soon as it has drawn, would be the map itself.
+    // Set with drawn, so the loading stays from the same frame; going: how far it has come (MapReveal).
+    var inPlace by remember { mutableStateOf(false) }
+    val going = remember { mutableFloatStateOf(0f) }
     val arrival = remember { MapArrival() }
     // Its style set again while its streets don't come, and whether a try has failed (said in its place, MapNotLoading).
     var tries by remember { mutableIntStateOf(0) }
@@ -1968,7 +1966,7 @@ fun TileMap(
         val whole = MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
             if (held[1] == true && awaiting.isEmpty()) {
                 if (!fully) held[2] = true
-                else if (!warming || held[2] == true) when (arrival.whole()) { true -> drawn = true; false -> failing = true; null -> {} }
+                else if (!warming || held[2] == true) when (arrival.whole(outsideMaps(map))) { true -> { inPlace = loadingShows[0] && !firstFrame; going.floatValue = 0f; drawn = true }; false -> failing = true; null -> {} }
             }
         }
         mapView.addOnDidFinishRenderingFrameListener(whole)
@@ -1983,7 +1981,7 @@ fun TileMap(
     val seen = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(style, drawn) {
         if (style == null || drawn) return@LaunchedEffect
-        while (!arrival.stuck(android.os.SystemClock.uptimeMillis())) {
+        while (!arrival.stuck(android.os.SystemClock.uptimeMillis(), outsideMaps(map))) {
             kotlinx.coroutines.delay(500)
             if (!inViewport || !seen.currentState.isAtLeast(Lifecycle.State.STARTED)) arrival.paused(android.os.SystemClock.uptimeMillis())
         }
@@ -1999,6 +1997,9 @@ fun TileMap(
         shownAt = android.os.SystemClock.uptimeMillis()
         onDrawn?.invoke()
         if (firstFrame) show(1f)
+        else if (inPlace) {
+            try { MapReveal.reveal { going.floatValue = it; show(MapReveal.map(it)) } } finally { inPlace = false }
+        }
         else animate(showing(), 1f, animationSpec = tween(250)) { v, _ -> show(v) }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -3115,7 +3116,7 @@ fun TileMap(
                 ?: drawRect(still.tint)
             // Before it has drawn at all, a still it came with (carryStill) rather than its ground.
             val cover = 1f - shown.floatValue
-            if (cover > 0f) still.image?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), alpha = cover) }
+            if (cover > 0f) still.image?.takeIf { !inPlace }?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), alpha = cover) }
                 ?: drawRect(ground, alpha = cover)
         })
         // A map that takes a moment to draw (a trip's page as it opens) shows it's on its way, not an empty box: Kav's
@@ -3124,11 +3125,8 @@ fun TileMap(
         if (!warming && !carryStill) {
             var slow by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); slow = true }
-            val waiting by animateFloatAsState(if (slow && !drawn && still.image == null) 1f else 0f, tween(200), label = "mapLoading")
-            // Gone at once as the map comes, so the two are never seen together.
-            if (waiting > 0f && !drawn) Box(Modifier.fillMaxSize().padding(contentPadding).graphicsLayer { alpha = waiting }, contentAlignment = Alignment.Center) {
-                androidx.compose.animation.Crossfade(failing, animationSpec = tween(200), label = "mapFailing") { if (it) MapNotLoading() else LoadingTrack() }
-            }
+            loadingShows[0] = slow && still.image == null
+            MapLoading(loadingShows[0] && !drawn || inPlace, failing, Modifier.fillMaxSize().padding(contentPadding)) { going.floatValue }
         }
 
         val tap by rememberUpdatedState(onTap)

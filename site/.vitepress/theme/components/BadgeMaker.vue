@@ -42,7 +42,7 @@ onMounted(() => {
     <template v-if="out">
       <div class="kav-badge-maker__preview">
         <a :href="withBase((he ? '/he' : '') + '/add-source') + '?' + out.link.split('?')[1]">
-          <img :src="withBase(useHebrew ? '/img/add-to-kav-he.svg' : '/img/add-to-kav.svg')" :alt="useHebrew ? 'הוספה ל-Kav' : 'Add to Kav'">
+          <img :src="withBase(useHebrew ? '/img/add-to-kav-he.svg' : '/img/add-to-kav.svg')" :alt="useHebrew ? 'הוספה לKav' : 'Add to Kav'">
         </a>
       </div>
       <p class="kav-caption">
@@ -54,7 +54,7 @@ onMounted(() => {
       <pre dir="ltr"><code>{{ out.html }}</code></pre>
       <div class="kav-badge-maker__row"><span>{{ t('The link', 'הקישור') }}</span><button type="button" class="kav-add__button" @click="copy(out.link, 'link')">{{ copied === 'link' ? t('Copied', 'הועתק') : t('Copy', 'העתקה') }}</button></div>
       <pre dir="ltr"><code>{{ out.link }}</code></pre>
-      <div class="kav-badge-maker__row"><span>{{ t('The same for Kav directly', 'אותו קישור ישירות ל-Kav') }}</span><button type="button" class="kav-add__button" @click="copy(app, 'app')">{{ copied === 'app' ? t('Copied', 'הועתק') : t('Copy', 'העתקה') }}</button></div>
+      <div class="kav-badge-maker__row"><span>{{ t('The same for Kav directly', 'אותו קישור ישירות לKav') }}</span><button type="button" class="kav-add__button" @click="copy(app, 'app')">{{ copied === 'app' ? t('Copied', 'הועתק') : t('Copy', 'העתקה') }}</button></div>
       <pre dir="ltr"><code>{{ app }}</code></pre>
     </template>
   </div>

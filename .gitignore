@@ -32,6 +32,7 @@ site/public/trailer.mp4
 # Tests
 android/app/src/androidTest/
 android/app/src/test/
+android/pay/src/test/
 server/**/test_*.py
 
 # The private key that signs the nightly timetable

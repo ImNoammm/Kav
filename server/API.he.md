@@ -1,4 +1,4 @@
-# ה-API של השרת
+# הAPI של השרת
 
 כל מה שהאפליקציה שואלת שרת של Kav, בגרסה 1. השרת של Kav עצמו הוא `server/live.py`, ואפשר להריץ עותק שלו לפי
 [server/selfhost](selfhost/README.md). גם שרת שנכתב אחרת יעבוד עם האפליקציה, כל עוד הוא עונה על הבקשות האלה. שינוי
@@ -26,8 +26,8 @@ X-Kav: <slot>.<mac>
 ```
 
 - `slot` הוא חלון עשר הדקות הנוכחי, `floor(unix seconds / 600)`.
-- `mac` הוא 32 תווי ה-hex הראשונים של `HMAC-SHA256(key, "<slot>:<path>")`, כש-`<path>` הוא הנתיב אחרי URL-decode,
-  בלי ה-query, ומתחיל ב-`/`.
+- `mac` הוא 32 תווי הhex הראשונים של `HMAC-SHA256(key, "<slot>:<path>")`, כש-`<path>` הוא הנתיב אחרי URL-decode,
+  בלי הquery, ומתחיל ב-`/`.
 - `live.py` מקבל slot שסוטה עד שלוש שעות, בשביל טלפונים שהשעון שלהם לא נכון.
 
 בשרת של Kav המפתח הוא המפתח של האפליקציה, ובשרת עם חשבונות הוא הטוקן של הטלפון. בקשה שנדחית מקבלת 404, כאילו
@@ -60,7 +60,7 @@ X-Kav-Device: <id>
 kav://server?address=<host>&invite=<code>
 ```
 
-בשרת פתוח יש ב-QR רק את הכתובת.
+בשרת פתוח יש בQR רק את הכתובת.
 
 ## כתובות {#addresses}
 
@@ -77,7 +77,7 @@ kav://server?address=<host>&invite=<code>
 | `plan/...` | מסלולים לנסיעה: ראו [תכנון מסלולים](#plan) |
 | `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz` | לוח הזמנים לשבוע, שהאפליקציה מורידה |
 | `alerts/he`, `alerts/en` | ההתראות על קווים בכל ישראל, עם כל ההודעות, בעברית או באנגלית: ראו [התראות](#alerts) |
-| `translate` (`POST`) | הודעות שהטלפון קיבל מ-Google, מתורגמות לאנגלית: ראו [תרגום](#translate) |
+| `translate` (`POST`) | הודעות שהטלפון קיבל מGoogle, מתורגמות לאנגלית: ראו [תרגום](#translate) |
 | `auth/login`, `auth/logout` (`POST`) | חיבור וניתוק של טלפון, בשרת עם חשבונות |
 
 מזהי הקווים וקודי התחנות הם של משרד התחבורה: `route_id` ו-`stop_code` של GTFS, ושניהם מספרים.
@@ -101,7 +101,7 @@ kav://server?address=<host>&invite=<code>
 - `capabilities`: השירותים שהוגדרו בשרת, גם אם כרגע הם לא פועלים. `planner` הוא `"otp"`, `"own"` (מתכנן
   ב-`PLAN_URL`) או `null`. האפליקציה מסתירה אפשרויות שלא הוגדרו בשרת.
 
-### area, follow ו-line {#area-follow-line}
+### area, follow וline {#area-follow-line}
 
 ```json
 {"at": 1793900000, "next": 1793900015, "v": [[...], ...], "lines": {"10966": [...]}}
@@ -110,7 +110,7 @@ kav://server?address=<host>&invite=<code>
 - `next`: מתי לשאול שוב, בשניות unix.
 - כל כלי רכב ב-`v` הוא `[journey, lat, lon, reported, bearing, speed]`. `journey` הוא
   `<route>_<first departure>_<vehicle>`, כמו שהמשרד קורא להם. `reported` בשניות unix, `bearing` במעלות
-  (או null), `speed` בקמ"ש (או null). מזהה הקו הוא החלק הראשון של ה-journey.
+  (או null), `speed` בקמ"ש (או null). מזהה הקו הוא החלק הראשון של הjourney.
 - `lines`: הקווים שבתשובה, כמו ב[תכנון מסלולים](#plan).
 
 `area` מחזיר 400 על תיבה שצלע שלה גדולה מ-0.4 מעלות (בערך עיר). `area` ו-`line` מחזירים 503 כל עוד אין תמונת מצב
@@ -140,14 +140,14 @@ kav://server?address=<host>&invite=<code>
 
 לוח הזמנים של האפליקציה לשבעה ימים מהיום, שהטלפונים לוקחים במקום השבוע שהגיע איתם.
 `manifest.json` הוא `{"format": "KAV6", "from": "<first day>", "days": 7, "sha256": "<of il.kav.gz>", "size": <bytes>}`.
-`manifest.json.sig` היא חתימת ECDSA P-256 SHA-256 שלו, ב-base64, במפתח של השרת עצמו (המפתח הציבורי מופיע בשדה
-`bundleKey` ב-`status`). ה-ETag של `il.kav.gz` הוא ה-sha256 שב-manifest, ולטלפון שכבר יש לו אותו הוא עונה 304.
+`manifest.json.sig` היא חתימת ECDSA P-256 SHA-256 שלו, בbase64, במפתח של השרת עצמו (המפתח הציבורי מופיע בשדה
+`bundleKey` ב-`status`). הETag של `il.kav.gz` הוא הsha256 שבmanifest, ולטלפון שכבר יש לו אותו הוא עונה 304.
 
 ### התראות (alerts) {#alerts}
 
 כל ההתראות על קווים בישראל, עם כל ההודעות, כדי שהטלפון ימצא בעצמו את הקווים שלו: ככה השרת אף פעם לא יודע
 באילו קווים מישהו נוסע (`server/alerts.py`, מפיד GTFS-Realtime, ראו [הרצה על השרת שלי](selfhost/README.md#line-alerts)).
-ללקוח שתומך ב-gzip היא נשלחת דחוסה (הלקוח של אנדרואיד תומך), בערך 70 KB.
+ללקוח שתומך בgzip היא נשלחת דחוסה (הלקוח של אנדרואיד תומך), בערך 70 KB.
 
 ```json
 {"at": 1794226400, "lang": "en", "source": "gtfsrt",
@@ -172,7 +172,7 @@ kav://server?address=<host>&invite=<code>
 ### תרגום (translate) {#translate}
 
 `POST /live/v1/translate`, חתום, עם `{"texts": ["...", ...]}` (עד 20 טקסטים, כל אחד עד 4000 תווים), מחזיר
-`{"texts": [...]}` באנגלית, באותו סדר. כש-Kav באנגלית, האפליקציה שולחת לשם את ההודעות שהיא הביאה בעצמה מ-Google.
+`{"texts": [...]}` באנגלית, באותו סדר. כשKav באנגלית, האפליקציה שולחת לשם את ההודעות שהיא הביאה בעצמה מGoogle.
 אלה התראות ציבוריות, ושום דבר מהנסיעה לא נשלח איתן. השרת משתמש באותו מתרגם ובאותו אחסון כמו רשימת ההתראות באנגלית.
 400 על טקסטים שחורגים מהמגבלות, 503 כשבקשה אחרת באמצע תרגום, 502 כשהמתרגם לא עונה, ו-404 בשרת בלי מתרגם.
 
@@ -235,7 +235,7 @@ GET /live/v1/plan/<from lat>,<from lon>,<to lat>,<to lon>/<unix seconds><way>[/<
     לאותה תחנה, כל אחד נסיעה עם `next` משלו (ו-`before`), ו-`arr` הוא null כשהמתכנן לא ציין.
 - **`shape`**: polyline בקידוד של Google, ברמת דיוק 5.
 - **`stops`**: `[code, name, lat, lon, platform]`: קוד, שם, קו רוחב, קו אורך, רציף.
-- **`lines`**: מספר, יעד, עיר היעד, מוצא, עיר המוצא, מזהה מפעיל, סוג הקו ב-GTFS ושם ארוך, בתור
+- **`lines`**: מספר, יעד, עיר היעד, מוצא, עיר המוצא, מזהה מפעיל, סוג הקו בGTFS ושם ארוך, בתור
   רשימה: `[number, destination, destination's city, origin, origin's city, agency id, GTFS route type, long name]`.
 - **`agencies`**: השמות של המפעילים, לפי מזהה מפעיל.
 - **`errors`**: קודי שגיאות הניתוב של OpenTripPlanner (`NO_TRANSIT_CONNECTION`, `OUTSIDE_SERVICE_PERIOD`, ...).
@@ -249,7 +249,7 @@ GET /live/v1/plan/<from lat>,<from lon>,<to lat>,<to lon>/<unix seconds><way>[/<
 |---|---|
 | `POST /api/share` (חתום, כמו למעלה) | `{"trip": {...}, "days": 3 \| 7 \| 30, "card": "<base64 JPEG>"}` → 201 `{"url": "https://<server>/<code>", "expiresAt": <unix seconds>}` |
 | `GET /api/share/<code>` (לכל אחד) | הנסיעה כמו ששותפה, או 410 אחרי שפג התוקף שלה |
-| `GET /<code>` (לכל אחד) | הדף של הנסיעה, שפותח אותה ב-Kav או באפליקציית התחבורה של מי שפתח |
+| `GET /<code>` (לכל אחד) | הדף של הנסיעה, שפותח אותה בKav או באפליקציית התחבורה של מי שפתח |
 | `GET /t/<code>.jpg` (לכל אחד) | התמונה שהצ'אט מציג עם הקישור |
 
 ה-`data` של הנסיעה הוא בפורמט של האפליקציה, ו-`from` ו-`to` הם `"<lat>,<lon>"`. קוד הוא 7 אותיות וספרות. האפליקציה

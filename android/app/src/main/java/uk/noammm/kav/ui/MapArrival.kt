@@ -7,7 +7,9 @@ package uk.noammm.kav.ui
 // and then failed to be checked online keeps its picture, so it isn't counted as failed. A source whose file can't be
 // read at all sends no news and never gets a whole frame: heard nothing for STUCK_MS while no piece is on its way, it's
 // stuck. A piece on its way isn't silence: on a slow connection one can take far longer than STUCK_MS (MapLibre's HTTP
-// client gives up only after 10 s with no byte at all), and a try (anew) would throw it away.
+// client gives up only after 10 s with no byte at all), and a try (anew) would throw it away. Looked at outside the
+// maps' area (outside), MapLibre asks for no piece at all, as a map file's own bounds say it has none there: no news
+// there is the map as it is, empty, not a map that's stuck.
 internal class MapArrival {
     enum class News { ASKED, CAME, FAILED, BUSY }
 
@@ -49,8 +51,9 @@ internal class MapArrival {
 
     // A whole frame: true when it shows the streets, false when pieces in it failed, null when no piece of the style
     // has come or failed yet: just after a style is set, MapLibre can call a frame whole before it has asked for any.
-    fun whole(): Boolean? {
-        if (!any) return null
+    // Outside the maps' area, with none asked, it is whole as it is.
+    fun whole(outside: Boolean = false): Boolean? {
+        if (!any) return if (outside && asked.isEmpty()) true else null
         failing = failed.isNotEmpty()
         return !failing
     }
@@ -60,7 +63,8 @@ internal class MapArrival {
 
     // MapLibre says nothing of a piece it stops asking for (one the camera moved away from), so one asked
     // IN_FLIGHT_MS ago no longer counts as on its way.
-    fun stuck(now: Long) = failing || now - heardAt >= STUCK_MS && asked.values.none { now - it < IN_FLIGHT_MS }
+    fun stuck(now: Long, outside: Boolean = false) = failing ||
+        !(outside && !any && asked.isEmpty()) && now - heardAt >= STUCK_MS && asked.values.none { now - it < IN_FLIGHT_MS }
 
     // Not drawing for now (Kav out of sight, the map scrolled away): no news isn't a sign of being stuck.
     fun paused(now: Long) { heardAt = now }
@@ -70,6 +74,17 @@ internal class MapArrival {
         // directory with each piece), which come before any piece is asked for.
         const val STUCK_MS = 10_000L
         const val IN_FLIGHT_MS = 120_000L
+
+        // Where Kav's maps have pieces, all of them together: the bounds in the headers of its own map's file
+        // (34.15 to 35.95 east, 29.45 to 33.35 north) and of OpenFreeMap's (34.00 to 35.92, 29.44 to 33.45), and GovMap's.
+        private const val WEST = 34.0
+        private const val SOUTH = 29.4
+        private const val EAST = 35.95
+        private const val NORTH = 33.46
+
+        // A view that takes in none of that area.
+        fun outside(south: Double, west: Double, north: Double, east: Double) =
+            north < SOUTH || south > NORTH || east < WEST || west > EAST
 
         // The wait before the next try, after the tries already failed: 2, 4 and 8 seconds, then every 15 while the
         // map is on screen, so it shows within moments of its pieces being reachable again.

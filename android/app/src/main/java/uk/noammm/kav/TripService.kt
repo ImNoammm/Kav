@@ -109,6 +109,14 @@ class TripService : Service() {
         return START_STICKY
     }
 
+    // The arrival line is measured for the font size and the way the row reads (arrive()), which the notice itself
+    // doesn't hold: a change of either posts it again, or the line stays as measured until the trip moves on.
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        shown = null
+        post(force = true)
+    }
+
     override fun onDestroy() {
         Speaker.shutdown()
         handler.removeCallbacksAndMessages(null)
@@ -453,6 +461,21 @@ class TripService : Service() {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) live(ctx, n, accent, pay) else compat(ctx, n, accent, pay)
         }
 
+        // The arrival line as it fits beside the title on one row: measured as Android draws it there, 12 sp in the
+        // system's body font at the phone's font size, against the 72 dp it allows (arrivalLine).
+        private fun arrive(ctx: Context, n: TripNotice): String {
+            val m = ctx.resources.displayMetrics
+            val system = android.content.res.Resources.getSystem()
+            val family = system.getIdentifier("config_bodyFontFamily", "string", "android").takeIf { it != 0 }
+                ?.let { runCatching { system.getString(it) }.getOrNull() } ?: "sans-serif"
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = android.graphics.Typeface.create(family, android.graphics.Typeface.NORMAL)
+                textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12f, m)
+            }
+            return arrivalLine(n, paint::measureText, android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, 72f, m),
+                rtlRow = system.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
+        }
+
         // "Pay" or "Show ticket", through Kav's own screen (PayEntry).
         private fun payAction(ctx: Context, pay: TripPay): Pair<String, PendingIntent> =
             if (pay.ticket != null) T("Show ticket", "הצגת הכרטיס") to PayEntry.pending(ctx, PayEntry.ticket(ctx, pay.ticket), 5)
@@ -487,7 +510,7 @@ class TripService : Service() {
                 .setSmallIcon(R.drawable.ic_trip_notice)
                 .setContentTitle(n.title)
                 .setContentText(n.text)
-                .setSubText(n.arrive)
+                .setSubText(arrive(ctx, n))
                 .setLargeIcon(Icon.createWithBitmap(plateIcon(n.glyph, n.tint)))
                 .setStyle(style)
                 .setShortCriticalText(n.chip)
@@ -511,7 +534,7 @@ class TripService : Service() {
                 .setSmallIcon(R.drawable.ic_trip_notice)
                 .setContentTitle(n.title)
                 .setContentText(n.text)
-                .setSubText(n.arrive)
+                .setSubText(arrive(ctx, n))
                 .setLargeIcon(plateIcon(n.glyph, n.tint))
                 .setProgress(n.max, n.progress, false)
                 .apply { for ((label, pi) in buttons(ctx, pay)) addAction(0, label, pi) }

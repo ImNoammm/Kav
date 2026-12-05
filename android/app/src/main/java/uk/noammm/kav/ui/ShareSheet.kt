@@ -412,7 +412,8 @@ internal object RouteShots {
             val shot = withTimeoutOrNull(10_000) {
                 suspendCancellableCoroutine<RouteShot?> { done ->
                     val snapshotter = MapSnapshotter(ctx, options)
-                    done.invokeOnCancellation { snapshotter.cancel() }
+                    // A timeout cancels from its own thread, and MapSnapshotter is only to be touched on the main thread.
+                    done.invokeOnCancellation { android.os.Handler(android.os.Looper.getMainLooper()).post { snapshotter.cancel() } }
                     snapshotter.start({ s ->
                         fun at(lat: Double, lon: Double) = s.pixelForLatLng(LatLng(lat, lon)).let { Offset(it.x, it.y) }
                         var ride = 0

@@ -29,7 +29,7 @@ a trip is under way, Kav waits to replace them.
 
 Every extension runs its own Android code, with full access: it can do anything Kav can, whatever its page says, and Kav
 tells you so the first time you open Settings › Extensions. It runs inside Kav, and can use your location, the camera,
-notifications and the internet, and read everything Kav keeps on your phone, tickets from Rav-Pass included. Kav can't
+notifications and the internet, and read everything Kav keeps on your phone, tickets from Rav-Pass or egg included. Kav can't
 limit or see what it does.
 
 What an extension sends, and to whom, is between you and its publisher, not Kav. Kav's [privacy policy](/privacy-policy)

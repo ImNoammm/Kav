@@ -3295,8 +3295,8 @@ def kav_times(row, now, ministry=True, trips=None, reached=None):
 def since_kav(row, now, trips=None, reached=None):
     """How much earlier (less than 0) or later than Kav's time the bus got to the stop it names now, where Kav's times
     have that stop ahead of it and before the row's: they're worked out every half minute from the stops reached as
-    the history has them, which lag the snapshot, and its later stops come SINCE_KAV_SHARE of that earlier or later.
-    0 for any other."""
+    the history has them, which lag the snapshot, and its later stops come that much earlier or later. 0 for any
+    other."""
     # Buses only: it was measured on them, and a train names a station before it gets there.
     if (catalog["lines"].get(row[1]) or [None] * 7)[6] not in BUSES:
         return 0
@@ -3314,17 +3314,8 @@ def since_kav(row, now, trips=None, reached=None):
     for place, c, eta in ahead:
         # The place and the code both: the ministry now and then numbers a run's stops unlike the timetable.
         if place == order and str(c) == str(code) and places and place < min(places):
-            return round((int(at) - eta) * SINCE_KAV_SHARE)
+            return int(at) - eta
     return 0
-
-
-# How much of a bus's lead on Kav's time at the stop it reached carries on to the later stops. Nearly every lead is
-# early (a stop is found reached once the bus is there, ahead of Kav's time for it), and a bus that ran early often loses
-# it again before the rider's stop: carried in full, the board showed it due minutes before it came (Noam, 23 Nov,
-# line 11 at Rosh HaAyin "2 min" at 08:39:48, came 08:44:22). Replayed on 22/23 Nov's logs, buses 0-6 min away, half
-# against all: within a minute 71.7-73.5% -> 73.7-74.9%, shown "now" but 2+ min away 1.2-1.4% -> 0.8-0.9%, 2+ min early
-# 0.9-1.1% -> 1.0-1.2%.
-SINCE_KAV_SHARE = 0.5
 
 
 class LiveFeed:
@@ -4890,6 +4881,9 @@ def in_stations(legs, inside, stations, metres):
     pace = PACE.get(rider()[0], PLANNER_WALK_SPEED)
     for i in sorted(stations):
         leg = legs[i]
+        # A bike or a car on a station's paths gets neither: API.md gives them to a walk only.
+        if leg["k"] != "w":
+            continue
         im = max(0, inside.get(i, 0) - (metres.get(i, leg["m"]) - leg["m"]))
         seconds = max(0, round(leg["arr"] - leg["dep"] - (leg["m"] - im) / pace))
         if im or seconds:
@@ -7919,6 +7913,7 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
 .go svg.chev path{stroke:currentColor}a:focus-visible,dialog button:focus-visible{outline-color:var(--link)}
 :root[data-theme=light] #map .leaflet-tile-pane{filter:none}
 #steps{width:100%;flex-shrink:0;margin:18px 0 8px}
+.long body{height:auto}.long #preview{flex:none}
 #steps ol{margin:0;padding:0;list-style:none}
 .sum{font-size:20px;font-weight:650;margin:0 0 6px}
 .step{display:flex;gap:12px;align-items:flex-start;padding:12px 2px;border-top:1px solid var(--edge)}
@@ -7998,6 +7993,17 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
     if (parent) parent.appendChild(e);
     return e;
   }
+  // The ink on a line's badge, by the rule of Kav's own line plates (inkOn in the app's ui/Operators.kt): white where it
+  // reads at 4.5:1, else whichever of white and near black reads better.
+  function inkOn(hex) {
+    var lum = function (h) {
+      return [1, 3, 5].map(function (i) { var v = parseInt(h.substr(i, 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); })
+        .reduce(function (sum, v, i) { return sum + v * [0.2126, 0.7152, 0.0722][i]; }, 0);
+    };
+    var contrast = function (a, b) { return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+    var fill = lum(hex), white = contrast(1, fill);
+    return white >= 4.5 || white >= contrast(lum("#16160f"), fill) ? "#fff" : "#16160f";
+  }
   function chevron() {
     var c = el("svg", { "class": "chev", width: 18, height: 18, viewBox: "0 0 24 24" });
     el("path", { d: "M9 5l7 7-7 7", fill: "none", stroke: "#fff", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" }, c);
@@ -8035,7 +8041,7 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
     };
     document.getElementById("apps").appendChild(a);
   }
-  app("kav", android ? tripUrl : releases, t("Open in Kav", "פתיחה ב-Kav"), document.querySelector("img.icon").src, "Kav", kav);
+  app("kav", android ? tripUrl : releases, t("Open in Kav", "פתיחה בKav"), document.querySelector("img.icon").src, "Kav", kav);
   var apps = document.getElementById("apps");
   shownApps.forEach(function (key, i) { var a = apps.querySelector('[data-app="' + key + '"]'); if (a) { a.style.setProperty("--i", i); apps.appendChild(a); } });
   var get = document.getElementById("get");
@@ -8074,7 +8080,7 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
       var step = function (badge, color, plain, title, lines) {
         var li = document.createElement("li"); li.className = "step";
         var b = document.createElement("span"); b.className = "badge" + (plain ? " plain" : ""); b.textContent = badge;
-        if (color) b.style.setProperty("--route", color);
+        if (color) { b.style.setProperty("--route", color); b.style.color = inkOn(color); }
         var body = document.createElement("div");
         var h = document.createElement("b"); h.dir = "auto"; h.textContent = title.replace(/_/g, "-"); body.appendChild(h);
         lines.forEach(function (text) {
@@ -8120,7 +8126,17 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
       if (shown && trip.dep > 0 && trip.arr > trip.dep) {
         document.getElementById("steps-sum").textContent = clock(trip.dep) + " → " + clock(trip.arr) + " · " + minutes(trip.dep, trip.arr);
         step("", null, true, t("Arrive at ", "הגעה ל") + toName, [clock(trip.arr)]);
-        document.getElementById("steps").hidden = false;
+        // The page fits one screen and the map takes the room left in it. The steps don't take that room: the map keeps
+        // the size it has without them, they come under it, and the page scrolls. Measured again when the phone turns.
+        var fit = function () {
+          var preview = document.getElementById("preview"), steps = document.getElementById("steps"), loading = note.hidden;
+          document.documentElement.classList.remove("long"); preview.style.height = ""; steps.hidden = true; note.hidden = true;
+          preview.style.height = preview.offsetHeight + "px";
+          document.documentElement.classList.add("long"); steps.hidden = false; note.hidden = loading;
+          if (window.L && map) map.invalidateSize();
+        };
+        fit();
+        matchMedia("(orientation: portrait)").addEventListener("change", fit);
       }
     } catch (ignored) {}
     await new Promise(function (resolve, reject) {
@@ -8172,7 +8188,7 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
     document.querySelectorAll(".leaflet-marker-icon[title]").forEach(function (mark) { mark.setAttribute("aria-label", mark.title); });
   } catch (error) {
     note.hidden = false;
-    note.textContent = t("Couldn't load the trip preview. You can still open the trip in Kav.", "לא ניתן לטעון את התצוגה המקדימה. עדיין אפשר לפתוח את הנסיעה ב-Kav.");
+    note.textContent = t("Couldn't load the trip preview. You can still open the trip in Kav.", "לא ניתן לטעון את התצוגה המקדימה. עדיין אפשר לפתוח את הנסיעה בKav.");
   }
 })();
 </script></body></html>

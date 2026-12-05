@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.TicketStore
+import uk.noammm.kav.data.PayTarget
 import uk.noammm.kav.data.Transit
 
 // The app paying is handed over to. Rav-Pass is HopOn's own app; egg is Egged's app on the same HopOn platform (a
@@ -62,17 +63,15 @@ internal enum class PayApp(
     // Where the get-it button sends a phone with no Play or Aurora store.
     val getPage: String,
 ) {
-    RAV_PASS("co.hopon.client", "app.ravpass.co.il", "Rav-Pass", "רב-פס",
-        "a8d44a2e28a995d71aa308ee08e400c8f083fe30632aba077fd786789c65396d", setOf("10.2.16", "10.2.30"),
+    RAV_PASS(PayTarget.RAV_PASS.pkg, "app.ravpass.co.il", "Rav-Pass", "רב-פס", PayTarget.RAV_PASS.signer, PayTarget.RAV_PASS.versions,
         "https://www.apkmirror.com/apk/hopon-mobility-ltd/rav-pass-by-hopon-%D7%94%D7%95%D7%A4%D7%90%D7%95%D7%9F-%D7%A8%D7%91-%D7%A4%D7%A1/"),
-    EGG("com.egged.egg", "egg.hopon.co", "egg", "egg",
-        "7b3e2b1ef624d1dcde74fa7b27f0b68b752a5cab00d36c0b25b533247ee0b155", setOf("10.2.30"),
+    EGG(PayTarget.EGG.pkg, "egg.hopon.co", "egg", "egg", PayTarget.EGG.signer, PayTarget.EGG.versions,
         "https://play.google.com/store/apps/details?id=com.egged.egg"), ;
 
     fun label(): String = T(en, he)
 
-    // The Hebrew name with a one-letter prefix joined straight onto it, Hebrew or Latin, as Kav's Hebrew writes בKav
-    // (ברב-פס, בegg).
+    // The Hebrew name with a one-letter prefix joined straight to it, a Hebrew name (ברב-פס) or a Latin one (בegg), as Kav's
+    // Hebrew writes בKav.
     fun heWith(prefix: String): String = prefix + he
     val heIn: String get() = heWith("ב")
     val heFrom: String get() = heWith("מ")
@@ -84,6 +83,9 @@ internal enum class PayApp(
         // Kav comes back (PayMode.refresh), and written by the choice itself.
         var current by mutableStateOf(RAV_PASS)
             private set
+
+        // The ticket screens read (TicketScreens) follow the rider's choice in Kav's own process.
+        init { PayTarget.current = { current.let { PayTarget.App(it.pkg, it.signer, it.versions) } } }
 
         fun of(saved: String?): PayApp = entries.firstOrNull { it.name == saved } ?: RAV_PASS
 
@@ -185,7 +187,7 @@ internal object RavPass {
         val opened = open(s) { start(ctx, it) }
         // Rav-Pass gone from the phone since paying was set up: the popup that gets it again.
         if (opened == null) PaySetup.show()
-        // Its pay link opens it inside Kav's task, where Kav can tell it's in front; its launcher icon's way doesn't.
+        // Opened by its pay link, it has the button back to Kav over it; opened as from its launcher icon, it's on its own.
         else if (opened == link(s)) { PayOverlay.arm(ctx); Prefs.setPayTappedAt(ctx, System.currentTimeMillis()) }
     }
 
@@ -217,8 +219,8 @@ internal object RavPass {
             launch -> {}
             else -> {
                 PayHandOff.pending = null; PayHandOff.take(); PayOverlay.arm(ctx)
-                // Over Rav-Pass's Profile tab: one Back from it comes back to Kav (TicketReader.backFromPlace).
-                uk.noammm.kav.TicketReader.placeOpenedAt =
+                // Over Rav-Pass's Profile tab: one Back from it comes back to Kav (Kav payments' TicketReader.backFromPlace).
+                TicketStore.placeOpenedAt =
                     if (opened in listOf(discountProfile, passengers, coupons, support, paymentCards)) System.currentTimeMillis() else 0L
                 if (opened == chooseAccount) Prefs.setPayTappedAt(ctx, System.currentTimeMillis())
             }
@@ -355,18 +357,59 @@ internal fun PayCard(modifier: Modifier, showPay: Boolean) {
 // Rav-Pass at that section. first: at the top of its card, with its gap under it instead of over it.
 @Composable
 internal fun RidePay(section: RavPass.Section, carmelit: Boolean, board: String?, line: String?, depMs: Long, off: String? = null, ride: String? = null,
-    of: Any? = null, about: (() -> org.json.JSONObject)? = null, first: Boolean = false) {
+    of: Any? = null, about: (() -> org.json.JSONObject)? = null, first: Boolean = false, part: PartViews? = null, button: Boolean = false) {
     if (!Shown.payments) return
+    // Kav's own row is the button beside the line (RidePayButton): here only what extensions add to it.
+    if (button && part == null) return
     val ctx = LocalContext.current
     if (!first) Spacer(Modifier.height(K.gap3))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill)) {
         if (RideTicketRow(section, line, depMs)) return@Column
         // The pay row itself, which extensions may add to or replace (ride.pay), told the trip, the leg and its index.
-        if (about != null) KavPart("ride.pay", of, about) { PayRow(ctx, section, carmelit, board, line, off, ride) }
+        if (button) KavPart(part) {}
+        else if (about != null) KavPart(part ?: rememberPart("ride.pay", of, about)) { PayRow(ctx, section, carmelit, board, line, off, ride) }
         else PayRow(ctx, section, carmelit, board, line, off, ride)
     }
     if (first) Spacer(Modifier.height(K.gap3))
 }
+
+// A ride paid on board, by the code on the bus. Train, light rail and the Carmelit are paid at the station, which their
+// row says in words.
+internal fun paidOnBoard(section: RavPass.Section) = section == RavPass.Section.BUS || section == RavPass.Section.ANY
+
+// Whether a ride's paying is the button beside its line (Noam, 3 Dec 2026): one paid on board, with no ticket for it in
+// Kav yet (the ticket shows under the line instead), and no extension replacing its row (ride.pay).
+internal fun payByButton(section: RavPass.Section, ticket: Boolean, replaced: Boolean) = paidOnBoard(section) && !ticket && !replaced
+
+// The same for a ride on a trip's card, with what extensions made for its ride.pay part.
+@Composable
+internal fun ridePayButton(ride: Transit.Leg, r: Transit.Resolved, part: PartViews?): Boolean {
+    if (!Shown.payments) return false
+    val section = RavPass.section(ride, r)
+    return payByButton(section, rideTicket(section, r.line(ride.lineId)?.number, ride.dep * 1000) != null, part?.replaced != null)
+}
+
+// A bus ride's paying as one icon button beside its line, as Home's is, its row's words what it says aloud.
+@Composable
+internal fun RidePayButton(ride: Transit.Leg, r: Transit.Resolved) {
+    val ctx = LocalContext.current
+    val section = RavPass.section(ride, r)
+    val about = remember(ride) { RavPass.ride(ride, r).toString() }
+    KavIconButton(Icons.Rounded.QrCodeScanner, payTitle(section, false) + ". " + payHow(section, null), {
+        RavPass.open(ctx, section, PayFor(r.line(ride.lineId)?.number, r.stopName(ride.toStop), about))
+    }, size = 36.dp)
+}
+
+private fun payTitle(section: RavPass.Section, carmelit: Boolean) = when {
+    section == RavPass.Section.TRAIN -> T("Pay at the train station", "תשלום בתחנת הרכבת")
+    carmelit -> T("Pay at the Carmelit station", "תשלום בתחנת הכרמלית")
+    section == RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
+    else -> T("Pay for this ride", "תשלום על הנסיעה")
+}
+
+private fun payHow(section: RavPass.Section, board: String?) =
+    if (paidOnBoard(section)) T("Scan the QR code on the bus", "סורקים את קוד הQR באוטובוס")
+    else board ?: T("At the station", "בתחנה")
 
 @Composable
 private fun PayRow(ctx: Context, section: RavPass.Section, carmelit: Boolean, board: String?, line: String?, off: String?, ride: String?) {
@@ -380,14 +423,8 @@ private fun PayRow(ctx: Context, section: RavPass.Section, carmelit: Boolean, bo
     ) {
         Canvas(Modifier.size(20.dp)) { drawQr() }
         Column(Modifier.weight(1f)) {
-            Text(when {
-                section == RavPass.Section.TRAIN -> T("Pay at the train station", "תשלום בתחנת הרכבת")
-                carmelit -> T("Pay at the Carmelit station", "תשלום בתחנת הכרמלית")
-                section == RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
-                else -> T("Pay for this ride", "תשלום על הנסיעה")
-            }, style = K.type.bodyStrong)
-            Text(if (section == RavPass.Section.BUS || section == RavPass.Section.ANY) T("Scan the QR code on the bus", "סורקים את קוד הQR באוטובוס")
-                else board ?: T("At the station", "בתחנה"), style = K.type.subhead)
+            Text(payTitle(section, carmelit), style = K.type.bodyStrong)
+            Text(payHow(section, board), style = K.type.subhead)
         }
     }
 }
@@ -395,34 +432,34 @@ private fun PayRow(ctx: Context, section: RavPass.Section, carmelit: Boolean, bo
 // A ride of a trip, by its own section, boarding stop, line and departure, and the stop it gets off at (for the button back
 // to Kav). about: what its pay row's part (ride.pay) is told, the trip, the leg and its index; none, no part.
 @Composable
-internal fun RidePay(ride: Transit.Leg, r: Transit.Resolved, about: (() -> org.json.JSONObject)? = null, first: Boolean = false) =
+internal fun RidePay(ride: Transit.Leg, r: Transit.Resolved, about: (() -> org.json.JSONObject)? = null, first: Boolean = false,
+    part: PartViews? = null, button: Boolean = false) =
     RidePay(RavPass.section(ride, r), RavPass.carmelit(ride, r), r.stop(ride.fromStop)?.shown(), r.line(ride.lineId)?.number, ride.dep * 1000,
-        r.stopName(ride.toStop), remember(ride) { RavPass.ride(ride, r).toString() }, ride, about, first)
+        r.stopName(ride.toStop), remember(ride) { RavPass.ride(ride, r).toString() }, ride, about, first, part, button)
 
-// "Pay with Rav-Pass": one switch for paying with Rav-Pass and everything it needs, all or nothing (Noam, 19 Nov 2026):
-// Rav-Pass itself on the phone, showing over other apps, for the button back to Kav while paying (PayOverlay), and the ticket reader
-// (TicketReader), an accessibility service the rider turns on in Android's own settings: Kav never changes those itself.
-// Each only where the phone can have it at all. On only once all are granted; off, Kav shows nothing about paying.
+// "Pay with Rav-Pass": one switch for paying with Rav-Pass and everything it needs, all or nothing:
+// Rav-Pass itself on the phone, Kav payments (KavPay: the ticket reader and the button back to Kav while paying), and Kav
+// payments' reader on, an accessibility service the rider turns on in Android's own settings: Kav never changes those
+// itself. Each only where the phone can have it at all. On only once all are there; off, Kav shows nothing about paying.
 internal object PayMode {
-    enum class Need { APP, OVERLAY, READER }
+    enum class Need { APP, KAVPAY, READER }
 
-    // What's still missing, by Android version, whether showing over other apps is allowed, whether the reader is on, and
-    // whether Rav-Pass is installed.
-    fun missing(sdk: Int, overlay: Boolean, reader: Boolean, app: Boolean = true): List<Need> = listOfNotNull(
+    // What's still missing, by Android version, whether Kav payments is installed (at this Kav's version), whether its
+    // reader is on, and whether Rav-Pass is installed.
+    fun missing(sdk: Int, kavPay: Boolean, reader: Boolean, app: Boolean = true): List<Need> = listOfNotNull(
         Need.APP.takeIf { !app },
-        Need.OVERLAY.takeIf { PayOverlay.supported(sdk) && !overlay },
+        Need.KAVPAY.takeIf { TicketView.supported(sdk) && !kavPay },
         Need.READER.takeIf { TicketView.supported(sdk) && !reader },
     )
 
-    fun missing(ctx: Context) = missing(android.os.Build.VERSION.SDK_INT, android.provider.Settings.canDrawOverlays(ctx), TicketView.enabled(ctx),
-        RavPass.installed(ctx))
+    fun missing(ctx: Context) = missing(android.os.Build.VERSION.SDK_INT, KavPay.ready(ctx), TicketView.enabled(ctx), RavPass.installed(ctx))
 
     // On: turned on, with nothing missing, or an extension that takes over paying (the action "pay"), which needs none
     // of it. What everything about paying checks, in Kav and outside it (PayEntry).
     fun on(ctx: Context) = uk.noammm.kav.ext.Actions.held("pay") || Prefs.ravPass(ctx) && missing(ctx).isEmpty()
 
-    // Turned on, and something gone since (Rav-Pass removed, the reader switched off in Android, a force stop, showing
-    // over other apps taken back): said, never hidden silently.
+    // Turned on, and something gone since (Rav-Pass or Kav payments removed, the reader switched off in Android, a force
+    // stop): said, never hidden silently.
     var lost by mutableStateOf<List<Need>>(emptyList())
         private set
     // Home's pay button offering it with a yellow dot, to a rider updating to Kav 5 without it.
@@ -449,6 +486,11 @@ internal object PayMode {
         Shown.payments = extension || chosen && missing.isEmpty()
         lost = if (chosen && !extension) missing else emptyList()
         offer = Prefs.ravPassOffer(ctx) && !chosen && !extension
+        // Paying was on before its reader and button moved into Kav payments: once, the popup at that app's install;
+        // never over setup.
+        if (Need.KAVPAY in lost && Prefs.onboarded(ctx) && !Prefs.kavPayMoveSaid(ctx)) { Prefs.setKavPayMoveSaid(ctx); PaySetup.show(movedHere = true) }
+        // Play Protect's scanning still paused or off for Kav payments (Kav ended by Android while the rider was away).
+        PaySetup.remindIfDue(ctx)
     }
 
     // The switch turned on, or Home's offer: on at once when nothing is missing, else the setup popup (PaySetup).
@@ -457,6 +499,7 @@ internal object PayMode {
     // Everything in place: on.
     fun done(ctx: Context) {
         Prefs.setRavPass(ctx, true); Prefs.setPayOverlay(ctx, true); Prefs.setTickets(ctx, true); Prefs.setRavPassOffer(ctx, false)
+        Prefs.setKavPayMoveSaid(ctx)
         refresh(ctx); uk.noammm.kav.PayEntry.sync(ctx)
     }
 
@@ -464,18 +507,22 @@ internal object PayMode {
     // deleted.
     fun turnOff(ctx: Context) {
         Prefs.setRavPass(ctx, false); Prefs.setPayOverlay(ctx, false); Prefs.setRavPassOffer(ctx, false)
-        PayOverlay.disarm()
+        PayOverlay.disarm(ctx)
         turnTicketsOff(ctx)
+        KavPay.reset()
         refresh(ctx); uk.noammm.kav.PayEntry.sync(ctx)
     }
 
     fun dismissOffer(ctx: Context) { Prefs.setRavPassOffer(ctx, false); refresh(ctx) }
 }
 
-// The switch, in Settings and in setup. Turned on with something missing since: Action required, and the setup popup,
-// which has the way to turn it off.
+// The switch, in Settings and in setup. Turned on with something missing since: Action required, still on, so tapping it
+// turns paying off; the row under it (and Home's Pay row) opens the setup popup for what's missing.
 @Composable
-internal fun PayModeSwitch() = ListGroup(Modifier.padding(top = K.gap6)) { row { PayModeRow() } }
+internal fun PayModeSwitch() = ListGroup(Modifier.padding(top = K.gap6)) {
+    row { PayModeRow() }
+    if (PayMode.lost.isNotEmpty()) row { ListRow(T("Set up paying again", "הגדרת התשלום מחדש"), onClick = { PaySetup.show() }) }
+}
 
 // The switch's row: what turning it on asks for is behind its (i).
 @Composable
@@ -487,12 +534,9 @@ private fun PayModeRow() {
     ToggleRow(T("Pay with ${app.label()}", "תשלום עם ${app.he}"), on, { Canvas(Modifier.size(18.dp)) { drawQr() } },
         subtitle = if (action) T("Action required", "נדרשת פעולה") else null,
         subtitleMaxLines = 2, subtitleColor = if (action) K.problem else null,
-        info = T("Pay buttons on Home and on each ride open ${app.label()}. Kav asks for two permissions: a button back to Kav over it, and reading its ticket screens.",
-            "כפתורי התשלום במסך הבית ובכל נסיעה פותחים את ${app.he}. Kav מבקשת שתי הרשאות: כפתור חזרה לKav מעליה, וקריאת מסכי הכרטיס שלה.")) { want ->
-        when {
-            action -> PaySetup.show(offerOff = true)
-            else -> payMode(ctx, want, "settings")
-        }
+        info = T("Pay buttons on Home and on each ride open ${app.label()}. Kav payments, a small app of Kav's, reads its ticket screens and brings you back to Kav.",
+            "כפתורי התשלום במסך הבית ובכל נסיעה פותחים את ${app.he}. תשלומי Kav, אפליקציה קטנה של Kav, קוראת את מסכי הכרטיס שלה ומחזירה אתכם לKav.")) { want ->
+        payMode(ctx, want, "settings")
     }
 }
 
@@ -540,6 +584,23 @@ internal fun PayingSettings() {
     // Which app paying goes through, first: the switch below and the setup popup both follow this choice, so it shows
     // before paying is set up at all (otherwise a rider who wants egg would have to set Rav-Pass up just to switch).
     else ListGroup { row { PayAppRow() }; row { PayModeRow() } }
+    // Kav payments on the phone, read again each time Kav comes back (removed from Android's page, say) and as its install
+    // moves on, the way the setup popup reads it.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var looks by remember { mutableIntStateOf(0) }
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { looks++ } }
+    val kavPay = remember(looks, KavPay.changes) { KavPay.installed(ctx) }
+    // Paying off and Kav payments still on the phone: Android's own page for it, with its Uninstall.
+    if (extension == null && !Shown.payments && PayMode.lost.isEmpty() && kavPay) ListGroup(Modifier.padding(top = K.gap6)) {
+        row {
+            ListRow(T("Remove Kav payments", "הסרת תשלומי Kav"), onClick = {
+                runCatching {
+                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + uk.noammm.kav.BuildConfig.PAY_PACKAGE)))
+                }
+            })
+        }
+    }
     if (!Shown.payments) return
     SectionHeader(PayApp.current.label())
     PlaceGroup(listOf(

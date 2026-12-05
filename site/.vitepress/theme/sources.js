@@ -118,7 +118,7 @@ export const BADGE_HE = 'https://kavapp.link/img/add-to-kav-he.svg'
 export function badge(repo, hebrew = false) {
   const href = link(repo)
   const src = hebrew ? BADGE_HE : BADGE
-  const alt = hebrew ? 'הוספה ל-Kav' : 'Add to Kav'
+  const alt = hebrew ? 'הוספה לKav' : 'Add to Kav'
   return {
     link: href,
     markdown: `[![${alt}](${src})](${href})`,

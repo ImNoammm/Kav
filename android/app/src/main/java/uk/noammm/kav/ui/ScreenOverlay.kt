@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.LayoutAwareModifierNode
@@ -193,6 +194,18 @@ object ScreenOverlay {
                 }, main)
             } catch (_: IllegalArgumentException) { shot.recycle(); answer(null, null, "[]") }
         }
+    }
+
+    // The pieces' boxes as capture gives them, at once and without a picture: Kav's screen in front, else "[]". On the
+    // main thread, where Kav lays its screen out, so from a part's onDraw they are as Kav draws that frame.
+    fun pieces(): String {
+        val a = shownOn?.get() ?: return "[]"
+        val front = (a as? ComponentActivity)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+        val content = a.findViewById<ViewGroup>(android.R.id.content)
+        if (!front || content == null || content.width <= 0 || content.height <= 0) return "[]"
+        val at = IntArray(2).also { content.getLocationInWindow(it) }
+        val roots = runCatching { roots(content, content.findViewWithTag(TAG)) }.getOrDefault(emptyList())
+        return runCatching { ScreenPieces.pick(roots, content.width, content.height, at[0], at[1]) }.getOrDefault(JSONArray()).toString()
     }
 
     // Kav's maps under the window's picture: each draws on its own surface, which the window shows through a hole. With
@@ -378,9 +391,24 @@ object ScreenOverlay {
             b.left, b.top, b.right, b.bottom, tap, field, text, image, card,
             // A page's list covers what is under it, as one piece does; a box only holding others doesn't.
             covers = tap || field || text || image || card || c.isMergingSemanticsOfDescendants || SemanticsActions.ScrollBy in c,
+            cut = cut(n),
             children = { n.children.filter { placed(it, n) }.map(::node) },
         )
     }
+
+    // The sides where what holds a node cuts its box off (a list's edge it slides past): its box as shown against its
+    // whole box, both as the screen has them, more than half a pixel in.
+    private fun cut(n: SemanticsNode): Set<String> = runCatching {
+        val at = n.layoutInfo.coordinates
+        if (!at.isAttached) return@runCatching emptySet()
+        val root = at.findRootCoordinates()
+        val shown = root.localBoundingBoxOf(at, clipBounds = true)
+        val whole = root.localBoundingBoxOf(at, clipBounds = false)
+        setOfNotNull(
+            if (shown.top > whole.top + 0.5f) "top" else null, if (shown.bottom < whole.bottom - 0.5f) "bottom" else null,
+            if (shown.left > whole.left + 0.5f) "left" else null, if (shown.right < whole.right - 0.5f) "right" else null,
+        )
+    }.getOrDefault(emptySet())
 
     // Whether a node is on the screen: a tab behind another (MainActivity's TabStack) or a list's item held for reuse
     // keeps its nodes and their last boxes, but isn't placed, so nothing of it is drawn.

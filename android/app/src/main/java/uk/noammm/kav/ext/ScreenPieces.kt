@@ -17,11 +17,13 @@ object ScreenPieces {
     // long click or a toggle; field: text can be typed in it; text and image: it shows text, or an image; card: it draws
     // a background of its own (a card, the tab bar, a sheet: Modifier.panel and the glass surfaces, ui/Glass.kt);
     // covers: it hides what was drawn before it under its box (seen()), not a box that only holds others, as
-    // accessibility has it.
+    // accessibility has it. cut: the sides ("top", "bottom", "left", "right") where what holds it cuts its box off (a
+    // list's edge it slides past), so the box is less than the piece and its edge there is no edge anyone sees.
     class Node(
         val left: Float, val top: Float, val right: Float, val bottom: Float,
         val tap: Boolean = false, val field: Boolean = false, val text: Boolean = false, val image: Boolean = false,
         val card: Boolean = false, val covers: Boolean = tap || field || text || image || card,
+        val cut: Set<String> = emptySet(),
         val children: () -> List<Node> = { emptyList() },
     )
 
@@ -29,7 +31,8 @@ object ScreenPieces {
     // background is left behind empty), else each text or image with nothing under it. One smaller than 4 px across is
     // no piece, nor a field or button taking more than half of the screen, or a card more than nine tenths of it (those
     // are looked into), nor one all covered by what is drawn over it (seen()). Boxes are cut to the screen (width ×
-    // height) and given from its top left corner (dx, dy: where that corner is in the window).
+    // height) and given from its top left corner (dx, dy: where that corner is in the window). A box cut, by what holds
+    // it or by the screen's edge, says on which sides ("cut").
     fun pick(roots: List<Node>, width: Int, height: Int, dx: Int = 0, dy: Int = 0): JSONArray {
         val out = ArrayList<JSONObject>()
         val area = width.toFloat() * height
@@ -195,6 +198,13 @@ object ScreenPieces {
         val r = minOf(n.right - dx, width.toFloat()); val b = minOf(n.bottom - dy, height.toFloat())
         val w = r - l; val h = b - t
         if (w < 4f || h < 4f || w * h > most) return null
-        return JSONObject().put("x", Math.round(l)).put("y", Math.round(t)).put("w", Math.round(w)).put("h", Math.round(h))
+        val out = JSONObject().put("x", Math.round(l)).put("y", Math.round(t)).put("w", Math.round(w)).put("h", Math.round(h))
+        val screen = setOf("top" to (n.top - dy < 0f), "bottom" to (n.bottom - dy > height), "left" to (n.left - dx < 0f), "right" to (n.right - dx > width))
+            .filter { it.second }.map { it.first }
+        val cut = SIDES.filter { it in n.cut || it in screen }
+        if (cut.isNotEmpty()) out.put("cut", JSONArray(cut))
+        return out
     }
+
+    private val SIDES = listOf("top", "bottom", "left", "right")
 }

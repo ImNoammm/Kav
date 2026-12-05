@@ -1,6 +1,15 @@
 package uk.noammm.kav.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,6 +23,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -60,6 +73,51 @@ fun LoadingTrack(wide: Boolean = true, modifier: Modifier = Modifier) {
     }
 }
 
+// Kav's track in the room a pull opens above a list (pulled: how far, 1 at the point where letting go asks for the list
+// again). Pulled, it comes in and its capsule grows from the start with the pull, whole at that point; asking, the capsule
+// glides as LoadingTrack's does, and goes on gliding as the room closes.
+@Composable
+fun PullTrack(pulled: () -> Float, asking: Boolean, reach: Dp, modifier: Modifier = Modifier) {
+    var glides by remember { mutableStateOf(false) }
+    if (asking) glides = true
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val askingNow by androidx.compose.runtime.rememberUpdatedState(asking)
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { pulled() }.collect { p ->
+            if (p <= 0f) glides = false
+        }
+    }
+    // A tick as the pull passes the point where letting go asks, as a sheet's detent has.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        var past = false
+        androidx.compose.runtime.snapshotFlow { pulled() >= 1f }.collect { now ->
+            if (now && !past && !askingNow) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            past = now
+        }
+    }
+    Box(
+        modifier.fillMaxWidth().height(reach).graphicsLayer {
+            val p = pulled()
+            // In the middle of the room the pull has opened.
+            translationY = (p * reach.toPx() - size.height) / 2
+            alpha = p.coerceIn(0f, 1f)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (glides) LoadingTrack()
+        else {
+            val track = K.fillStrong
+            val ink = K.accentInk
+            Canvas(Modifier.width(120.dp).height(4.dp)) {
+                val h = size.height
+                val run = size.width * .32f * pulled().coerceIn(0f, 1f)
+                drawRoundRect(track, cornerRadius = CornerRadius(h / 2))
+                if (run > 0f) drawRoundRect(ink, Offset(if (T.rtl) size.width - run else 0f, 0f), Size(run, h), CornerRadius(h / 2))
+            }
+        }
+    }
+}
+
 @Composable
 fun LoadingBlock(label: String, modifier: Modifier = Modifier, labelAbove: Boolean = false) {
     Box(
@@ -74,6 +132,55 @@ fun LoadingScreen(label: String, onBack: (() -> Unit)? = null) {
     Column(Modifier.fillMaxSize()) {
         if (onBack != null) Row(Modifier.padding(horizontal = K.gap4, vertical = K.gap3)) { BackButton(onBack) }
         LoadingBlock(label)
+    }
+}
+
+// How a map takes the place of what showed while it loaded, the same on every map (TileMap, Home's map, Settings › Map's
+// preview): one progress, from the loading alone to the map alone, that both follow. The loading goes in its first part
+// while the map comes in from the box's own ground over all of it, evenly, so the one turns into the other without
+// either standing whole over the other. A map drawn before any loading showed comes as it always did. With animations
+// off it's a cut.
+internal object MapReveal {
+    private const val MS = 400f
+    // The share of the progress the loading takes to go.
+    private const val LOADING_PART = .6f
+    private val even = CubicBezierEasing(.4f, 0f, .6f, 1f)
+
+    // A picture of the map giving way to the next (the preview), timed as the progress is.
+    val mapIn = tween<Float>(MS.toInt(), easing = even)
+
+    fun map(progress: Float) = even.transform(progress)
+    fun loading(progress: Float) = 1f - even.transform((progress / LOADING_PART).coerceAtMost(1f))
+
+    // Frame by frame from a frame of its own, each adding at most two frames' time: a map arrives in long frames, and
+    // timed by the clock alone the crossing was over before it was seen (a cut on the phone); this way a long frame
+    // holds it back instead.
+    suspend fun reveal(step: (Float) -> Unit) {
+        val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+        if (scale <= 0f) { step(1f); return }
+        var progress = 0f
+        var last = withFrameNanos { it }
+        while (progress < 1f) {
+            val now = withFrameNanos { it }
+            progress = (progress + minOf((now - last) / 1_000_000f, 33f) / (MS * scale)).coerceAtMost(1f)
+            last = now
+            step(progress)
+        }
+    }
+}
+
+// What shows in a map's place while it loads: Kav's loading (its pulse with words when label is given, else the track
+// alone), or once a try has failed, that it didn't load. It fades in, and goes as the map comes in its place (revealed:
+// how far MapReveal has got).
+@Composable
+internal fun MapLoading(visible: Boolean, failing: Boolean, modifier: Modifier = Modifier, label: String? = null,
+    revealed: () -> Float = { 0f }) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(200)), exit = ExitTransition.None) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = MapReveal.loading(revealed()) }, contentAlignment = Alignment.Center) {
+            Crossfade(failing, animationSpec = tween(200), label = "mapFailing") {
+                if (it) MapNotLoading() else if (label != null) LoadingPulse(label) else LoadingTrack()
+            }
+        }
     }
 }
 
