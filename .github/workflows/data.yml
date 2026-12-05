@@ -82,7 +82,12 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > .cache/ssh/known_hosts
           rsync -a -e "ssh -i .cache/ssh/key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=.cache/ssh/known_hosts" \
             "$TIMETABLE_SOURCE" .cache/saved-timetables/
-          python3 tools/open_data_extra.py .cache/israel-gtfs.zip .cache/saved-timetables .cache/extra.json
+          # data.gov.il was too slow for the busy levels once (5 Dec 2026): three tries, five minutes apart.
+          for try in 1 2 3; do
+            python3 tools/open_data_extra.py .cache/israel-gtfs.zip .cache/saved-timetables .cache/extra.json && break
+            [ "$try" = 3 ] && exit 1
+            sleep 300
+          done
 
       - name: Build
         env:
