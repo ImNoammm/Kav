@@ -499,8 +499,15 @@ fun NavigateScreen(
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
                     }
+                    // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
+                    // same way in Hebrew as the one in that sheet.
+                    CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                        KavIconButton(if (speaks) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                            T("Voice", "הקראה"), { tripSettings = true }, tint = K.text)
+                    }
+                    Spacer(Modifier.width(K.gap3))
                     // Paid: the ticket and its code in one tap, for an inspector, by the ticket mark Kav's live tickets have. Not yet: the
-                    // pay app, as Home's pay button.
+                    // pay app, as Home's pay button. Used more than the voice, so it sits nearer the edge, easier to reach.
                     payNow?.let { pay ->
                         val ctx = androidx.compose.ui.platform.LocalContext.current
                         val ticket = pay.ticket
@@ -512,13 +519,6 @@ fun NavigateScreen(
                         }, { RavPass.open(ctx, pay.section, pay.ride) }, tint = K.text)
                         Spacer(Modifier.width(K.gap3))
                     }
-                    // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
-                    // same way in Hebrew as the one in that sheet.
-                    CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-                        KavIconButton(if (speaks) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                            T("Voice", "הקראה"), { tripSettings = true }, tint = K.text)
-                    }
-                    Spacer(Modifier.width(K.gap3))
                     KavIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, T("Show trip plan", "הצגת המסלול"), onPlan,
                         tint = K.text)
                 } }
