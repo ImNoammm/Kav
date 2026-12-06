@@ -164,6 +164,14 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
                     onSelect = { i -> OldHome.load(ctx); OldHome.set(ctx, i == 1) },
                 )
             }
+            // The order of Home's cards, extensions' cards their own rows (fork; ImNoammm/Kav issue #190). The new look.
+            var reorder by remember { mutableStateOf(false) }
+            ListRow(
+                T("Arrange home cards", "סידור כרטיסי הבית"),
+                subtitle = T("What comes first, including extensions' cards", "מה מופיע קודם, כולל כרטיסים של תוספים"),
+                onClick = { reorder = true },
+            )
+            if (reorder) HomeOrderSheet { reorder = false }
             Sub(T("Color", "צבע"))
             AccentPicker { Prefs.setAccent(ctx, it.toArgb()) }
             LineBadgeChoice()
