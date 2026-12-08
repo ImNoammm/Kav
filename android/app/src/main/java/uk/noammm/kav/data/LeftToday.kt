@@ -15,7 +15,8 @@ object LeftToday {
     private const val NIGHT_BREAK_HOUR = 1L
 
     private data class Key(val code: Int, val toward: Int, val type: Int, val number: String, val dep: Long)
-    private val cache = ConcurrentHashMap<Key, Int?>()
+    // ConcurrentHashMap takes no nulls: a stop the timetable can't count is cached as -1.
+    private val cache = ConcurrentHashMap<Key, Int>()
 
     // The count, the ride itself included; null when the timetable on the phone can't give it (no timetable
     // downloaded, a stop or a line it doesn't know, or no row for the ride itself, as with a live-only extra) so
@@ -29,10 +30,10 @@ object LeftToday {
         if (number.isEmpty()) return null
         val type = r.routeType(line.agencyId)
         val key = Key(from, toward, type, number, ride.dep)
-        if (cache.containsKey(key)) return cache[key]
+        cache[key]?.let { return if (it >= 0) it else null }
         val n = read(net, from, toward, type, number, ride.dep)
         if (cache.size > 512) cache.clear()
-        cache[key] = n
+        cache[key] = n ?: -1
         return n
     }
 
