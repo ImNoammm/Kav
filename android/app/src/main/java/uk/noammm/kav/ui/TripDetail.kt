@@ -209,7 +209,10 @@ fun TripDetailScreen(
             },
             onStart = { if (!Actions.take(ctx, "trip.start") { JSONObject().put("trip", Slots.trip(trip, r)) }) start() },
             onReport = { model.openReport(it) },
-            onShare = { if (!Actions.take(ctx, "share") { JSONObject().put("trip", Slots.trip(trip, r)) }) sharingOpen = true }, asked = asked)
+            // A trip an extension's planner made (provider set) is shared with Kav's own link, so an extension holding
+            // "share" can't swap in another link for it (issue #202). Extensions can still add their own ways to send it
+            // in the Share sheet (share.targets).
+            onShare = { if (trip.provider.isNotEmpty() || !Actions.take(ctx, "share") { JSONObject().put("trip", Slots.trip(trip, r)) }) sharingOpen = true }, asked = asked)
     }
     androidx.compose.animation.AnimatedContent(
         targetState = Triple(tracking != null, navigating || planFromNavigation, tracking),
