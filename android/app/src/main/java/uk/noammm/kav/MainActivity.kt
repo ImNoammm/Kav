@@ -2080,6 +2080,19 @@ object Prefs {
     // An alert swiped away stays quiet until its window ends.
     fun alertQuietUntil(ctx: Context, id: Long): Long =
         runCatching { org.json.JSONObject(store(ctx).getString("alertsQuiet", "{}")!!).optLong(id.toString()) }.getOrDefault(0L)
+    // A last-ride alert's routed walk to its stop, measured by the trip planner while Kav was open: minutes, and where and
+    // when (epoch seconds) it was measured. Kept on the phone.
+    class WalkSnap(val minutes: Int, val lat: Double, val lon: Double, val at: Long)
+    fun walkSnap(ctx: Context, id: Long): WalkSnap? = runCatching {
+        org.json.JSONObject(store(ctx).getString("walkSnaps", "{}")!!).optJSONArray(id.toString())
+            ?.let { WalkSnap(it.getInt(0), it.getDouble(1), it.getDouble(2), it.getLong(3)) }
+    }.getOrNull()
+    fun setWalkSnap(ctx: Context, id: Long, w: WalkSnap) {
+        val o = runCatching { org.json.JSONObject(store(ctx).getString("walkSnaps", "{}")!!) }.getOrDefault(org.json.JSONObject())
+        val keep = lineAlerts(ctx).map { it.id.toString() }.toSet()
+        o.keys().asSequence().toList().forEach { if (it !in keep) o.remove(it) }
+        store(ctx).edit().putString("walkSnaps", o.put(id.toString(), org.json.JSONArray().put(w.minutes).put(w.lat).put(w.lon).put(w.at)).toString()).apply()
+    }
     fun quietAlert(ctx: Context, id: Long, until: Long) {
         val o = runCatching { org.json.JSONObject(store(ctx).getString("alertsQuiet", "{}")!!) }.getOrDefault(org.json.JSONObject())
         val now = System.currentTimeMillis() / 1000

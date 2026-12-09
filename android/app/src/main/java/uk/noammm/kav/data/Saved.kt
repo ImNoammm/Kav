@@ -30,6 +30,11 @@ class LineAlert(
     val toward: List<End> = emptyList(),
     // True for a warning before the day's last ride of these lines, instead of the hours' rolling times.
     val lastRide: Boolean = false,
+    // A second alert when to leave to reach the stop in time: for a last-ride alert before the last ride, otherwise before
+    // each departure inside the hours. From the walking time measured on the phone, or the one the rider chose.
+    val leaveNow: Boolean = false,
+    // The walk the rider chose, in minutes, instead of the measured one; 0 to measure it.
+    val walkMin: Int = 0,
     // How many minutes before the last ride the warning goes up; the rider's choice, 20 until they change it.
     val warnMin: Int = 20,
     // The stations the rider picked, which may be between here and where the trains end: toward holds where those trains
@@ -51,6 +56,8 @@ class LineAlert(
         .apply { if (toward.isNotEmpty()) put("toward", JSONArray(toward.map { it.json() })) }
         .apply { if (lastRide) put("last", true) }
         .apply { if (lastRide && warnMin != 20) put("warnMin", warnMin) }
+        .apply { if (leaveNow) put("leave", true) }
+        .apply { if (leaveNow && walkMin > 0) put("walk", walkMin) }
         .apply { if (picked.isNotEmpty()) put("picked", JSONArray(picked.map { it.json() })) }
 
     // The days' windows around now, as epoch seconds, from the day before (one running past midnight) to a week on.
@@ -92,6 +99,8 @@ class LineAlert(
                 o.optLong("id"), o.optString("stop"), o.optString("name"), lines, o.optInt("days", WEEKDAYS) and 0x7F,
                 o.optInt("from").coerceIn(0, 1439), o.optInt("to").coerceIn(0, 1439), toward = toward,
                 lastRide = o.optBoolean("last"),
+                leaveNow = o.optBoolean("leave"),
+                walkMin = if (o.optBoolean("leave")) o.optInt("walk", 0).coerceIn(0, 90) else 0,
                 warnMin = o.optInt("warnMin", 20).coerceIn(5, 120), picked = ends("picked"),
             )
         }

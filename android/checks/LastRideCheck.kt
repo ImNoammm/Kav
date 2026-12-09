@@ -105,6 +105,51 @@ fun main() {
     check("yesterday's quieted gives way to today's", LastRide.pick(listOf(yest + 600, tod), 20, yest + 600, base, grace) == tod)
     check("nothing left", LastRide.pick(listOf(yest), 20, 0, base, grace) == null)
 
+    check("no position: 10 minutes", LastRide.leaveMinutes(null) == 10)
+    check("at the stop: the minute to get going", LastRide.leaveMinutes(0.0) == 2)
+    check("500 m: walk plus a minute", LastRide.leaveMinutes(500.0) == 10)
+    check("a long way is capped", LastRide.leaveMinutes(50000.0) == 90)
+
+    check("routed 8 min walk: plus a minute", LastRide.routedMinutes(8 * 60L) == 9)
+    check("routed partial minute rounds up", LastRide.routedMinutes(8 * 60L + 1) == 10)
+    check("routed is capped", LastRide.routedMinutes(10 * 3600L) == 90)
+    check("snapshot holds when nothing says it moved", LastRide.snapshotHolds(null))
+    check("snapshot holds within 150 m", LastRide.snapshotHolds(150.0))
+    check("snapshot gives way beyond 150 m", !LastRide.snapshotHolds(150.1))
+
+
+    // Leave-now for every departure inside an alert's hours.
+    val zone = java.time.ZoneId.of("Asia/Jerusalem")
+    val mon8 = java.time.LocalDate.of(2026, 12, 7).atTime(8, 0).atZone(zone).toEpochSecond() // a Monday
+    val monDays = mask(mon)
+    check("inside the hours", LastRide.inWindow(mon8, monDays, 7 * 60, 9 * 60, zone))
+    check("hours end is exclusive", !LastRide.inWindow(mon8, monDays, 7 * 60, 8 * 60, zone))
+    check("hours start is inclusive", LastRide.inWindow(mon8, monDays, 8 * 60, 9 * 60, zone))
+    check("not on an unchosen day", !LastRide.inWindow(mon8, mask(tue), 7 * 60, 9 * 60, zone))
+    check("past midnight belongs to the starting day", LastRide.inWindow(mon8 + 17 * 3600, monDays, 22 * 60, 2 * 60, zone))
+    check("past midnight not on the next chosen day alone", !LastRide.inWindow(mon8 + 17 * 3600, mask(tue), 22 * 60, 2 * 60, zone))
+    check("same start and end lasts the whole day", LastRide.inWindow(mon8, monDays, 5 * 60, 5 * 60, zone))
+    val dep = listOf(Row("10", "צפון", mask(mon), 8 * 3600L), Row("10", "צפון", mask(mon), 9 * 3600L), Row("20", "דרום", mask(mon), 8 * 3600L + 600), Row("10", "צפון", mask(tue), 10 * 3600L))
+    check("departures of the chosen line that day, in order", LastRide.departures(dep, setOf("10"), emptySet(), mon, base) == listOf(base + 8 * 3600L, base + 9 * 3600L))
+    check("departures of an unchosen day", LastRide.departures(dep, setOf("99"), emptySet(), mon, base).isEmpty())
+
+    // Live delay moves its own departure; other lines' live times never hide a chosen line's timetable.
+    val tt = listOf(base + 8 * 3600L, base + 8 * 3600L + 1800)
+    val delayed = listOf(Live("10", "צפון", base + 8 * 3600L + 300))
+    check("a delayed bus moves its departure", LastRide.effective(tt, delayed, setOf("10"), emptySet(), 600) == listOf(base + 8 * 3600L + 300, tt[1]))
+    check("another line's live time leaves the timetable", LastRide.effective(tt, listOf(Live("77", "x", base + 8 * 3600L + 60)), setOf("10"), emptySet(), 600) == tt)
+    check("a live time too far off is not taken", LastRide.effective(tt, listOf(Live("10", "צפון", base + 8 * 3600L + 900)), setOf("10"), emptySet(), 600) == tt)
+    check("one live arrival moves one departure", LastRide.effective(tt, listOf(Live("10", "צפון", base + 8 * 3600L + 900 + 700)), setOf("10"), emptySet(), 1000) == listOf(tt[0], base + 8 * 3600L + 1600))
+    check("trains match by end", LastRide.effective(tt, listOf(Live("", "נהריה", base + 8 * 3600L + 120)), emptySet(), setOf("נהריה"), 600)[0] == base + 8 * 3600L + 120)
+
+    // The leave moment: the walk plus a minute, chosen walks included; the wake follows a delay close in.
+    check("chosen walk plus a minute", LastRide.chosenMinutes(10) == 11)
+    check("walk choices", LastRide.WALK_CHOICES == listOf(3, 5, 10, 15, 20, 30, 45))
+    check("a leave moment follows a live delay", LastRide.plan(listOf(State(1, tt[0] + 300, LastRide.chosenMinutes(10), 0)), tt[0] - 10 * 60 - 60, grace).wakeAt == tt[0] + 300 - 11 * 60)
+    check("near wake is a minute step", LastRide.nextWake(base + 1000, base) == base + 60)
+    check("the last minute is exact", LastRide.nextWake(base + 30, base) == base + 30)
+    check("far wake is a step", LastRide.nextWake(base + 7000, base) == base + 4000)
+
     println("PASS: $checks checks")
 }
 
