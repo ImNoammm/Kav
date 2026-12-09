@@ -69,6 +69,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import uk.noammm.kav.KavModel
+import uk.noammm.kav.Prefs
+import uk.noammm.kav.data.LastRide
 import uk.noammm.kav.data.LineAlert
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.stopKey
@@ -93,6 +95,9 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
     var to by remember { mutableIntStateOf(9 * 60) }
     // A warning before the day's last ride of the chosen lines instead of the hours' rolling times.
     var lastRide by remember { mutableStateOf(false) }
+    var leaveNow by remember { mutableStateOf(false) }
+    // The walk to the stop the rider chose, in minutes; 0 to have it measured.
+    var walkMin by remember { mutableIntStateOf(0) }
     // How far before the last ride its warning goes up; the rider's choice.
     var warnMin by remember { mutableIntStateOf(20) }
     // The time on the wheels: 0 from, 1 until, null neither. last keeps it while the wheels fold away.
@@ -116,6 +121,8 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
         from = a.from
         to = a.to
         lastRide = a.lastRide
+        leaveNow = a.leaveNow
+        walkMin = a.walkMin
         warnMin = a.warnMin
         editing = null
     }
@@ -228,6 +235,30 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
                     }
                 }
             }
+            Spacer(Modifier.height(K.gap3))
+            SwitchRow(T("Then: tell me when to leave, by walking time", "ואז: צאו עכשיו לפי זמן ההליכה"), leaveNow) { leaveNow = it }
+            if (leaveNow) {
+                Heading(T("Walk to the stop", "ההליכה אל התחנה"))
+                val measured = changing?.let { Prefs.walkSnap(ctx, it) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+                    KavChip(
+                        if (measured != null) T("Measured: ${measured.minutes - 1} min", "נמדד: ${measured.minutes - 1} דק׳") else T("Measured", "נמדד"),
+                        walkMin == 0, { walkMin = 0 },
+                    )
+                    for (m in LastRide.WALK_CHOICES) KavChip("$m", walkMin == m, { walkMin = m })
+                }
+                NoteCard(
+                    (if (lastRide) T("A second alert when you must leave to make the last bus. ", "התראה שנייה כשצריך לצאת כדי להספיק את האוטובוס האחרון. ")
+                    else T("An alert for each departure inside these hours, when you must leave to make it. The time follows the live delay. ", "התראה לכל יציאה בשעות האלה, כשצריך לצאת כדי להספיק אותה. הזמן עוקב אחרי האיחור בזמן אמת. ")) +
+                    if (walkMin > 0) T(
+                        "The walk is the time you chose. Nothing is sent to the trip planner.",
+                        "ההליכה היא הזמן שבחרתם. שום דבר לא נשלח למתכנן הנסיעות.",
+                    ) else T(
+                        "When you open Kav, the walk is routed by Kav's trip planner from where you are, so your location goes to the planner then, as when you plan a trip. Between those times the walk is estimated on your phone from its last known position, which is not sent anywhere. With no position, it comes 10 minutes before.",
+                        "כשפותחים את קאב, ההליכה מחושבת במסלול אמיתי על ידי מתכנן הנסיעות של קאב מהמקום שלכם, כך שהמיקום נשלח למתכנן אז, כמו בתכנון נסיעה. בין הפעמים האלה ההליכה מוערכת במכשיר לפי המיקום האחרון שלו, והוא לא נשלח לשום מקום. בלי מיקום, ההתראה תגיע 10 דקות לפני.",
+                    ),
+                )
+            }
             Spacer(Modifier.height(K.gap5))
             val ready = (lines.isNotEmpty() || toward.isNotEmpty()) && days != 0
             // Until it can be added, it says what's missing.
@@ -248,7 +279,7 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
                             changing ?: System.currentTimeMillis(), key, net.stopName(stop), numbers.filter { it in lines }, days, from, to,
                             toward = ending.map(::end), picked = chosen.map(::end),
                             lastRide = lastRide,
-                            warnMin = warnMin,
+                            warnMin = warnMin, leaveNow = leaveNow, walkMin = if (leaveNow) walkMin else 0,
                         )
                         // Changing one keeps its place in the list.
                         model.saveAlerts(ctx, if (changing != null) model.lineAlerts.map { if (it.id == alert.id) alert else it } else model.lineAlerts + alert)
@@ -408,9 +439,10 @@ internal fun alertWhen(a: LineAlert): String {
         runs -> "${dayName(on.first())}-${dayName(on.last())}"
         else -> on.joinToString(", ") { dayName(it) }
     }
-    if (a.lastRide) return days + " · " + T("${a.warnMin} min before the last ride", "${a.warnMin} דקות לפני הנסיעה האחרונה")
+    val leave = if (a.leaveNow) T(", then when to leave", ", ואז מתי לצאת") else ""
+    if (a.lastRide) return days + " · " + T("${a.warnMin} min before the last ride", "${a.warnMin} דקות לפני הנסיעה האחרונה") + leave
     // The hours as one left-to-right piece: with AM and PM, Hebrew put the later time first ("9:00 AM-8:00 AM").
-    return "$days · ${T.ltr("${hhmm(a.from * 60)}-${hhmm(a.to * 60)}")}"
+    return "$days · ${T.ltr("${hhmm(a.from * 60)}-${hhmm(a.to * 60)}")}" + leave
 }
 
 // "12, 18", or "To Tel Aviv Center" at a station: what an alert is for.

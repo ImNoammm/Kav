@@ -50,6 +50,19 @@ object LastRide {
         return Plan(fire, if (wakeAt == Long.MAX_VALUE) null else wakeAt)
     }
 
+    // Minutes before the last bus to tell the rider to leave: the walk to the stop plus a minute to get going. The walk is
+    // estimated from the straight-line metres to the stop (a detour factor of 1.3, 1.25 m/s); with no position at all, 10.
+    fun leaveMinutes(metres: Double?): Int =
+        if (metres == null) 10 else Math.ceil(metres * 1.3 / 1.25 / 60.0 + 1.0).toInt().coerceIn(2, 90)
+
+    // The same from a routed walk's seconds, measured by the trip planner while Kav was open.
+    fun routedMinutes(secs: Long): Int = Math.ceil(secs / 60.0 + 1.0).toInt().coerceIn(2, 90)
+
+    // A routed walk holds while the phone is still near where it was measured (or nothing says it moved); beyond this
+    // many metres the straight-line estimate from the phone's own position is used instead.
+    const val SNAPSHOT_METRES = 150.0
+    fun snapshotHolds(movedMetres: Double?): Boolean = movedMetres == null || movedMetres <= SNAPSHOT_METRES
+
     // An inexact alarm may be held back by up to three quarters of the time until it, so a wake far off is aimed at
     // in steps (the same rule as nextWake for line alerts): each step comes in time however late it runs.
     fun approach(at: Long, now: Long): Long = if (at - now <= 120) at else now + (at - now) * 4 / 7
@@ -79,4 +92,56 @@ object LastRide {
         }
         return best
     }
+
+    // The walks a rider can choose instead of the measured one, in minutes.
+    val WALK_CHOICES = listOf(3, 5, 10, 15, 20, 30, 45)
+
+    // A chosen walk plus the minute to get going, as the measured and estimated ones have.
+    fun chosenMinutes(walk: Int): Int = (walk + 1).coerceIn(2, 91)
+
+    // Every departure of the chosen lines (or train ends) on a service day, epoch seconds, in order.
+    fun departures(rows: List<Row>, lines: Set<String>, towardNames: Set<String>, day: Int, base: Long): List<Long> {
+        val bit = 1 shl day
+        return rows.filter { r ->
+            (if (towardNames.isNotEmpty()) r.endName in towardNames else r.line in lines) && r.daysMask and bit != 0
+        }.map { base + it.depSecs }.distinct().sorted()
+    }
+
+    // Whether a time falls inside an alert's hours: on a chosen day (bit 0 Sunday) between from and to, minutes of the
+    // day. A window that ends before it starts runs past midnight; one that ends as it starts lasts the whole day.
+    fun inWindow(at: Long, days: Int, from: Int, to: Int, zone: java.time.ZoneId): Boolean {
+        val date = java.time.Instant.ofEpochSecond(at).atZone(zone).toLocalDate()
+        for (back in 0L..1L) {
+            val d = date.minusDays(back)
+            if (days and (1 shl (d.dayOfWeek.value % 7)) == 0) continue
+            val start = d.atTime(from / 60, from % 60).atZone(zone).toEpochSecond()
+            val end = (if (to <= from) d.plusDays(1) else d).atTime(to / 60, to % 60).atZone(zone).toEpochSecond()
+            if (at in start until end) return true
+        }
+        return false
+    }
+
+    // Each scheduled departure moved to the live time the server has for it. A live arrival is one of the chosen lines
+    // and goes to the nearest departure within the tolerance that no other live arrival took; a departure with none
+    // keeps its timetable time, so another line's live times never hide it.
+    fun effective(deps: List<Long>, live: List<Live>, lines: Set<String>, towardNames: Set<String>, toleranceSecs: Long): List<Long> {
+        val out = deps.toMutableList()
+        val used = BooleanArray(deps.size)
+        val wanted = live.filter { if (towardNames.isNotEmpty()) it.endName in towardNames else it.line in lines }.sortedBy { it.expected }
+        for (l in wanted) {
+            var best = -1
+            var gap = Long.MAX_VALUE
+            for (i in deps.indices) {
+                if (used[i]) continue
+                val g = kotlin.math.abs(l.expected - deps[i])
+                if (g <= toleranceSecs && g < gap) { best = i; gap = g }
+            }
+            if (best >= 0) { used[best] = true; out[best] = l.expected }
+        }
+        return out
+    }
+
+    // The next wake for a leave moment at the target: a minute at a time in its last twenty minutes, so a live delay is
+    // followed, and in steps before that (the same rule as approach), so an inexact alarm held back still comes in time.
+    fun nextWake(target: Long, now: Long): Long = if (target - now <= 20 * 60) minOf(target, now + 60) else approach(target, now)
 }
