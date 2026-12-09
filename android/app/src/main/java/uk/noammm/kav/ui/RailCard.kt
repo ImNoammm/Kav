@@ -96,19 +96,21 @@ internal fun railPair(
 }
 
 // The time at the stop before a train, as Kav's server plans with it (server/live.py SPARE, the board slack), and the
-// least time it leaves to change trains (TRAIN_CHANGE), whatever the setting.
+// least time it leaves to change trains (TRAIN_CHANGE), whatever the setting, but where the railway boards the next train
+// across the same platform island, its own change of two minutes (Tel Aviv HaHagana, Bat Yam to Lod).
 private val RAIL_BOARD = mapOf(PlanSettings.Spare.TIGHT to 0L, PlanSettings.Spare.USUAL to 30L, PlanSettings.Spare.RELAXED to 90L)
 private const val RAIL_CHANGE = 180L
 
 // The railway's trains for the search, five at most, in the order they leave. Leaving at a time, the first that can
 // still be caught from then: the way to the station and the time at the stop after it. Arriving by a time, the last
 // that get there by then with the way on from the station; when none does, the first of the day, and fits is false.
-// The last way tonight, from a little before the route's own train. A change Kav's planner wouldn't make is no train.
+// The last way tonight, from a little before the route's own train. A change Kav's planner wouldn't make is no train,
+// unless it's across the platform.
 internal class RailTrains(val trains: List<IsraelRail.Journey>, val fits: Boolean)
 
 internal fun railTrains(pair: RailPair, journeys: List<IsraelRail.Journey>, now: Long): RailTrains {
     val asked = if (pair.asked > 0) pair.asked else now
-    val made = journeys.filter { j -> j.trains.zipWithNext().all { (a, b) -> b.dep - a.arr >= RAIL_CHANGE } }
+    val made = journeys.filter { j -> j.trains.zipWithNext().all { (a, b) -> b.samePlatform || b.dep - a.arr >= RAIL_CHANGE } }
     return when (pair.way) {
         Transit.TIME_ARRIVAL -> {
             val inTime = made.filter { it.arr + pair.after <= asked }.takeLast(5)
