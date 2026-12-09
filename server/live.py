@@ -9085,7 +9085,7 @@ class Handler(BaseHTTPRequestHandler):
                                  main=lambda wait: main_answer.result(timeout=wait))
             asking.shutdown(wait=False)
         sparing = None
-        if SPARED and arrive and not via:
+        if SPARED and arrive:
             spared = plan_variables(frm, to, when, arrive, allowed, "main", via, window, at=at)
             spared["prefs"]["transit"]["transfer"]["slack"] = WEIGHED_SLACK
             asking = ThreadPoolExecutor(1)
