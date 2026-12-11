@@ -27,10 +27,13 @@ import uk.noammm.kav.ui.ARRIVED_END_S
 import androidx.core.location.LocationRequestCompat
 import uk.noammm.kav.ui.Step
 import uk.noammm.kav.ui.boardingChoice
+import uk.noammm.kav.ui.cutLostAlert
 import uk.noammm.kav.ui.replanAlert
 import uk.noammm.kav.ui.firedAfterSwitch
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.ui.RavPass
+import uk.noammm.kav.ui.cutTrip
+import uk.noammm.kav.ui.steps
 
 class TripService : Service() {
 
@@ -196,7 +199,7 @@ class TripService : Service() {
     private fun needNow(): Need {
         val (journey, step) = journey() ?: return Need.CLOSE
         val now = System.currentTimeMillis() / 1000
-        return when (val s = buildSteps(journey.trip, journey.fromLabel, journey.toLabel).getOrNull(step)) {
+        return when (val s = journey.steps().getOrNull(step)) {
             is Step.Wait -> {
                 val (ride, wait) = boardingChoice(s.ride, s.wait, journey.chosen[s.legIndex] ?: 0)
                 val due = journey.resolved.departures(ride, wait, now).map { it.timeUtc }.filter { it >= now - 60 }.minOrNull() ?: ride.dep
@@ -256,6 +259,7 @@ class TripService : Service() {
         // An alert whose step is over leaves the shade: the bus boarded or gone, the ride got off, the walk done.
         shownAlert()?.let { shown -> if (!alertStillDue(shown, journey, step, now)) NotificationManagerCompat.from(this).cancel(ALERT_ID) }
         val due = listOfNotNull(
+            cutLostAlert(journey),
             replanAlert(journey, step, latest, now),
             leaveAlert(journey, step, latest, now, fired),
             tripAlert(journey, step, latest, now),
@@ -285,7 +289,7 @@ class TripService : Service() {
     private fun advance() {
         if (TripBridge.journey != null) return
         val (journey, step) = journey() ?: return
-        val steps = buildSteps(journey.trip, journey.fromLabel, journey.toLabel)
+        val steps = journey.steps()
         val now = System.currentTimeMillis() / 1000
         val latest = listOfNotNull(fix, rough).maxByOrNull { it.at }
         var moved = journeyProgress(
@@ -294,7 +298,7 @@ class TripService : Service() {
             journey.fromHere,
         )
         // There, as in the app: the trip shows it's arrived, and ends a little later.
-        if (arrivedAtEnd(steps, moved, journey.resolved, journey.chosen, now, latest, journey.trip.arr)) {
+        if (arrivedAtEnd(steps, moved, journey.resolved, journey.chosen, now, latest, journey.cutTrip().arr)) {
             if (arrivedAt == 0L) arrivedAt = now
             else if (now - arrivedAt >= ARRIVED_END_S) { arrivedAt = 0L; end(); return }
             moved = steps.lastIndex

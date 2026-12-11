@@ -317,8 +317,8 @@ private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () ->
             kotlinx.coroutines.delay(15_000)
         }
     }
-    val steps = remember(journey.trip, journey.fromLabel, journey.toLabel) {
-        buildSteps(journey.trip, journey.fromLabel, journey.toLabel)
+    val steps = remember(journey.trip, journey.fromLabel, journey.toLabel, journey.cut) {
+        journey.steps()
     }
     val current = model.journeyStep.coerceIn(0, steps.lastIndex)
     val pager = rememberPagerState(initialPage = current) { steps.size }
