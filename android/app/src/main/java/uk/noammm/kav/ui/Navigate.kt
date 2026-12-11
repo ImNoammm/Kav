@@ -89,6 +89,8 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
+import uk.noammm.kav.ActiveJourney
+import uk.noammm.kav.TripAlert
 
 private val hm get() = clockFormat()
 
@@ -192,6 +194,82 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
         out[0] = Step.Start(fromLabel, trip.dep, out[0].focus, first.ride, first.wait, first.legIndex)
     }
     return out
+}
+
+// A destination changed on the way (the ride card's stop list, "Change destination to here"): the legs up to that
+// ride, the ride itself ending at the stop picked. Its arrival there is the rider's bus's live time for the stop where
+// Kav has one, else the plan's pace (rideTimes); its route line ends at the stop, so what follows it, the camera's
+// focus and where "arrived" is measured from (stepTarget) all mean the new end. A stop a line of the ride doesn't stop
+// at leaves that line as it was: the rider is on the one they picked the stop on.
+internal fun Transit.Leg.cutAt(stop: Int, r: Transit.Resolved, now: Long): Transit.Leg {
+    fun shorter(l: Transit.Leg): Transit.Leg {
+        val i = l.stops.indexOf(stop)
+        if (i < 1 || i == l.stops.lastIndex) return l
+        val at = rideTimes(l, r, l.tripId, r.stops, null, now).getOrNull(i)?.utc ?: l.arr
+        val point = r.stops[stop]?.point
+        val line = if (point != null && l.shape.size >= 2) {
+            val k = l.shape.indices.minByOrNull { metres(l.shape[it].first, l.shape[it].second, point.first, point.second) } ?: 0
+            l.shape.subList(0, k + 1) + point
+        } else l.shape
+        return l.copy(toStop = stop, stops = l.stops.subList(0, i + 1), arr = at, shape = line, alternatives = emptyList())
+    }
+    val own = shorter(this)
+    return if (alternatives.isEmpty()) own else own.copy(alternatives = alternatives.map(::shorter))
+}
+
+// The shortened trip and its steps, built once per journey: with a destination changed on the way, the trip's
+// service, notice and alerts each ask for them on every location fix, and the cut ride's times move only when the
+// journey itself does (a refresh or a change replaces the ActiveJourney), so they are built again then. rideTimes
+// with no rider fix ignores "now", so nothing here goes stale within a journey's life; KavLive.origin re-keys the
+// cache the way Resolved's own live data is invalidated.
+private class CutCache(val journey: ActiveJourney, val origin: String, val trip: Transit.Itinerary, val steps: List<Step>)
+@Volatile private var cutCache: CutCache? = null
+
+private fun ActiveJourney.cacheCut(): CutCache {
+    cutCache?.takeIf { it.journey === this && it.origin == KavLive.origin }?.let { return it }
+    val c = cut!!
+    val out = run {
+        val leg = trip.legs.getOrNull(c.leg)?.takeIf { it.kind == Transit.LegKind.RIDE } ?: return@run trip
+        val ride = leg.cutAt(c.stop, resolved, System.currentTimeMillis() / 1000)
+        if (ride.toStop != c.stop) return@run trip
+        Transit.Itinerary(
+            trip.guid, trip.group, trip.legs.subList(0, c.leg) + ride, trip.dep, resolved.alightAt(ride),
+            trip.fare, trip.currency, trip.co2g, trip.accessible, trip.tags, trip.section, trip.sectionId,
+            trip.singleFares, trip.provider, trip.policy,
+        )
+    }
+    return CutCache(this, KavLive.origin, out, buildSteps(out, fromLabel, endLabel())).also { cutCache = it }
+}
+
+// The trip as it is with its destination changed on the way, or as it was when there's no change (or the stop isn't
+// on the ride any more, after the plan was refreshed: the change is left behind rather than cutting another leg).
+internal fun ActiveJourney.cutTrip(): Transit.Itinerary {
+    if (cut == null) return trip
+    return cacheCut().trip
+}
+
+// Where the trip ends as the rider changed it: that stop's name, else the place it was planned to.
+internal fun ActiveJourney.endLabel(): String = cut?.let { resolved.stop(it.stop)?.shown() } ?: toLabel
+
+// The trip's steps with a destination change on the way applied. Everywhere the trip is followed (the navigation
+// screen, its service and notification, alerts, paying, what extensions are told) sees the same shortened route.
+internal fun ActiveJourney.steps(): List<Step> {
+    if (cut == null) return buildSteps(trip, fromLabel, toLabel)
+    return cacheCut().steps
+}
+
+// The destination the rider changed to is gone from the plan as it was refreshed (the stop isn't on the ride any
+// more), so the trip goes on to where it was planned: said once, rather than the change quietly doing nothing.
+internal fun cutLostAlert(journey: ActiveJourney): TripAlert? {
+    val c = journey.cut ?: return null
+    if (journey.cutTrip() !== journey.trip) return null
+    val stop = journey.resolved.stop(c.stop)?.shown()
+    return TripAlert("cut-lost",
+        T("Destination change doesn't apply", "שינוי היעד לא חל"),
+        if (stop != null) T("The updated route no longer stops at $stop; the trip ends where it was planned",
+            "המסלול המעודכן לא עוצר יותר ב$stop; הנסיעה מסתיימת ביעד המתוכנן")
+        else T("The updated route no longer stops there; the trip ends where it was planned",
+            "המסלול המעודכן לא עוצר יותר שם; הנסיעה מסתיימת ביעד המתוכנן"))
 }
 
 // Waiting for a train: paid at the station's gates, unless the rider is already inside, off another train.
@@ -299,8 +377,11 @@ fun NavigateScreen(
     val now by produceState(System.currentTimeMillis() / 1000) {
         while (true) { kotlinx.coroutines.delay(1000); value = System.currentTimeMillis() / 1000 }
     }
-    val steps = remember(trip, fromLabel, toLabel) { buildSteps(trip, fromLabel, toLabel) }
     val journey = model.activeJourney?.takeIf { it.trip === trip }
+    val steps = remember(trip, fromLabel, toLabel, journey?.cut) { journey?.steps() ?: buildSteps(trip, fromLabel, toLabel) }
+    // The route with a destination changed on the way: what the map draws, the arrival counted down and the bus
+    // followed all mean the shortened trip.
+    val shown = remember(trip, journey?.cut) { journey?.cutTrip() ?: trip }
     // Ended elsewhere (arrived, or the notification's End trip), the screen leaves as its own End trip does.
     val wasActive = remember(trip) { booleanArrayOf(false) }
     if (journey != null) wasActive[0] = true
@@ -326,7 +407,7 @@ fun NavigateScreen(
         ?.let { it as Step.Wait }?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
     // The vehicle tapped on the map: its card takes the step cards' place until closed.
     var tappedBus by remember(trip) { mutableStateOf<Long?>(null) }
-    val bus = chosenLegs(trip, chosen).firstOrNull { it.kind == Transit.LegKind.RIDE && shownArrival(it, waitingFor, r, now)?.tripId == tappedBus }
+    val bus = chosenLegs(shown, chosen).firstOrNull { it.kind == Transit.LegKind.RIDE && shownArrival(it, waitingFor, r, now)?.tripId == tappedBus }
         ?.let { leg -> shownArrival(leg, waitingFor, r, now)?.takeIf { it.hasLocation }?.let { leg to it } }
     val pager = rememberPagerState(initialPage = currentStep) { steps.size }
     LaunchedEffect(currentStep) { pager.animateScrollToPage(currentStep) }
@@ -392,7 +473,7 @@ fun NavigateScreen(
             // The trip moved on, or was planned again or ended, while it asked: the walk was for a step no longer there.
             if (model.activeJourney !== current || model.journeyStep != step || walk == null) return@launch
             when (val d = detour(trip, steps, step, walk, here, r, chosen, System.currentTimeMillis() / 1000)) {
-                is Detour.Follow -> model.activeJourney = current.copy(trip = d.trip, before = current.before + trip)
+                is Detour.Follow -> model.activeJourney = current.copy(trip = d.trip, before = current.before + trip, cut = null)
                 is Detour.Ask -> asked = d.failure
                 null -> {}
             }
@@ -456,6 +537,8 @@ fun NavigateScreen(
     // The trip's voice (OnTheWayChoices), in a sheet from the header.
     var tripSettings by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
+    // A stop tapped on the ride being ridden, to change the destination to (StepCard's pickStop), awaiting its confirm.
+    var cutAsk by remember(trip) { mutableStateOf<uk.noammm.kav.DestCut?>(null) }
     val stopNow = onStop
     val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx)) confirmEnd = true else stopNow() }
     var voiceChanged by remember { mutableIntStateOf(0) }
@@ -470,7 +553,7 @@ fun NavigateScreen(
             val cardHeight = (contentHeight * .30f).coerceIn(160.dp, 240.dp)
             var headerHeight by remember { mutableIntStateOf(0) }
             val mapTop = with(LocalDensity.current) { headerHeight.toDp() }.coerceAtLeast(if (compact) 96.dp else 138.dp)
-            NavigateMap(trip, r, steps.getOrNull(pager.settledPage), chosen, waitingFor, here, seen, model.heading, now,
+            NavigateMap(shown, r, steps.getOrNull(pager.settledPage), chosen, waitingFor, here, seen, model.heading, now,
                 following = following, tapped = tappedBus, onTap = { tappedBus = it },
                 riding = steps.getOrNull(currentStep) is Step.Ride,
                 modifier = Modifier.fillMaxSize().glassBackdrop(liquid),
@@ -494,7 +577,7 @@ fun NavigateScreen(
                         val boarding = if (riding != null) null else steps.drop(currentStep.coerceAtLeast(0))
                             .takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
                             ?.let { it as Step.Wait; boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
-                        val arrive = tripArrival(trip, r, chosen, riding, fix, now, boarding)
+                        val arrive = tripArrival(shown, r, chosen, riding, fix, now, boarding)
                         Text(T("Trip", "נסיעה"), style = K.type.headline)
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
@@ -594,6 +677,7 @@ fun NavigateScreen(
                                     steps[page], r, active = page == currentStep, now = now,
                                     chosen = chosen, fix = fix,
                                     onChoose = ::busTapped,
+                                    pickStop = { leg, stop -> cutAsk = uk.noammm.kav.DestCut(leg, stop) },
                                     pay = Shown.payments,
                                     report = { model.openReport(it) },
                                     tripArgs = ::tripArgs,
@@ -615,6 +699,9 @@ fun NavigateScreen(
                 }
             }
             if (confirmEnd) StartDialog(onDismissRequest = { confirmEnd = false }) { Column(Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5), verticalArrangement = Arrangement.spacedBy(K.gap4)) { Text(T("End the trip?", "לסיים את הנסיעה?"), style = K.type.title); Text(T("The route won't be kept.", "המסלול לא יישמר."), style = K.type.subhead); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) { KavButton(T("Keep going", "להמשיך"), { confirmEnd = false }, Modifier.weight(1f).heightIn(min = 52.dp), style = ButtonStyle.Secondary); KavButton(T("End trip", "סיום נסיעה"), { confirmEnd = false; stopNow() }, Modifier.weight(1f).heightIn(min = 52.dp)) } } }
+            // "Change destination to here" (the ride's stop list): confirming ends the trip at the stop picked; keeping
+            // the route (dismiss, Cancel) leaves the trip exactly as it was.
+            cutAsk?.let { asked -> StartDialog(onDismissRequest = { cutAsk = null }) { Column(Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5), verticalArrangement = Arrangement.spacedBy(K.gap4)) { Text(T("Change destination to here?", "שינוי יעד לכאן?"), style = K.type.title); Text(T("Stay on this ride until ", "נשארים באותה נסיעה עד ") + (r.stop(asked.stop)?.shown() ?: "") + T(". The rest of the route is dropped.", ". המשך המסלול מבוטל."), style = K.type.subhead); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) { KavButton(T("Cancel", "ביטול"), { cutAsk = null }, Modifier.weight(1f).heightIn(min = 52.dp), style = ButtonStyle.Secondary); KavButton(T("Change", "שינוי"), { cutAsk = null; model.activeJourney?.takeIf { it.trip === trip }?.let { model.activeJourney = it.copy(cut = asked) } }, Modifier.weight(1f).heightIn(min = 52.dp)) } } } }
             if (tripSettings) BottomSheet({ tripSettings = false }, scrolls = true) { close ->
                 SheetHeader(T("Voice", "הקראה"), { close { tripSettings = false } })
                 OnTheWayChoices { voiceChanged++ }
@@ -829,6 +916,8 @@ internal fun StepCard(
     // navigation screen (navParts), extensions' views go in the wait and ride cards (nav.wait.details, nav.ride.details).
     tripArgs: (() -> org.json.JSONObject)? = null,
     navParts: Boolean = true,
+    // "Change destination to here": a stop on the ride being ridden tapped, to confirm ending the trip at (StopRail).
+    pickStop: ((leg: Int, stop: Int) -> Unit)? = null,
 ) {
     when (step) {
         // The place is the card's first line: a Hebrew header can't end in "from" with its place on the line under it.
@@ -1074,6 +1163,7 @@ internal fun StepCard(
                         stops, names, progress, ride.arr, times,
                         Modifier.onGloballyPositioned { railTop = it.positionInParent().y.toInt() },
                         follow = if (active) { row -> scroll.animateScrollTo(railTop + row) } else null,
+                        pickStop = if (active && pickStop != null) ({ stop -> pickStop(step.legIndex, stop) }) else null,
                     )
                 }
             }
@@ -1164,6 +1254,9 @@ internal fun StopRail(
     follow: (suspend (Int) -> Unit)? = null,
     // Its stops made a few a frame, for a rail in a card that's opening: all of them in its first frame take 36 to 50 ms.
     byFew: Boolean = false,
+    // "Change destination to here" on the ride being ridden: the stops still ahead, but the ride's own end, are marked
+    // with a flag and tappable; one's tap asks to end the trip there (the active ride card's confirm).
+    pickStop: ((Int) -> Unit)? = null,
 ) {
     var made by remember(stops) { mutableIntStateOf(if (byFew) minOf(stops.size, RAIL_FEW) else stops.size) }
     if (made < stops.size) LaunchedEffect(stops) {
@@ -1225,11 +1318,14 @@ internal fun StopRail(
                 if (i >= made) return@forEachIndexed
                 val last = i == stops.lastIndex
                 val done = progress >= i + 1
+                val pick = if (pickStop != null && !done && !last) id else null
                 Row(
-                    Modifier.fillMaxWidth().onGloballyPositioned {
-                        centres[i] = it.positionInParent().y + cap.coerceAtMost(it.size.height * .5f)
-                        tops[i] = it.positionInParent().y.toInt()
-                    },
+                    Modifier.fillMaxWidth()
+                        .then(if (pick != null) Modifier.clickable { pickStop?.invoke(pick) } else Modifier)
+                        .onGloballyPositioned {
+                            centres[i] = it.positionInParent().y + cap.coerceAtMost(it.size.height * .5f)
+                            tops[i] = it.positionInParent().y.toInt()
+                        },
                 ) {
                     Spacer(Modifier.width(20.dp + K.gap2))
                     val ink by androidx.compose.animation.animateColorAsState(if (done) K.dim else K.text, tween(240), label = "stopName")
@@ -1240,6 +1336,10 @@ internal fun StopRail(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(vertical = 3.dp),
                     )
+                    if (pick != null) {
+                        Icon(Icons.Rounded.OutlinedFlag, contentDescription = null, tint = K.dim, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(K.gap1))
+                    }
                     val time = times.getOrNull(i)
                     if (time != null) androidx.compose.animation.AnimatedVisibility(
                         !done, enter = androidx.compose.animation.fadeIn(tween(240)), exit = androidx.compose.animation.fadeOut(tween(240)),
