@@ -35,7 +35,7 @@ internal object TicketStore {
         private set
     private fun historyFile(ctx: Context) = File(ctx.noBackupFilesDir, "ride-history.json")
 
-    fun on(ctx: Context): Boolean = Tickets.readerOn(
+    fun on(ctx: Context): Boolean = !Prefs.payWithZuzu(ctx) && Tickets.readerOn(
         Prefs.tickets(ctx),
         android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
         BuildConfig.PAY_PACKAGE, PayCalls.READER_CLASS,

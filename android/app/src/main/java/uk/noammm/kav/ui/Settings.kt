@@ -132,6 +132,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         "paying",
         T("Paying", "תשלום"),
         when {
+            ZuzuPay.selected -> T("With Zuzu", "עם זוזו")
             PayMode.lost.isNotEmpty() -> T("Action required", "נדרשת פעולה")
             Shown.payments -> uk.noammm.kav.ext.Actions.firstName("pay")?.let { T("With \u2068$it\u2069", "עם \u2068$it\u2069") } ?: T("With ${PayApp.current.label()}", "עם ${PayApp.current.he}")
             else -> T("Not set up", "לא מוגדר")

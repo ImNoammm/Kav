@@ -629,7 +629,7 @@ fun NavigateScreen(
                         val ctx = androidx.compose.ui.platform.LocalContext.current
                         val ticket = pay.ticket
                         if (ticket != null) KavIconButton(Icons.Rounded.ConfirmationNumber, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, ticket) }, tint = K.text)
-                        else KavIconButton(Icons.Rounded.QrCodeScanner, when (pay.section) {
+                        else KavIconButton(Icons.Rounded.QrCodeScanner, if (ZuzuPay.selected) ZuzuPay.openLabel() else when (pay.section) {
                             RavPass.Section.TRAIN -> T("Pay at the train station", "תשלום בתחנת הרכבת")
                             RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
                             else -> T("Pay for this ride", "תשלום על הנסיעה")

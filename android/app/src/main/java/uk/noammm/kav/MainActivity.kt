@@ -2349,7 +2349,10 @@ object Prefs {
     fun setRavPassOffer(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("ravPassOffer", on).apply()
     // Which app paying goes through (ui.PayApp): its enum name, empty until chosen (then Rav-Pass).
     fun payApp(ctx: Context): String = store(ctx).getString("payApp", "") ?: ""
-    fun setPayApp(ctx: Context, app: String) = store(ctx).edit().putString("payApp", app).apply()
+    fun setPayApp(ctx: Context, app: String) = store(ctx).edit().putString("payApp", app).remove("payWithZuzu").apply()
+    // Zuzu is a launcher only. Keep the previous HopOn choice and its setup for when the rider switches back.
+    fun payWithZuzu(ctx: Context): Boolean = store(ctx).getBoolean("payWithZuzu", false)
+    fun selectZuzu(ctx: Context) = store(ctx).edit().putBoolean("payWithZuzu", true).apply()
 
     // The button over Rav-Pass back to Kav (Kav payments' BackButton): on with "Pay with Rav-Pass".
     fun payOverlay(ctx: Context): Boolean = store(ctx).getBoolean("payOverlay", false)

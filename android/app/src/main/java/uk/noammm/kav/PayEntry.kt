@@ -41,7 +41,7 @@ internal object PayEntry {
     // Turned on, set up or not: the Pay shortcut, tile and notification Pay stay, and while something is missing (Rav-Pass
     // removed, a permission taken back) they open Kav on its setup popup. An extension taking over paying (the action
     // "pay") turns them on too, as it does paying itself (PayMode.on).
-    fun chosen(ctx: Context): Boolean = uk.noammm.kav.ext.Actions.held("pay") || Prefs.ravPass(ctx)
+    fun chosen(ctx: Context): Boolean = Prefs.payWithZuzu(ctx) || uk.noammm.kav.ext.Actions.held("pay") || Prefs.ravPass(ctx)
 
     // In the rider's language in Kav, for what Kav posts while none of its screens is open.
     fun t(ctx: Context, en: String, he: String) = if (Prefs.lang(ctx) == Lang.HE) he else en
@@ -49,6 +49,7 @@ internal object PayEntry {
     // The chosen payment app's name in the rider's language.
     fun appName(ctx: Context): String {
         val app = uk.noammm.kav.ui.PayApp.current
+        if (Prefs.payWithZuzu(ctx)) return t(ctx, "Zuzu", "זוזו")
         return if (Prefs.lang(ctx) == Lang.HE) app.he else app.en
     }
 
@@ -118,7 +119,7 @@ internal object PayEntry {
     private fun syncNow(app: Context) {
         TicketStore.load(app)
         val chosen = chosen(app)
-        val live = if (on(app)) TicketTimes.latest(TicketStore.kept, System.currentTimeMillis()) else null
+        val live = if (!Prefs.payWithZuzu(app) && on(app)) TicketTimes.latest(TicketStore.kept, System.currentTimeMillis()) else null
         val state = "$chosen:${live?.key}:${Prefs.lang(app)}"
         if (state != synced) {
             synced = state
@@ -164,7 +165,7 @@ class PayTile : TileService() {
 
     private fun live(): Ticket? {
         TicketStore.load(this)
-        return if (PayEntry.on(this)) TicketTimes.latest(TicketStore.kept, System.currentTimeMillis()) else null
+        return if (!Prefs.payWithZuzu(this) && PayEntry.on(this)) TicketTimes.latest(TicketStore.kept, System.currentTimeMillis()) else null
     }
 
     private fun show() {
@@ -213,7 +214,7 @@ internal object TicketNotice {
         val nm = NotificationManagerCompat.from(ctx)
         val live = TicketTimes.latest(TicketStore.kept, System.currentTimeMillis())
         val up = runCatching { ctx.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == ID } }.getOrDefault(false)
-        when (step(live?.key, PayEntry.on(ctx) && nm.areNotificationsEnabled(), TripService.showing, up, posted(ctx).getString("key", null))) {
+        when (step(live?.key, !Prefs.payWithZuzu(ctx) && PayEntry.on(ctx) && nm.areNotificationsEnabled(), TripService.showing, up, posted(ctx).getString("key", null))) {
             Step.CLEAR -> { nm.cancel(ID); posted(ctx).edit().clear().apply(); return }
             Step.HIDE -> { nm.cancel(ID); return }
             Step.STAY -> return

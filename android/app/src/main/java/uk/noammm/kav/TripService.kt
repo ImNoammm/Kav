@@ -290,13 +290,13 @@ class TripService : Service() {
             replanAlert(journey, step, latest, now, gone),
             leaveAlert(journey, step, latest, now, fired),
             tripAlert(journey, step, latest, now),
-            transferAlert(journey, step, TicketStore.kept, now * 1000),
+            if (!Prefs.payWithZuzu(this)) transferAlert(journey, step, TicketStore.kept, now * 1000) else null,
         ).firstOrNull { it.key !in fired } ?: return
         fired.add(due.key)
         lastAlert = due.key
         sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
         // Getting off a train with its entrance still open in Kav: the exit ticket, one tap away.
-        val exit = due.key.startsWith("ride-") && PayEntry.chosen(this) && exitTicketDue(journey, step, TicketStore.kept, now * 1000)
+        val exit = due.key.startsWith("ride-") && !Prefs.payWithZuzu(this) && PayEntry.chosen(this) && exitTicketDue(journey, step, TicketStore.kept, now * 1000)
         alert(this, due.title, if (exit) due.text + T(" · Make your exit ticket", " · צרו את כרטיס היציאה") else due.text,
             if (exit) T("Exit ticket", "כרטיס יציאה") to PayEntry.pay(this, RavPass.Section.TRAIN) else null, due.key)
         val spoken = if (due.turn) Prefs.spokenTurns(this) else Prefs.spokenAlerts(this)
@@ -342,6 +342,10 @@ class TripService : Service() {
         val (journey, step) = journey() ?: return null
         TicketStore.load(this)
         val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
+        if (Prefs.payWithZuzu(this)) {
+            return tripPay(journey, step, emptyList(), System.currentTimeMillis(), latest)
+                ?.copy(ride = uk.noammm.kav.ui.PayFor(null, null))
+        }
         return tripPay(journey, step, TicketStore.kept, System.currentTimeMillis(), latest)
     }
 

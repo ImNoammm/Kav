@@ -96,7 +96,7 @@ internal fun liveTickets(): List<Ticket> {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { TicketStore.load(ctx) } }
-    if (TicketStore.kept.isEmpty()) return emptyList()
+    if (ZuzuPay.selected || TicketStore.kept.isEmpty()) return emptyList()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(60_000); now = System.currentTimeMillis(); TicketStore.prune(ctx) } }
     return TicketStore.kept.filter { it.overAt > now }
