@@ -304,7 +304,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
                     KavPart("settings.page.${open.id}", open.id to headTitle, about, inset = K.gap3) { Column(content = open.content) }
                     // The fare profile is Kav's own, not paying's: outside the page's part, so an extension that takes over
                     // the Paying page can't hide it. Kav's prices on every route follow it.
-                    if (open.id == "paying") Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) { FareProfileGroup(header = Shown.payments) }
+                    if (open.id == "paying" && !ZuzuPay.selected) Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) { FareProfileGroup(header = Shown.payments) }
                 }
             }
         }
