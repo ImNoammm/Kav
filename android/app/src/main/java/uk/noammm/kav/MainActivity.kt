@@ -7,6 +7,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.animation.animateColorAsState
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.app.PictureInPictureUiState
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,10 +24,12 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Rational
 import android.view.Surface
+import android.view.View
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -44,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -62,7 +66,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -125,7 +130,6 @@ object Loaded {
 
 object Pip {
     var active by mutableStateOf(false)
-    var wanted by mutableStateOf(false)
 }
 
 object PendingLink {
@@ -197,6 +201,22 @@ object PendingBackup {
 }
 
 class MainActivity : ComponentActivity() {
+    private val model: KavModel by viewModels {
+        viewModelFactory { initializer { KavModel(Loaded.net, applicationContext) } }
+    }
+    private lateinit var fullScreen: ComposeView
+    private lateinit var tripWindow: ComposeView
+
+    // The two views are laid out independently. Switch the actual activity content instead of painting a Compose
+    // overlay over maps, tickets and sheets: none of those views should be drawn in the small window.
+    private fun showTripWindow(show: Boolean) {
+        Pip.active = show
+        if (!::fullScreen.isInitialized || !::tripWindow.isInitialized) return
+        if (show) dropSplashStill()
+        fullScreen.visibility = if (show) View.INVISIBLE else View.VISIBLE
+        tripWindow.visibility = if (show) View.VISIBLE else View.INVISIBLE
+    }
+
     private var splashStill: android.view.View? = null
     // What has to have been drawn on the launch screen before the still may go (the flight's arrow).
     private var splashReady: () -> Boolean = { true }
@@ -413,7 +433,7 @@ class MainActivity : ComponentActivity() {
         // Home's card opens with the latest route and its end's photo already read.
         Thread { uk.noammm.kav.ui.LatestRoute.preload(applicationContext) }.start()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            addOnPictureInPictureModeChangedListener { Pip.active = it.isInPictureInPictureMode }
+            addOnPictureInPictureModeChangedListener { showTripWindow(it.isInPictureInPictureMode) }
         }
         T.lang = Prefs.lang(this)
         // Restored, or reopened from Recents: the link or backup was already handled.
@@ -429,33 +449,67 @@ class MainActivity : ComponentActivity() {
         LeaveNow.reschedule(this)
         // Updates in the background, which must know when Kav is in front so as not to run then.
         Checks.watch(this)
-        setContent {
-            val light = K.light
-            val bg = K.bg
-            // Over a skin's top and tab bars, the bars' icons as their ink reads.
-            val lightTop = K.skin?.get("topBar")?.ink?.let { it.luminance() < .5f } ?: light
-            val lightBottom = K.skin?.get("tabBar")?.ink?.let { it.luminance() < .5f } ?: light
-            val view = androidx.compose.ui.platform.LocalView.current
-            androidx.compose.runtime.SideEffect {
-                val bars = androidx.core.view.WindowCompat.getInsetsController(window, view)
-                bars.isAppearanceLightStatusBars = lightTop
-                bars.isAppearanceLightNavigationBars = lightBottom
-                // Before Android 10 the navigation bar keeps a light scrim behind dark-theme icons.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) window.navigationBarColor = bg.toArgb()
+        fullScreen = ComposeView(this).apply {
+            setContent {
+                val light = K.light
+                val bg = K.bg
+                // Over a skin's top and tab bars, the bars' icons as their ink reads.
+                val lightTop = K.skin?.get("topBar")?.ink?.let { it.luminance() < .5f } ?: light
+                val lightBottom = K.skin?.get("tabBar")?.ink?.let { it.luminance() < .5f } ?: light
+                val view = androidx.compose.ui.platform.LocalView.current
+                androidx.compose.runtime.SideEffect {
+                    val bars = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                    bars.isAppearanceLightStatusBars = lightTop
+                    bars.isAppearanceLightNavigationBars = lightBottom
+                    // Before Android 10 the navigation bar keeps a light scrim behind dark-theme icons.
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) window.navigationBarColor = bg.toArgb()
+                }
+                KavTheme {
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides if (T.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    ) { LanguageSwitch { ServiceAlerts { Root(model) } } }
+                }
             }
-            KavTheme {
-                CompositionLocalProvider(
-                    LocalLayoutDirection provides if (T.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
-                ) { LanguageSwitch { ServiceAlerts { Root() } } }
+        }
+        tripWindow = ComposeView(this).apply {
+            // Distinct Compose saveable-state scopes; only the main view needs stable saved state.
+            id = View.generateViewId()
+            visibility = View.INVISIBLE
+            setContent {
+                // Keep the ride view ready at entry, including when Kav was left on another page. No theme fade,
+                // language transition, or other modal is composed in this view.
+                if (model.activeJourney != null || Pip.active) {
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides if (T.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    ) { PipOverlay(model) }
+                }
+            }
+        }
+        val windowContent = FrameLayout(this).apply {
+            addView(fullScreen, FrameLayout.LayoutParams(-1, -1))
+            addView(tripWindow, FrameLayout.LayoutParams(-1, -1))
+        }
+        showTripWindow(isInPictureInPictureMode)
+        setContentView(windowContent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) lifecycleScope.launch {
+            snapshotFlow { model.activeJourney != null }.collect { active ->
+                runCatching { setPictureInPictureParams(pipParams(autoEnter = active)) }
             }
         }
     }
 
-    fun updatePipParams() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(2, 1))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(Pip.wanted).setSeamlessResizeEnabled(false)
-        runCatching { setPictureInPictureParams(builder.build()) }
+    private fun pipParams(autoEnter: Boolean = false): PictureInPictureParams =
+        PictureInPictureParams.Builder().setAspectRatio(Rational(2, 1)).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setAutoEnterEnabled(autoEnter)
+                setSeamlessResizeEnabled(false)
+            }
+        }.build()
+
+    // From Android 15 this arrives when the enter animation starts, before the mode-change callback.
+    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && pipState.isTransitioningToPip) showTripWindow(true)
     }
 
     // Kav's task in split screen or not, for the button over Rav-Pass in it (PayOverlay.split).
@@ -467,6 +521,7 @@ class MainActivity : ComponentActivity() {
     // Kav's own screen in front again: the button over Rav-Pass goes at once.
     override fun onResume() {
         super.onResume()
+        if (!isInPictureInPictureMode && Pip.active) showTripWindow(false)
         uk.noammm.kav.ext.Actions.resumed(this)
         uk.noammm.kav.ui.PayOverlay.resumed(this, isInMultiWindowMode)
         // A permission "Pay with Rav-Pass" needs may have been taken away, or given, while Kav was away.
@@ -517,8 +572,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Pip.wanted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(2, 1)).build()) }
+        // Before Android 15 there is no early transition callback. Select the ride view before handing control to
+        // the system, and restore the full app immediately if the request is rejected.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM && model.activeJourney != null && !isInPictureInPictureMode) {
+            showTripWindow(true)
+            if (runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false).not()) showTripWindow(false)
         }
     }
 
@@ -1027,11 +1085,10 @@ suspend fun loadNet(ctx: Context): Net = withContext(Dispatchers.Default) {
 }
 
 @Composable
-private fun Root() {
+private fun Root(model: KavModel) {
     val ctx = LocalContext.current
     var onboarded by remember { mutableStateOf(Prefs.onboarded(ctx)) }
     val app = ctx.applicationContext
-    val model: KavModel = viewModel { KavModel(Loaded.net, app) }
     // Kav's own handling of its actions, for an extension's Kav.kavAction (ui/ExtActions.kt).
     remember(model) { uk.noammm.kav.ui.kavActions(model) }
     // Without a week on the phone (a fresh install, setup included, or a copy that didn't read) it's fetched in the
@@ -1135,9 +1192,6 @@ private fun Root() {
         uk.noammm.kav.ui.ScreenOverlay.Host(model.tab)
         // Setup's logo taking off as Home comes, over everything, right after setup.
         uk.noammm.kav.ui.SetupLeavingLayer()
-        // The small window shows the trip, over whatever was open (a ticket showed instead of it on 15 Dec 2026), which
-        // stays as it was for when Kav is opened again.
-        if (Pip.active) PipOverlay(model)
     }
 }
 
@@ -1464,10 +1518,6 @@ private fun Shell(model: KavModel) {
             TripBridge.fixNow = null
             TripBridge.switchTo = null
         }
-    }
-    LaunchedEffect(model.navigating) {
-        Pip.wanted = model.navigating
-        (ctx as? MainActivity)?.updatePipParams()
     }
     // Starting the compass or the location is a few calls into the system that hold the main thread, frames missed,
     // so a map scrolled out of view or a tab left keeps them a while: scrolling back to it starts nothing.

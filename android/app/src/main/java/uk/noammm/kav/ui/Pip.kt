@@ -62,7 +62,7 @@ fun PipOverlay(model: KavModel) {
                     FitText(listOf(pipTitle(n)), K.type.subhead.copy(color = K.text, fontWeight = FontWeight.SemiBold))
                     // The arrival time gives way first: a long stop name with half a time after it says neither.
                     FitText(listOf(listOf(n.brief, n.arrive), listOf(n.brief)).map { it.filter(String::isNotBlank).joinToString(" · ") }
-                        .filter { it.isNotEmpty() }.distinct().ifEmpty { listOf(n.arrive) }, K.type.subhead)
+                        .filter { it.isNotEmpty() }.distinct().ifEmpty { listOf(n.arrive) }, K.type.subhead.copy(color = K.textSecondary))
                 }
                 val chip = pipChip(n)
                 if (chip.isNotBlank()) LiveText(
