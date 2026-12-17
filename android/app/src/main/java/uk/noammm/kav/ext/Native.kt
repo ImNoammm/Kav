@@ -301,6 +301,14 @@ object Native {
             if (listener != null && loaded[i.identity] === l) runCatching { TripEvents.catchUp(i.identity) }
         }
 
+        // API 5: one of its switches on its page, the rider's trips (TripAccess) or a card (Slots.Picks).
+        override fun allows(capability: String): Boolean {
+            val slot = Slots.Kind.of(capability)
+            require(slot != null || capability in TripAccess.CAPABILITIES) { "$capability has no switch allows can tell" }
+            declares("allows", capability)
+            return if (slot != null) Slots.Picks.isOn(i.identity, slot) else TripAccess.allows(i.identity, capability)
+        }
+
         // API 5: a home screen widget it declares (Widgets).
         override fun widget(id: String, widget: Kav.Widget?) {
             declares("widget", Widgets.CAPABILITY)

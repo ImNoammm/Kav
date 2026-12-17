@@ -78,12 +78,15 @@ internal fun kavActions(model: KavModel) {
     }
     Actions.own("ticket.open") { _, a -> TicketStore.opened = a.optString("key").ifEmpty { null } }
     Actions.own("report") { _, _ -> model.reportOwn() }
-    Actions.own("settings.page.open") { _, a ->
+    Actions.own("settings.page.open") { ctx, a ->
         // live was the Providers page, now part of Privacy.
         val page = a.optString("page").let { if (it == "live") "privacy" else it }
         if (page in uk.noammm.kav.ext.Parts.SETTINGS_PAGES) {
             model.settingsOpen = true
             SettingsNav.wanted = page
+            // With "extension" (an extension's Kav.id()): that one's own page in Extensions.
+            val one = a.optString("extension")
+            if (page == "extensions" && uk.noammm.kav.ext.ExtApp.hub(ctx).registry.get(one) != null) ExtUi.wanted = "e:$one"
         }
     }
     Actions.own("plan.stop") { _, a ->
