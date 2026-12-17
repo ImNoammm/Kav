@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ElectricScooter
 import androidx.compose.material.icons.rounded.Moped
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
@@ -585,19 +587,28 @@ fun depMark(d: Transit.Departure): DepMark = when {
 }
 
 // footer: something of the card's own under it, as the taxi card's Gett button. asked: the time a search leaving at a time
-// was for, which its departures start from (cardDepartures()).
+// was for, which its departures start from (cardDepartures()). pinned: the title of a route an extension pinned on top of
+// its tab (results.route.pin): the card is framed and tinted in the accent, with the title at its top, so it stands apart
+// from the routes under it.
 @Composable
-fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, footer: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
+fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, footer: (@Composable () -> Unit)? = null, pinned: String? = null, onClick: (() -> Unit)? = null) {
     val now = System.currentTimeMillis() / 1000
+    val shape = RoundedCornerShape(K.rCard)
     // What comes in after the card (live departures, alerts, tags) grows it in place instead of in one jump.
     Column(
         Modifier.fillMaxWidth()
             .panel(K.rCard)
+            .then(if (pinned != null) Modifier.background(K.accentInk.copy(alpha = 0.10f), shape).border(1.5.dp, K.accentInk, shape) else Modifier)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f))
             .padding(K.gap4),
         verticalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
+        if (pinned != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
+            Icon(Icons.Rounded.Share, null, Modifier.size(18.dp), tint = K.accentInk)
+            Spacer(Modifier.width(K.gap2))
+            Text(pinned, style = K.type.headline, color = K.accentInk, maxLines = 1)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Numbers large and units small, the same for minutes and hours.
             Row(Modifier.weight(1f)) {
