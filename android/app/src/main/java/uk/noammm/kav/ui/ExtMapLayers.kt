@@ -47,6 +47,7 @@ internal fun Style.ensureExtLayers() {
     ).withFilter(Expression.all(of("marker"), Expression.not(Expression.has("icon")))))
     addLayer(SymbolLayer("kav-ext-mark", SRC_EXT).withProperties(
         PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
+        PropertyFactory.iconOffset(Expression.get("offset")),
     ).withFilter(Expression.all(of("marker"), Expression.has("icon"))))
 }
 
@@ -71,7 +72,10 @@ internal fun Style.setExtShapes(shapes: List<NativeMap.Shape>) {
             addStringProperty("colour", argb(s.color))
             if (s.kind == NativeMap.Kind.LINE) addNumberProperty("width", s.widthDp)
             if (s.outline != 0) addStringProperty("outline", argb(s.outline))
-            s.icon?.let { addStringProperty("icon", iconName(it)) }
+            s.icon?.let {
+                addStringProperty("icon", iconName(it))
+                addProperty("offset", com.google.gson.JsonArray().apply { add(s.dxDp); add(s.dyDp) })
+            }
         }
     }
     getSourceAs<GeoJsonSource>(SRC_EXT)?.setGeoJson(FeatureCollection.fromFeatures(features))
