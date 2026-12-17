@@ -629,7 +629,11 @@ fun DirectionsOnline(model: KavModel) {
                 val start = fromPlace?.takeUnless(::isHere)
                     ?: Place(T("Saved start", "נקודת ההתחלה השמורה"), "", fromLL.first, fromLL.second)
                 val trip = RecentTrip(start, dest, System.currentTimeMillis(), stopovers, found.first().provider)
-                withContext(Dispatchers.IO) { runCatching { Prefs.rememberTrip(ctx, trip) } }
+                withContext(Dispatchers.IO) {
+                    // Where it started, as the planner had it: the rider's own position for a trip from here.
+                    runCatching { Prefs.logSearch(ctx, uk.noammm.kav.data.RoutePredictor.Searched(trip.at, fromLL.first, fromLL.second, dest)) }
+                    runCatching { Prefs.rememberTrip(ctx, trip) }
+                }
             }
             // Open only after this search and its stop/line details have arrived. A separate effect
             // can otherwise see the previous search before this one has started.
