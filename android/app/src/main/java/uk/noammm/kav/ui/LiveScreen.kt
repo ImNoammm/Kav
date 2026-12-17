@@ -860,7 +860,7 @@ private fun LiveScreenForSource(model: KavModel) {
                     contentAlignment = Alignment.Center,
                 ) { LoadingPulse(T("Finding vehicles", "מאתרים כלי רכב")) }
                 else -> KavPart("live.list", state, { org.json.JSONObject().put("vehicles", if (state == 2) 0 else listed.size) }, inset = K.gap2) {
-                    LiveList(if (state == 2) emptyList() else listed, now, stopsAt, unreached, Modifier.fillMaxWidth()
+                    LiveList(model, if (state == 2) emptyList() else listed, now, stopsAt, unreached, Modifier.fillMaxWidth()
                         .height(LIVE_LIST + LocalBottomBarInset.current).padding(K.gap2)) { openVehicle(it) }
                 }
             }
@@ -1322,7 +1322,7 @@ private fun stopName(name: String?) = name?.ifBlank { null }?.let(::shownName) ?
 
 @Composable
 private fun LiveList(
-    vehicles: List<Tracked>, now: Long, from: Pair<Double, Double>, unreached: Boolean, modifier: Modifier, onSelect: (Tracked) -> Unit,
+    model: KavModel, vehicles: List<Tracked>, now: Long, from: Pair<Double, Double>, unreached: Boolean, modifier: Modifier, onSelect: (Tracked) -> Unit,
 ) {
     if (vehicles.isEmpty()) {
         // Nothing near: a quiet line in the middle of the space, the why behind the (i) at the top.
@@ -1347,6 +1347,7 @@ private fun LiveList(
     // The list keeps its place as vehicles change order. Kept by vehicle, it would follow the first one down the list
     // as its position aged, and scroll on by itself.
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    TopOnTap(model, uk.noammm.kav.Tab.Live) { state.animateScrollToItem(0) }
     val order = sorted.map { it.tripId }
     val shownOrder = remember { arrayOfNulls<List<Long>>(1) }
     SideEffect {

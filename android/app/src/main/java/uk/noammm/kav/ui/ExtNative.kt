@@ -286,8 +286,11 @@ internal fun NativeScreen(model: KavModel, identity: String, title: String, page
                 // The scaffold draws the tab bar over tabs, so reserve its measured area instead of letting it
                 // cover the bottom of the extension's own scroller. With the keyboard up, use the larger cover.
                 val bottom = maxOf(LocalBottomBarInset.current, bottomCover())
+                val frame = remember { arrayOfNulls<View>(1) }
+                TopOnTap(model, uk.noammm.kav.Tab.Ext) { frame[0]?.let(::scrollToTop) }
                 AndroidView(factory = { c ->
                     FrameLayout(c).apply {
+                        frame[0] = this
                         // AndroidView does not clip its native content by default.
                         outlineProvider = ViewOutlineProvider.BOUNDS
                         clipToOutline = true
@@ -299,5 +302,17 @@ internal fun NativeScreen(model: KavModel, identity: String, title: String, page
                     .padding(start = K.gap4, end = K.gap4, bottom = bottom).clipToBounds())
             }
         }
+    }
+}
+
+// What an extension's own view has scrolled down, back to its top: Android's scrolling views, the outermost of each. One
+// that keeps its place some other way stays where it is.
+private fun scrollToTop(v: View) {
+    when {
+        !v.isShown -> {}
+        v is android.widget.AbsListView -> v.smoothScrollToPositionFromTop(0, 0)
+        v is android.widget.ScrollView && v.scrollY > 0 -> v.smoothScrollTo(0, 0)
+        v is android.webkit.WebView && v.scrollY > 0 -> android.animation.ObjectAnimator.ofInt(v, "scrollY", 0).start()
+        v is ViewGroup -> for (i in 0 until v.childCount) scrollToTop(v.getChildAt(i))
     }
 }
