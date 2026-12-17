@@ -188,21 +188,49 @@ internal fun SharePicture(prep: SharePrep, r: Transit.Resolved) {
 // sheet opens, and its line fills in once it's there: a tap that comes before it is kept, and sent the moment it is. A
 // link that can't be made says so, with a way to try again. More is Android's own chooser. Options, under the card,
 // opens the link's choices in place; the card shows each as it's picked.
+//
+// startLive: for the trip under way, its live link instead (LiveShare), which makes it and gives its message. The sheet
+// opens on it while it's on. One made here and never sent (the sheet closed, or the route sent instead) stops again.
 @Composable
-internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, onDismiss: () -> Unit) {
+internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspend () -> String)? = null, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
     var options by remember { mutableStateOf(false) }
-    // A link made by choice picked, only once the picking has paused, so going through them doesn't make one each.
-    LaunchedEffect(prep) { if (options) delay(LINK_SETTLE_MS); prep.wanted = true }
+    // A link made by choice picked, only once the picking has paused, so going through them doesn't make one each. For
+    // the trip under way, only once one of its targets is tapped: it may be shared live, and then the route isn't kept
+    // on Kav's server at all.
+    LaunchedEffect(prep) { if (startLive != null) return@LaunchedEffect; if (options) delay(LINK_SETTLE_MS); prep.wanted = true }
     val made = prep.kav
     val failed = made?.isFailure == true
+    var live by remember { mutableStateOf(startLive != null && uk.noammm.kav.LiveShare.on) }
+    var liveText by remember { mutableStateOf<Result<String>?>(null) }
+    var liveAttempt by remember { mutableIntStateOf(0) }
+    var liveMade by remember { mutableStateOf(false) }
+    var liveSent by remember { mutableStateOf(false) }
+    LaunchedEffect(live, liveAttempt) {
+        if (!live || startLive == null || liveText?.isSuccess == true) return@LaunchedEffect
+        val was = uk.noammm.kav.LiveShare.on
+        liveText = try {
+            Result.success(startLive()).also { if (!was) liveMade = true }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    val liveFailed = liveText?.isFailure == true
+    DisposableEffect(Unit) { onDispose { if (liveMade && !liveSent) uk.noammm.kav.LiveShare.stop(ctx) } }
     BottomSheet(onDismiss, scrolls = true) { close ->
         Column(
             Modifier.fillMaxWidth().padding(horizontal = K.gap4).padding(bottom = K.gap4),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
+            if (startLive != null) KavSegmented(
+                listOf(T("This route", "המסלול"), T("Live, until I arrive", "בזמן אמת, עד ההגעה")), if (live) 1 else 0,
+                { live = it == 1 },
+            )
             ShareCard(prep.trip, r, prep.card, prep.shot, prep.mapShown, Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)),
                 mapAspect = prep.mapSize?.let { it.width / it.height.toFloat() } ?: 4f)
-            Column {
+            if (!live) Column {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).clickable { options = !options }
                         .padding(vertical = K.gap2),
@@ -220,19 +248,40 @@ internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, onDismiss: () -> U
                     exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
                 ) { Column { LinkOptions { LinkEdits.count++ } } }
             }
+            if (live && uk.noammm.kav.LiveShare.on && liveText?.isSuccess == true) Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
+            ) {
+                Text(T("Sharing live now", "משותף בזמן אמת עכשיו"), style = K.type.subhead, color = K.realtime, modifier = Modifier.weight(1f))
+                KavButton(T("Stop sharing", "הפסקת השיתוף"), {
+                    uk.noammm.kav.LiveShare.stop(ctx)
+                    liveText = null; liveMade = false; live = false
+                }, style = ButtonStyle.Secondary)
+            }
             androidx.compose.animation.AnimatedVisibility(
-                failed,
+                if (live) liveFailed else failed,
                 enter = fadeIn(tween(220, delayMillis = 60)) + expandVertically(spring(dampingRatio = 1f, stiffness = 500f)),
                 exit = fadeOut(tween(150)) + shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                     Text(T("Couldn't make the link.", "לא הצלחנו ליצור את הקישור."), style = K.type.subhead,
                         color = K.critical, modifier = Modifier.weight(1f))
-                    KavButton(T("Try again", "נסו שוב"), { prep.again() }, style = ButtonStyle.Secondary)
+                    KavButton(T("Try again", "נסו שוב"), { if (live) { liveText = null; liveAttempt++ } else prep.again() }, style = ButtonStyle.Secondary)
                 }
             }
-            // Sent, the sheet closes and is gone, so Share opens it again and Back goes on as before.
-            ShareTargets(made?.getOrNull(), failed) { send -> close { send(); onDismiss() } }
+            // Sent, the sheet closes and is gone, so Share opens it again and Back goes on as before. Each kind of link
+            // has its own targets, so a tap held for one is never sent with the other.
+            key(live) {
+                if (live) ShareTargets(liveText?.getOrNull(), liveFailed, onSent = { liveSent = true }) { send -> close { send(); onDismiss() } }
+                else ShareTargets(made?.getOrNull(), failed, onTap = { prep.wanted = true }) { send -> close { send(); onDismiss() } }
+            }
+            if (live) NoteCard(T(
+                "Anyone with the link sees where you are and when you'll arrive, until you get there. On a bus they see the bus. " +
+                    "The link is locked so only they can read it, and it uses no more of your location than the trip does. " +
+                    "Stop any time, here or from the notification.",
+                "מי שיש לו את הקישור רואה את המיקום שלך ואת שעת ההגעה, עד סוף הנסיעה. באוטובוס רואים את האוטובוס. " +
+                    "הקישור נעול כך שרק מי שקיבל אותו יכול לקרוא אותו, ולא נעשה שימוש במיקום מעבר למה שהנסיעה כבר עושה. " +
+                    "אפשר להפסיק בכל רגע, כאן או מההתראה.",
+            ))
         }
     }
 }
@@ -579,7 +628,9 @@ private val APPS = listOf(
 // kept, its target held a little pressed, and goes the moment the link is; a link that can't be made lets it go, and a
 // tap after that does nothing.
 @Composable
-private fun ShareTargets(text: String?, failed: Boolean, close: (send: () -> Unit) -> Unit) {
+private fun ShareTargets(
+    text: String?, failed: Boolean, onSent: () -> Unit = {}, onTap: () -> Unit = {}, close: (send: () -> Unit) -> Unit,
+) {
     val ctx = LocalContext.current
     val apps = remember {
         val pm = ctx.packageManager
@@ -599,7 +650,11 @@ private fun ShareTargets(text: String?, failed: Boolean, close: (send: () -> Uni
     var waiting by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
     LaunchedEffect(text, waiting) { text?.let { t -> waiting?.let { (_, send) -> waiting = null; send(t) } } }
     LaunchedEffect(failed) { if (failed) waiting = null }
-    fun tap(name: String, send: (String) -> Unit) { if (text != null) send(text) else if (!failed) waiting = name to send }
+    fun tap(name: String, send: (String) -> Unit) {
+        onTap()
+        val sent: (String) -> Unit = { onSent(); send(it) }
+        if (text != null) sent(text) else if (!failed) waiting = name to sent
+    }
     val copy = T("Copy link", "העתקת קישור")
     val more = T("More", "עוד")
     // Kav's own for each target: "copy", "more", or an app by its package.

@@ -52,6 +52,18 @@ you is stored with it. Links last 7 days unless you choose 3 or 30, and expired 
 Someone opening the link sees a page that loads the map library Leaflet from unpkg and map pictures from Esri; both
 receive their IP address, and Esri sees the map area.
 
+## Trips you share live {#live-trips}
+
+Kav makes a live link only when you choose Live in a trip's Share while it's under way. Your phone locks the trip and
+each update with a key that is only in the link, after its "#", which browsers never send, so Kav's server keeps only
+what it can't read: the locked trip, the newest locked update (each replaces the one before), and when it came. An
+update says which step you're on, when you'll arrive, and where you are to about 10 metres, or on a bus, which bus. It
+uses only the location your trip already uses, and is sent only when something changed. Sharing stops when you tap
+Stop sharing, and when the trip ends: at your destination the page says you arrived for 15 minutes, without your
+location; ended any other way, the link goes at once. Kav's server deletes a live trip 2 hours after its planned
+arrival at the latest, or 3 hours after its last update. Anyone with the link can follow it. The page asks Kav's server
+for the buses on your bus's route, not for your bus.
+
 ## Services you choose
 
 Some features ask a service directly. They receive what's needed for the request, and your IP address, like any website

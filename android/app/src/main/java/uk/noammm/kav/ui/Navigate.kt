@@ -657,6 +657,34 @@ fun NavigateScreen(
                     KavIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, T("Show trip plan", "הצגת המסלול"), onPlan,
                         tint = K.text)
                 } }
+                // While the trip is shared live (LiveShare): said here, sent again with a tap, and stopped in one.
+                androidx.compose.animation.AnimatedVisibility(uk.noammm.kav.LiveShare.on,
+                    enter = androidx.compose.animation.fadeIn(tween(150)) + androidx.compose.animation.expandVertically(spring(dampingRatio = 1f, stiffness = 500f)),
+                    exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)),
+                ) {
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap2).glassSurface().padding(K.gap2),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
+                    ) {
+                        Row(
+                            Modifier.weight(1f).clip(K.capsule).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                uk.noammm.kav.LiveShare.message?.let { text ->
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                        .putExtra(android.content.Intent.EXTRA_TEXT, text)
+                                    ctx.startActivity(android.content.Intent.createChooser(send, T("Share trip", "שיתוף נסיעה"))
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
+                            }.padding(horizontal = K.gap2, vertical = K.gap2),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
+                        ) {
+                            Box(Modifier.size(8.dp).clip(K.capsule).background(K.realtime))
+                            Text(T("Sharing your trip live", "הנסיעה משותפת בזמן אמת"), style = K.type.subhead, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        KavButton(T("Stop", "הפסקה"), { uk.noammm.kav.LiveShare.stop(ctx) }, style = ButtonStyle.Secondary)
+                    }
+                }
                 if (!compact) {
                     StepStrip(pager, steps.size, currentStep, ::stepTapped)
                     KavPart("nav.banner", listOf(trip, currentStep, chosen, pager.settledPage), ::bannerArgs, inset = K.gap3,
