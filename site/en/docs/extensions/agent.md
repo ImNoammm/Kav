@@ -2501,7 +2501,7 @@ this page and Kav's code disagree, the code is right.
 A bundle (`.kavb`) is a ZIP archive with every extension of one source in it:
 
 ```
-bundle.json                    {"format": 1, "name": "Dana's extensions", "icon": "icon.png"}
+bundle.json                    {"format": 1, "name": "Dana's extensions", "nameHe": "התוספים של דנה", "icon": "icon.png"}
 icon.png
 speed-card/manifest.json
 speed-card/classes.dex
@@ -2510,8 +2510,11 @@ map-pins/manifest.json
 map-pins/classes.dex
 ```
 
-- `bundle.json` has `format` (`1`), `name` and `icon`, all optional. `name` is the source's name as riders see it
-  ("Names" below). Without one, Kav shows the repository's name, or the file's name for a bundle added from a file.
+- `bundle.json` has `format` (`1`), `name`, `nameHe` and `icon`, all optional. `name` is the source's name as riders
+  see it ("Names" below). Without one, Kav shows the repository's name, or the file's name for a bundle added from a file.
+  `nameHe` is its name for riders who have Kav in Hebrew, cleaned the same way; without it they see `name`. Start it
+  with a Hebrew word: a name that begins with a Latin one (`Kav`, a brand) is laid out left to right. Kav 5.5 and older
+  show `name` only.
   `icon` names the source's picture, a file at the top beside `bundle.json`: a PNG or JPEG of at most 256 KB and 1024
   by 1024 pixels. Without one, Kav shows the GitHub owner's picture, or a letter. At most 16 KB.
 - One folder per extension, named exactly as its manifest's `name`. It holds its `manifest.json`, its dex (where its
@@ -2520,7 +2523,7 @@ map-pins/classes.dex
 - At least one extension and at most 64.
 
 `kavx bundle <folder>` builds every extension under `<folder>/extensions/` (or `<folder>` itself, when it is one
-extension) and writes the bundle. `--name` sets `bundle.json`'s name, `--icon` the source's picture, `--out` the file. `kavx verify <file.kavb>`
+extension) and writes the bundle. `--name` sets `bundle.json`'s name, `--name-he` its Hebrew name, `--icon` the source's picture, `--out` the file. `kavx verify <file.kavb>`
 reads a bundle as Kav does.
 
 Kav reads the whole bundle and checks it before it writes anything: the archive's rules, each manifest's rules, each
@@ -2725,8 +2728,8 @@ never refuses one for it:
 - any run of spaces one space, none at the ends;
 - at most 64 characters.
 
-A `displayName` that is empty after cleaning is the extension's `name` instead, and a `displayNameHe` that is empty
-after cleaning is no Hebrew name.
+A `displayName` that is empty after cleaning is the extension's `name` instead, and a `displayNameHe` (or a bundle's
+`nameHe`) that is empty after cleaning is no Hebrew name.
 
 Kav lists extensions (in Settings › Extensions, a source's page, the themes and the home screen widget picker) by the
 name riders see, alphabetically in Kav's language. In Hebrew, names whose first letter is Latin come after the rest.
