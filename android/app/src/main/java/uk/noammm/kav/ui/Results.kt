@@ -19,7 +19,7 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ElectricScooter
 import androidx.compose.material.icons.rounded.Moped
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -605,9 +605,9 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
         verticalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
         if (pinned != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-            Icon(Icons.Rounded.Share, null, Modifier.size(18.dp), tint = K.accentInk)
+            Icon(Icons.Rounded.PushPin, null, Modifier.size(18.dp), tint = K.accentInk)
             Spacer(Modifier.width(K.gap2))
-            Text(pinned, style = K.type.headline, color = K.accentInk, maxLines = 1)
+            Text(pinned, style = K.type.headline, color = K.accentInk, modifier = Modifier.weight(1f))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Numbers large and units small, the same for minutes and hours.
