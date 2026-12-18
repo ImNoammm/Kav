@@ -45,6 +45,12 @@ public interface Kav {
      *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
     default void onTrip(TripListener listener) {}
 
+    /** API 5. Whether the rider has one of the extension's switches on now, on its page in Settings › Extensions: capability
+     *  is "trips.history", "trips.follow", "slot.home", "slot.results", "slot.trip" or "slot.stop". Another one, or one the
+     *  manifest has no contribution with, throws. From any thread. To take the rider to that page:
+     *  kavAction("settings.page.open", activity, {"page": "extensions", "extension": id()}). */
+    default boolean allows(String capability) { return false; }
+
     /** API 5. A home screen widget's content, for a widget the manifest declares in "widgets" (with a contribution with
      *  capability "widget.provide"; without it, it throws). Kav owns the widgets on the home screen; the rider places one
      *  and chooses this one for it. Kav asks for its content when it shows, refreshes or the rider opens Kav, on a thread
