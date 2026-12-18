@@ -21,9 +21,10 @@ object KavData {
 
     // {"near": [lat, lon], "name", "mode", "code", "limit"}: the stops that match all that is given, nearest first when
     // near is given, else by name. mode is the GTFS route type of the stop's lines (a stop served by several kinds is
-    // the lowest, as Kav's own marks: a train station 2). Each {"stop", "code", "name", "nameHe", "city", "lat", "lon",
-    // "mode", "platform"}, with "metres" when near is given; name as Kav shows it, nameHe the timetable's own. At most
-    // limit, 200 at most; a mode other than bus has no cap, so a list of every station of one is whole.
+    // the lowest, as Kav's own marks: a train station 2). Each {"stop", "code", "name", "nameHe", "nameEn", "city", "lat",
+    // "lon", "mode", "platform"}, with "metres" when near is given; name as Kav shows it, nameHe and nameEn the
+    // timetable's own in each language, nameEn "" where it has none. At most limit, 200 at most; a mode other than bus
+    // has no cap, so a list of every station of one is whole.
     fun stops(net: Net, query: JSONObject): JSONArray {
         val near = query.optJSONArray("near")?.let { a -> a.optDouble(0) to a.optDouble(1) }?.takeIf { !it.first.isNaN() && !it.second.isNaN() }
         val words = query.optString("name").trim().takeIf { query.has("name") && it.isNotEmpty() }
@@ -42,7 +43,8 @@ object KavData {
         }
         val ordered = if (near != null) found.sortedBy { metres[it] } else found.sortedBy { net.stopName(it) }
         return JSONArray(ordered.take(limit).map { s ->
-            JSONObject().put("stop", STOP + net.code[s]).put("code", net.code[s]).put("name", net.stopName(s)).put("nameHe", net.name[s]).put("city", net.cityName(s))
+            JSONObject().put("stop", STOP + net.code[s]).put("code", net.code[s]).put("name", net.stopName(s)).put("nameHe", net.name[s])
+                .put("nameEn", net.nameEn.getOrElse(s) { "" }).put("city", net.cityName(s))
                 .put("lat", net.lat[s]).put("lon", net.lon[s]).put("mode", net.stopType[s]).put("platform", net.platform.getOrElse(s) { "" })
                 .apply { if (near != null) put("metres", Math.round(metres[s])) }
         })
