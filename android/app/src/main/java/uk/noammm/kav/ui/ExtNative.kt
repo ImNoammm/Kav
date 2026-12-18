@@ -137,13 +137,17 @@ object ExtNative {
 
         override fun sheet(c: Context, title: String, content: View) {
             window(c) { done ->
-                BottomSheet(onDismiss = done) {
+                BottomSheet(onDismiss = done, pullable = { !scrolled(content) }) {
                     Text(title, style = K.type.title, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap3))
                     AndroidView({ (content.parent as? ViewGroup)?.removeView(content); content }, Modifier.fillMaxWidth().padding(horizontal = K.gap4))
                     Spacer(Modifier.height(K.gap6))
                 }
             }
         }
+
+        // Whether any of it is scrolled down from its top.
+        private fun scrolled(v: View): Boolean =
+            v.canScrollVertically(-1) || (v is ViewGroup && (0 until v.childCount).any { scrolled(v.getChildAt(it)) })
 
         override fun dialog(c: Context, title: String, text: String, confirm: String, onConfirm: Runnable) {
             window(c) { done ->
