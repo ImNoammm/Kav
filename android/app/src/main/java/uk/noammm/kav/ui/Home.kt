@@ -245,6 +245,10 @@ internal fun HomeScreen(
                                     Box(listMotion().padding(top = K.gap4)) { JourneyCard(model, journey, onResume) }
                                 }
                             } }
+                            // Where the rider is likely going now, from their past searches (RoutePredictor).
+                            if (model.activeJourney == null) item(key = "predicted") {
+                                PredictedTrip(model, onTrip, listMotion().padding(top = K.gap4))
+                            }
                             if (model.activeJourney == null) item(key = "suggestions") {
                                 KavPart("home.suggestions", Unit, { JSONObject() }, ownGap = true) { HomeSuggestions(model, onLatest, listMotion().padding(top = K.gap4)) }
                             }
