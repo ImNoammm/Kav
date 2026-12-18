@@ -2086,6 +2086,9 @@ kav.screen("log") { context, args -> RidesView(context, kav) }
   words (`en`); Hebrew (`he`) is optional.
 - Kav shows your view under its own header, with the page's title.
 - `"tab": true` lets the rider pin the page as a tab in Kav. You cannot pin it yourself.
+  A tap on the tab's icon while it is in front brings your page back to its top, as Kav's own tabs do: Kav scrolls
+  the outermost `ScrollView`, `ListView`, `GridView` or `WebView` in your view. One that scrolls another way (a
+  `RecyclerView`, say) stays where it is.
 - `"icon"` names a PNG in your extension, with a see-through background, for the tab's picture. Kav draws only its
   shape, in the tab bar's own colors, at 22 dp. Without one, or with one Kav can't use (missing, not a PNG, over
   256 KB or 1024 px, nothing see-through), the tab shows Kav's four squares. It never refuses your extension.
