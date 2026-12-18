@@ -321,6 +321,7 @@ shape; adding one with an id you used before replaces it.
 ```kotlin
 val map = kav.map()
 map.marker("star", null, 32.0725, 34.7795, Color.RED, starBitmap)       // icon centered on the place; null: a dot
+map.marker("info", "live", 32.0725, 34.7795, 0, infoBitmap, 20f, -20f)  // its center 20 dp right of the place and 20 dp above
 map.line("route", "live", doubleArrayOf(32.06, 34.77, 32.07, 34.78), 0xFF7B1FA2.toInt(), 6f)
 map.area("park", null, doubleArrayOf(32.070, 34.771, 32.072, 34.772, 32.070, 34.774), 0x5500C853, 0xFF00C853.toInt())
 map.remove("route")
@@ -330,6 +331,12 @@ map.stopLook { stop, name, lat, lon ->                                  // your 
     if (stop.endsWith("0")) KavMap.Look(0, 0, squareBitmap) else KavMap.Look(0xFFC8E6C9.toInt(), 0xFF1B5E20.toInt(), null)
 }
 ```
+
+The `marker` with `dxDp` and `dyDp` sets the icon's center that far from the place, right and down (negative: left and
+up), so it can sit beside a stop's mark instead of over it. It keeps that distance at any zoom or turn of the map, and
+a tap counts where the icon is drawn. Kav holds each within 48 dp of the place, and a dot (no icon) stays on it. Kav 5.5
+and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and add the marker
+without an offset.
 
 `stopLook` is asked once per stop (its reference is `"il.mot/gtfs/stop/<code>"`) and the answer is kept until you
 set a look again, so keep it quick. Return `null` for Kav's own look for that stop; `stopLook(null)` gives every stop

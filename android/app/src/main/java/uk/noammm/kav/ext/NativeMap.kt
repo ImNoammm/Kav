@@ -24,6 +24,12 @@ object NativeMap {
 
     private fun key(identity: String, id: String) = "$identity\u0000$id"
 
+    // How far an icon's center may sit from its place, each way: enough to stand beside a stop's mark, never so far that
+    // it reads as another place.
+    const val OFFSET_MAX_DP = 48f
+
+    private fun offset(dp: Float) = if (dp.isFinite()) dp.coerceIn(-OFFSET_MAX_DP, OFFSET_MAX_DP) else 0f
+
     private val shapes = ConcurrentHashMap<String, Shape>()
     private val taps = ConcurrentHashMap<String, KavMap.Tapped>()
     @Volatile private var look: Pair<String, KavMap.StopLook>? = null
@@ -83,7 +89,7 @@ object NativeMap {
             put(Shape(identity, id, on, Kind.MARKER, doubleArrayOf(lat, lon), color, icon = icon))
 
         override fun marker(id: String, on: String?, lat: Double, lon: Double, color: Int, icon: Bitmap?, dxDp: Float, dyDp: Float) =
-            put(Shape(identity, id, on, Kind.MARKER, doubleArrayOf(lat, lon), color, icon = icon, dxDp = dxDp, dyDp = dyDp))
+            put(Shape(identity, id, on, Kind.MARKER, doubleArrayOf(lat, lon), color, icon = icon, dxDp = offset(dxDp), dyDp = offset(dyDp)))
 
         override fun line(id: String, on: String?, points: DoubleArray, color: Int, widthDp: Float) =
             put(Shape(identity, id, on, Kind.LINE, points.copyOf(), color, widthDp = widthDp))
