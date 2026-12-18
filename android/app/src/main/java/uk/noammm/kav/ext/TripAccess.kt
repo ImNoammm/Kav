@@ -152,6 +152,13 @@ object TripEvents {
         Native.tripEvent(*events.map { e.put("event", it).toString() }.toTypedArray())
     }
 
+    // A trip the trip service ended with Kav's screen gone, when nothing sees it go (changes).
+    fun ended(j: ActiveJourney, step: Int, fix: Fix?) {
+        if (!Native.listensToTrips()) return
+        val steps = j.steps()
+        Native.tripEvent(json("end", j, step, steps, reason(Seen(j.trip, step, steps.lastIndex)), fix = fix).toString())
+    }
+
     // Each step of the trip, in navigation's order, so an extension knows what every one is: its kind, the index of its
     // leg in trip.legs (-1 for none), the line a wait or ride is for (the one the rider chose there), and the place it's
     // about: where it starts, the stop walked to, the stop boarded at, the stop got off at, or where the trip ends.
