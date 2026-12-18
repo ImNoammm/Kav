@@ -60,7 +60,8 @@ public interface Kav {
      *  by default, 200 at most; with a mode other than bus, no cap). mode is the GTFS route type of a stop's lines (a
      *  train station 2). Answers a JSON array of {"stop", "code", "name", "nameHe", "nameEn", "city", "lat",
      *  "lon", "mode", "platform"}, name as Kav shows it, nameHe and nameEn the timetable's own in each language (nameEn ""
-     *  where it has none), with "metres" when near is given; null until the timetable has loaded. From any thread. */
+     *  where it has none; Kav 5.5 and older don't give it), with "metres" when near is given; null until the timetable has
+     *  loaded. From any thread. */
     default String stops(String query) { return null; }
 
     /** API 5. The live vehicles Kav has, as its Live tab and a line's page show them. query: {"line": "<number>"}, every

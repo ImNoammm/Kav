@@ -379,7 +379,7 @@ transit data, and a ride you add is your own, so none of these needs a contribut
 ```kotlin
 // Stops: any of near, name, mode (the GTFS route type of its lines, a train station 2), code; limit 20 by default.
 val stations = kav.stops("""{"near": [32.08, 34.78], "mode": 2, "limit": 5}""")
-// [{"stop": "il.mot/gtfs/stop/37292", "code": 37292, "name": "...", "nameHe": "...", "city": "...", "lat", "lon", "mode": 2, "platform": "", "metres": 840}]
+// [{"stop": "il.mot/gtfs/stop/37292", "code": 37292, "name": "...", "nameHe": "...", "nameEn": "...", "city": "...", "lat", "lon", "mode": 2, "platform": "", "metres": 840}]
 
 // Off the main thread: these two ask the network.
 val buses = kav.vehicles("""{"line": "37"}""")            // or {"near": [lat, lon], "km": 1}, or both
@@ -395,7 +395,9 @@ kav.addRides("""[{"key": "r1", "removed": true}]""")
 
 - `stops` answers `null` until Kav's timetable has loaded; nearest first with `near`, else by name. At most `limit`,
   200 at most; with a `mode` other than bus (3) there is no cap, so a list of every station of one is whole. `name` is
-  the stop's name as Kav shows it, `nameHe` the timetable's own Hebrew name. From any thread.
+  the stop's name as Kav shows it, `nameHe` and `nameEn` the timetable's own Hebrew and English names whichever Kav
+  shows, so a name you kept can be matched to its stop in either language. `nameEn` is `""` for a stop the timetable has
+  no English name for; Kav 5.5 and older don't give it. From any thread.
 - `vehicles` and `departures` throw on the main thread. `vehicles` answers `null` when Kav's live source can't be
   reached; for `near`, Kav's server is told only the box around the place, in whole hundredths of a degree, as for the
   Live tab. With both `line` and `near`, the line's vehicles come nearest the place first, each with `metres`. `at` is
@@ -966,9 +968,10 @@ public interface Kav {
     /** API 5. Stops from Kav's timetable on the phone. query, as JSON text: {"near": [lat, lon], "name", "mode", "code",
      *  "limit"}, each optional; the stops that match all given, nearest first with near, else by name, at most limit (20
      *  by default, 200 at most; with a mode other than bus, no cap). mode is the GTFS route type of a stop's lines (a
-     *  train station 2). Answers a JSON array of {"stop", "code", "name", "nameHe", "city", "lat", "lon", "mode",
-     *  "platform"}, name as Kav shows it and nameHe the timetable's own, with "metres" when near is given; null until the
-     *  timetable has loaded. From any thread. */
+     *  train station 2). Answers a JSON array of {"stop", "code", "name", "nameHe", "nameEn", "city", "lat",
+     *  "lon", "mode", "platform"}, name as Kav shows it, nameHe and nameEn the timetable's own in each language (nameEn ""
+     *  where it has none; Kav 5.5 and older don't give it), with "metres" when near is given; null until the timetable has
+     *  loaded. From any thread. */
     default String stops(String query) { return null; }
 
     /** API 5. The live vehicles Kav has, as its Live tab and a line's page show them. query: {"line": "<number>"}, every
