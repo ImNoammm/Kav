@@ -337,6 +337,9 @@ val font = ui.typeface(c, 600)                            // Kav's font at a wei
   with Kav's own transition, the way its Settings pages move. Build each view fresh when you move to it.
 - The API 3 calls (the multi-line `textField`, `iconButton`, `pages`) need a Kav whose `apiVersion()` is 3 or more:
   set `"api": 3` in the manifest when you use them.
+- The rider closes a `sheet` by pulling it down from anywhere on it, as Kav's own sheets close by their grabber. A
+  view in it that is scrolled down (a `ScrollView`, a `ListView`) scrolls back to its top first, and only then does the
+  pull take the sheet down, so your list scrolls as it always does. A short pull springs back.
 - `blocks` throws when Kav can't read the tree ([screens.md](https://kavapp.link/en/docs/extensions/screens#blocks) says what that means). Inside a
   card's or screen's `create`, an uncaught throw counts as a crash.
 
@@ -1396,7 +1399,8 @@ public interface KavUi {
     /** A section header. */
     View header(Context context, String text);
 
-    /** A sheet over the screen with a title and the extension's content. */
+    /** A sheet over the screen with a title and the extension's content. The rider closes it by pulling it down from
+     *  anywhere on it; a view in content that is scrolled down scrolls back to its top first. */
     void sheet(Context context, String title, View content);
 
     /** A dialog with a title, a text, and a confirm button (and Cancel). */

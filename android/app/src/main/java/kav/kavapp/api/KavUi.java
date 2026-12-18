@@ -49,7 +49,8 @@ public interface KavUi {
     /** A section header. */
     View header(Context context, String text);
 
-    /** A sheet over the screen with a title and the extension's content. */
+    /** A sheet over the screen with a title and the extension's content. The rider closes it by pulling it down from
+     *  anywhere on it; a view in content that is scrolled down scrolls back to its top first. */
     void sheet(Context context, String title, View content);
 
     /** A dialog with a title, a text, and a confirm button (and Cancel). */
