@@ -330,6 +330,8 @@ fun DirectionsOnline(model: KavModel) {
 
     LaunchedEffect(model.returnHome) {
         if (model.returnHome) {
+            // With nothing open over Home, Home itself goes to its top.
+            if (open == null && picking == null && !showResults) model.goToTop(uk.noammm.kav.Tab.Directions)
             open = null; picking = null; showResults = false; linkTrip = null
             model.pendingLink = null; linkError = null
             model.returnHome = false

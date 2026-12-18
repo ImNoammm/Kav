@@ -779,12 +779,18 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     // A tab tapped, Kav's own (also for an extension's Kav.kavAction "tab.open").
     fun openTab(t: Tab) {
         val on = tab == t
+        // Home tells its own once it knows whether a page was open over it (ui/DirectionsOnline.kt).
+        if (on && !settingsOpen && t != Tab.Directions) goToTop(t)
         settingsOpen = false
         if (on) resetOpenPages()
         // Home goes back to its start when tapped while on it; from another tab it's where it was left.
         if (t == Tab.Directions && on) returnHome = true
         tab = t
     }
+    // Told each time the tab in front is tapped again: the list it shows glides to its top (ui/Motion.kt, TopOnTap). With
+    // a page open in the tab, its list isn't there to hear it: that tap closes the page, and the next goes to the top.
+    val toTop = kotlinx.coroutines.flow.MutableSharedFlow<Tab>(extraBufferCapacity = 1)
+    fun goToTop(t: Tab) { toTop.tryEmit(t) }
     fun resetOpenPages() {
         stationStop = -1; lineRoute = -1; scheduleLine = null; returns.clear()
     }
