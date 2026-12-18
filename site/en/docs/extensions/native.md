@@ -287,6 +287,7 @@ ui.blocks(c, pageJson)                                    // a whole screen from
 val text = ui.color("text")                               // ARGB, 0 for a name Kav doesn't know
 val gap = ui.dp("gap3")                                   // dp
 val size = ui.textSize("body")                            // sp
+val font = ui.typeface(c, 600)                            // Kav's font at a weight, for your own TextViews
 ```
 
 - Icons for `row` and `iconButton`: `back`, `star`, `heart`, `bus`, `train`, `walk`, `bike`, `clock`, `map`, `pin`, `info`, `warning`,
@@ -296,6 +297,11 @@ val size = ui.textSize("body")                            // sp
   `realtime`, `accent`.
 - Sizes (`dp`): `rCard`, `rSheet`, `rTile`, `rBadge`, `gap1` to `gap8`. Text styles (`textSize`): `largeTitle`,
   `title`, `headline`, `body`, `subhead`, `caption`.
+- `typeface(c, weight)` is the font Kav's text is in now, Open Sans or a theme's or font pack's, at a weight from 100
+  to 900: Kav's `largeTitle`, `title` and `headline` are 600, `caption` 500, `body` and `subhead` 400. Set it on your
+  own `TextView`s so they match Kav's text around them, and ask again each time you make a view, as with `color`. Kav
+  5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and keep
+  Android's font.
 - The `Changed<T>` callbacks (`switchRow`, `textField`) are told each new value.
 - A multi-line `textField` grows as it fills and Enter makes a new line. On a one-line one, `action` is the keyboard's
   key: `next` (on to the next field), `done`, `search` or `go`.
