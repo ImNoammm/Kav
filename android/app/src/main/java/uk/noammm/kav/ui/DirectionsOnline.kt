@@ -997,8 +997,8 @@ fun DirectionsOnline(model: KavModel) {
                 pinned[planner]?.let { p ->
                     item(key = "pinned") {
                         Column(listMotion().padding(horizontal = K.gap4)) {
-                            if (p.title.isNotEmpty()) SectionHeader(p.title, top = K.gap2)
-                            ItineraryCard(p.trip, p.resolved, footer = resultFooter(model, null, p.trip, p.resolved)) {
+                            ItineraryCard(p.trip, p.resolved, footer = resultFooter(model, null, p.trip, p.resolved),
+                                pinned = p.title.ifEmpty { T("Pinned route", "מסלול מוצמד") }) {
                                 openTrip(OpenTrip(p.trip, p.resolved, fromPlace?.name ?: hereName(), toPlace?.name ?: T("Destination", "יעד")))
                             }
                             Spacer(Modifier.height(K.gap3))
