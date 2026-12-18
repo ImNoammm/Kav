@@ -36,7 +36,7 @@ The app everyone uses for public transport in Israel has become unusable:
 - Subscription nags
 - Permissions that have nothing to do with catching a bus
 
-So I built Kav: it plans a trip, tells you which bus to take and walks you there.
+So I built Kav. Kav plans a trip, tells you which bus to take and walks you there.
 
 ## What it does
 
@@ -98,7 +98,7 @@ A map that works offline, in Hebrew or English, with satellite, OpenFreeMap or G
 
 ### Paying
 
-Opens Rav-Pass or egg to pay for the ride.
+Kav opens Rav-Pass or egg to pay for the ride.
 
 <details>
 <summary>More</summary>
