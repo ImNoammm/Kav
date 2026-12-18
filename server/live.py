@@ -8220,11 +8220,16 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
 .badge:empty::before{content:"";width:10px;height:10px;border-radius:50%;background:currentColor}
 .step b{display:block;font-size:16px;font-weight:650;overflow-wrap:anywhere}
 .step small{display:block;color:var(--muted);font-size:14px;margin-top:2px;overflow-wrap:anywhere}
+#live{width:100%;flex-shrink:0;margin:0 0 12px;padding:14px 16px;border-radius:18px;background:var(--card);border:1px solid var(--edge)}
+#live-now{margin:0;font-size:19px;font-weight:650;overflow-wrap:anywhere}#live-when{margin:4px 0 0;font-size:14px;color:var(--muted)}
+#live-now:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#30d158;margin-inline-end:8px;vertical-align:2px}
+#live.still #live-now:before{background:var(--muted)}
 </style></head><body><main>
 <header class="brand"><img class="icon" alt="" src="data:image/png;base64,KAV_ICON">
 <div><h1>Kav</h1><p class="via" id="via">Shared via Kav</p></div><a class="github" href="https://github.com/ImNoammm/kav" aria-label="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.8.1-.8.1-.8 1.2.1 1.8 1.3 1.8 1.3 1 1.8 2.8 1.3 3.4 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6a4.7 4.7 0 0 1 1.2-3.2c-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17 5.1 18 5.4 18 5.4c.6 1.6.2 2.9.1 3.2a4.7 4.7 0 0 1 1.2 3.2c0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.1c0 .3.2.7.8.6A12 12 0 0 0 12 .3z"/></svg></a></header>
 <h2 id="title"></h2>
 <div id="apps" style="width:100%"></div>
+<section id="live" hidden aria-live="polite"><p id="live-now" dir="auto"></p><p id="live-when" dir="auto"></p></section>
 <section id="preview" hidden><div id="map" aria-label="Trip map"></div></section>
 <section id="steps" hidden aria-label="Trip steps"><p class="sum" id="steps-sum"></p><ol id="steps-list"></ol></section>
 <p id="trip-note" role="status" hidden></p>
@@ -8236,7 +8241,32 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
 <script>
 (async function () {
   var p = {}, unavailable = false, code = location.pathname.slice(1);
-  if (/^[A-Za-z0-9]{7}$/.test(code)) {
+  // A live trip (/f/<id>#<key>): the trip and its updates come locked, and the key after the "#" never leaves this page.
+  var liveId = code.slice(0, 2) === "f/" && /^[A-Za-z0-9]{16}$/.test(code.slice(2)) ? code.slice(2) : null, live = null, liveWhy = "";
+  function bytes(text) {
+    text = text.replace(/-/g, "+").replace(/_/g, "/");
+    while (text.length % 4) text += "=";
+    return Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); });
+  }
+  async function unlock(key, box, what) {
+    var b = bytes(box);
+    var plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: b.slice(0, 12), additionalData: new TextEncoder().encode("kav-live-" + what)}, key, b.slice(12));
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+  if (liveId) {
+    try {
+      var secret = location.hash.slice(1);
+      if (!/^[A-Za-z0-9_-]{43}$/.test(secret) || !window.crypto || !crypto.subtle) { liveWhy = "key"; throw new Error("No key"); }
+      var liveKey = await crypto.subtle.importKey("raw", bytes(secret), "AES-GCM", false, ["decrypt"]);
+      var answer = await fetch("/api/live/" + liveId, {cache: "no-store"});
+      if (answer.status === 410 || answer.status === 404) { liveWhy = "ended"; throw new Error("Ended"); }
+      if (!answer.ok) throw new Error("Live trip unavailable");
+      var doc = await answer.json();
+      try { p = await unlock(liveKey, doc.plan, "plan"); } catch (e) { liveWhy = "key"; throw e; }
+      live = {id: liveId, key: liveKey, plan: doc.plan, status: null};
+      if (doc.status) live.status = await unlock(liveKey, doc.status, "status").catch(function () { return null; });
+    } catch (e) { unavailable = true; p = {}; }
+  } else if (/^[A-Za-z0-9]{7}$/.test(code)) {
     try {
       var response = await fetch("/api/share/" + code, {cache: "no-store"});
       if (!response.ok) throw new Error("Shared trip unavailable");
@@ -8253,16 +8283,116 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
   var root = document.documentElement, theme = /^(oled|dark|light)$/.test(p.theme || "") ? p.theme : "oled";
   root.dataset.theme = theme; root.style.colorScheme = theme === "light" ? "light" : "dark";
   document.querySelector('meta[name="theme-color"]').content = theme === "light" ? "#f2f2ef" : theme === "dark" ? "#101012" : "#000000";
-  var shownApps = ["kav"];
+  // Kav opens trip links, not live ones: a live trip is followed here.
+  var shownApps = liveId ? [] : ["kav"];
   var fromName = (p.fromName || "").slice(0, 120), toName = (p.toName || "").slice(0, 120);
   function t(en, hb) { return he ? hb : en; }
+  // A live trip as it goes: what the rider is doing and when they get there, said over the trip, and where they are, or
+  // their bus, on its map. Asked again every 15 seconds while the page is in sight, once a minute while it isn't.
+  function following(live) {
+    var box = document.getElementById("live"), now = document.getElementById("live-now"), when = document.getElementById("live-when");
+    var locale = he ? "he-IL" : "en-GB", status = live.status, ended = false, map = null, me = null, bus = null, busAt = null;
+    var dragged = false, timer = 0, seenAt = 0, route = null;
+    box.hidden = false;
+    function clock(sec) { return new Date(sec * 1000).toLocaleTimeString(locale, {hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jerusalem"}); }
+    // "bus 18", or "the bus" where the line has no number.
+    function ride(s) {
+      var kind = s.mode === 2 ? t("train", "רכבת") : s.mode === 0 || s.mode === 12 ? t("light rail", "רכבת קלה") : t("bus", "אוטובוס");
+      return s.line ? kind + " " + String(s.line).slice(0, 8) : t("the " + kind, kind);
+    }
+    function said(s) {
+      var place = String(s.place || "").slice(0, 80);
+      if (s.end === "arrived" || s.kind === "arrive") return t("Arrived at " + toName, "הגעה ל" + toName);
+      if (s.end) return t("Sharing ended", "השיתוף הסתיים");
+      switch (s.kind) {
+        case "start": return t("About to set out", "לפני היציאה");
+        case "walk": return place ? t("Walking to " + place, "בהליכה אל " + place) : t("Walking", "בהליכה");
+        case "wait": return t("Waiting for " + ride(s), "ממתינים ל" + ride(s)) + (place ? t(" at " + place, " ב" + place) : "");
+        case "ride": return s.off ? t("Off " + ride(s) + ", at the blue dot on the map", "לא ב" + ride(s) + ", בנקודה הכחולה במפה")
+          : t("On " + ride(s), "ב" + ride(s)) + (place ? t(", getting off at " + place, ", ירידה ב" + place) : "");
+        case "taxi": return t("In a taxi", "במונית") + (place ? t(" to " + place, " אל " + place) : "");
+        case "cycle": return t("Cycling", "ברכיבה") + (place ? t(" to " + place, " אל " + place) : "");
+      }
+      return t("On the way to " + toName, "בדרך ל" + toName);
+    }
+    function show() {
+      var s = status;
+      box.classList.toggle("still", ended || !s || !!s.end);
+      if (ended && !(s && (s.end === "arrived" || s.kind === "arrive"))) {
+        now.textContent = t("This trip isn't shared any more", "הנסיעה הזו כבר לא משותפת"); when.textContent = "";
+      } else if (!s) {
+        now.textContent = t("Waiting for the first update…", "ממתינים לעדכון הראשון…"); when.textContent = "";
+      } else {
+        now.textContent = said(s);
+        var mins = Math.max(0, Math.round((Date.now() / 1000 - (s.at || 0)) / 60));
+        if (s.end === "arrived" || s.kind === "arrive") when.textContent = s.eta > 0 ? t("At " + clock(s.eta), "ב־" + clock(s.eta)) : "";
+        else if (s.end) when.textContent = "";
+        else if (mins >= 10) when.textContent = t("No update for " + mins + " min. Their phone may be offline.", "אין עדכון כבר " + mins + " דק׳. ייתכן שהטלפון לא מחובר.");
+        else when.textContent = (s.eta > 0 ? t("Arrives about " + clock(s.eta), "הגעה משוערת " + clock(s.eta)) + " · " : "") +
+          (mins < 1 ? t("Updated just now", "עודכן הרגע") : t("Updated " + mins + " min ago", "עודכן לפני " + mins + " דק׳"));
+      }
+      if (!map) return;
+      var gone = ended || !s || !!s.end;
+      var mine = !gone && s.me && s.me.length === 2 ? s.me : null;
+      var theirs = !gone && s.bus ? (busAt || (s.bus.lat ? [s.bus.lat, s.bus.lon] : null)) : null;
+      me = place(me, mine, {radius: 8, color: "#fff", weight: 3, fillColor: "#0a84ff", fillOpacity: 1}, t("Here now", "כאן עכשיו"));
+      bus = place(bus, theirs, {radius: 9, color: "#fff", weight: 3, fillColor: "#30d158", fillOpacity: 1}, s ? ride(s) : "");
+      // Out of sight: the map shows the trip and them together, unless it's been moved by hand.
+      var at = mine || theirs;
+      if (at && !dragged && !map.getBounds().pad(-0.1).contains(at))
+        map.fitBounds(L.latLngBounds(route || [at]).extend(at), {padding: [32, 32], maxZoom: 16});
+    }
+    function place(mark, at, look, label) {
+      if (!at) { if (mark) mark.remove(); return null; }
+      if (mark) { mark.setLatLng(at); return mark; }
+      var span = document.createElement("span"); span.dir = "auto"; span.textContent = label;
+      return L.circleMarker(at, look).bindTooltip(span).addTo(map);
+    }
+    // The rider's bus by the buses on its route, the newest of what this page and the phone last said.
+    async function follow() {
+      var b = status && !status.end && status.bus;
+      if (!b || !b.route || !b.journey) { busAt = null; return; }
+      try {
+        var answer = await fetch("/api/live/line/" + encodeURIComponent(b.route), {cache: "no-store"});
+        if (!answer.ok) return;
+        var found = ((await answer.json()).v || []).filter(function (v) { return v[0] === b.journey; })[0];
+        busAt = found && found[3] > (b.at || 0) && Math.abs(found[1]) <= 90 && Math.abs(found[2]) <= 180 ? [found[1], found[2]] : null;
+      } catch (ignored) {}
+    }
+    async function ask() {
+      clearTimeout(timer);
+      try {
+        var answer = await fetch("/api/live/" + live.id, {cache: "no-store"});
+        if (answer.status === 410 || answer.status === 404) ended = true;
+        else if (answer.ok) {
+          var doc = await answer.json();
+          // Planned again on the way: the page shows the new trip.
+          if (doc.plan !== live.plan) { location.reload(); return; }
+          if (doc.status && doc.at !== seenAt) { seenAt = doc.at; status = await unlock(live.key, doc.status, "status").catch(function () { return status; }); }
+        }
+      } catch (ignored) {}
+      if (!ended) await follow();
+      show();
+      if (!ended && !(status && status.end)) timer = setTimeout(ask, document.hidden ? 60000 : 15000);
+      else if (!ended) timer = setTimeout(ask, 60000);
+    }
+    document.addEventListener("visibilitychange", function () { if (!document.hidden && !ended) ask(); });
+    show();
+    ask();
+    return function (m, all) { map = m; route = all; map.on("dragstart", function () { dragged = true; }); show(); };
+  }
   var releases = "RELEASES";
   if (he) { document.documentElement.lang = "he"; document.documentElement.dir = "rtl"; }
   document.getElementById("via").textContent = t("Shared via Kav", "\\u05e9\\u05d5\\u05ea\\u05e3 \\u05d3\\u05e8\\u05da Kav");
   var title = document.getElementById("title");
-  if (!to) { title.textContent = unavailable ? t("This link has expired or is unavailable", "הקישור הזה פג תוקף או אינו זמין") : t("Get Kav", "\\u05dc\\u05d4\\u05d5\\u05e8\\u05d3\\u05ea Kav"); return; }
+  if (!to) {
+    title.textContent = liveWhy === "ended" ? t("This trip isn't shared any more", "הנסיעה הזו כבר לא משותפת")
+      : liveWhy === "key" ? t("Part of this link is missing. Ask for the link again.", "חלק מהקישור חסר. בקשו את הקישור שוב.")
+      : unavailable ? t("This link has expired or is unavailable", "הקישור הזה פג תוקף או אינו זמין") : t("Get Kav", "\\u05dc\\u05d4\\u05d5\\u05e8\\u05d3\\u05ea Kav");
+    return;
+  }
   title.hidden = true;
-  document.title = fromName + " → " + toName + " · Kav";
+  document.title = (live ? t("Live: ", "בזמן אמת: ") : "") + fromName + " → " + toName + " · Kav";
   var tripUrl = "PUBLIC_URL/" + code;
   var android = /Android/.test(navigator.userAgent);
   var kav = android ? "APP_OPEN".replace("CODE", code) : null;
@@ -8347,6 +8477,7 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
   link.href = releases;
   link.textContent = t("Get it: free, no ads, open source", "\\u05dc\\u05d4\\u05d5\\u05e8\\u05d3\\u05d4: \\u05d7\\u05d9\\u05e0\\u05dd, \\u05d1\\u05dc\\u05d9 \\u05e4\\u05e8\\u05e1\\u05d5\\u05de\\u05d5\\u05ea, \\u05d1\\u05e7\\u05d5\\u05d3 \\u05e4\\u05ea\\u05d5\\u05d7");
   get.appendChild(link);
+  var onMap = live ? following(live) : null;
   if (!p.data || p.map === "0") return;
   var note = document.getElementById("trip-note");
   document.getElementById("preview").hidden = false;
@@ -8481,6 +8612,7 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
     L.marker(all[all.length - 1], {title: toName, icon: L.divIcon({html: '<div class="end-icon"></div>', className: "", iconSize: [24, 24], iconAnchor: [12, 24]})})
       .bindTooltip(tooltip(toName)).addTo(map);
     map.fitBounds(L.latLngBounds(all), {padding: [32, 32], maxZoom: 16, animate: false});
+    if (onMap) onMap(map, all);
     note.hidden = true; document.getElementById("map").classList.add("ready");
     document.querySelectorAll(".leaflet-marker-icon[title]").forEach(function (mark) { mark.setAttribute("aria-label", mark.title); });
   } catch (error) {
@@ -8588,6 +8720,130 @@ class SharedTrips:
 
 
 shared_trips = SharedTrips(SHARED_TRIPS)
+
+# Live trips (Share live in a trip under way): whoever has the link follows the trip as it goes. The phone locks the trip
+# and each of its updates with a key it puts after the link's "#", which browsers never send to a server, so this server
+# keeps and hands out only what it can't read: the locked trip, the newest locked update (each replaces the one before)
+# and when it came. A live trip goes when the phone ends it, at its "until" (the phone's: a while after the trip ends, no
+# later than LIVE_LONGEST after it was made), or when nothing has come from the phone for LIVE_QUIET. Only the phone that
+# made it, with the token it was given, changes or ends it.
+LIVE_RATE = (120, 30)  # new live trips an hour, all riders' together, and the most at once (a bucket, as SHARE_RATE_LINKS)
+LIVE_KEPT = 5000  # live trips kept at once
+LIVE_LONGEST = 12 * 3600
+LIVE_QUIET = 3 * 3600
+LIVE_PLAN_MOST = 360_000  # characters of a locked trip: its saved route (TripShare.encode's 250,000) and its names, locked
+LIVE_STATUS_MOST = 4096  # characters of a locked update
+LIVE_EVERY = 3  # seconds an update waits after the one before
+LIVE_ID = re.compile(r"[A-Za-z0-9]{16}")
+LIVE_BOX = re.compile(r"[A-Za-z0-9_-]+")
+
+
+class LiveTrips:
+    def __init__(self, path):
+        self.allowance = {"links": LIVE_RATE[1], "at": time.time()}
+        self.path = path
+        self.lock = threading.Lock()
+        self.updated = {}  # id -> when its last update came, for LIVE_EVERY; in memory only
+
+    def connect(self):
+        if not os.path.exists(self.path):
+            os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600))
+        db = sqlite3.connect(self.path, timeout=10)
+        db.execute("PRAGMA auto_vacuum = FULL")
+        # token: the SHA-256 of the phone's token; at: when the newest update came, by this server's clock.
+        db.execute("CREATE TABLE IF NOT EXISTS live (id TEXT PRIMARY KEY, token BLOB NOT NULL, made INTEGER NOT NULL, "
+                   "until INTEGER NOT NULL, at INTEGER NOT NULL, plan TEXT NOT NULL, status TEXT)")
+        db.execute("CREATE INDEX IF NOT EXISTS live_until ON live(until)")
+        return db
+
+    @staticmethod
+    def gone(db, now):
+        db.execute("DELETE FROM live WHERE until <= ? OR at <= ?", (now, now - LIVE_QUIET))
+
+    def make(self, plan, until):
+        """A new live trip: its id and the token that changes and ends it. Raises NotKept when there's no room for it."""
+        now = int(time.time())
+        until = max(now + 60, min(until, now + LIVE_LONGEST))
+        token = secrets.token_urlsafe(32)
+        with self.lock, closing(self.connect()) as db, db:
+            self.gone(db, now)
+            if db.execute("SELECT COUNT(*) FROM live").fetchone()[0] >= LIVE_KEPT:
+                raise NotKept(507, "no room for live trips just now")
+            grown = max(0, now - self.allowance["at"]) / 3600
+            links = min(LIVE_RATE[1], self.allowance["links"] + grown * LIVE_RATE[0])
+            self.allowance.update(links=links, at=now)
+            if links < 1:
+                raise NotKept(503, "too many live trips just now; try again in a few minutes")
+            self.allowance["links"] = links - 1
+            for _ in range(10):
+                live = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(16))
+                try:
+                    db.execute("INSERT INTO live VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                               (live, hashlib.sha256(token.encode()).digest(), now, until, now, plan))
+                    return live, token, until
+                except sqlite3.IntegrityError:
+                    continue
+        raise RuntimeError("Could not allocate a live trip")
+
+    def owned(self, db, live, token):
+        row = db.execute("SELECT token, made FROM live WHERE id = ?", (live,)).fetchone()
+        if row is None or not hmac.compare_digest(bytes(row[0]), hashlib.sha256((token or "").encode()).digest()):
+            return None
+        return row[1]
+
+    def update(self, live, token, status, plan=None, until=None):
+        """The trip's newest update (and its trip again, planned again on the way), from its phone: 'ok', 'gone' (no
+        such trip, or not this token's) or 'soon' (too soon after the last)."""
+        now = int(time.time())
+        with self.lock, closing(self.connect()) as db, db:
+            self.gone(db, now)
+            made = self.owned(db, live, token)
+            if made is None:
+                return "gone"
+            if now - self.updated.get(live, 0) < LIVE_EVERY:
+                return "soon"
+            self.updated[live] = now
+            if len(self.updated) > 4 * LIVE_KEPT:
+                self.updated.clear()
+            db.execute("UPDATE live SET status = ?, at = ? WHERE id = ?", (status, now, live))
+            if plan is not None:
+                db.execute("UPDATE live SET plan = ? WHERE id = ?", (plan, live))
+            if until is not None:
+                db.execute("UPDATE live SET until = ? WHERE id = ?", (max(now + 60, min(until, made + LIVE_LONGEST)), live))
+            return "ok"
+
+    def end(self, live, token):
+        """Ends the trip at once, its trip and update gone with it: whether it was this token's."""
+        with self.lock, closing(self.connect()) as db, db:
+            if self.owned(db, live, token) is None:
+                return False
+            db.execute("DELETE FROM live WHERE id = ?", (live,))
+            self.updated.pop(live, None)
+            return True
+
+    def get(self, live):
+        now = int(time.time())
+        with self.lock, closing(self.connect()) as db, db:
+            self.gone(db, now)
+            row = db.execute("SELECT plan, status, at, until FROM live WHERE id = ?", (live,)).fetchone()
+        return None if row is None else {"plan": row[0], "status": row[1], "at": row[2], "until": row[3], "now": now}
+
+    def purge(self):
+        with self.lock, closing(self.connect()) as db, db:
+            self.gone(db, int(time.time()))
+
+
+live_trips = LiveTrips(SHARED_TRIPS)
+LIVE_API = re.compile(r"^/api/live/([A-Za-z0-9]{16})$")
+LIVE_END = re.compile(r"^/api/live/([A-Za-z0-9]{16})/end$")
+LIVE_PAGE = re.compile(r"^/f/([A-Za-z0-9]{16})$")
+# A live trip's page asks for its ride's buses where the ministry names the line: one route, as the app's own follow does
+# (follow()), for anyone, within LIVE_LINE_PER_MINUTE for all pages together.
+LIVE_LINE = re.compile(r"^/api/live/line/([0-9]{1,9})$")
+LIVE_LINE_PER_MINUTE = 1200
+live_line_asked = {"minute": 0, "count": 0}
+LIVE_TITLE = "Follow a trip live · Kav"
+LIVE_DESCRIPTION = "See where they are and when they'll get there, until they arrive."
 SHORT_LINK = re.compile(r"^/[A-Za-z0-9]{7}$")
 SHARE_API = re.compile(r"^/api/share/([A-Za-z0-9]{7})$")
 SHARE_CARD = re.compile(r"^/t/([A-Za-z0-9]{7})\.jpg$")
@@ -8600,6 +8856,14 @@ TRIP_OG_TITLE = b'<meta property="og:title" content="A trip shared with you \xc2
 TRIP_OG_DESCRIPTION = b'<meta property="og:description" content="See the route and stops. Open in Kav and go.">'
 TRIP_OG_IMAGE = b'<meta property="og:image" content="%s/t/preview.png">' % PUBLIC_URL.encode()
 TRIP_OG_ALT = b'<meta property="og:image:alt" content="Kav. Your trip, ready to go.">'
+
+# A live trip's page: the trip page, which reads the trip itself (it's locked, and only the page has the key), with words
+# of its own for a chat's preview. The rider's own message says where to and when.
+LIVE_TRIP_PAGE = TRIP_PAGE.replace(TRIP_TITLE, b"<title>" + html.escape(LIVE_TITLE).encode() + b"</title>", 1) \
+    .replace(TRIP_DESCRIPTION, b'<meta name="description" content="' + html.escape(LIVE_DESCRIPTION).encode() + b'">', 1) \
+    .replace(TRIP_OG_TITLE, b'<meta property="og:title" content="' + html.escape(LIVE_TITLE).encode() + b'">', 1) \
+    .replace(TRIP_OG_DESCRIPTION, b'<meta property="og:description" content="' + html.escape(LIVE_DESCRIPTION).encode() + b'">', 1) \
+    .replace(TRIP_OG_ALT, b'<meta property="og:image:alt" content="' + html.escape(LIVE_TITLE).encode() + b'">', 1)
 WEEKDAYS = {False: ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
             True: ("יום ב׳", "יום ג׳", "יום ד׳", "יום ה׳", "יום ו׳", "שבת", "יום א׳")}
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -9042,6 +9306,18 @@ class Handler(BaseHTTPRequestHandler):
             trip = shared_trips.get(shared[1])
             self.answer(200 if trip else 410, trip if trip else {"error": "expired or unavailable"})
             return True
+        if (live := LIVE_API.fullmatch(path)) is not None:
+            try:
+                found = live_trips.get(live[1])
+            except sqlite3.Error as e:
+                log("live trip not read:", repr(e))
+                self.answer(503, {"error": "busy"})
+                return True
+            self.answer(200 if found else 410, found if found else {"error": "ended or unavailable"})
+            return True
+        if (line := LIVE_LINE.fullmatch(path)) is not None:
+            self.live_line(int(line[1]))
+            return True
         if path == "/.well-known/assetlinks.json":
             code, kind, body, more = 200, "application/json", ASSET_LINKS, {}
         elif path == "/t/preview.png":
@@ -9057,9 +9333,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 code, kind, body = 404, "text/plain; charset=utf-8", b"Not found\n"
                 more = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
-        elif SHORT_LINK.fullmatch(path) or LINK.match(path) and path[1] == "t":
+        elif SHORT_LINK.fullmatch(path) or LINK.match(path) and path[1] == "t" or LIVE_PAGE.fullmatch(path):
             code, kind = 200, "text/html; charset=utf-8"
-            body = trip_page(path[1:]) if SHORT_LINK.fullmatch(path) else TRIP_PAGE
+            body = trip_page(path[1:]) if SHORT_LINK.fullmatch(path) else LIVE_TRIP_PAGE if LIVE_PAGE.fullmatch(path) else TRIP_PAGE
             more = {"Cache-Control": "public, max-age=300", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
                     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/dist/leaflet.css; "
                                                "script-src 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/dist/leaflet.js; "
@@ -9076,8 +9352,83 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         return True
 
+    def live_line(self, route):
+        """The buses on one route, as follow() answers the app, for a live trip's page: its rider's bus is among them,
+        and the page alone knows which."""
+        minute = int(time.time() // 60)
+        if live_line_asked["minute"] != minute:
+            live_line_asked.update(minute=minute, count=0)
+        live_line_asked["count"] += 1
+        if live_line_asked["count"] > LIVE_LINE_PER_MINUTE or not working.acquire(blocking=False):
+            return self.answer(503, {"error": "busy"})
+        try:
+            now = time.time()
+            snapshot = state["snapshot"]
+            fresh = snapshot if snapshot is not None and now - snapshot.at < STALE else None
+            noticed()
+            rows = newest(list(fresh.routes.get(route, []) if fresh else []) + list(follow(route)))
+            if (catalog["lines"].get(route) or [None] * 7)[6] == 2:
+                rows = [r[1:] for r in trains_placed([(route, *r) for r in rows], now) if r[0] == route]
+            self.answer(200, {"at": int(now), "next": int(now + FOLLOW_TTL), "v": [list(row) for row in rows]})
+        finally:
+            working.release()
+
+    def live_post(self, path):
+        """A live trip made (signed, as a trip link is), updated or ended (with its token)."""
+        made = path == "/api/live"
+        if made and not allowed(path, self.headers, caller(self.client_address[0], self.headers)):
+            self.close_connection = True
+            return self.answer(404, {"error": "not found"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if not 0 <= length <= LIVE_PLAN_MOST + LIVE_STATUS_MOST + 256:
+            self.close_connection = True
+            return self.answer(413, {"error": "invalid live trip size"})
+        if not share_reading.acquire(blocking=False):
+            self.close_connection = True
+            return self.answer(503, {"error": "busy"})
+        try:
+            raw = self.rfile.read(length)
+        finally:
+            share_reading.release()
+        try:
+            doc = json.loads(raw) if raw else {}
+            if not isinstance(doc, dict):
+                raise ValueError()
+            plan, status, until = doc.get("plan"), doc.get("status"), doc.get("until")
+            for box, most in ((plan, LIVE_PLAN_MOST), (status, LIVE_STATUS_MOST)):
+                if box is not None and not (isinstance(box, str) and len(box) <= most and LIVE_BOX.fullmatch(box)):
+                    raise ValueError()
+            if until is not None and type(until) is not int:
+                raise ValueError()
+            if made and (plan is None or until is None):
+                raise ValueError()
+        except ValueError:
+            return self.answer(400, {"error": "invalid live trip"})
+        token = self.headers.get("X-Kav-Live") or ""
+        try:
+            if made:
+                live, token, until = live_trips.make(plan, until)
+                return self.answer(201, {"id": live, "token": token, "until": until,
+                                         "url": link_site(self.headers.get("Host")) + "/f/" + live})
+            if (ended := LIVE_END.fullmatch(path)) is not None:
+                return self.answer(200 if live_trips.end(ended[1], token) else 404, {"ok": True})
+            if status is None:
+                return self.answer(400, {"error": "invalid live trip"})
+            said = live_trips.update(LIVE_API.fullmatch(path)[1], token, status, plan, until)
+        except NotKept as e:
+            return self.answer(e.status, {"error": str(e)})
+        except sqlite3.Error as e:
+            log("live trip not kept:", repr(e))
+            return self.answer(503, {"error": "live trips can't be kept just now"})
+        self.answer({"ok": 200, "gone": 404, "soon": 429}[said], {"ok": said == "ok"})
+
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/live" or LIVE_API.fullmatch(path) or LIVE_END.fullmatch(path):
+            return self.live_post(path)
         if path in ("/live/v1/auth/login", "/live/v1/auth/logout") and ACCESS == "accounts":
             return self.auth(path)
         if path == "/live/v1/translate" and alerts.current.translations is not None \
@@ -9497,6 +9848,13 @@ class Server(ThreadingHTTPServer):
         if time.time() >= getattr(self, "next_share_cleanup", 0):
             shared_trips.purge()
             self.next_share_cleanup = time.time() + 3600
+        # Live trips go within minutes of their end even while nobody opens them.
+        if time.time() >= getattr(self, "next_live_cleanup", 0):
+            try:
+                live_trips.purge()
+            except sqlite3.Error as e:
+                log("live trips not cleared:", repr(e))
+            self.next_live_cleanup = time.time() + 60
 
     def handle_error(self, request, client_address):
         error = sys.exc_info()[1]

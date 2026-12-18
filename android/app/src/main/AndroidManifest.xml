@@ -269,6 +269,10 @@
         </service>
 
         <!-- line alerts: their alarm, and the restart, update or new clock that sets it again -->
+        <!-- Stop sharing, on a live trip link's notification (LiveShare). -->
+        <receiver
+            android:name=".LiveShareStop"
+            android:exported="false" />
         <receiver
             android:name=".LineAlertReceiver"
             android:exported="false">

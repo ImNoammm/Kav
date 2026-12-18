@@ -365,3 +365,29 @@ while links already made keep opening: 503 `{"error": "too many new trip links j
 when the allowance for all riders together is spent (60 links and 8 MB an hour, up to 20 links or 4 MB at once, refilled
 as the hour goes; a restart of the server fills it again), and 507 `{"error": "no room for new trip links"}` when the
 server keeps 50,000 links, or its file would pass 6 GiB, or its disk is down to its last 5%.
+
+## Live trips
+
+A trip under way shared with Share live: whoever has its link follows it until the rider arrives. The phone locks the
+trip and each update (AES-256-GCM, a 12-byte IV before the ciphertext, base64url) with a key it puts only in the link,
+after its `#`, which browsers never send. The server keeps and hands out only what it can't read.
+
+| Path | What it answers |
+|---|---|
+| `POST /api/live` (signed as above) | `{"plan": "<locked trip>", "until": <unix seconds>}` → 201 `{"id": "<16 letters and digits>", "token": "...", "until": <unix seconds>, "url": "https://<server>/f/<id>"}` |
+| `POST /api/live/<id>` (`X-Kav-Live: <token>`) | `{"status": "<locked update>", "plan": "<locked trip>", "until": <unix seconds>}`, `plan` and `until` when they change → 200, 404 once it's gone, 429 within 3 seconds of the update before |
+| `POST /api/live/<id>/end` (`X-Kav-Live: <token>`) | Ends it at once → 200, or 404 |
+| `GET /api/live/<id>` (anyone) | `{"plan", "status", "at", "until", "now"}`: `status` is the newest update (null before the first), `at` when it came; 410 once it's gone |
+| `GET /api/live/line/<route>` (anyone) | The route's buses, as [follow](#area-follow-line) answers; the page picks its rider's bus from them |
+| `GET /f/<id>` (anyone) | The trip's page; it reads the key after the `#` |
+
+The trip is what `POST /api/share` takes as `trip`, locked with the additional data `kav-live-plan`. An update, locked with
+`kav-live-status`, is `{"v": 1, "at", "kind", "step", "eta", "place", "line", "mode", "me": [lat, lon], "bus": {"lat",
+"lon", "at", "route", "journey"}, "off", "end"}`, each where it applies: `kind` is the step's (`start`, `walk`, `wait`,
+`ride`, `taxi`, `cycle` or `arrive`), `me` is left out on board, where `bus` says where the rider is, `off` says the rider
+left the bus, and `end` is `"arrived"` in the last one.
+
+A live trip goes at its `until` (the phone's, never more than 12 hours after it was made, and at least a minute ahead),
+3 hours after its last update, or when its phone ends it. New ones can be refused while those already made go on: 503
+when the allowance for all riders together is spent (120 an hour, up to 30 at once), and 507 when the server keeps 5,000.
+`/api/live/line` answers 503 past 1,200 requests a minute from all pages together.

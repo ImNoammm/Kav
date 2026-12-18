@@ -265,7 +265,12 @@ fun TripDetailScreen(
     // read again as the sheet opens.
     val share = rememberSharePrep(trip, r, fromLabel, toLabel, active = !navigating && tracking == null, fresh = sharingOpen)
     SharePicture(share, r)
-    if (sharingOpen) ShareSheet(share, r) { sharingOpen = false }
+    // The trip under way (this one, or one it was planned again from) can be shared live too (LiveShare).
+    val underWay = model.activeJourney?.takeIf { it.trip === trip || it.before.any { b -> b === trip } }
+    val startLive: (suspend () -> String)? = underWay?.let { j ->
+        { withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.start(ctx, model.activeJourney ?: j, model.journeyStep, model.fix) } }
+    }
+    if (sharingOpen) ShareSheet(share, r, startLive) { sharingOpen = false }
     }
     }
 }

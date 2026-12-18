@@ -326,7 +326,7 @@ class TripService : Service() {
         )
         // There, as in the app: the trip shows it's arrived, and ends a little later.
         if (arrivedAtEnd(steps, moved, journey.resolved, journey.chosen, now, latest, journey.cutTrip().arr)) {
-            if (arrivedAt == 0L) arrivedAt = now
+            if (arrivedAt == 0L) { arrivedAt = now; LiveShare.arriving(journey.cutTrip().arr) }
             else if (now - arrivedAt >= ARRIVED_END_S) { arrivedAt = 0L; end(); return }
             moved = steps.lastIndex
         } else arrivedAt = 0L
@@ -355,7 +355,11 @@ class TripService : Service() {
     private fun tellArrival() {
         val (journey, step) = journey() ?: return
         val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
-        arrivals.execute { runCatching { uk.noammm.kav.ext.TripEvents.arrival(journey, step, latest) } }
+        arrivals.execute {
+            runCatching { uk.noammm.kav.ext.TripEvents.arrival(journey, step, latest) }
+            // A live link of the trip (LiveShare) is told what's new, with the same fix: none asked for it.
+            runCatching { LiveShare.tick(this, journey, step, latest) }
+        }
     }
 
     private fun post(force: Boolean = false) {
@@ -392,6 +396,8 @@ class TripService : Service() {
     }
 
     private fun finish() {
+        // The trip is over: its live link says it arrived, or goes (LiveShare).
+        LiveShare.tripGone(this)
         NotificationManagerCompat.from(this).cancel(ALERT_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
