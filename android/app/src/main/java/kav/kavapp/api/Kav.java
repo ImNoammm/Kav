@@ -10,8 +10,8 @@ import android.content.Context;
 public interface Kav {
     /** This API's version. A newer Kav keeps every method of an older one. 2: map, provide, home, onSettings, pickPlace, settingsScreen.
      *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
-     *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface and KavMap's marker beside its
-     *  place. */
+     *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface, KavMap's marker beside its
+     *  place, and allows. */
     int API = 5;
 
     int apiVersion();
@@ -48,8 +48,10 @@ public interface Kav {
 
     /** API 5. Whether the rider has one of the extension's switches on now, on its page in Settings › Extensions: capability
      *  is "trips.history", "trips.follow", "slot.home", "slot.results", "slot.trip" or "slot.stop". Another one, or one the
-     *  manifest has no contribution with, throws. From any thread. To take the rider to that page:
-     *  kavAction("settings.page.open", activity, {"page": "extensions", "extension": id()}). */
+     *  manifest has no contribution with, throws. Only its own switches, never another extension's. From any thread. To
+     *  take the rider to that page: kavAction("settings.page.open", activity, {"page": "extensions", "extension": id()});
+     *  another extension's id opens the list of extensions. Kav 5.5 and older don't have allows (it throws
+     *  NoSuchMethodError or AbstractMethodError there), and open the list of extensions for that page. */
     default boolean allows(String capability) { return false; }
 
     /** API 5. A home screen widget's content, for a widget the manifest declares in "widgets" (with a contribution with

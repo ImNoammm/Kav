@@ -124,6 +124,7 @@ declares it too:
 | `kav.prefs()` | `"api": 5` |
 | `kav.trips()` | `"api": 5` and a contribution `trips.history` ([hooks.md](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `kav.onTrip(...)` | `"api": 5` and a contribution `trips.follow` (the same) |
+| `kav.allows("trips.follow")` and the other switches | `"api": 5` and a contribution with that capability |
 | `kav.widget("next", ...)`, `kav.refreshWidget("next")` | `"api": 5`, a contribution `widget.provide` and the widget `{"id": "next", ...}` under `widgets` ([screens.md](/en/docs/extensions/screens#home-screen-widgets)) |
 | `kav.part("screen.overlay", "after", ...)` | `"api": 5` and a contribution `part.screen.overlay` ([below](#over-the-whole-screen)) |
 | `kav.capture(...)`, `kav.captureBehind(...)`, `kav.pieces()` | `"api": 5` and a contribution `screen.capture` (the same) |
@@ -170,6 +171,7 @@ class Hello : KavExtension {
 | `onTrip(listener)` | API 5: told as the trip the rider follows starts, moves from step to step and ends, once the rider allows it (the same) |
 | `widget(id, widget)` | API 5: a home screen widget's content, as JSON text Kav draws, and its taps ([screens.md](/en/docs/extensions/screens#home-screen-widgets)) |
 | `refreshWidget(id)` | API 5: asks Kav to ask that widget for its content again now |
+| `allows(capability)` | API 5: whether the rider has one of your switches on now, on your page in Settings › Extensions: `trips.history`, `trips.follow`, `slot.home`, `slot.results`, `slot.trip` or `slot.stop`, one your manifest declares; another throws. Only your own. Not in Kav 5.5 and older (it throws `NoSuchMethodError` or `AbstractMethodError` there) |
 | `stops(query)` | API 5: stops from Kav's timetable on the phone, nearest first or by name ([below](#kavs-timetable-live-vehicles-and-ride-history)) |
 | `vehicles(query)` | API 5: the live vehicles of a line, or around a place, as Kav's Live tab has them (the same) |
 | `departures(query)` | API 5: a stop's next departures, as its board in Kav shows them (the same) |
@@ -459,7 +461,7 @@ for the screen it was asked from, so `kavAction` on one of those works while tha
 | `line.save` | `{"lines": [keys]}` | a line saved or removed: `KavModel.saveLines` | `MainActivity.kt:476` |
 | `settings.open` | `{}` | Home's Settings button: `ui/Home.kt` | `ui/Home.kt:108` |
 | `tab.open` | `{"tab": "directions" \| "stations" \| "lines" \| "live" \| ...}` | a tap on the tab bar: `MainActivity.kt` `TabBar` | `MainActivity.kt:1548` |
-| `settings.page.open` | `{"page"}` | Opens a Settings page by ID. See the Settings parts below. | `ui/Settings.kt:266` |
+| `settings.page.open` | `{"page", "extension"}` | Opens a Settings page by ID. See the Settings parts below. With `"page": "extensions"` and `"extension"` your own `id()`, Kav opens your extension's own page there, with its switches; any other id opens the list of extensions, as does Kav 5.5 and older. | `ui/Settings.kt:266` |
 | `pay.history.open` | `{"source": "home" \| "settings"}` | Opens ride history. Both entry points use the same default action. | `ui/PayHistory.kt:43` |
 | `plan.stop` | `{"end": "from" \| "to", "stop", "name", "place": {"name", "detail", "lat", "lon", "type", "mode"}}` | Sets the start or destination from a ministry or extension stop board and opens the planner. The default uses the coordinates in `place`. | `ui/ExtActions.kt:29` |
 | `live.show` | `{"show": "all" \| "vehicles" \| "stops"}` | Changes the Live map filter. | `ui/LiveScreen.kt:605` |

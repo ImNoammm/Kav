@@ -84,9 +84,11 @@ internal fun kavActions(model: KavModel) {
         if (page in uk.noammm.kav.ext.Parts.SETTINGS_PAGES) {
             model.settingsOpen = true
             SettingsNav.wanted = page
-            // With "extension" (an extension's Kav.id()): that one's own page in Extensions.
+            // With "extension", the asking extension's own Kav.id(): its page in Extensions. Never another's, which Kav
+            // set as the caller can't name for it.
             val one = a.optString("extension")
-            if (page == "extensions" && uk.noammm.kav.ext.ExtApp.hub(ctx).registry.get(one) != null) ExtUi.wanted = "e:$one"
+            if (page == "extensions" && one.isNotEmpty() && one == a.optString("caller") &&
+                uk.noammm.kav.ext.ExtApp.hub(ctx).registry.get(one) != null) ExtUi.wanted = "e:$one"
         }
     }
     Actions.own("plan.stop") { _, a ->
