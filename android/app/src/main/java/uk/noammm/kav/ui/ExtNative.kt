@@ -2,6 +2,7 @@ package uk.noammm.kav.ui
 
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Typeface
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -16,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -201,6 +204,11 @@ object ExtNative {
             "subhead" -> K.type.subhead; "caption" -> K.type.caption
             else -> null
         }?.fontSize?.value ?: 0f
+
+        // Found by Compose itself, as for Kav's own text, so a theme's font, a variable font's weights and the bold made
+        // for a font of a single weight are the same in an extension's views.
+        override fun typeface(c: Context, weight: Int): Typeface =
+            createFontFamilyResolver(c).resolve(K.font, FontWeight(weight.coerceIn(1, 1000))).value as? Typeface ?: Typeface.DEFAULT
     }
 }
 
