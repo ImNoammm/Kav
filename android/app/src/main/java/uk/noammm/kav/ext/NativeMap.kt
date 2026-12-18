@@ -16,6 +16,7 @@ object NativeMap {
     class Shape(
         val identity: String, val id: String, val on: String?, val kind: Kind, val points: DoubleArray,
         val color: Int, val outline: Int = 0, val widthDp: Float = 0f, val icon: Bitmap? = null,
+        val dxDp: Float = 0f, val dyDp: Float = 0f,
     ) {
         val key get() = key(identity, id)
         fun shows(map: String) = on == null || on == map
@@ -80,6 +81,9 @@ object NativeMap {
 
         override fun marker(id: String, on: String?, lat: Double, lon: Double, color: Int, icon: Bitmap?) =
             put(Shape(identity, id, on, Kind.MARKER, doubleArrayOf(lat, lon), color, icon = icon))
+
+        override fun marker(id: String, on: String?, lat: Double, lon: Double, color: Int, icon: Bitmap?, dxDp: Float, dyDp: Float) =
+            put(Shape(identity, id, on, Kind.MARKER, doubleArrayOf(lat, lon), color, icon = icon, dxDp = dxDp, dyDp = dyDp))
 
         override fun line(id: String, on: String?, points: DoubleArray, color: Int, widthDp: Float) =
             put(Shape(identity, id, on, Kind.LINE, points.copyOf(), color, widthDp = widthDp))
