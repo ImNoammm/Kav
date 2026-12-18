@@ -12,8 +12,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +49,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.Dp
@@ -1089,21 +1088,30 @@ fun BottomSheet(
                             androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutLinearInEasing),
                         ) { it },
                     )
-                    // Before the offset, so the finger's way down is measured from a place that stays still.
+                    // Before the offset, so the finger's way down is measured from a place that stays still. Seen in the
+                    // first pass, before the content: a scrolling view in it takes every move it gets, also at its top.
                     .then(if (pullable == null) Modifier else Modifier.pointerInput(Unit) {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                            val start = awaitVerticalTouchSlopOrCancellation(down.id) { c, over ->
-                                if (c.positionChange().y > 0f && pullable()) { c.consume(); pulled += over.coerceAtLeast(0f) }
-                            } ?: return@awaitEachGesture
-                            speed.addPosition(start.uptimeMillis, start.position)
-                            val lifted = verticalDrag(start.id) { c ->
+                            var moved = androidx.compose.ui.geometry.Offset.Zero
+                            var pulling = false
+                            var lifted = false
+                            while (true) {
+                                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed) { lifted = true; break }
+                                if (!pulling) {
+                                    moved += c.positionChange()
+                                    if (moved.getDistance() < viewConfiguration.touchSlop) continue
+                                    // Down more than sideways, with the content at its top; else the content has the finger.
+                                    if (moved.y <= abs(moved.x) || !pullable()) break
+                                    pulling = true
+                                    pulled += (moved.y - viewConfiguration.touchSlop).coerceAtLeast(0f)
+                                } else pulled = (pulled + c.positionChange().y).coerceAtLeast(0f)
                                 speed.addPosition(c.uptimeMillis, c.position)
-                                pulled = (pulled + c.positionChange().y).coerceAtLeast(0f)
                                 c.consume()
                             }
-                            scope.launch { letGo(if (lifted) speed.calculateVelocity().y else 0f) }
+                            if (pulling) scope.launch { letGo(if (lifted) speed.calculateVelocity().y else 0f) }
                         }
                     })
                     .offset { androidx.compose.ui.unit.IntOffset(0, pulled.roundToInt()) }
