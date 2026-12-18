@@ -443,8 +443,9 @@ object Transit {
             // A bus its own fresh report puts well past the stop, on the ride's road and going its way, has left it,
             // whatever time the stop still has for it: it isn't listed, nor its trip's planned time. Its report can come
             // after a silence, the bus having gone by unseen or by another street (a 32א on 15 Dec 2026 showed "now" at
-            // a stop it was already past).
-            val gone = liveFor(ride).filter { passedStop(it, ride, now) }.mapTo(HashSet()) { it.tripId }
+            // a stop it was already past). Not a train: its place is where its times put it, not a report of its own, and
+            // runs on from a station while the train may still stand there.
+            val gone = if (isTrain(ride)) emptySet<Long>() else liveFor(ride).filter { passedStop(it, ride, now) }.mapTo(HashSet()) { it.tripId }
             fun out(list: List<Departure>) = if (gone.isEmpty()) list else list.filter { it.tripId !in gone }
             val boarding = wait?.options?.firstOrNull { it.lineId == ride.lineId }
             // A planner's own live times, the ride's and its line's others, age as a bus's report does (aged()): past

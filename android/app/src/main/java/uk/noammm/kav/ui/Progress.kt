@@ -313,11 +313,20 @@ private fun riding(fix: Fix, shape: List<Pair<Double, Double>>, onRoute: Double,
 
 // A bus of the ride can be the one the rider is on: one of its line is due at the stop within a few minutes or was due
 // already (it may be running late), or one is reported near them. Not while the next is still minutes away and the
-// bus they're on, another line's, only goes their next line's way for a while.
+// bus they're on, another line's, only goes their next line's way for a while. A train is there while it leaves within
+// TRAIN_DUE_S either side of now (trainLeaves), wherever its place, made from its times, has it.
 private fun busCanBeThere(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, fix: Fix): Boolean =
     r.departures(ride, wait, now).filter { it.state != Transit.TimeState.CANCELED }.minOfOrNull { it.timeUtc }
         .let { it == null || it <= now + DUE_SOON_S } ||
-        r.live.values.any { it.lineId == ride.lineId && it.hasLocation && fix.distanceTo(it.lat to it.lon) < NEAR_BUS_M }
+        r.live.values.any { it.lineId == ride.lineId && it.hasLocation && fix.distanceTo(it.lat to it.lon) < NEAR_BUS_M } ||
+        r.isTrain(ride) && kotlin.math.abs(trainLeaves(ride, r) - now) <= TRAIN_DUE_S
+
+// When a train leaves the rider's station: its live time there, else the plan's moved by its delay. Never before the
+// plan's time: a train doesn't leave early, and its live time is when it comes in.
+internal fun trainLeaves(ride: Transit.Leg, r: Transit.Resolved): Long = maxOf(ride.dep,
+    r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]?.rtUtc?.takeIf { it > 0 } ?: (ride.dep + (r.delays[ride.tripId] ?: 0L)))
+
+private const val TRAIN_DUE_S = 300L
 
 // Supplemental evidence for boarding the current ride only. Near either alighting point, the existing ride-end test
 // could consume both boarding and alighting at once, so do not infer boarding there from a newly associated position.

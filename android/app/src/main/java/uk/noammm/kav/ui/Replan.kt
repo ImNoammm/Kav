@@ -44,6 +44,9 @@ private const val BUS_FRESH_S = 180L
 private const val ON_ROAD_M = 100.0
 private const val BEHIND_M = 150.0
 
+// A rider this near a train's station is still there: its platforms, halls and the bus station beside it.
+private const val AT_STATION_M = 250.0
+
 // A change fails when the rider gets to its stop more than this after every bus there that the plan offers has left: a
 // bus a minute or two late is no failure.
 internal const val CHANGE_LATE_S = 120L
@@ -227,7 +230,15 @@ private fun legsKept(step: Step, trip: Transit.Itinerary): Int {
 // while it's at least as fresh as that report: an older one is the feed's memory of the bus being there, which can
 // linger long after it left. One that still has the bus due later than now always vetoes: a bus on its way to the stop
 // along a street its road comes back by, round a loop, is near that later stretch and looks past the stop.
+// A train never by its place: that is where its times put it (Kav's server), which runs on from a station while the
+// train may still stand there. It has gone once it left (trainLeaves) more than CHANGE_LATE_S ago with the rider still
+// at the station, not on their way along the line.
 internal fun busGone(ride: Transit.Leg, r: Transit.Resolved, rider: Fix, now: Long): Boolean {
+    if (r.isTrain(ride)) {
+        val station = r.stop(ride.fromStop)?.point ?: ride.shape.firstOrNull() ?: return false
+        return now > trainLeaves(ride, r) + CHANGE_LATE_S && rider.distanceTo(station) <= AT_STATION_M + 3 * rider.slack &&
+            rider.speed < RIDE_OFF_SPEED
+    }
     val shape = ride.shape
     if (shape.size < 2) return false
     val bus = busOn(ride, r, ride.tripId)?.takeIf { now - it.sampleUtc <= BUS_FRESH_S && rider.at >= it.sampleUtc } ?: return false
