@@ -62,11 +62,10 @@ Step by step, with your bus on the map.
 <details>
 <summary>More</summary>
 
-- **Moves on by itself** as you walk and ride, and the map turns with you
 - **A floating window** with the current step when you leave the app
 - **A new route** from where you are if you miss a bus or go off the route
 - **In your notifications** all the way, as a live update on Android 16
-- **Out loud** if you want, during a phone call too, only in your ear
+- **Voice directions** if you want them
 - **Already on a bus?** Tap "Get off here" on the line's page and Kav follows it to your stop
 
 </details>
@@ -75,26 +74,9 @@ Step by step, with your bus on the map.
 
 Detours, delays and moved stops on your rides.
 
-<details>
-<summary>More</summary>
-
-- **Off** until you turn them on
-- **From** Kav's server, Google or your own server
-- **Private:** Kav's server sends the whole country's list, so it never learns your lines
-
-</details>
-
 ### Live buses
 
-Every bus on the map, live and free.
-
-<details>
-<summary>More</summary>
-
-- **Straight from the Ministry of Transport**, through Kav's server ([its code](server))
-- **A live screen** with every stop and bus around you
-
-</details>
+Every bus on the map live, and a live screen with the stops and buses around you.
 
 ### Stations and lines
 
@@ -107,24 +89,12 @@ A departure board for every station and a page for every line.
 - **Delays:** how late the line usually runs at this time
 - **A widget** with a stop's next buses, offline too
 - **How busy** your next bus usually is
-- **What kind of bus** on a live bus's card
 
 </details>
 
-### Map and look
+### Map
 
-Its own map, kept on the phone, in Hebrew or English.
-
-<details>
-<summary>More</summary>
-
-- **Offline:** the map is kept on the phone, about 176 MB, once
-- **Road numbers** drawn like Israel's road signs, and 3D buildings when you tilt the map
-- **More maps:** satellite, OpenFreeMap's four maps and GovMap
-- **Look:** OLED black, light or dark, with liquid glass
-- **Who sees what:** on [How Kav works](https://kavapp.link/en/docs/how-it-works)
-
-</details>
+A map that works offline, in Hebrew or English, with satellite, OpenFreeMap or GovMap too.
 
 ### Paying
 
@@ -135,7 +105,6 @@ Opens Rav-Pass or egg to pay for the ride.
 
 - **Kav payments:** a separate app that reads your ticket and brings you back to Kav, on Android 11 or newer
 - **A ride history** on your phone
-- **No paying inside Kav**, and Kav tells the payment app nothing about you
 
 </details>
 
@@ -151,8 +120,6 @@ From the community: cards, tabs, map styles, route rules and more.
 <summary>More</summary>
 
 - **Added** from a GitHub repository or a bundle file
-- **Settings of its own** for each one
-- **Kav's own six** come in off
 - **Making one?** Start with [the extensions guide](https://kavapp.link/en/docs/extensions), or give your AI agent [the agent file](https://kavapp.link/docs/extensions/agent.txt)
 
 </details>
