@@ -164,7 +164,11 @@ object ExtNative {
         private fun window(c: Context, content: @Composable (done: () -> Unit) -> Unit) {
             val a = c as? ComponentActivity ?: throw IllegalArgumentException("a sheet or dialog needs the screen's context")
             val d = Dialog(a, android.R.style.Theme_Translucent_NoTitleBar)
-            val v = ComposeView(a).apply { setContent { content { d.dismiss() } } }
+            // Laid out in Kav's direction, as MainActivity does, not the phone's: a window of its own takes the phone's.
+            val v = ComposeView(a).apply { setContent {
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides
+                    if (T.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr) { content { d.dismiss() } }
+            } }
             d.setContentView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             d.window?.decorView?.let { w -> w.setViewTreeLifecycleOwner(a); w.setViewTreeViewModelStoreOwner(a); w.setViewTreeSavedStateRegistryOwner(a) }
             d.show()
