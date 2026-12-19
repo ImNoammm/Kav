@@ -752,9 +752,9 @@ fun DirectionsOnline(model: KavModel) {
     }
 
     // On Shabbat: whether nothing to ride was found at all (Shabbat.kt).
-    val nothingOnShabbat = remember(raw, departAt, timeType) {
-        timeType == Transit.TIME_DEPARTURE &&
-            nothingOnShabbat(if (departAt > 0) departAt / 1000 else System.currentTimeMillis() / 1000, raw)
+    val nothingOnShabbat = remember(raw, plan, fromLL, departAt, timeType) {
+        timeType == Transit.TIME_DEPARTURE && fromLL != null &&
+            nothingOnShabbat(if (departAt > 0) departAt / 1000 else System.currentTimeMillis() / 1000, fromLL, raw)
     }
     val shown = remember(raw, sort, filters, resolved, showHidden, hiddenRoutes) {
         val kept = filterResults(if (showHidden) uk.noammm.kav.ext.Pipeline.showOnce(raw, hiddenRoutes) else raw, filters, resolved)
