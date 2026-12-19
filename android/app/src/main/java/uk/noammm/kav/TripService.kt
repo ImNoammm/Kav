@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -66,6 +67,11 @@ class TripService : Service() {
         }
     }
     private val settle = Runnable { post() }
+    // End trip was tapped on the notification with "Confirm before ending a trip" on: it asks there, with Keep going and
+    // End trip as its buttons, until one is tapped or ASK_MS passed with no answer, when the trip goes on as it was.
+    private var asking = false
+    private var askedAt = 0L
+    private val unask = Runnable { asking = false; post(force = true) }
     private val arrivals = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "kav-trip-arrival").apply { isDaemon = true } }
 
     private val fired = HashSet<String>()
@@ -97,7 +103,14 @@ class TripService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACT_END) { end(); return START_NOT_STICKY }
+        // Asked first when the rider wants it (Settings > Trips), as navigation's End trip does.
+        val ask = intent?.action == ACT_END && Prefs.confirmEndTrip(this)
+        if (intent?.action == ACT_END && !ask) { end(); return START_NOT_STICKY }
+        if (intent?.action == ACT_END_SURE) {
+            // A double tap on End trip, its second tap landing on the question's own: not an answer.
+            if (asking && SystemClock.elapsedRealtime() - askedAt < ASK_GUARD_MS) return START_STICKY
+            end(); return START_NOT_STICKY
+        }
         // An extension's own button on the notification (TripButtons): the tap is told to it.
         if (intent?.action == ACT_EXT) {
             val who = intent.getStringExtra(EXTRA_EXT); val id = intent.getStringExtra(EXTRA_ID)
@@ -107,7 +120,17 @@ class TripService : Service() {
         if (intent?.action == ACT_REPOST) shown = null
         if (!foreground && !goForeground()) { stopSelf(); return START_NOT_STICKY }
         if (journey() == null) { finish(); return START_NOT_STICKY }
+        if (ask) {
+            asking = true
+            handler.removeCallbacks(unask)
+            handler.postDelayed(unask, ASK_MS)
+        } else if (intent?.action == ACT_KEEP) {
+            asking = false
+            handler.removeCallbacks(unask)
+        }
         post(force = true)
+        // From when the question is up, however long a slow phone took to put it there.
+        if (ask) askedAt = SystemClock.elapsedRealtime()
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, TICK_MS)
         handler.removeCallbacks(watch)
@@ -348,7 +371,8 @@ class TripService : Service() {
     private fun notice(): TripNotice? {
         val (journey, step) = journey() ?: return null
         val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
-        return tripNotice(journey, step, latest, System.currentTimeMillis() / 1000, Prefs.accent(this))
+        val n = tripNotice(journey, step, latest, System.currentTimeMillis() / 1000, Prefs.accent(this))
+        return if (asking) n?.askingEnd() else n
     }
 
     // Extensions following the trip are told its arrival as it moves (TripEvents.arrival), off the main thread.
@@ -404,6 +428,8 @@ class TripService : Service() {
         private const val ALERTS = "trip-alerts"
         private val BUZZ = longArrayOf(0, 300, 150, 300)
         private const val ACT_END = "uk.noammm.kav.trip.END"
+        private const val ACT_END_SURE = "uk.noammm.kav.trip.END_SURE"
+        private const val ACT_KEEP = "uk.noammm.kav.trip.KEEP"
         private const val ACT_REPOST = "uk.noammm.kav.trip.REPOST"
         private const val ACT_EXT = "uk.noammm.kav.trip.EXT"
         private const val EXTRA_EXT = "uk.noammm.kav.trip.EXT_ID"
@@ -414,6 +440,8 @@ class TripService : Service() {
         private const val TICK_MS = 15_000L
         private const val MIN_GAP_MS = 2_000L
         private const val ALERT_MS = 5_000L
+        private const val ASK_MS = 15_000L
+        private const val ASK_GUARD_MS = 1_000L
 
         private var running: TripService? = null
         val showing get() = running != null
@@ -516,13 +544,20 @@ class TripService : Service() {
 
         // The notification's buttons: Kav's own ("pay" or "ticket", then "end"), or as an extension that provides
         // "trip.notification" puts them (TripButtons), its own buttons' taps coming back here (ACT_EXT).
-        private fun buttons(ctx: Context, pay: TripPay?): List<Pair<String, PendingIntent>> {
+        // While it asks whether to end the trip (asking), only the question's two: Keep going on the side End trip was.
+        private fun buttons(ctx: Context, pay: TripPay?, asking: Boolean): List<Pair<String, PendingIntent>> {
             val own = buildList {
                 pay?.let { p -> payAction(ctx, p).let { (label, pi) -> add(Triple(if (p.ticket != null) "ticket" else "pay", label, pi)) } }
                 add(Triple("end", T("End trip", "סיום נסיעה"), act(ctx, ACT_END)))
             }
             val ride = pay?.ride?.ride?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
-            return uk.noammm.kav.ext.TripButtons.of(own.map { it.first to it.second }, ride).map { b ->
+            val shown = uk.noammm.kav.ext.TripButtons.of(own.map { it.first to it.second }, ride)
+            if (asking) {
+                val keep = T("Keep going", "להמשיך") to act(ctx, ACT_KEEP)
+                val end = T("End trip", "סיום נסיעה") to act(ctx, ACT_END_SURE)
+                return if (shown.indexOfFirst { it.owner == null && it.id == "end" } > 0) listOf(end, keep) else listOf(keep, end)
+            }
+            return shown.map { b ->
                 val owner = b.owner
                 b.label to if (owner == null) own.first { it.first == b.id }.third else PendingIntent.getService(
                     ctx, (owner + "|" + b.id).hashCode(),
@@ -547,7 +582,7 @@ class TripService : Service() {
                 .setLargeIcon(Icon.createWithBitmap(plateIcon(n.glyph, n.tint)))
                 .setStyle(style)
                 .setShortCriticalText(n.chip)
-                .apply { for ((label, pi) in buttons(ctx, pay)) addAction(Notification.Action.Builder(null as Icon?, label, pi).build()) }
+                .apply { for ((label, pi) in buttons(ctx, pay, n.asking)) addAction(Notification.Action.Builder(null as Icon?, label, pi).build()) }
                 .setContentIntent(openApp(ctx))
                 .setDeleteIntent(act(ctx, ACT_REPOST))
                 .setOngoing(true)
@@ -570,7 +605,7 @@ class TripService : Service() {
                 .setSubText(arrive(ctx, n))
                 .setLargeIcon(plateIcon(n.glyph, n.tint))
                 .setProgress(n.max, n.progress, false)
-                .apply { for ((label, pi) in buttons(ctx, pay)) addAction(0, label, pi) }
+                .apply { for ((label, pi) in buttons(ctx, pay, n.asking)) addAction(0, label, pi) }
                 .setContentIntent(openApp(ctx))
                 .setDeleteIntent(act(ctx, ACT_REPOST))
                 .setOngoing(true)
