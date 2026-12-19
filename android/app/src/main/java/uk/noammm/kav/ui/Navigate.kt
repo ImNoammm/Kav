@@ -1759,20 +1759,22 @@ internal fun NavigateMap(
     }
     val order = rideOrder(rideLegsShapes.size, rideLegsShapes.indexOf(current))
     val walkLegs = legs.filter { it.kind == Transit.LegKind.WALK }
+    val walks = remember(legs, lineRoutes) { walksOver(walkLegs.map { it.shape }, rideLegsShapes.map { it.shape } + lineRoutes) }
     val marks = remember(picked, tints, r, MapInk.light) { stationMarks(picked, rideLegsShapes, tints, r) }
     val entrance = rememberVectorPainter(Icons.AutoMirrored.Rounded.Login)
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(lineRoutes, lineStopPoints, legs, order, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(lineRoutes, lineStopPoints, legs, walks, order, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
             lines = lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true, underRides = true) } +
                 listOfNotNull(approachLine(approach, approachInk)) +
-                walkLegs.map { MapLine(it.shape, MapInk.muted, 2f, dashed = true, fades = true) } +
+                walks.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, fades = true) } +
                 order.asReversed().map { i -> MapLine(rideLegsShapes[i].shape, tints[i], 4f, casing = 8f, fades = true) } +
                 listOf(MapLine(behind, MapInk.routeIdle, 4f, casing = 8f)),
+            overRides = walks.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true) },
             tripStops = tripStops(rideLegsShapes, order, tints, r.stops, lineStopPoints,
                 listOfNotNull(legs.firstOrNull()?.shape?.firstOrNull()), stopPoints, passedPoints),
             markers = station.markers,

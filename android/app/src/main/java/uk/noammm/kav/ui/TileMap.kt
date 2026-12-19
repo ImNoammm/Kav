@@ -170,6 +170,8 @@ data class MapGeometry(
     val together: Boolean = false,
     val tripStops: List<TripStop> = emptyList(),
     val buses: Map<String, MapBus> = emptyMap(),
+    // A trip's walks where they go along a ride's road, dashed over it (walksOver).
+    val overRides: List<MapLine> = emptyList(),
 )
 
 // Every halo on a map at one size, the largest there (the vehicles'): the pulse then sets them all one plain radius. With
@@ -183,6 +185,7 @@ internal fun MapGeometry.oneHaloSize(): MapGeometry {
 private const val SRC_LINES = "kav-lines"
 private const val SRC_LINES_IN = "kav-lines-in"
 private const val SRC_LINES_OUT = "kav-lines-out"
+private const val SRC_OVER_RIDES = "kav-over-rides"
 // Each line source's layers: dashed, casing, line. The fading ones have them twice: under the main ones, for a line that
 // stays under one of theirs, and over them (MapLine.fades).
 private val LINES = listOf("kav-line-dash", "kav-line-casing", "kav-line")
@@ -191,6 +194,8 @@ private val LINES_IN = listOf("kav-line-in-dash", "kav-line-in-casing", "kav-lin
 private val LINES_OUT = listOf("kav-line-out-dash", "kav-line-out-casing", "kav-line-out",
     "kav-line-out-over-dash", "kav-line-out-over-casing", "kav-line-out-over")
 private val IN_CASINGS = listOf(LINES_IN[1], LINES_IN[4])
+// The walks over the rides (MapGeometry.overRides): their dashes' outline, and the dashes.
+private val OVER_RIDES = listOf("kav-over-rides-casing", "kav-over-rides")
 private const val SRC_DOTS = "kav-dots"
 private const val SRC_MARKS = "kav-marks"
 private const val SRC_LIVE_HALOS = "kav-live-halos"
@@ -233,6 +238,7 @@ private fun Style.ensureKavLayers() {
     addSource(GeoJsonSource(SRC_LINES_OUT))
     addSource(GeoJsonSource(SRC_LINES))
     addSource(GeoJsonSource(SRC_LINES_IN))
+    addSource(GeoJsonSource(SRC_OVER_RIDES))
     addSource(GeoJsonSource(SRC_DOTS))
     addSource(GeoJsonSource(SRC_MARKS))
     addSource(GeoJsonSource(SRC_LIVE_HALOS))
@@ -283,6 +289,14 @@ private fun Style.ensureKavLayers() {
     addLayer(LineLayer(DRIVEN_LAYER, SRC_RIDER).withProperties(
         PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(4f), round, join,
     ).withFilter(Expression.has("colour")))
+    // Over the driven part too, so the dashes stay whole as the vehicle goes along them. A dash is told in its line's
+    // widths: both come out 3 dp long, 11 dp from one to the next, so each outline is round its own dash.
+    for ((id, ink, dp) in listOf(Triple(OVER_RIDES[0], "casingColour", 4.5f), Triple(OVER_RIDES[1], "colour", 2.5f))) {
+        addLayer(LineLayer(id, SRC_OVER_RIDES).withProperties(
+            PropertyFactory.lineColor(Expression.toColor(Expression.get(ink))), PropertyFactory.lineWidth(dp),
+            PropertyFactory.lineDasharray(arrayOf(3f / dp, 8f / dp)), round, join,
+        ).apply { lineOpacityTransition = snap })
+    }
     // Each fade (MapDot.fade) in its own layer, so a focus coming in only changes their opacities: nothing is sent or
     // laid out again, and every frame of it is drawn at once.
     fun fading(fade: Int) = Expression.eq(Expression.toNumber(Expression.get("fade")), Expression.literal(fade))
@@ -1816,8 +1830,8 @@ private val KAV_LAYERS = listOf(
 private fun Style.removeKavLayers() {
     if (getLayer(PICKED_ID) != null) { removeLayer(PICKED_ID); removeSource(PICKED_ID) }
     if (getLayer(GHOSTS) != null) { removeLayer(GHOSTS); removeSource(GHOSTS) }
-    for (id in KAV_LAYERS) removeLayer(id)
-    for (id in listOf(SRC_LINES_OUT, SRC_LINES, SRC_LINES_IN, SRC_DOTS, SRC_MARKS, SRC_LIVE_HALOS, SRC_LIVE_DOTS, SRC_LIVE_MARKS, SRC_GLIDE_HALOS, SRC_GLIDE_MARKS, SRC_RIDER)) removeSource(id)
+    for (id in KAV_LAYERS + OVER_RIDES) removeLayer(id)
+    for (id in listOf(SRC_OVER_RIDES, SRC_LINES_OUT, SRC_LINES, SRC_LINES_IN, SRC_DOTS, SRC_MARKS, SRC_LIVE_HALOS, SRC_LIVE_DOTS, SRC_LIVE_MARKS, SRC_GLIDE_HALOS, SRC_GLIDE_MARKS, SRC_RIDER)) removeSource(id)
 }
 
 @Composable
@@ -1986,6 +2000,7 @@ fun TileMap(
     val awaiting = remember {
         HashSet<String>().apply {
             if (geometry?.lines?.any { it.points.size >= 2 } == true) add(SRC_LINES)
+            if (geometry?.overRides?.isNotEmpty() == true) add(SRC_OVER_RIDES)
             if (geometry?.markers?.isNotEmpty() == true) add(SRC_MARKS)
             if (geometry?.dots?.isNotEmpty() == true || geometry?.tripStops?.isNotEmpty() == true) add(SRC_DOTS)
             if (live?.markers?.isNotEmpty() == true) add(SRC_LIVE_MARKS)
@@ -2494,6 +2509,50 @@ fun TileMap(
             s.getSourceAs<GeoJsonSource>(SRC_LINES_OUT)?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
             landed()
         } } finally { mapView.removeOnDidFinishRenderingFrameListener(whole) }
+    }
+    // The walks over the rides are sent only when they change, not as the rider or a bus moves. Changed (another line
+    // picked), the last ones fade out and the new ones in, once the lines under them begin to (linesBegun).
+    val overRides by rememberUpdatedState(geometry?.overRides.orEmpty())
+    LaunchedEffect(style) {
+        val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
+        var sent = emptyList<MapLine>()
+        var alpha = 1f
+        fun show(a: Float) {
+            alpha = a
+            stirred()
+            for (id in OVER_RIDES) s.getLayer(id)?.setProperties(PropertyFactory.lineOpacity(a))
+        }
+        suspend fun fadeTo(end: Float, scale: Float) {
+            var last = 0L
+            while (alpha != end && s.isFullyLoaded) {
+                val at = withFrameMillis { it }
+                val step = if (last == 0L) 0f else (at - last).coerceAtMost(32L) / (240f * scale)
+                last = at
+                show(if (end > alpha) (alpha + step).coerceAtMost(end) else (alpha - step).coerceAtLeast(end))
+            }
+        }
+        snapshotFlow { overRides }.collectLatest { now ->
+            if (now == sent && alpha == 1f || !s.isFullyLoaded) return@collectLatest
+            val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+            // A map not shown yet has them there at once, to show with it.
+            val instant = !drawn || scale <= 0f
+            if (now != sent) {
+                if (!instant) {
+                    if (sent.isEmpty()) show(0f) else fadeTo(0f, scale)
+                    kotlinx.coroutines.withTimeoutOrNull(2500) {
+                        while (fadingLines?.let { l -> l.filter { it.fades } != linesBegun[0]?.filter { it.fades } } == true) withFrameMillis { }
+                    }
+                }
+                val features = withContext(Dispatchers.Default) { lineFeatures(now) }
+                if (!s.isFullyLoaded) return@collectLatest
+                s.ensureKavLayers()
+                s.getSourceAs<GeoJsonSource>(SRC_OVER_RIDES)?.setGeoJson(features)
+                sent = now
+                // The map draws them some frames after they're sent.
+                if (!instant) kotlinx.coroutines.delay(150)
+            }
+            if (instant) show(1f) else fadeTo(1f, scale)
+        }
     }
     // Stops fade in as they come (a new area loaded, or Stops picked) and out as they go, each from where it was when
     // the next change came, while the ones that stay keep still. A dot is the same one while it keeps its place and
