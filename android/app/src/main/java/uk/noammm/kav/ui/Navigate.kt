@@ -131,6 +131,13 @@ internal sealed class Step {
     ) : Step()
     class Taxi(val leg: Transit.Leg, override val focus: List<Pair<Double, Double>>) : Step()
     class Cycle(val leg: Transit.Leg, override val focus: List<Pair<Double, Double>>) : Step()
+    class Tremp(
+        val leg: Transit.Leg, val legIndex: Int, override val focus: List<Pair<Double, Double>>,
+        // The trip's destination, which names the place the rider gets off at when no stop does.
+        val toLabel: String,
+        // The ride they get off it for.
+        val next: Wait? = null,
+    ) : Step()
     class Arrive(
         val label: String, val time: Long, override val focus: List<Pair<Double, Double>>,
         // The walk the trip ends with, when it does: the way the place is seen in Street View.
@@ -187,6 +194,11 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
                 listOfNotNull(l.taxiPickup, l.taxiDropoff)
             }))
             Transit.LegKind.BIKE -> out.add(Step.Cycle(l, l.shape.ifEmpty { whole }))
+            Transit.LegKind.TREMP -> {
+                val j = all.indexOfFirst { it.kind == Transit.LegKind.RIDE }
+                val next = all.getOrNull(j)?.let { Step.Wait(it, all.getOrNull(j - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }, j, it.shape.take(1)) }
+                out.add(Step.Tremp(l, i, l.shape.ifEmpty { whole }, toLabel, next))
+            }
             else -> {}
         }
     }
@@ -344,11 +356,18 @@ internal fun tripArrival(
     return maxOf(planned, trip.arr + (boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now) } ?: 0L))
 }
 
+// When a trip whose tremp is its only ride gets there, while the rider is in it: by where the car is, then the plan.
+internal fun trempArrival(trip: Transit.Itinerary, steps: List<Step>, current: Int, fix: Fix?, now: Long): Long? {
+    val leg = (steps.getOrNull(current) as? Step.Tremp)?.leg?.takeIf { trip.rides.isEmpty() } ?: return null
+    return trempOffAt(leg, fix, now) + (trip.arr - leg.arr)
+}
+
 // When the trip gets there now, as the top bar shows it: from the bus ridden, else from the bus waited for next.
 internal fun liveArrival(
     trip: Transit.Itinerary, steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>,
     fix: Fix?, now: Long,
 ): Long {
+    trempArrival(trip, steps, current, fix, now)?.let { return it }
     val riding = (steps.getOrNull(current) as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
     // The ride walked to or waited for next, before any ride: its wait card's bus is the one taken.
@@ -1084,6 +1103,26 @@ internal fun StepCard(
             GettButton(step.leg)
         }
 
+        is Step.Tremp -> {
+            val stop = r.stop(step.leg.toStop)
+            val left = trempLeft(step.leg, fix?.takeIf { active }, now)
+            val off = if (active) now + left else step.leg.arr
+            Card(T("Ride in the tremp", "נסיעה בטרמפ"), active,
+                trailing = durMinutes(if (active) minsLeft(left).toInt() else step.leg.minutes)) {
+                StopLine(trempOffWords(step.leg, r, step.toLabel), stop?.code, null, stopId = step.leg.toStop)
+                LiveText(hm.format(Date(off * 1000)), style = K.type.subhead.tabular)
+                // The ride the rider gets off for, and when it leaves.
+                step.next?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }?.let { (ride, wait) ->
+                    val dep = r.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
+                    Spacer(Modifier.height(K.gap2))
+                    val number = T.iso(ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() })
+                    val line = if (r.isTrain(ride)) modeName(Mode.TRAIN) else "${modeName(legMode(ride, r))} $number"
+                    Text(T("Then $line at ${hm.format(Date(dep.timeUtc * 1000))}", "ואז $line בשעה ${hm.format(Date(dep.timeUtc * 1000))}"),
+                        style = K.type.subhead)
+                }
+            }
+        }
+
         is Step.Cycle -> Card(cycleLabel(step.leg), active) {
             Text(T("Follow the route to your next stop", "המשיכו במסלול אל התחנה הבאה"), style = K.type.body)
         }
@@ -1615,6 +1654,10 @@ private fun followFor(
             val at = recent?.takeIf { it.isFresh(now) && it.aboard(ride.shape) } ?: return null
             Follow(at.lat, at.lon, bearingAt(ride.shape, RideAlong.of(ride, at.lat to at.lon)) ?: heading ?: 0f, zoom = 18.3f)
         }
+        is Step.Tremp -> {
+            val at = recent?.takeIf { it.isFresh(now) && it.aboard(step.leg.shape) } ?: return null
+            Follow(at.lat, at.lon, bearingAt(step.leg.shape, trempAlong(step.leg, at)) ?: heading ?: 0f, zoom = 16.5f)
+        }
         else -> null
     }
 }
@@ -1754,6 +1797,7 @@ internal fun NavigateMap(
         is Step.Walk -> picked.getOrNull(step.toLeg)
         is Step.Taxi -> step.leg
         is Step.Cycle -> step.leg
+        is Step.Tremp -> step.leg
         is Step.Arrive -> rideLegsShapes.lastOrNull()
         else -> chosenRide
     }

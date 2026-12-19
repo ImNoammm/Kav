@@ -260,6 +260,8 @@ object KavLive {
             val timetable: String?, val bundleKey: String?, val access: String = "key",
             // Where its line alerts come from (/live/v1/alerts), null when it serves none.
             val alerts: String? = null,
+            // Whether it finds where to get off a tremp (/live/v1/tremp).
+            val tremp: Boolean = false,
         ) : Check()
 
         enum class Why { NO_SUCH_HOST, HTTPS, TIMEOUT, NO_ANSWER }
@@ -304,6 +306,7 @@ object KavLive {
             bundleKey = o.optString("bundleKey").takeIf { it.isNotEmpty() },
             access = o.optString("access").ifBlank { "key" },
             alerts = o.optString("alerts").ifBlank { null },
+            tremp = o.optJSONObject("capabilities")?.optBoolean("tremp") == true,
         )
     }
 

@@ -62,11 +62,14 @@ class TripService : Service() {
             retune()
             post()
             tellArrival()
+            trempTraffic()
             handler.postDelayed(this, TICK_MS)
         }
     }
     private val settle = Runnable { post() }
     private val arrivals = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "kav-trip-arrival").apply { isDaemon = true } }
+
+    private val traffic = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "kav-tremp-traffic").apply { isDaemon = true } }
 
     private val fired = HashSet<String>()
     private var firedFor = ""
@@ -127,6 +130,7 @@ class TripService : Service() {
         Speaker.shutdown()
         handler.removeCallbacksAndMessages(null)
         arrivals.shutdown()
+        traffic.shutdown()
         tracking?.invoke()
         tracking = null
         if (running === this) { running = null; uk.noammm.kav.ext.TripButtons.changed = null }
@@ -231,6 +235,8 @@ class TripService : Service() {
                 val ride = boardingChoice(s.ride, s.wait, journey.chosen[s.legIndex] ?: 0).first
                 if (ride.arr - now > 480) Need.RIDING else Need.CLOSE
             }
+            // A car says nothing of where it is but by the phone in it.
+            is Step.Tremp -> if (uk.noammm.kav.ui.trempLeft(s.leg, fix, now) > 480) Need.WAITING else Need.CLOSE
             else -> Need.CLOSE
         }
     }
@@ -343,6 +349,16 @@ class TripService : Service() {
         TicketStore.load(this)
         val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
         return tripPay(journey, step, TicketStore.kept, System.currentTimeMillis(), latest)
+    }
+
+    // In a tremp, the rest of its drive timed again by the traffic now (TrempTraffic).
+    private fun trempTraffic() {
+        val (journey, step) = journey() ?: return
+        val leg = (journey.steps().getOrNull(step) as? Step.Tremp)?.leg ?: return
+        val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at } ?: return
+        val now = System.currentTimeMillis() / 1000
+        if (uk.noammm.kav.ui.TrempTraffic.due(leg, latest, now))
+            traffic.execute { runCatching { kotlinx.coroutines.runBlocking { uk.noammm.kav.ui.TrempTraffic.ask(leg, latest, now) } } }
     }
 
     private fun notice(): TripNotice? {
@@ -598,7 +614,7 @@ private const val AWAY_FIX_ACCURACY_M = 50f
 internal fun farFromStep(step: Step?, fix: Fix?, now: Long, watched: Boolean, already: Boolean): Boolean {
     if (watched || fix == null || now - fix.at > AWAY_FIX_AGE_S || fix.accuracy > AWAY_FIX_ACCURACY_M) return false
     val place = when (step) {
-        is Step.Walk, is Step.Ride -> step.focus.lastOrNull()
+        is Step.Walk, is Step.Ride, is Step.Tremp -> step.focus.lastOrNull()
         is Step.Wait -> step.focus.firstOrNull()
         else -> null
     } ?: return false

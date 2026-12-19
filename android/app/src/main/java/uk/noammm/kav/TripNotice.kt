@@ -62,8 +62,12 @@ import kotlin.math.roundToInt
 import uk.noammm.kav.ui.cutTrip
 import uk.noammm.kav.ui.endLabel
 import uk.noammm.kav.ui.steps
+import uk.noammm.kav.ui.OFF_ROUTE_M
+import uk.noammm.kav.ui.drawCar
+import uk.noammm.kav.ui.trempLeft
+import uk.noammm.kav.ui.trempPlace
 
-internal data class Glyph(val mode: Mode?, val here: Boolean = false)
+internal data class Glyph(val mode: Mode?, val here: Boolean = false, val car: Boolean = false)
 
 internal data class TripNotice(
     val title: String,
@@ -129,6 +133,7 @@ private fun along(run: Run, live: Fix?, now: Long): Double {
 // When the trip gets there as Kav estimates it now, the notification's "Arrive": on a ride by where it is, otherwise by
 // the plan and the live times it has. Extensions are told it too (TripEvents).
 internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long): Long {
+    uk.noammm.kav.ui.trempArrival(journey.cutTrip(), steps, step, fix, now)?.let { return it }
     val riding = (steps.getOrNull(step) as? Step.Ride)?.let { boardingChoice(it.ride, it.wait, journey.chosen[it.legIndex] ?: 0).first }
     return tripArrival(journey.cutTrip(), journey.resolved, journey.chosen, riding, fix?.takeIf { it.isFresh(now) }, now)
 }
@@ -152,6 +157,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             is Step.Ride -> pick(s.ride, s.wait, s.legIndex).first.let { it to colourOf(it) }
             is Step.Taxi -> s.leg to colourOf(s.leg)
             is Step.Cycle -> s.leg to colourOf(s.leg)
+            is Step.Tremp -> s.leg to colourOf(s.leg)
             else -> return@mapIndexedNotNull null
         }
         Run(i, leg.shape, lengthOf(leg), leg.dep, leg.arr, colour, s is Step.Walk, ride = leg.takeIf { s is Step.Ride })
@@ -308,6 +314,19 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             "$togo · ${place(step.leg.toStop)}", T("Take a taxi", "קחו מונית"),
             togo, Glyph(Mode.TAXI), colourOf(step.leg),
         )
+        is Step.Tremp -> {
+            val mins = minsLeft(trempLeft(step.leg, live, now))
+            val soon = if (mins <= 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
+            Say(
+                "$soon · ${trempPlace(step.leg, r, step.toLabel)}",
+                listOfNotNull(T("Ride in the tremp", "נסיעה בטרמפ"), step.next?.let { w ->
+                    val (ride, wait) = pick(w.ride, w.wait, w.legIndex)
+                    T("then ${lineName(ride)} at ${time(waitedDeparture(ride, wait, r, now).timeUtc)}",
+                        "ואז ${lineName(ride)} ב-${time(waitedDeparture(ride, wait, r, now).timeUtc)}")
+                }).joinToString(" · "),
+                soon, Glyph(null, car = true), colourOf(step.leg),
+            )
+        }
         is Step.Cycle -> Say(
             "$togo · ${place(step.leg.toStop)}", T("Cycle", "רכיבה"),
             togo, Glyph(Mode.OTHER), colourOf(step.leg),
@@ -373,6 +392,7 @@ private fun icon(glyph: Glyph, tint: Int, px: Int, round: Boolean): Bitmap = ico
                 drawCircle(ink, span * 0.42f, centre, style = Stroke(span * 0.13f))
                 drawCircle(ink, span * 0.17f, centre)
             }
+            glyph.car -> inset((size.width - span) / 2) { drawCar(ink) }
             mode == null -> inset((size.width - span) / 2) { drawWalker(ink) }
             else -> drawModeMark(mode, centre, span, ink)
         }
@@ -419,6 +439,7 @@ internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, no
         key.startsWith("wait-") -> waiting()
         key.startsWith("traffic-") -> waiting() || riding()
         key.startsWith("ride-") -> riding()
+        key.startsWith("tremp-") -> step is Step.Tremp && step.legIndex == leg
         key.startsWith(TURN_KEY) -> step is Step.Walk
         key.startsWith("leave-") -> leaveStillDue(journey, current, now, until)
         key.startsWith(GONE_KEY) -> key.removePrefix(GONE_KEY).substringBefore('-').toIntOrNull()?.let { gone ->
@@ -438,6 +459,8 @@ private const val LAST_STRETCH_M = 1_000.0
 // A bus's or a tram's: a kilometre of a jammed street is five minutes, and its stops are a few hundred metres apart.
 private const val LAST_STRETCH_BUS_M = 400.0
 private const val LAST_STRETCH_S = 90.0
+// How long before getting off a tremp its alert comes.
+private const val TREMP_OFF_S = 180L
 private const val TRAFFIC_AHEAD_S = 30 * 60L
 
 internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long): TripAlert? {
@@ -452,6 +475,19 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
             val (turn, metres) = nextTurn(step.leg, at) ?: return null
             if (metres > TURN_AHEAD_M) null
             else TripAlert("$TURN_KEY${turn.lat},${turn.lon}", turnText(turn, step.leg), walkTo(step, r))
+        }
+        // In a tremp: getting off, TREMP_OFF_S before it, or as it starts when the whole drive is shorter. Not by the plan's
+        // time while the phone says the car is elsewhere.
+        is Step.Tremp -> {
+            val left = trempLeft(step.leg, fix, now)
+            val elsewhere = fix?.takeIf { it.isFresh(now) }?.let { distanceToPath(it.lat, it.lon, step.leg.shape) > OFF_ROUTE_M } == true
+            if (left > TREMP_OFF_S || elsewhere) null else {
+                val mins = ((left + 30) / 60).coerceAtLeast(1)
+                val title = T("Get off in $mins min", "ירידה בעוד $mins דק׳")
+                val place = trempPlace(step.leg, r, step.toLabel)
+                TripAlert("tremp-${step.legIndex}", title, place,
+                    if (T.rtl || place.none { it in '\u0590'..'\u05FF' }) "$title, $place" else title)
+            }
         }
         is Step.Wait -> {
             val (ride, wait) = boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)

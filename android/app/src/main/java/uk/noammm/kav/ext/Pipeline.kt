@@ -417,7 +417,7 @@ object Pipeline {
     internal fun tripRef(id: Long): String? =
         RefTable.tripRef(id)?.toString() ?: KavPlan.tripKeyOf(id)?.let { Namespace.MINISTRY.ref(Kind.TRIP, it).toString() }
 
-    private val KINDS = listOf(Transit.LegKind.WALK, Transit.LegKind.WAIT, Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.OTHER)
+    private val KINDS = listOf(Transit.LegKind.WALK, Transit.LegKind.WAIT, Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.OTHER, Transit.LegKind.TREMP)
 
     private fun e6(v: Double?) = if (v == null || !v.isFinite()) 0 else Math.round(v * 1e6).toInt()
 
@@ -428,15 +428,15 @@ object Pipeline {
 
     // One leg of a route, as routeJson gives each.
     fun legJson(l: Transit.Leg, r: Transit.Resolved): JSONObject {
-        fun point(stop: Int, end: Pair<Double, Double>?): JSONObject {
+        fun point(stop: Int, end: Pair<Double, Double>?, name: String? = null): JSONObject {
             val s = r.stop(stop)
-            return JSONObject().put("stop", if (stop >= 0) stopRef(stop, r) else JSONObject.NULL).put("name", s?.shown() ?: JSONObject.NULL)
+            return JSONObject().put("stop", if (stop >= 0) stopRef(stop, r) else JSONObject.NULL).put("name", s?.shown() ?: name ?: JSONObject.NULL)
                 .put("lat", s?.lat ?: end?.first ?: JSONObject.NULL).put("lon", s?.lon ?: end?.second ?: JSONObject.NULL)
         }
         val ride = l.kind == Transit.LegKind.RIDE
         val toStop = if (l.kind == Transit.LegKind.WAIT) l.fromStop else l.toStop
         return JSONObject().put("kind", l.kind.name.lowercase()).put("dep", l.dep).put("arr", l.arr).put("metres", l.meters)
-            .put("insideMetres", l.insideMeters).put("insideSeconds", l.insideSeconds).put("from", point(l.fromStop, l.shape.firstOrNull())).put("to", point(toStop, l.shape.lastOrNull()))
+            .put("insideMetres", l.insideMeters).put("insideSeconds", l.insideSeconds).put("from", point(l.fromStop, l.shape.firstOrNull())).put("to", point(toStop, l.shape.lastOrNull(), trempName(l, r)))
             .put("line", if (ride) lineRef(l.lineId) ?: JSONObject.NULL else JSONObject.NULL)
             .put("lineNumber", if (ride) l.shortName.ifBlank { r.line(l.lineId)?.number.orEmpty() } else JSONObject.NULL)
             .put("mode", if (ride) mode(l, r) else -1).put("trip", if (ride) tripRef(l.tripId) ?: JSONObject.NULL else JSONObject.NULL)
@@ -449,6 +449,9 @@ object Pipeline {
                 JSONObject().put("way", u.way).put("street", u.street).put("metres", u.metres).put("lat", u.lat).put("lon", u.lon)
             }))
     }
+
+    // Where a tremp is left, when that isn't a stop: the stop nearest it, which names the place.
+    private fun trempName(l: Transit.Leg, r: Transit.Resolved): String? = l.tremp?.let { r.stop(it.near)?.shown() }
 
     // A ride's live times as Kav has them, at the stop it's boarded at and the one it's left at; null without one.
     internal fun liveDep(l: Transit.Leg, r: Transit.Resolved): Long? =
@@ -469,9 +472,10 @@ object Pipeline {
                 w.int(KINDS.indexOf(l.kind)).long(l.dep).long(l.arr).int(l.meters).int(l.insideMeters)
                 // A wait is at one stop, the one its ride leaves from: both its ends are that stop.
                 val toStop = if (l.kind == Transit.LegKind.WAIT) l.fromStop else l.toStop
-                for ((stop, end) in listOf(l.fromStop to l.shape.firstOrNull(), toStop to l.shape.lastOrNull())) {
+                for ((i, at) in listOf(l.fromStop to l.shape.firstOrNull(), toStop to l.shape.lastOrNull()).withIndex()) {
+                    val (stop, end) = at
                     val s = r.stop(stop)
-                    w.str(if (stop >= 0) stopRef(stop, r) else null).str(s?.shown())
+                    w.str(if (stop >= 0) stopRef(stop, r) else null).str(s?.shown() ?: if (i == 1) trempName(l, r) else null)
                     w.int(e6(s?.lat ?: end?.first)).int(e6(s?.lon ?: end?.second))
                 }
                 val ride = l.kind == Transit.LegKind.RIDE

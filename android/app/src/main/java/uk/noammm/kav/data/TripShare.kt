@@ -85,12 +85,15 @@ internal object TripShare {
     fun encode(trip: Transit.Itinerary, r: Transit.Resolved, colors: List<String> = emptyList(), stopNamesEnglish: Boolean? = null): String {
         fun legs(l: Transit.Leg): List<Transit.Leg> = listOf(l) + l.alternatives.flatMap(::legs)
         val parts = trip.legs.flatMap(::legs)
-        val stopIds = parts.flatMap { it.stops + listOf(it.fromStop, it.toStop) }.toSet()
+        val stopIds = parts.flatMap { it.stops + listOf(it.fromStop, it.toStop, it.tremp?.near ?: -1) }.toSet()
         val lineIds = parts.flatMap { it.alternativeLineIds + it.lineId }.toSet()
         val lines = r.lines.filterKeys { it in lineIds }
         val agencies = lines.values.map { it.agencyId }.toSet()
         val details = Transit.Resolved(lines, r.stops.filterKeys { it in stopIds }, r.routeTypes.filterKeys { it in agencies })
         val o = JourneyFile.routesJson(listOf(trip), details, emptyList()).put("v", 1).put("colors", JSONArray(colors))
+        // Where a tremp's driver is going is theirs to tell: the link has only the rider's part of their way.
+        val shared = o.getJSONArray("trips").getJSONObject(0).getJSONArray("legs")
+        for (i in 0 until shared.length()) shared.getJSONObject(i).optJSONObject("tremp")?.apply { remove("to"); remove("lat"); remove("lon") }
         if (stopNamesEnglish != null) {
             val net = uk.noammm.kav.Loaded.net
             details.stops.forEach { (id, stop) ->

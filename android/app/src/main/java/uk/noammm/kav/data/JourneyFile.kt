@@ -79,7 +79,7 @@ object JourneyFile {
     // run's handles (RefTable.Remap). A file with only Kav's own ids is as it always was.
     private fun JSONObject.withRefs(trips: List<Transit.Itinerary>, r: Transit.Resolved, more: Collection<Int> = emptyList()): JSONObject {
         val legs = trips.flatMap { it.legs }.flatMap { listOf(it) + it.alternatives }
-        val ints = legs.flatMap { listOf(it.lineId, it.fromStop, it.toStop) + it.stops + it.alternativeLineIds } +
+        val ints = legs.flatMap { listOf(it.lineId, it.fromStop, it.toStop, it.tremp?.near ?: -1) + it.stops + it.alternativeLineIds } +
             r.lines.keys + r.lines.values.map { it.agencyId } + r.stops.keys + r.routeTypes.keys + more
         val trips2 = legs.flatMap { listOf(it.tripId) + it.nextDeps.map { d -> d.tripId } }
         val refs = RefTable.refs(ints, trips2)
@@ -193,6 +193,11 @@ object JourneyFile {
         l.visit?.let { o.put("visit", JSONObject().put("place", it.place).put("from", it.from).put("until", it.until).put("stay", it.stay)) }
         l.taxiPickup?.let { o.put("pickup", coords(listOf(it))) }
         l.taxiDropoff?.let { o.put("dropoff", coords(listOf(it))) }
+        l.tremp?.let {
+            o.put("tremp", JSONObject().put("to", it.driverTo).put("lat", it.driverLat).put("lon", it.driverLon).put("most", it.detourMin)
+                .put("detour", it.detour).put("near", it.near).put("last", it.last).put("by", it.leaveBy)
+                .put("at", JSONArray().apply { it.at.forEach { (m, s) -> put(m); put(s) } }))
+        }
         return o
     }
 
@@ -216,6 +221,10 @@ object JourneyFile {
         alternativeLineIds = ints(o.optJSONArray("altLines")).map(m::id),
         shared = o.optInt("shared"), sharedBy = o.optString("sharedBy"),
         turns = KavPlan.turnsOf(o.optJSONArray("turns")),
+        tremp = o.optJSONObject("tremp")?.let {
+            Transit.Tremp(it.optString("to"), it.optDouble("lat", 0.0), it.optDouble("lon", 0.0), it.optInt("most"), it.optInt("detour"),
+                m.id(it.optInt("near", -1)), it.optBoolean("last"), it.optBoolean("by"), ints(it.optJSONArray("at")).chunked(2) { (a, b) -> a to b })
+        },
         visit = o.optJSONObject("visit")?.let {
             Transit.Visit(it.optString("place"), it.optLong("from"), it.optLong("until"), it.optBoolean("stay"))
         },

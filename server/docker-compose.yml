@@ -32,6 +32,7 @@ services:
       - ./live.py:/app/live.py:ro
       - ./alerts.py:/app/alerts.py:ro
       - ./pace.py:/app/pace.py:ro
+      - ./tremp.py:/app/tremp.py:ro
       - ./mot-ca.pem:/app/mot-ca.pem:ro
       # When each bus passed each stop, kept ten weeks for the planner's predicted times.
       - ./history:/history

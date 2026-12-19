@@ -489,6 +489,11 @@ private fun Timeline(
                         Text(durMinutes(l.minutes), style = K.type.subhead)
                     }
                 }
+                Transit.LegKind.TREMP -> {
+                    val car = Seg(tintOf(l))
+                    Rail(Mark.NONE, car, car) { TrempRow(l) }
+                    Rail(Mark.STOP, car, walk, tintOf(l)) { Step(trempOffWords(l, r, toLabel), hm.format(Date(l.arr * 1000))) }
+                }
                 Transit.LegKind.BIKE -> Rail(Mark.NONE, Seg(K.muted), Seg(K.muted)) {
                     Step(cycleLabel(l), null)
                 }

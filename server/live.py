@@ -64,6 +64,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import alerts
 import pace
+import tremp
 
 KEY = os.environ.get("MOT_KEY", "")
 # The live source: the ministry's SIRI service (MOT_URL, with MOT_KEY), or any other that answers SIRI StopMonitoring as
@@ -8415,6 +8416,9 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
         } else if (leg.kind === "TAXI") {
           step(t("Taxi", "מונית"), color, false, t("Taxi ", "מונית ") + span, []);
           shown++;
+        } else if (leg.kind === "TREMP") {
+          step(t("Tremp", "טרמפ"), color, false, t("Tremp ", "טרמפ ") + span, [stopName(leg.toStop) ? clock(leg.arr) + "  " + t("Get off at ", "ירידה ב") + stopName(leg.toStop) : ""]);
+          shown++;
         } else if (leg.kind === "BIKE") {
           step(t("Bike", "אופניים"), color, false, t("Bike ", "אופניים ") + span, []);
           shown++;
@@ -8875,6 +8879,7 @@ def capabilities():
         "planner": "own" if PLAN_URL else "otp" if OTP_URL else None,
         "predictions": bool(ETA or PREDICT_URL),
         "links": True,
+        "tremp": bool(OTP_URL) and not PLAN_URL,
     }
 
 
@@ -9185,6 +9190,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.busy(busy.group(1).split(","))
         if (trip := PLAN.match(path)) is not None:
             return self.in_turn(trip)
+        if (ride := tremp.PATH.match(path)) is not None:
+            return self.in_turn(ride, self.tremp)
         if (bundle := BUNDLE_FILE.match(path)) is not None:
             return self.bundle(bundle.group(1))
         if (shape := SHAPE.match(path)) is not None:
@@ -9287,15 +9294,21 @@ class Handler(BaseHTTPRequestHandler):
         with open(os.path.join(folder, name), "rb") as f:
             shutil.copyfileobj(f, self.wfile, 1 << 16)
 
-    def in_turn(self, asked):
-        """plan() when it is the trip's turn (MAX_PLANNING, PLAN_QUEUE), or the busy answer."""
+    def in_turn(self, asked, work=None):
+        """plan(), or work, when it is the trip's turn (MAX_PLANNING, PLAN_QUEUE), or the busy answer."""
         self.came = time.time()  # for plan()'s PLAN_BY
         if not planning.acquire(timeout=PLAN_QUEUE):
             return self.answer(503, {"error": "busy"})
         try:
-            self.plan(asked)
+            (work or self.plan)(asked)
         finally:
             planning.release()
+
+    def tremp(self, asked):
+        """Where to get off a tremp and the way on from there (tremp.py), with Kav's own planner only."""
+        if not OTP_URL or PLAN_URL:
+            return self.answer(404, {"error": "not found"})
+        self.answer(*tremp.asked(sys.modules[__name__], asked, self.came))
 
     def plan(self, asked):
         """planned() for the rider's settings, its path's last part (asked_as())."""
@@ -9573,6 +9586,8 @@ if __name__ == "__main__":
     if OTP_URL:
         threading.Thread(target=keep_rail_copies, daemon=True).start()
         threading.Thread(target=keep_rail_only, daemon=True).start()
+        if not PLAN_URL:
+            threading.Thread(target=tremp.keep_network, args=(sys.modules[__name__],), daemon=True).start()
         threading.Thread(target=keep_fares, daemon=True).start()
         if HISTORY and CHANCE_TABLES:
             threading.Thread(target=keep_chance, daemon=True).start()

@@ -1270,6 +1270,7 @@ internal fun PlanningSource() {
         checked = { at, c ->
             KavPlan.up = c is KavLive.Check.Answers
             KavPlan.offered = at == KavLive.KAV_SERVER || (c as? KavLive.Check.Answers)?.planner != null
+            KavPlan.tremps = (c as? KavLive.Check.Answers)?.tremp == true
         },
         note = when {
             KavPlan.source.key !in KavPlan.plannerTabs() ->
@@ -1918,6 +1919,7 @@ internal fun Providers(title: String) {
     // With more than one planner to ask (an extension's, or the rider's own server's).
     EveryPlannerChoice()
     StopPhotoChoice()
+    if (KavPlan.tremps) TrempTrafficChoice()
 }
 
 // Kav for every choice of Providers. A server of the rider's own stays set up, unused.

@@ -129,7 +129,18 @@ object Transit {
 
     const val PLACE_TOWN = 4
 
-    enum class LegKind { WALK, WAIT, RIDE, TAXI, BIKE, OTHER }
+    enum class LegKind { WALK, WAIT, RIDE, TAXI, BIKE, OTHER, TREMP }
+
+    // What a tremp's leg is besides its road, which goes from where it starts to where the rider gets off: where the driver
+    // is going and how many minutes longer they may take for it; what getting off there costs them, in seconds; the stop
+    // the place is named by when it isn't one (Leg.toStop is the stop when it is), -1 when it's the destination itself;
+    // whether the way on is a line's last; whether the trip has to be there by a time, so the tremp has to leave by its
+    // own; and how far along the road the car is when: metres and seconds from its start.
+    data class Tremp(
+        val driverTo: String, val driverLat: Double, val driverLon: Double, val detourMin: Int = 0,
+        val detour: Int = 0, val near: Int = -1, val last: Boolean = false, val leaveBy: Boolean = false,
+        val at: List<Pair<Int, Int>> = emptyList(),
+    )
 
     enum class TimeState { STATIC, STATISTICAL, REAL_TIME, REAL_TIME_HIGH, REAL_TIME_MEDIUM, REAL_TIME_LOW, REAL_TIME_DROPPED, CANCELED, OUT_OF_SHAPE, FREQUENCY }
 
@@ -210,6 +221,7 @@ object Transit {
         // boarded and where it is left. Live times, once they have a platform, say it after the plan.
         val platform: String = "",
         val toPlatform: String = "",
+        val tremp: Tremp? = null,
     ) {
         val options get() = alternatives.ifEmpty { listOf(this) }
         // Every line that can take the ride by when it leaves, as a route card lists them: the card's own first of those
@@ -244,6 +256,7 @@ object Transit {
     ) {
         val durationMin get() = ((arr - dep) / 60).toInt()
         val rides get() = legs.filter { it.kind == LegKind.RIDE }
+        val tremp get() = legs.firstOrNull { it.kind == LegKind.TREMP }
         val transfers get() = (rides.size - 1).coerceAtLeast(0)
     }
 

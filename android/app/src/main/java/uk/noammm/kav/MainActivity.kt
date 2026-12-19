@@ -387,6 +387,7 @@ class MainActivity : ComponentActivity() {
         uk.noammm.kav.data.GoogleSession.init(this)
         uk.noammm.kav.data.GoogleCrowd.init(this)
         Prefs.applyCrowd(this)
+        uk.noammm.kav.data.GoogleRoads.enabled = Prefs.trempTraffic(this)
         uk.noammm.kav.ui.StopPhotos.enabled = Prefs.stopPhotos(this)
         Shown.updatePrompts = Prefs.updatePrompts(this)
         Shown.usualLate = Prefs.usualLate(this)
@@ -846,6 +847,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         uk.noammm.kav.data.RideAlerts.picked = Prefs.alertSources(ctx)
         uk.noammm.kav.data.RideAlerts.language = Prefs.alertLanguage(ctx)
         Prefs.applyCrowd(ctx)
+        uk.noammm.kav.data.GoogleRoads.enabled = Prefs.trempTraffic(ctx)
         uk.noammm.kav.ui.StopPhotos.enabled = Prefs.stopPhotos(ctx)
         Shown.updatePrompts = Prefs.updatePrompts(ctx)
         Shown.usualLate = Prefs.usualLate(ctx)
@@ -1105,6 +1107,7 @@ private fun Root() {
                     ).show()
                     KavPlan.up = c != null
                     KavPlan.offered = plans == KavLive.KAV_SERVER || c?.planner != null
+                    KavPlan.tremps = c?.tremp == true
                     opening = false
                 }
                 kotlinx.coroutines.withTimeoutOrNull(if (KavLive.up && KavPlan.up) 30_000L else 15_000L) { KavLive.recheck.receive() }
@@ -2443,6 +2446,21 @@ object Prefs {
     fun setKavPayMoveSaid(ctx: Context) = store(ctx).edit().putBoolean("kavPayMoveSaid", true).apply()
     // A live ticket's quiet notification (TicketNotice): on until the rider turns it off.
 
+    // A tremp's detour as last set: whether the driver could make one, and up to how many minutes.
+    fun trempDetour(ctx: Context): Boolean = store(ctx).getBoolean("trempDetour", false)
+    fun trempDetourMin(ctx: Context): Int = store(ctx).getInt("trempDetourMin", 15).coerceIn(5, 30)
+    fun setTrempDetour(ctx: Context, on: Boolean, minutes: Int) =
+        store(ctx).edit().putBoolean("trempDetour", on).putInt("trempDetourMin", minutes).apply()
+    // Whether Google is asked how long a tremp's drive takes (GoogleRoads): off until the rider turns it on, which the first
+    // tremp offers once.
+    fun trempTraffic(ctx: Context): Boolean = store(ctx).getBoolean("trempTraffic", false)
+    fun setTrempTraffic(ctx: Context, on: Boolean) {
+        store(ctx).edit().putBoolean("trempTraffic", on).putBoolean("trempTrafficAsked", true).apply()
+        uk.noammm.kav.data.GoogleRoads.enabled = on
+    }
+    fun trempTrafficAsked(ctx: Context): Boolean = store(ctx).getBoolean("trempTrafficAsked", false)
+    fun setTrempTrafficAsked(ctx: Context) = store(ctx).edit().putBoolean("trempTrafficAsked", true).apply()
+
     // How busy a ride usually is (CrowdChoice): from Kav's server (KavCrowd), from Google (GoogleCrowd), or not shown. A new
     // install starts on Kav's; one from before 5.0 keeps what Google's switch was, on unless turned off (upgrade()).
     const val CROWD_KAV = "kav"
@@ -2831,6 +2849,7 @@ object Prefs {
             .apply { alertSources(ctx).forEach { (lang, s) -> put("alertSource.$lang", s.key) } }
             .put("alertLanguage", alertLanguage(ctx))
             .put("crowdSource", crowdSource(ctx))
+            .put("trempTraffic", trempTraffic(ctx))
             // For an older Kav restoring this backup.
             .put("googleCrowd", crowdSource(ctx) == CROWD_GOOGLE)
             .put("stopPhotos", stopPhotos(ctx))
@@ -2882,6 +2901,7 @@ object Prefs {
         o.optString("alertLanguage").takeIf { it in ALERT_LANGUAGES }?.let { e.putString("alertLanguage", it) }
         o.optString("crowdSource").takeIf { it in CROWDS }?.let { e.putString("crowdSource", it) }
             ?: run { if (o.has("googleCrowd")) e.putString("crowdSource", crowdFromGoogle(o.optBoolean("googleCrowd"))) }
+        if (o.has("trempTraffic")) e.putBoolean("trempTraffic", o.optBoolean("trempTraffic"))
         o.optString("mapType").takeIf { it in mapTypes }?.let { e.putString("mapType", it) }
         if (o.has("buildings3d")) e.putBoolean("buildings3d", o.optBoolean("buildings3d"))
         if (o.has("ghostBuses")) e.putBoolean("ghostBuses", o.optBoolean("ghostBuses"))

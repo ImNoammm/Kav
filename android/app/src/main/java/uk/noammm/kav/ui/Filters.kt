@@ -41,7 +41,7 @@ fun filterResults(list: List<Transit.Itinerary>, on: Set<ResultFilter>, r: Trans
         val hasBike = legs.any { l -> l.kind == Transit.LegKind.BIKE }
         if (ResultFilter.TAXI !in on && hasTaxi) return@filter false
         if (ResultFilter.BIKE !in on && hasBike) return@filter false
-        if (ResultFilter.WALK !in on && !hasRide && !hasTaxi && !hasBike) return@filter false
+        if (ResultFilter.WALK !in on && !hasRide && !hasTaxi && !hasBike && it.tremp == null) return@filter false
         legs.filter { l -> l.kind == Transit.LegKind.RIDE }.all { ride ->
             val info = r.line(ride.lineId) ?: return@all true
             val rt = r.routeType(info.agencyId)

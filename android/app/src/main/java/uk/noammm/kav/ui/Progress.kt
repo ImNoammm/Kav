@@ -295,6 +295,7 @@ internal fun stepTarget(step: Step, r: Transit.Resolved, chosen: Map<Int, Int>):
     is Step.Ride -> rideOf(step, chosen).let { r.stop(it.toStop)?.point ?: it.shape.lastOrNull() }
     is Step.Taxi -> step.leg.taxiDropoff ?: step.leg.shape.lastOrNull()
     is Step.Cycle -> step.leg.shape.lastOrNull()
+    is Step.Tremp -> step.leg.shape.lastOrNull()
     is Step.Arrive -> step.focus.lastOrNull()
 }
 
@@ -411,6 +412,9 @@ private fun done(
         }
         is Step.Taxi -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
         is Step.Cycle -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
+        // Not while the car drives on past the place: the rider is out of it once it has slowed down there.
+        is Step.Tremp -> if (live != null && target != null) live.distanceTo(target) < 60 + slack && live.speed <= CAR_SLOW &&
+            trempAlong(step.leg, live) > pathLength(step.leg.shape) - REACHED_M - slack else now >= step.leg.arr + 60
         is Step.Arrive -> false
     }
 }
@@ -434,6 +438,19 @@ private fun rideLeftBehind(step: Step.Ride, chosen: Map<Int, Int>, fix: Fix): Bo
     if (ride.shape.size < 2) return false
     return RideAlong.of(ride, fix.lat to fix.lon) > pathLength(ride.shape) - 60 - fix.slack
 }
+
+// Off a tremp, whose step isn't done by its own place: let off a little before it, or at the next ride's stop already.
+// Its road often goes where the rider then walks or rides, so being there alone doesn't say they are out of the car.
+private fun trempLeftBehind(steps: List<Step>, i: Int, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix): Boolean {
+    val step = steps[i] as Step.Tremp
+    if (fix.speed <= CAR_SLOW && trempAlong(step.leg, fix) > pathLength(step.leg.shape) - 2 * REACHED_M - fix.slack) return true
+    val next = steps.drop(i + 1).firstOrNull { it is Step.Wait } ?: return false
+    return fix.speed <= WALKS && stepTarget(next, r, chosen)?.let { fix.distanceTo(it) < 40 + fix.slack } == true
+}
+
+// A car about to stop, and a rider on foot, in metres a second.
+private const val CAR_SLOW = 8f
+private const val WALKS = 2.5f
 
 // How far before the end of its road a ride counts as at its stop, by the way it goes.
 private const val REACHED_M = 150.0
@@ -566,6 +583,8 @@ internal fun journeyProgress(
         for (k in steps.lastIndex downTo i + 1) {
             if (!onStep(steps[k], r, chosen, live, walks(k))) continue
             if ((i until k).any { j ->
+                    steps[j] is Step.Tremp && !done(steps[j], r, chosen, now, live, fix, false, emptyList()) &&
+                        !trempLeftBehind(steps, j, r, chosen, live) ||
                     steps[j] is Step.Ride && !done(steps[j], r, chosen, now, live, fix, false, walks(j)) &&
                         !(j == i && rideLeftBehind(steps[j] as Step.Ride, chosen, live))
                 }

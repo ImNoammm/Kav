@@ -160,6 +160,13 @@ fun DirectionsOnline(model: KavModel) {
     var picking by remember { mutableStateOf<String?>(null) }
     // Places the rider wants to pass on the way, planned in one request.
     var stopovers by remember { mutableStateOf<List<Transit.Place>>(emptyList()) }
+    // The tremp the rider has for the start of the way (ui/Tremp.kt), the one being set up in its sheet, and a better way
+    // with a small detour, found and not shown yet.
+    var tremp by remember { mutableStateOf<TrempAsk?>(null) }
+    var trempDraft by remember { mutableStateOf<TrempDraft?>(null) }
+    var better by remember { mutableStateOf<KavPlan.Planned?>(null) }
+    // When the trip gets there with no tremp, or the latest to leave, where that is much better (KavPlan.TrempPlan); else 0.
+    var without by remember { mutableLongStateOf(0) }
     var showResults by remember { mutableStateOf(false) }
     var hereOrigin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
@@ -246,10 +253,11 @@ fun DirectionsOnline(model: KavModel) {
     val filters = model.filters
     // Whose routes show, by its tab's key (KavPlan.plannerTabs): the tab picked, else the one results open on.
     var tab by remember { mutableStateOf<String?>(null) }
-    val tabs = KavPlan.plannerTabs()
+    // Where to get off a tremp only Kav's own planner finds.
+    val tabs = if (tremp != null) listOf(KavPlan.source.key) else KavPlan.plannerTabs()
     val planner = tab?.takeIf { it in tabs } ?: KavPlan.opensOn(tabs) ?: KavPlan.source.key
     fun openSearch() {
-        hereOrigin = null; stopovers = emptyList(); linkError = null; fromPlace = null
+        hereOrigin = null; stopovers = emptyList(); tremp = null; linkError = null; fromPlace = null
         departAt = 0L; timeType = Transit.TIME_DEPARTURE; picking = "to"
     }
     fun pickPlace(which: String, index: Int = -1) {
@@ -344,7 +352,7 @@ fun DirectionsOnline(model: KavModel) {
     }
     fun planRecent(t: RecentTrip) {
         recent = t
-        hereOrigin = null; stopovers = t.stopovers; linkError = null; fromPlace = recentStart(t); toPlace = t.to
+        hereOrigin = null; stopovers = t.stopovers; tremp = null; linkError = null; fromPlace = recentStart(t); toPlace = t.to
         departAt = 0L; timeType = Transit.TIME_DEPARTURE
         linkTrip = null; lastLink = null
         planAgain++
@@ -359,7 +367,7 @@ fun DirectionsOnline(model: KavModel) {
         } else {
             // Its first bus has left: the route as it can be ridden now, through the same stops on the way. A route
             // from where the rider was is planned from where they are.
-            hereOrigin = null; stopovers = journey.stopovers; linkTrip = null
+            hereOrigin = null; stopovers = journey.stopovers; tremp = null; linkTrip = null
             val from = if (journey.fromLabel in HERE) null else Place(journey.fromLabel, "", start.first, start.second)
             val to = Place(journey.toLabel, "", end.first, end.second)
             fromPlace = from; toPlace = to
@@ -381,7 +389,7 @@ fun DirectionsOnline(model: KavModel) {
     LaunchedEffect(model.pendingRecent) { model.pendingRecent?.let { model.pendingRecent = null; planRecent(it) } }
     LaunchedEffect(model.pendingFrom, model.pendingTo) {
         if (model.pendingFrom != null || model.pendingTo != null) {
-            hereOrigin = null; stopovers = emptyList(); showResults = true
+            hereOrigin = null; stopovers = emptyList(); tremp = null; showResults = true
             backToBoard = model.stationStop >= 0
         }
         model.pendingFrom?.let { fromPlace = it; model.pendingFrom = null }
@@ -405,7 +413,7 @@ fun DirectionsOnline(model: KavModel) {
             }
         }
         lastLink = incoming; openingLink = true; linkError = null
-        hereOrigin = null; stopovers = emptyList()
+        hereOrigin = null; stopovers = emptyList(); tremp = null
         open = null; picking = null; linkTrip = null
         fromPlace = null; toPlace = null; showResults = true
         try {
@@ -482,9 +490,9 @@ fun DirectionsOnline(model: KavModel) {
     // The inputs the results on screen were planned for: anything else is still being planned, never "no routes". The
     // planner settings too, so routes planned for other settings are planned again, never shown for these.
     val settings = KavPlan.settings
-    val planKey = listOf(fromLL, toLL, departAt, timeType, filters, stopovers, planner, settings)
+    val planKey = listOf(fromLL, toLL, departAt, timeType, filters, stopovers, planner, settings, tremp)
     var plannedFor by remember { mutableStateOf<List<Any?>?>(null) }
-    LaunchedEffect(showResults, fromLL, toLL, departAt, timeType, filters, stopovers, openingLink, planAgain, planner, settings) {
+    LaunchedEffect(showResults, fromLL, toLL, departAt, timeType, filters, stopovers, openingLink, planAgain, planner, settings, tremp) {
         // A pull asks again for the trip on screen; anything else changed since makes it a search.
         val refresh = refreshing && showResults && !openingLink && plannedFor == planKey && raw.isNotEmpty()
         refreshing = refresh
@@ -493,7 +501,7 @@ fun DirectionsOnline(model: KavModel) {
             departAt = 0L; timeType = Transit.TIME_DEPARTURE
             return@LaunchedEffect
         }
-        val search = listOf(fromLL, toLL, departAt, timeType, filters, stopovers, planAgain, settings)
+        val search = listOf(fromLL, toLL, departAt, timeType, filters, stopovers, planAgain, settings, tremp)
         // A recent trip an extension planned is planned again by that extension only: if it's gone, it says so.
         val pinned = recent?.takeIf { it.to === toPlace && recentStart(it) === fromPlace && it.planner.isNotEmpty() }
             ?.let { uk.noammm.kav.ext.Extensions.address(it.planner) }
@@ -512,6 +520,7 @@ fun DirectionsOnline(model: KavModel) {
         if (!refresh) {
             raw = emptyList(); resolved = Transit.Resolved(); error = null; refreshFailed = null; popKey = null
             ruleNote = null; ruleFailure = null; unchecked = emptyList(); checking = false; hiddenRoutes = emptyList(); showHidden = false
+            better = null; without = 0
             launch { leaving.snapTo(0f); leaving.animateTo(1f, androidx.compose.animation.core.tween(150)) }
         }
         if (fromLL == null || toLL == null) { planning = false; return@LaunchedEffect }
@@ -519,7 +528,9 @@ fun DirectionsOnline(model: KavModel) {
             error = TOO_CLOSE; planning = false; linkTrip = null; return@LaunchedEffect
         }
         // An extension holding "plan" goes first: one that takes the search closes the results, and Kav plans nothing.
-        val own = planOwn.also { planOwn = false }
+        val ride = tremp
+        // One has no word of the tremp, so a search with one is Kav's.
+        val own = planOwn.also { planOwn = false } || ride != null
         if (!own && !refresh && uk.noammm.kav.ext.Actions.take(ctx, "plan") { planArgs(fromPlace, toPlace, fromLL, toLL, departAt, timeType) }) {
             planning = false; showResults = false; return@LaunchedEffect
         }
@@ -534,7 +545,17 @@ fun DirectionsOnline(model: KavModel) {
             val types = routeTypesFor(filters)
             val taxi = ResultFilter.TAXI in filters
             val byTab = link == null && tabs.size > 1 && pinned == null
-            val kav = if (byTab) {
+            var detour: KavPlan.Planned? = null
+            var bare = 0L
+            val kav = if (ride != null) {
+                kept = false
+                withContext(Dispatchers.IO) {
+                    val road = if (!uk.noammm.kav.data.GoogleRoads.enabled) null else runCatching {
+                        uk.noammm.kav.data.GoogleRoads.of(fromLL, ride.to.lat to ride.to.lon).let { all -> all.firstOrNull { it.name == ride.road } ?: all.firstOrNull() }
+                    }.getOrNull()
+                    KavPlan.tremp(fromLL, toLL, ride.to, ride.detourMin, departAt, timeType, types, stopovers, road, settings)
+                }.let { detour = it.better; bare = it.without; it.planned }
+            } else if (byTab) {
                 val others = if (KavPlan.askOnOpen) emptyList() else tabs
                 every.routes(search, planner, others,
                     if (departAt == 0L) LEAVE_NOW_KEPT_MS else Long.MAX_VALUE) { by ->
@@ -585,7 +606,7 @@ fun DirectionsOnline(model: KavModel) {
             }
             // Extensions that add routes (ext/KavPlans.kt) are asked once Kav's own planner's routes are on screen, for a
             // search without stops on the way; theirs go first, judged by the rider's route rules too.
-            if (link == null && pinned == null && planner == KavPlan.source.key && timeType != Transit.TIME_LAST && stopovers.isEmpty() &&
+            if (ride == null && link == null && pinned == null && planner == KavPlan.source.key && timeType != Transit.TIME_LAST && stopovers.isEmpty() &&
                 planned.isNotEmpty() && failure == null && uk.noammm.kav.ext.KavPlans.wanted()) {
                 if (!refresh) { planning = false; plannedFor = planKey }
                 val kavRoutes = planned
@@ -610,6 +631,14 @@ fun DirectionsOnline(model: KavModel) {
                 popKey = popKey ?: raw
                 refreshFailed = null
                 show()
+            }
+            without = bare
+            // The better way with a detour too, held to the rider's route rules as the others are.
+            better = detour?.let { d ->
+                if (!uk.noammm.kav.ext.Hooks.hasRules()) return@let d
+                val checked = withContext(Dispatchers.IO) { uk.noammm.kav.ext.Hooks.check(d.plan.itineraries, d.resolved, q) }
+                if (checked.failure != null || checked.routes.isEmpty()) null
+                else KavPlan.Planned(Transit.Plan(checked.routes, d.plan.sections), d.resolved)
             }
             if (byTab) shownTabs.put(search, planner, TabRoutes(plan, raw, resolved, ruleNote, hiddenRoutes, ruleFailure, unchecked))
             model.activeJourney?.takeIf { active -> raw.any { it === active.trip } }?.let {
@@ -676,6 +705,10 @@ fun DirectionsOnline(model: KavModel) {
                 "The extension that planned this trip isn't installed, so it wasn't planned again.",
                 "התוסף שתכנן את הנסיעה הזו לא מותקן, ולכן היא לא תוכננה שוב.",
             ) else plannerProblemWords(ctx, e) }
+            planning = false
+        } catch (e: KavPlan.NoDrive) {
+            if (refresh) { refreshFailed = couldntRefresh(ctx); refreshing = false; return@LaunchedEffect }
+            error = { T("Kav found no way to drive there.", "‏Kav לא מצאה דרך לנסוע לשם ברכב.") }
             planning = false
         } catch (e: Exception) {
             android.util.Log.e("KavPlan", "online plan failed", e)
@@ -843,7 +876,7 @@ fun DirectionsOnline(model: KavModel) {
             recentTrips = Prefs.trips(ctx),
             onSearch = { resultAction("search.open") { openSearch() } },
             onFavourite = { p ->
-                hereOrigin = null; stopovers = emptyList(); linkError = null; fromPlace = null; toPlace = p
+                hereOrigin = null; stopovers = emptyList(); tremp = null; linkError = null; fromPlace = null; toPlace = p
                 departAt = 0L; timeType = Transit.TIME_DEPARTURE
                 showResults = true
             },
@@ -929,6 +962,8 @@ fun DirectionsOnline(model: KavModel) {
                         },
                         onSwap = { resultAction("results.endpoints.swap") { swapEnds() } },
                         onBack = { leaveResults() },
+                        onTremp = if (KavPlan.tremps || tremp != null) ({ trempDraft = TrempDraft(ctx, tremp) }) else null,
+                        tremp = tremp != null,
                     )
                 }
             }
@@ -945,6 +980,12 @@ fun DirectionsOnline(model: KavModel) {
                         )
                         PreciseLocationNudge()
                     }
+                }
+            }
+            tremp?.let { t ->
+                item(key = "tremp") {
+                    TrempLine(t, onEdit = { trempDraft = TrempDraft(ctx, t) }, onRemove = { tremp = null },
+                        Modifier.padding(horizontal = K.gap4))
                 }
             }
             // Earlier and Later, with the first route's time between them. The row comes with the screen and the options
@@ -1008,6 +1049,22 @@ fun DirectionsOnline(model: KavModel) {
             if (timeType != Transit.TIME_LAST) {
                 shiftRow(firstTime?.takeIf { listed } ?: loadingTime(departAt), active = fromLL != null && toLL != null && error != TOO_CLOSE)
             }
+            // The better way with a small detour: tapped, it comes first among the routes.
+            better?.takeIf { listed }?.let { b ->
+                item(key = "tremp-better") {
+                    TrempBetter({
+                        val a = resolved
+                        resolved = Transit.Resolved(a.lines + b.resolved.lines, a.stops + b.resolved.stops, a.routeTypes + b.resolved.routeTypes,
+                            a.live + b.resolved.live, a.shapes + b.resolved.shapes, a.pollSecs, a.patterns + b.resolved.patterns, a.delays + b.resolved.delays)
+                        popKey = popKey ?: raw
+                        raw = b.plan.itineraries + raw
+                        better = null
+                    }, listMotion().padding(horizontal = K.gap4))
+                }
+            }
+            if (tremp != null && without > 0 && listed) item(key = "tremp-without") {
+                TrempWithout(without, timeType != Transit.TIME_DEPARTURE, { tremp = null }, listMotion().padding(horizontal = K.gap4))
+            }
             when {
                 error == TOO_CLOSE -> item(key = "too-close") {
                     KavPartRow("results.empty", "too_close", { emptyArgs("too_close") }, listMotion().padding(K.gap4)) { m ->
@@ -1066,6 +1123,11 @@ fun DirectionsOnline(model: KavModel) {
                         fadeOutSpec = androidx.compose.animation.core.tween(120), placementSpec = null,
                     ).fillParentMaxHeight(.6f)) }
                 }
+                raw.isEmpty() && hiddenRoutes.isEmpty() && tremp?.detourMin == 0 -> item(key = "empty") {
+                    KavPartRow("results.empty", "none", { emptyArgs("none") }, listMotion().padding(K.gap4)) { m ->
+                        NoteCard(T("No good place to get off without a detour", "אין מקום טוב לרדת בו בלי עיקוף"), m)
+                    }
+                }
                 shown.isEmpty() -> {
                     tabsRow()
                     val hid = uk.noammm.kav.ext.Pipeline.hiddenNotice(hiddenRoutes).takeIf { raw.isEmpty() && !nothingOnShabbat }
@@ -1099,7 +1161,7 @@ fun DirectionsOnline(model: KavModel) {
                     }
                     // Late at night or on Shabbat there may only be walking and cycling. Routes the planner found after
                     // Shabbat or a holiday ends say so on their own cards.
-                    if (raw.none { t -> t.legs.any { it.kind == Transit.LegKind.RIDE } }) item(key = "no-transit") {
+                    if (tremp == null && raw.none { t -> t.legs.any { it.kind == Transit.LegKind.RIDE } }) item(key = "no-transit") {
                         NoteCard(
                             if (nothingOnShabbat) SHABBAT_NOTHING
                             else T("No public transport found for this time.", "לא נמצאה תחבורה ציבורית לשעה הזו."),
@@ -1107,7 +1169,7 @@ fun DirectionsOnline(model: KavModel) {
                         )
                     }
                     // Israel Railways' own trains for the first route that takes the train.
-                    railPair(shown, resolved, timeType, departAt / 1000, settings.spare)?.takeIf { sort == Sort.RECOMMENDED }?.let { rail ->
+                    railPair(shown, resolved, timeType, departAt / 1000, settings.spare)?.takeIf { sort == Sort.RECOMMENDED && tremp == null }?.let { rail ->
                         item(key = "rail") {
                             val scope = rememberCoroutineScope()
                             // A train journey opens as a trip of its own, like any route, in the railway's name and colours.
@@ -1139,7 +1201,7 @@ fun DirectionsOnline(model: KavModel) {
                     val dropoffName = toPlace?.let { model.favourites.realName(it.name, it.lat to it.lon) }
                     // A plain Taxi row where the plan brought no taxi card, in the taxi section's place: Gett for the
                     // search's own From and To.
-                    val taxiLink = if (sort == Sort.RECOMMENDED && ResultFilter.TAXI in filters && shown.none(plan::isTaxiCard)) {
+                    val taxiLink = if (sort == Sort.RECOMMENDED && tremp == null && ResultFilter.TAXI in filters && shown.none(plan::isTaxiCard)) {
                         fromLL?.let { f -> toLL?.let { t -> gettLink(f, t, pickupName, dropoffName) } }
                     } else null
                     val taxiAt = if (taxiLink != null) taxiSlot(plan, shown) else -1
@@ -1187,6 +1249,7 @@ fun DirectionsOnline(model: KavModel) {
                             // The taxi card orders its ride with Gett, between the search's own From and To.
                             val taxi = shown[i].legs.firstOrNull { it.kind == Transit.LegKind.TAXI }?.takeIf { plan.isTaxiCard(shown[i]) }
                             Box(Modifier.popIn(i, (popKey ?: raw) to sort)) {
+                                CompositionLocalProvider(LocalTripEnd provides (toPlace?.name ?: T("Destination", "יעד"))) {
                                 KavPart("results.route", shown[i], { org.json.JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(shown[i], resolved)).put("index", i) }) {
                                 // Leaving at a time, a card lists no bus from before it: the rider didn't ask about those.
                                 ItineraryCard(shown[i], resolved, if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L, footer = resultFooter(model, taxi?.let { leg ->
@@ -1199,6 +1262,7 @@ fun DirectionsOnline(model: KavModel) {
                                         toPlace?.name ?: T("Destination", "יעד"), stopovers = stopovers,
                                         asked = if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L,
                                     ))
+                                }
                                 }
                                 }
                             }
@@ -1248,10 +1312,11 @@ fun DirectionsOnline(model: KavModel) {
             title = when {
                 which == "from" -> T("Start", "התחלה")
                 which.startsWith("stop") -> T("Stop on the way", "עצירה בדרך")
+                which == "tremp" -> T("Where is the driver going?", "לאן הטרמפ נוסע?")
                 else -> T("Where to?", "לאן?")
             },
             here = here,
-            allowMyLocation = which != "fav" && !which.startsWith("stop"),
+            allowMyLocation = which != "fav" && which != "tremp" && !which.startsWith("stop"),
             initialSetting = if (which == "fav") settingFav else null,
             onMyLocation = { at ->
                 if (which == "from") { fromPlace = null; hereOrigin = at }
@@ -1264,6 +1329,11 @@ fun DirectionsOnline(model: KavModel) {
                 if (which.startsWith("stop:")) {
                     val i = which.substringAfter(':').toIntOrNull()
                     stopovers = stopovers.mapIndexed { j, s -> if (j == i) p.staying(s.stayMin) else s }
+                    picking = null; model.placeQuery = ""
+                    return@PlacePicker
+                }
+                if (which == "tremp") {
+                    trempDraft?.to = p
                     picking = null; model.placeQuery = ""
                     return@PlacePicker
                 }
@@ -1287,6 +1357,17 @@ fun DirectionsOnline(model: KavModel) {
             onLocate = { model.locate(it.first, it.second) },
         )
         }
+    }
+
+    // Away while the driver's destination is picked, and back with it.
+    trempDraft?.takeIf { showResults && picking == null }?.let { draft ->
+        TrempSheet(
+            fromLL, draft, removable = tremp != null,
+            onPlace = { picking = "tremp" },
+            onShow = { t -> trempDraft = null; tremp = t; linkTrip = null; againTrip = null; recent = null },
+            onRemove = { trempDraft = null; tremp = null },
+            onDismiss = { trempDraft = null },
+        )
     }
 
     if (orderOpen) {

@@ -91,6 +91,7 @@ All under `/live/v1/`, all `GET` unless said, all JSON.
 | `shape/<route>` | A route's road |
 | `late/<route>,<route>,...` | How late those routes usually run against the timetable, up to 16 at once |
 | `plan/...` | Trip routes: see [Plan](#plan) |
+| `tremp/...` | Where to get off a tremp, and the way on from there: see [Tremp](#tremp) |
 | `busy/<route>,<route>,...` | How busy those routes usually are at each hour of the week, from Rav-Kav taps, up to 16 at once |
 | `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz` | The week's timetable the app downloads |
 | `alerts/he`, `alerts/en` | Israel's line alerts with every notice, in Hebrew or English: see [alerts](#alerts) |
@@ -106,7 +107,7 @@ A request whose headers and body have not all arrived within 30 seconds of its f
 ```json
 {"ok": true, "at": 1793900000, "vehicles": 4543, "source": "main",
  "planner": true, "predictions": true, "timetable": "2026-11-07", "bundleKey": "<base64>",
- "api": 1, "capabilities": {"live": true, "planner": "otp", "predictions": true, "links": true},
+ "api": 1, "capabilities": {"live": true, "planner": "otp", "predictions": true, "links": true, "tremp": true},
  "access": "accounts", "alerts": "gtfsrt"}
 ```
 
@@ -344,6 +345,55 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
 - **`agencies`**: the operators' names, by agency id.
 - **`errors`**: OpenTripPlanner's routing error codes (`NO_TRANSIT_CONNECTION`, `OUTSIDE_SERVICE_PERIOD`, ...). Empty when
   there are none.
+
+## Tremp
+
+Where to get off a tremp (a hitched ride), and the way on from there by public transport or on foot. The server's own
+OpenTripPlanner answers it, on a server that has one (`capabilities.tremp` in [status](#status)); another answers 404.
+
+```
+GET /live/v1/tremp/<from lat>,<from lon>,<to lat>,<to lon>,<driver lat>,<driver lon>/<unix seconds><way>[/<modes>][/via/...][/detour/<minutes>][/road/<seconds>,<road>][/as/<settings>]
+```
+
+- `to` is where the rider is going, `driver` where the driver is.
+- The time, `<way>`, `<modes>`, `via` and `as` are as for a [plan](#plan), with the time the one the drive starts
+  (`d`, `n`) or the rider has to be there by (`a`); `l` is the latest drive that still makes the last way there that
+  night. Stops on the way come after the tremp.
+- `detour`: how many minutes longer the driver may take to let the rider off, 30 at most. Left out, or 0, the driver stays
+  on the way they take anyway.
+- `road`: the way the driver takes and how long it takes them, in seconds, when the app knows it with today's traffic:
+  its line as an encoded polyline (precision 5), in URL-safe base64 without padding. Left out, the planner's own road.
+
+The answer is a plan's, and more:
+
+```json
+{
+  "it": [{"dep": 1793900000, "arr": 1793908880, "tags": [], "fare": 2250, "legs": [
+    {"k": "h", "dep": 1793900000, "arr": 1793903800, "m": 88400, "shape": "<polyline>",
+     "from": [32.0845, 34.7985], "to": [32.790061, 35.007803], "stop": "43025", "detour": 120, "last": 1,
+     "at": [[0, 0], [6061, 420], [88400, 3800]]},
+    {"k": "r", "...": "..."}
+  ]}],
+  "better": [],
+  "drive": {"sec": 3953, "m": 90941, "live": false},
+  "stops": {}, "lines": {}, "agencies": {}, "errors": []
+}
+```
+
+- `it`: up to three places to get off, the best first. Empty when there is no way on from any of them, or none that gets the
+  rider there about as soon as they would be without the tremp.
+- `better`: when the driver makes no detour, a place off their way by less than five minutes that gets the rider there at
+  least ten minutes sooner (or lets them leave ten minutes later, arriving by a time).
+- `without` (optional): `{"arr": <unix seconds>}`, when public transport alone gets the rider there, where that is at least
+  ten minutes sooner than every route here. Arriving by a time, or the last way, `{"dep": <unix seconds>}`: the latest they
+  can leave by public transport alone, where that is at least ten minutes later than by every route here.
+- `drive`: the driver's whole way: how long, how far, and whether its time came with the request (`road`).
+- The first leg, `h`, is the tremp, from where it starts to where the rider gets off (`to`): `stop` is the stop there, or
+  `near` the stop nearest it, which names the place; neither when it's the destination itself. `detour` (optional) is
+  what it costs the driver, in seconds. `last` (optional) is `1` when a ride on from there is its line's last. `at` is how
+  far along its road the car is when: metres and seconds from its start.
+- 400 for a place outside the timetable's area or a road that isn't one, 404 when there is no way to drive there, 503 when
+  the planner is busy or doesn't answer.
 
 ## Trip links
 

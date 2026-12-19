@@ -117,9 +117,10 @@ object TripEvents {
     }
 
     // When the ride of the step, the one the rider is on or waits for, gets to the stop they get off at, as Kav
-    // estimates it now: as planFailure() counts it for its warning that a change won't work. Aboard, by the bus the
+    // estimates it now (off a tremp too, by where the rider is on its road): as planFailure() counts it for its warning that a change won't work. Aboard, by the bus the
     // rider is on and where they are on its road; waiting, by the ride's live times. null for any other step.
     internal fun alightAt(s: Step?, j: ActiveJourney, fix: Fix?, now: Long): Long? {
+        if (s is Step.Tremp) return uk.noammm.kav.ui.trempOffAt(s.leg, fix, now)
         if (s !is Step.Ride && s !is Step.Wait) return null
         val ride = legOf(s, j.chosen) ?: return null
         val r = j.resolved
@@ -164,6 +165,7 @@ object TripEvents {
             is Step.Walk -> r.stop(s.toStop)?.shown() ?: s.toName
             is Step.Wait -> leg?.let { r.stop(it.fromStop)?.shown() }
             is Step.Ride, is Step.Taxi, is Step.Cycle -> leg?.let { r.stop(it.toStop)?.shown() }
+            is Step.Tremp -> uk.noammm.kav.ui.trempPlace(s.leg, r, s.toLabel)
             is Step.Arrive -> s.label
         }
         JSONObject().put("kind", kind(s)).put("legIndex", legIndex(s, j.trip))
@@ -176,6 +178,7 @@ object TripEvents {
         is Step.Ride -> s.legIndex
         is Step.Taxi -> trip.legs.indexOf(s.leg)
         is Step.Cycle -> trip.legs.indexOf(s.leg)
+        is Step.Tremp -> s.legIndex
         else -> -1
     }
 
@@ -186,6 +189,7 @@ object TripEvents {
         is Step.Walk -> s.leg
         is Step.Taxi -> s.leg
         is Step.Cycle -> s.leg
+        is Step.Tremp -> s.leg
         else -> null
     }
 
@@ -196,6 +200,7 @@ object TripEvents {
         is Step.Ride -> "ride"
         is Step.Taxi -> "taxi"
         is Step.Cycle -> "cycle"
+        is Step.Tremp -> "tremp"
         is Step.Arrive -> "arrive"
         null -> "none"
     }

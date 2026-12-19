@@ -23,7 +23,7 @@ When you pick Kav for live buses, planning or timetables, the app asks Kav's ser
   while Kav is closed;
 - the walk from where you are to an alert's stop, once, when you choose When to leave or Also when to leave for
   that alert: your location and the stop are sent as for a trip you plan;
-- trips between the start and end you plan, and the time;
+- trips between the start and end you plan, and the time; with a tremp, also where the driver is going;
 - the English of a line alert your phone got in Hebrew;
 - the server's status.
 
@@ -69,6 +69,9 @@ you visit:
   stop you board at while a trip, navigation or a line's page is open, at most every ten minutes, with the same cookies.
   The first time for a stop, it's also asked for directions from that stop to one further along the line, which is how
   Kav finds Google's own id for it.
+- **Traffic for a tremp**, only once you turn it on: Google Maps, asked from your phone for the roads the driver can take
+  and how long they take now, without a key or an account, with the same cookies. It gets where the drive starts and ends
+  and, while you're on the way, where you are, at most every five minutes. Never asked when you have no tremp.
 - **Searching for a place**: Google or OpenStreetMap's Photon search, whichever you choose in Settings,
   without a key, an account or cookies. It gets what you typed and the area around you: with private search
   (on by default) only the center of your town, or a place you pick. If your search provider doesn't find a house number,

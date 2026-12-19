@@ -186,6 +186,9 @@ fun PlanHeader(
     onRemoveStop: (Int) -> Unit = {},
     // A place of the way moved, held or by its handle: the start, the stops and the destination, counted from the start, 0.
     onMove: (from: Int, to: Int) -> Unit = { _, _ -> },
+    // Setting up a tremp, where the planner finds where to get off one, and whether the trip has one.
+    onTremp: (() -> Unit)? = null,
+    tremp: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth().animateContentSize(tween(260)).padding(horizontal = K.gap4, vertical = K.gap3)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
@@ -284,6 +287,7 @@ fun PlanHeader(
                     }
                 }
             }
+            if (stops.isEmpty() || onTremp != null) Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
             if (stops.isEmpty()) {
                 // The button turns as the two ends trade places.
                 var turned by remember { mutableFloatStateOf(0f) }
@@ -296,6 +300,8 @@ fun PlanHeader(
                         { turned += 180f; onSwap() }, floating = true, tint = K.text,
                     )
                 }
+            }
+            if (onTremp != null) TrempButton(tremp, onTremp)
             }
         }
     }
@@ -629,7 +635,7 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
             }
         }
         RouteStrip(it, r)
-        DepartureLine(it, r, now, asked)
+        if (it.tremp != null) TrempLines(it, r) else DepartureLine(it, r, now, asked)
         val notes = cardNotes(it, r)
         var noted by remember { mutableStateOf(notes) }
         if (notes.isNotEmpty()) noted = notes
@@ -685,7 +691,7 @@ private fun stripItems(it: Transit.Itinerary): List<StripItem> {
                     out[out.size - 1] = StripItem(Transit.LegKind.WALK, last.minutes + l.minutes, meters = last.meters + l.meters)
                 } else out.add(StripItem(Transit.LegKind.WALK, l.minutes, meters = l.meters))
             }
-            Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE -> {
+            Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.TREMP -> {
                 val alert = it.legs.getOrNull(it.legs.indexOf(l) - 1)
                     ?.takeIf { w -> w.kind == Transit.LegKind.WAIT }?.alertCategory ?: 0
                 out.add(StripItem(l.kind, l.minutes, alert, l, l.meters))
@@ -727,7 +733,7 @@ internal fun StripWalk(minutes: Int, distance: String? = null) {
 
 // A route that is one walk or one ride on a bike: the strip says how far, as the card's time says how long.
 private fun aloneDistance(shown: List<StripItem>): String? =
-    shown.singleOrNull()?.takeIf { it.kind != Transit.LegKind.RIDE && it.kind != Transit.LegKind.TAXI && it.meters > 0 }
+    shown.singleOrNull()?.takeIf { it.kind != Transit.LegKind.RIDE && it.kind != Transit.LegKind.TAXI && it.kind != Transit.LegKind.TREMP && it.meters > 0 }
         ?.let { distanceLabel(it.meters.toDouble()) }
 
 private val PIP_OVERHANG = 5.dp
@@ -768,6 +774,16 @@ internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
                     }
                 }
                 Transit.LegKind.TAXI -> leg.ride?.let { GettPill(it) }
+                Transit.LegKind.TREMP -> Row(
+                    Modifier.height(28.dp).clearAndSetSemantics {
+                        contentDescription = T("Tremp ${leg.minutes} min", "טרמפ ${leg.minutes} דק׳")
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CarGlyph()
+                    Spacer(Modifier.width(4.dp))
+                    Text("${leg.minutes}", fontSize = 14.sp, color = Ink.text)
+                }
                 Transit.LegKind.BIKE -> Row(
                     Modifier.height(28.dp).clearAndSetSemantics {
                         contentDescription = when {

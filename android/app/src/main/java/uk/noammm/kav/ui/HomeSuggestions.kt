@@ -345,7 +345,7 @@ private fun routeSteps(trip: Transit.Itinerary): List<RouteStep> {
                 if (last != null && last.kind == Transit.LegKind.WALK) out[out.lastIndex] = RouteStep(Transit.LegKind.WALK, last.minutes + l.minutes)
                 else out.add(RouteStep(Transit.LegKind.WALK, l.minutes))
             }
-            Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE -> out.add(RouteStep(l.kind, l.minutes, l))
+            Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.TREMP -> out.add(RouteStep(l.kind, l.minutes, l))
             else -> {}
         }
     }
@@ -366,6 +366,7 @@ internal fun orList(items: List<String>) =
 private fun stepSaid(s: RouteStep, r: Transit.Resolved): String = when (s.kind) {
     Transit.LegKind.RIDE -> s.ride?.let { lineDescription(rideType(it, r), orList(rideNumbers(it, r))) }.orEmpty()
     Transit.LegKind.TAXI -> T("Taxi", "מונית")
+    Transit.LegKind.TREMP -> T("Tremp", "טרמפ")
     Transit.LegKind.BIKE -> if (stripShowsMinutes(s.minutes)) T("Cycle ${s.minutes} min", "רכיבה ${s.minutes} דק׳") else T("Cycle", "רכיבה")
     else -> if (stripShowsMinutes(s.minutes)) T("Walk ${s.minutes} min", "הליכה ${s.minutes} דק׳") else T("Walk", "הליכה")
 }
@@ -411,6 +412,7 @@ internal fun RouteLine(route: ActiveJourney) {
                     val glyph = Modifier.alignByBaseline().onTextLine(middle)
                     when (s.kind) {
                         Transit.LegKind.TAXI -> Box(glyph) { ModeGlyph(Mode.TAXI, K.textSecondary, 18.dp * scale) }
+                        Transit.LegKind.TREMP -> Box(glyph) { CarGlyph(K.textSecondary, 18.dp * scale) }
                         Transit.LegKind.BIKE -> Box(glyph) { CycleGlyph(ride, K.textSecondary, 18.dp * scale) }
                         // The trip card's own walk: its walker, and its minutes only where it shows them.
                         else -> Box(glyph) { StripWalk(s.minutes) }

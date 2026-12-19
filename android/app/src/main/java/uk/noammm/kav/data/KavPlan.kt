@@ -196,6 +196,50 @@ object KavPlan {
         return Planned(planned.plan, live(planned.plan.itineraries, planned.resolved))
     }
 
+    // Whether the server that plans finds where to get off a tremp (its status says so; one from before doesn't).
+    var tremps by mutableStateOf(false)
+
+    // better: a place off the driver's way that gets the rider there much sooner, when they were to stay on it.
+    // without: when they get there with no tremp at all, where that is much sooner than by any of these (arriving by a
+    // time, or the last way: the latest they can leave with none, where that is much later); else 0.
+    class TrempPlan(val planned: Planned, val better: Planned?, val without: Long = 0)
+
+    class NoDrive : java.io.IOException("No way to drive there")
+
+    // Where to get off a tremp from one place, whose driver is going to another, to get to a third: the routes from there,
+    // each starting with the tremp. Kav's own planner alone does it. road: the driver's way with today's traffic, where
+    // the rider let Google say it (GoogleRoads).
+    fun tremp(
+        from: Pair<Double, Double>, to: Pair<Double, Double>, driver: Transit.Place, detourMin: Int, whenMs: Long, timeType: Int,
+        routeTypes: List<Int>, stopovers: List<Transit.Place> = emptyList(), road: GoogleRoads.Road? = null, settings: PlanSettings = this.settings,
+    ): TrempPlan {
+        val at = kavPlanner() ?: throw java.io.IOException("no planner answering")
+        val plan = path(from, to, whenMs, timeType, routeTypes, false, stopovers.map { it.lat to it.lon }, stopovers.map { it.stayMin })
+        val later = timeType != Transit.TIME_DEPARTURE || whenMs > clock() + LATER_MS
+        val path = "tremp/" + plan.removePrefix("plan/").replaceFirst("/", String.format(Locale.US, ",%.6f,%.6f/", driver.lat, driver.lon)) +
+            (if (detourMin > 0) "/detour/$detourMin" else "") +
+            (if (road == null) "" else "/road/${if (later) road.slow else road.seconds},${road.encoded()}") + settings.path()
+        val body = try {
+            asked(path, at)
+        } catch (e: java.io.IOException) {
+            if (e.message.orEmpty().contains("404")) throw NoDrive()
+            throw e
+        }
+        val mine = Transit.Tremp(driver.name, driver.lat, driver.lon, detourMin, leaveBy = timeType != Transit.TIME_DEPARTURE)
+        val names = stopovers.map { it.name }
+        val main = parse(body, names, tremp = mine)
+        val better = parse(body, names, tremp = mine, list = "better").takeIf { it.plan.itineraries.isNotEmpty() }
+        saveOperators()
+        return TrempPlan(
+            Planned(main.plan, live(main.plan.itineraries, main.resolved), main.errors),
+            better?.let { Planned(it.plan, live(it.plan.itineraries, it.resolved), it.errors) },
+            JSONObject(body).optJSONObject("without")?.let { it.optLong("arr", it.optLong("dep")) } ?: 0,
+        )
+    }
+
+    // Past this, the road is timed by Google's slow end of its usual range: it says nothing of the traffic later on.
+    private const val LATER_MS = 30 * 60_000L
+
     class NoTimetable : java.io.IOException("Kav's planner has no timetable for that day")
 
     // The server plans a few trips at once and turns the next one away as busy: that one, and one that timed out, is
@@ -262,7 +306,11 @@ object KavPlan {
     // with the same ids never meet each other or the ministry.
     // An extension's plan (not the ministry's) is held to the one message ceiling (PlanChecks.Bounds.CHARS): past it the
     // whole answer is refused.
-    internal fun parse(body: String, stopNames: List<String> = emptyList(), ns: Namespace = Namespace.MINISTRY): Planned {
+    // tremp: whose tremp the routes start with (tremp()); list: which of the answer's lists of routes.
+    internal fun parse(
+        body: String, stopNames: List<String> = emptyList(), ns: Namespace = Namespace.MINISTRY, tremp: Transit.Tremp? = null,
+        list: String = "it",
+    ): Planned {
         val ext = !ns.ministry
         val b = PlanChecks.Bounds
         fun bound(what: String, n: Int, max: Int) { if (ext && n > max) throw IllegalArgumentException("$what: more than $max") }
@@ -307,7 +355,7 @@ object KavPlan {
             }
         }
         val routes = ArrayList<Transit.Itinerary>()
-        val all = o.optJSONArray("it") ?: JSONArray()
+        val all = o.optJSONArray(list) ?: JSONArray()
         for (i in 0 until all.length()) {
             val it = all.getJSONObject(i)
             val legs = ArrayList<Transit.Leg>()
@@ -331,6 +379,18 @@ object KavPlan {
                     "t" -> legs += Transit.Leg(
                         Transit.LegKind.TAXI, dep = dep, arr = arr, meters = l.optInt("m"), shape = shape,
                         taxiPickup = point("from"), taxiDropoff = point("to"),
+                    )
+                    // A tremp, up to where the rider gets off.
+                    "h" -> legs += Transit.Leg(
+                        Transit.LegKind.TREMP, dep = dep, arr = arr, meters = l.optInt("m"), shape = shape,
+                        toStop = l.optString("stop").takeIf { it.isNotEmpty() }?.let(ids::stop) ?: -1,
+                        tremp = (tremp ?: continue).copy(
+                            detour = l.optInt("detour"), last = l.optInt("last") == 1,
+                            near = l.optString("near").takeIf { it.isNotEmpty() }?.let(ids::stop) ?: -1,
+                            at = l.optJSONArray("at").let { a ->
+                                (0 until (a?.length() ?: 0)).mapNotNull { n -> a!!.optJSONArray(n)?.let { it.optInt(0) to it.optInt(1) } }
+                            },
+                        ),
                     )
                     else -> {
                         // The ride and the wait for it, and the same for every other line from that stop to that stop.
