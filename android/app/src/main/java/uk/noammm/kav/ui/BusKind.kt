@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import uk.noammm.kav.data.KavFleet
 
-// One short line on what kind of bus a live bus is (KavFleet), where its plate is shown: what it runs on, its year, its
+// One short line on what kind of bus a live bus is (KavFleet), where its plate is shown: what it runs on, its
 // size and its seats, as the ministry's file of the operators' buses has them; null when the file says nothing of it.
 internal fun busKindWords(b: KavFleet.Bus): String? {
     val power = when (b.power) {
@@ -20,7 +20,7 @@ internal fun busKindWords(b: KavFleet.Bus): String? {
         else -> null
     }
     val body = listOfNotNull(size, b.seats.takeIf { it > 0 }?.let { T("$it seats", "$it מושבים") }).joinToString(", ").ifEmpty { null }
-    return listOfNotNull(power, b.year.takeIf { it > 0 }?.toString(), body).joinToString(" · ").ifEmpty { null }
+    return listOfNotNull(power, body).joinToString(" · ").ifEmpty { null }
         ?.replaceFirstChar { it.uppercaseChar() }
 }
 
