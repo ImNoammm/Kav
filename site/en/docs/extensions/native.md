@@ -122,6 +122,7 @@ declares it too:
 | `kav.provide("board.stops", ...)`, `"board.departures"` | a contribution `board.provide` |
 | `kav.provide("stop.photo", ...)` | a contribution `stop.photo` ([hooks.md](/en/docs/extensions/hooks#stop-photos-stopphoto)) |
 | `kav.prefs()` | `"api": 5` |
+| `kav.onStop(...)` | `"api": 5` |
 | `kav.trips()` | `"api": 5` and a contribution `trips.history` ([hooks.md](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `kav.onTrip(...)` | `"api": 5` and a contribution `trips.follow` (the same) |
 | `kav.widget("next", ...)`, `kav.refreshWidget("next")` | `"api": 5`, a contribution `widget.provide` and the widget `{"id": "next", ...}` under `widgets` ([screens.md](/en/docs/extensions/screens#home-screen-widgets)) |
@@ -178,6 +179,7 @@ class Hello : KavExtension {
 | `switchTrip(change)` | API 5: the trip under way goes on with a route `plan` gave (the same) |
 | `alarm(id, atMillis)` | API 5: wakes Kav at a time, with Kav closed too, and tells `onAlarm` ([below](#alarms-and-files)) |
 | `onAlarm(listener)` | API 5: told each of your alarms by its id (the same) |
+| `onStop(listener)` | API 5: told once when Kav stops calling your code, and why ([below](#the-crash-guard-and-safe-mode)) |
 | `pickFile(types, picked)` | API 5: Android's photo or file picker over Kav's screen; told the file chosen, or `null` (the same) |
 | `capture(captured)` | API 5: a picture of Kav's screen as it shows now and the boxes of its pieces, on the main thread ([below](#over-the-whole-screen)) |
 | `captureBehind(captured)` | API 5: the same, and with it the screen without its pieces (the same) |
@@ -797,8 +799,12 @@ caused it:
   loads. Kav says which extension it turned off and why ("It made Kav close twice"). The rider turns it on again on
   its page in Settings › Extensions; its count starts again.
 - **Switched off, removed or blocked** while Kav runs, your extension stops being called at once: its cards,
-  screens, hooks and map shapes go. What your code started on its own (a thread, a listener) runs until Kav closes,
-  so stop your own work when your views go away.
+  screens, hooks and map shapes go. What your code started on its own (a notification, a thread, a listener) runs
+  until Kav closes, so stop it then. API 5: `kav.onStop { reason -> ... }`, set in `start`, is told once as Kav
+  stops calling you, on a thread of Kav's, with `"off"` (switched off, by the rider or by Kav), `"removed"`,
+  `"blocked"` or `"update"` (a new release replaces this one and starts at once, so it can take over what this one
+  showed). Keep it quick. Kav 5.2.5 and older don't have it: there it throws `NoSuchMethodError` or
+  `AbstractMethodError`, so catch that.
 - **Safe mode** starts Kav with every extension off, so a crash can never leave Kav unable to start. The rider turns
   it on under Settings › Extensions › Options ("Safe mode", from the next time Kav opens), and Kav turns it on by
   itself after closing with an error 3 times within 10 minutes. Your code never loads in safe mode.
