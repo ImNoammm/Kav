@@ -113,6 +113,7 @@ object TripEvents {
             .put("alightAt", alightAt(s, j, fix, now) ?: JSONObject.NULL).put("shown", shown)
         return JSONObject().put("event", event).put("trip", Slots.trip(j.cutTrip(), r)).put("from", j.fromLabel).put("to", j.endLabel())
             .put("step", stepJson).put("steps", stepList(j, steps)).put("eta", journeyArrival(j, steps, step, fix, now))
+            .put("stops", stopsOf(j))
             .apply { if (reason != null) put("reason", reason) }
     }
 
@@ -207,5 +208,16 @@ object TripEvents {
         val shown = uk.noammm.kav.TripBridge.shown?.invoke() ?: -1
         val fix = uk.noammm.kav.TripBridge.fixNow?.invoke()
         Native.tripEvent(json("start", j, step, steps, shown = shown, fix = fix).toString(), only = identity)
+    }
+
+    // The trip's stops on the way, as the rider set them, in order: {"name", "lat", "lon", "stay", "legIndex"}, stay the
+    // minutes there (0 to pass by), legIndex the leg in trip.legs that leaves it, so the ones after a ride are the ones
+    // still ahead of it. Only those the trip still goes to, when its destination changed on the way.
+    internal fun stopsOf(j: ActiveJourney): JSONArray {
+        val trip = j.cutTrip()
+        val visits = trip.legs.indices.filter { trip.legs[it].visit != null }
+        return JSONArray(j.stopovers.take(visits.size).mapIndexed { n, p ->
+            JSONObject().put("name", p.name).put("lat", p.lat).put("lon", p.lon).put("stay", p.stayMin).put("legIndex", visits[n])
+        })
     }
 }

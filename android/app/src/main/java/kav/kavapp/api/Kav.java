@@ -42,7 +42,9 @@ public interface Kav {
      *  for a ride or a wait, when its ride gets to the stop the rider gets off at, as Kav estimates it now (as its
      *  warning that a change won't work does), in seconds since 1970; null for other steps. A trip already under way is
      *  told at once, as "start". Only while the rider allows it on the extension's page; on a thread of Kav's, never the
-     *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
+     *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. Each event
+     *  also has stops: the trip's stops on the way, as the rider set them, each {"name", "lat", "lon", "stay",
+     *  "legIndex"}, legIndex the leg that leaves it. */
     default void onTrip(TripListener listener) {}
 
     /** API 5. A home screen widget's content, for a widget the manifest declares in "widgets" (with a contribution with
@@ -118,9 +120,10 @@ public interface Kav {
     default String pieces() { return "[]"; }
 
     /** API 5. Kav's own trip planner, as Kav's search asks it. query, as JSON text: {"from": [lat, lon], "to": [lat, lon],
-     *  "at", "way", "settings", "modes"}: at in seconds since 1970 (0 or none for now), way "d" to leave at it or "a" to
-     *  get there by it, settings the planner settings' four letters (pace s/n/f, walking l/n/m, changes n/f, time at the
-     *  stop t/n/r; the rider's own by default), modes the route types (all by default). Answers {"routes": [...]}, each
+     *  "at", "way", "settings", "modes", "stops"}: at in seconds since 1970 (0 or none for now), way "d" to leave at it or
+     *  "a" to get there by it, settings the planner settings' four letters (pace s/n/f, walking l/n/m, changes n/f, time at
+     *  the stop t/n/r; the rider's own by default), modes the route types (all by default), stops the stops on the way, at
+     *  most 3, each {"name", "lat", "lon", "stay"}, stay the minutes there (0 to 60, 0 to pass by; none by default). Answers {"routes": [...]}, each
      *  route as route rules get it with a "ref" Kav keeps it by for 15 minutes (for "results.add" and switchTrip); no
      *  routes when it found none; null when the planner can't be reached. It asks the network: never on the main thread,
      *  where it throws. A query that isn't right throws. */
@@ -130,8 +133,8 @@ public interface Kav {
      *  route from here does: change, as JSON text, {"ref", "after", "dep", "arr", "start", "walks"}, after the ride's
      *  index in the trip's legs, dep and arr the trip's own as onTrip gives them, start and walks (optional) the route
      *  laid out as for "results.add". True when it was switched; false for a ref it doesn't know, another trip, a ride
-     *  the rider is past, walks that don't reach the ride in time, stops on the way still ahead, or Kav's screen not
-     *  running. Only while the rider allows following trips; needs a contribution with capability "trips.follow",
+     *  the rider is past, walks that don't reach the ride in time, a route plan() planned through other stops on the way
+     *  than the ones still ahead, or Kav's screen not running. Only while the rider allows following trips; needs a contribution with capability "trips.follow",
      *  without it, it throws. From any thread. */
     default boolean switchTrip(String change) { return false; }
 
