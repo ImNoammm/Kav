@@ -208,6 +208,7 @@ class Hello : KavExtension {
 | `provide(name, hook)` | a hook Kav calls with JSON text and that answers JSON text |
 | `settings()` | the rider's values for your settings, as JSON text (`{}` with none) |
 | `onSettings(changed)` | told each time the rider changes one of your settings, with all of them as JSON text (`null` stops it) |
+| `setSettings(values)` | API 5: changes some of your own settings, as the rider would; all or none ([screens.md](/en/docs/extensions/screens#settings)) |
 | `settingsScreen(screen)` | your own settings view, shown on your extension's page in Settings › Extensions under the settings you declare (or alone) |
 | `pickPlace(picked)` | Kav's own place search over the screen; told the place chosen as JSON text (`{"name", "lat", "lon"}`), or `null` when the rider closed it, on the main thread |
 | `log(text)` | a line in your log |
@@ -1076,6 +1077,13 @@ public interface Kav {
     /** Told each time the rider changes one of its settings, with all of them as settings() gives them, on a thread of
      *  Kav's, never the main one. null stops it. */
     void onSettings(SettingsChanged changed);
+
+    /** API 5. Changes some of its own settings, as JSON text ({"key": value, ...}, keys its manifest declares), as if
+     *  the rider set them on its page: each value as that setting takes it, or none is changed. True when they were
+     *  saved; false when a key isn't declared or a value isn't one its setting takes. Its page shows the new values,
+     *  its log says what changed, and onSettings' listener is told as when the rider changes one. From any thread.
+     *  Kav 5.2.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there). */
+    default boolean setSettings(String values) { return false; }
 
     /** Kav's own place search over the screen, the one the rider plans trips with (suggestions, their saved places, a pick on
      *  the map): told the place chosen, as JSON text ({"name", "lat", "lon"}), or null when the rider closed it. Called
@@ -2157,6 +2165,17 @@ changes one:
 ```kotlin
 kav.onSettings { all -> pins.redraw(JSONObject(all)) }   // all of them, as kav.settings() gives them
 ```
+
+API 5: your code can change your own settings too, for a button of yours such as "Reset speeds":
+
+```kotlin
+val saved = kav.setSettings("""{"run-kmh": 10, "jog-kmh": 8}""")   // keys your manifest declares
+```
+
+Each value must be one its setting takes (a `number` within `min` and `max`, a `choice` one of its options, and so
+on), or none is changed and it answers `false`. Saved, your page shows the new values, your log says what changed,
+and your `onSettings` listener is told, as when the rider changes one. Kav 5.2.5 and older don't have it: there it
+throws `NoSuchMethodError` or `AbstractMethodError`, so catch that.
 
 ### Blocks
 
