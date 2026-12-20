@@ -613,6 +613,12 @@ as Kav's own New route from here does: the legs up to that ride stay, your route
 val switched = kav.switchTrip("""{"ref": "r12", "after": 1, "dep": 1795421100, "arr": 1795422900}""")
 ```
 
+With `"off"`, the rider gets off that ride at an earlier stop of it, and your route goes on from there (plan it from
+that stop): one of the ride's `stopList`, as its `stop` reference, after its first stop and before its last.
+Kav shortens the ride as its own change of destination to a stop along the ride does. It refuses a stop the bus gets
+to in less than a minute by its estimate now (aboard, by where the rider is), too late to tell the rider and for them
+to ask the bus to stop.
+
 `after` is the ride's index in the trip's `legs`, `dep` and `arr` the trip's own as `kav.onTrip` gives them, so a
 trip that changed since is left as it is. `start` and `walks`, both optional, lay the route out first as for
 `results.add` (a run from the stop where the ride ends, say). True when it was switched; false for a `ref` Kav doesn't
