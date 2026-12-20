@@ -261,6 +261,11 @@ internal fun rideGone(
 private fun reachStop(step: Step, waiting: Step.Wait, fix: Fix?, now: Long): Long? {
     if (step === waiting) return now
     val walk = (step as? Step.Walk)?.takeIf { it.toLeg == waiting.legIndex }?.leg ?: return null
+    return walkEnds(walk, fix, now)
+}
+
+// When a rider on a walk gets to its end, at the plan's pace over what is left of it (all of it with no fix).
+internal fun walkEnds(walk: Transit.Leg, fix: Fix?, now: Long): Long {
     val whole = (walk.arr - walk.dep).coerceAtLeast(0)
     val length = if (walk.shape.size >= 2) pathLength(walk.shape) else 0.0
     if (fix == null || length <= 0) return now + whole
