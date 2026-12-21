@@ -1,7 +1,5 @@
 package uk.noammm.kav.ui
 
-import android.icu.util.HebrewCalendar
-import android.icu.util.TimeZone
 import uk.noammm.kav.data.Transit
 import java.time.DayOfWeek
 import java.time.Instant
@@ -15,34 +13,38 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 private val ISRAEL_ZONE: ZoneId = ISRAEL.toZoneId()
+// The Hebrew calendar's first day, HEBREW_EPOCH in server/live.py.
+private val HEBREW_EPOCH: LocalDate = LocalDate.ofEpochDay(-2_092_590)
 
-// Shabbat and the holidays, when public transport mostly stops: the days off in a row a time falls in, or on the
-// afternoon before, when it stops early. shabbat, holiday: which they are (a holiday on Shabbat itself is Shabbat).
-internal class DaysOff(val before: Boolean, private val shabbat: Boolean, private val holiday: Boolean) {
+// Shabbat and the holidays, when most lines stop (some run on: Haifa's, Nazareth's, Eilat's, the cities' weekend lines,
+// shared taxis): the days off in a row a time falls in, or on the afternoon before, when most stop early. shabbat,
+// holiday: which they are (a holiday on Shabbat itself is Shabbat).
+internal class DaysOff(val before: Boolean, val shabbat: Boolean, val holiday: Boolean) {
+    // Never that there is no public transport: only that a search found none, and why that may be.
     val note get() = when {
         shabbat && holiday && before -> T(
-            "Public transport stops early today. Try a time after Shabbat and the holiday end.",
-            "התחבורה הציבורית מסתיימת היום מוקדם. נסו שעה אחרי צאת השבת והחג.",
+            "Most lines stop early before Shabbat and the holiday. Try a time after they end.",
+            "רוב הקווים מסיימים מוקדם לפני השבת והחג. נסו שעה אחרי צאתם.",
         )
         shabbat && holiday -> T(
-            "No public transport during Shabbat and the holiday. Try a time after they end.",
-            "אין תחבורה ציבורית בשבת ובחג. נסו שעה אחרי שהם מסתיימים.",
+            "Most lines don't run on Shabbat and the holiday. Try a time after they end.",
+            "רוב הקווים לא פועלים בשבת ובחג. נסו שעה אחרי צאתם.",
         )
         holiday && before -> T(
-            "Public transport stops early before the holiday. Try a time after the holiday ends.",
-            "בערב חג התחבורה הציבורית מסתיימת מוקדם. נסו שעה אחרי צאת החג.",
+            "Most lines stop early before the holiday. Try a time after it ends.",
+            "רוב הקווים מסיימים מוקדם בערב חג. נסו שעה אחרי צאת החג.",
         )
         holiday -> T(
-            "No public transport during the holiday. Try a time after it ends.",
-            "אין תחבורה ציבורית בחג. נסו שעה אחרי צאת החג.",
+            "Most lines don't run on the holiday. Try a time after it ends.",
+            "רוב הקווים לא פועלים בחג. נסו שעה אחרי צאת החג.",
         )
         before -> T(
-            "Public transport stops early on Fridays. Try a time after Shabbat ends.",
-            "בימי שישי התחבורה הציבורית מסתיימת מוקדם. נסו שעה אחרי צאת השבת.",
+            "Most lines stop early on Fridays. Try a time after Shabbat ends.",
+            "רוב הקווים מסיימים מוקדם ביום שישי. נסו שעה אחרי צאת השבת.",
         )
         else -> T(
-            "No public transport during Shabbat. Try a time after it ends.",
-            "אין תחבורה ציבורית בשבת. נסו שעה אחרי צאת השבת.",
+            "Most lines don't run on Shabbat. Try a time after it ends.",
+            "רוב הקווים לא פועלים בשבת. נסו שעה אחרי צאת השבת.",
         )
     }
 }
@@ -66,20 +68,23 @@ internal fun daysOff(epoch: Long, from: Pair<Double, Double>): DaysOff? {
     )
 }
 
-private fun dayOff(day: LocalDate) = day.dayOfWeek == DayOfWeek.SATURDAY || holiday(day)
+private fun dayOff(day: LocalDate) = day.dayOfWeek == DayOfWeek.SATURDAY || day in holidays(day.year)
 
-// Israel's holidays with no work, the same as holidays() in server/live.py: both days of Rosh Hashana, Yom Kippur,
-// Sukkot's first day, Shmini Atzeret, Pesach's first and seventh days and Shavuot.
-private fun holiday(day: LocalDate): Boolean {
-    val date = HebrewCalendar(TimeZone.getTimeZone(ISRAEL_ZONE.id))
-    date.timeInMillis = day.atTime(12, 0).atZone(ISRAEL_ZONE).toInstant().toEpochMilli()
-    val n = date.get(HebrewCalendar.DAY_OF_MONTH)
-    return when (date.get(HebrewCalendar.MONTH)) {
-        HebrewCalendar.TISHRI -> n == 1 || n == 2 || n == 10 || n == 15 || n == 22
-        HebrewCalendar.NISAN -> n == 15 || n == 21
-        HebrewCalendar.SIVAN -> n == 6
-        else -> false
+// Israel's holidays with no work in a year, as holidays() in server/live.py has them: Pesach's first and seventh days and
+// Shavuot (from 15 Nisan, 163 days before Rosh Hashana), both days of Rosh Hashana, Yom Kippur, Sukkot's first day and
+// Shmini Atzeret.
+internal fun holidays(year: Int): List<LocalDate> =
+    hebrewNewYear(year + 3761).let { autumn -> listOf(-163L, -157L, -113L, 0L, 1L, 9L, 14L, 21L).map(autumn::plusDays) }
+
+// The date of 1 Tishrei of a Hebrew year, by the calendar's own arithmetic, as hebrew_new_year() in server/live.py.
+private fun hebrewNewYear(year: Int): LocalDate {
+    fun elapsed(y: Int): Int {
+        val months = (235 * y - 234) / 19
+        val days = 29 * months + ((12_084L + 13_753L * months) / 25_920L).toInt()
+        return if (3 * (days + 1) % 7 < 3) days + 1 else days
     }
+    val was = elapsed(year - 1); val now = elapsed(year); val next = elapsed(year + 1)
+    return HEBREW_EPOCH.plusDays(now + if (next - now == 356) 2L else if (now - was == 382) 1L else 0L)
 }
 
 // How many degrees below the horizon the sun is at sunset, and at nightfall as server/live.py has it (REST_SUN).

@@ -1068,8 +1068,10 @@ fun DirectionsOnline(model: KavModel) {
                 }
                 shown.isEmpty() -> {
                     tabsRow()
-                    val hid = uk.noammm.kav.ext.Pipeline.hiddenNotice(hiddenRoutes).takeIf { raw.isEmpty() && daysOff?.before != false }
-                    // Every route found was left out by the rider's own rules: that, not "none found".
+                    val hid = uk.noammm.kav.ext.Pipeline.hiddenNotice(hiddenRoutes)
+                        .takeIf { raw.isEmpty() && (daysOff == null || hiddenRoutes.any { it.route.rides.isNotEmpty() }) }
+                    // Every route found was left out by the rider's own rules: that, not "none found", nor Shabbat's reason
+                    // with a ride among them.
                     if (hid != null) {
                         item(key = "hidden-routes") {
                             KavPartRow("results.hidden", hid.count to showHidden, { hiddenArgs(hiddenRoutes) }, listMotion().padding(K.gap4)) { m ->
