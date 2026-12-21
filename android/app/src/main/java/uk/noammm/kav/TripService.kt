@@ -204,6 +204,8 @@ class TripService : Service() {
         RIDING(120_000L, LocationRequestCompat.QUALITY_LOW_POWER),
     }
     private var need = Need.CLOSE
+    // Seconds until the bus waited for leaves, or the ride gets there, as last looked at; 0 on any other step.
+    private var left = 0L
 
     private fun needNow(): Need {
         val close = closeNeed()
@@ -225,13 +227,15 @@ class TripService : Service() {
             is Step.Wait -> {
                 val (ride, wait) = boardingChoice(s.ride, s.wait, journey.chosen[s.legIndex] ?: 0)
                 val due = journey.resolved.departures(ride, wait, now).map { it.timeUtc }.filter { it >= now - 60 }.minOrNull() ?: ride.dep
-                if (due - now > 180) Need.WAITING else Need.CLOSE
+                left = due - now
+                if (left > 180) Need.WAITING else Need.CLOSE
             }
             is Step.Ride -> {
                 val ride = boardingChoice(s.ride, s.wait, journey.chosen[s.legIndex] ?: 0).first
-                if (ride.arr - now > 480) Need.RIDING else Need.CLOSE
+                left = ride.arr - now
+                if (left > 480) Need.RIDING else Need.CLOSE
             }
-            else -> Need.CLOSE
+            else -> { left = 0; Need.CLOSE }
         }
     }
 
@@ -414,9 +418,16 @@ class TripService : Service() {
         private const val TICK_MS = 15_000L
         private const val MIN_GAP_MS = 2_000L
         private const val ALERT_MS = 5_000L
+        private const val REST_S = 480L
 
         private var running: TripService? = null
         val showing get() = running != null
+
+        // The phone's screen is off and nothing of the trip comes for minutes yet: its live times can be asked for less
+        // often, and no alert waits for them.
+        val resting get() = running?.let {
+            it.left > REST_S && it.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
+        } == true
 
         fun show(ctx: Context) {
             running?.let { it.track(); it.post(); return }

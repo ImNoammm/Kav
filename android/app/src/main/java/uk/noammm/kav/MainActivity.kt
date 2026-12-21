@@ -1369,7 +1369,12 @@ private fun Shell(model: KavModel) {
             // A trip Kav planned has its names already, and its live times come from where live locations do; an
             // extension's from its own publisher (KavPlan.live). Any other trip keeps what it was saved with.
             if (!KavPlan.refreshes(journey.trip)) break
-            if (!first) delay(journey.resolved.pollSecs.coerceIn(15, 120) * 1000L)
+            if (!first) {
+                delay(journey.resolved.pollSecs.coerceIn(15, 120) * 1000L)
+                // Up to a minute with the screen off and the next step minutes away; at once when the screen comes on.
+                val asked = android.os.SystemClock.elapsedRealtime()
+                while (TripService.resting && android.os.SystemClock.elapsedRealtime() - asked < REST_POLL_MS) delay(5_000)
+            }
             first = false
             val current = model.activeJourney?.takeIf { it.trip == journey.trip } ?: break
             val refreshed = withContext(Dispatchers.IO) { KavPlan.live(listOf(current.trip), current.resolved, ending = true) }
@@ -2105,6 +2110,9 @@ fun trackLocation(
     if (!any) return {}
     return { active = false; try { LocationManagerCompat.removeUpdates(lm, listener) } catch (_: SecurityException) {} }
 }
+
+// What a trip's live times wait on top of their usual pause while it rests (TripService.resting).
+private const val REST_POLL_MS = 45_000L
 
 // place: where the rider is, for true north (the sensors give magnetic north, about 5 degrees east of it in Israel).
 private const val NORTH_WAIT_MS = 400L
