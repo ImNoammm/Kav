@@ -1,6 +1,8 @@
 package uk.noammm.kav.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -33,7 +35,15 @@ internal object GoogleSession {
     internal fun spent(began: Long, now: Long): Boolean = began > 0 && now - began >= LIFE_MS
 
     fun init(ctx: Context) {
-        if (store == null) store = ctx.applicationContext.getSharedPreferences("google-session", Context.MODE_PRIVATE)
+        if (store != null) return
+        store = ctx.applicationContext.getSharedPreferences("google-session", Context.MODE_PRIVATE)
+        // The phone on a network again: a rest from not reaching Google ends then (connected).
+        runCatching {
+            ctx.applicationContext.getSystemService(ConnectivityManager::class.java)
+                .registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) = connected()
+                })
+        }
     }
 
     private object Jar : CookieJar {
@@ -112,22 +122,31 @@ internal object GoogleSession {
     // Connections already open go on as they were: closed when the proxy changes, so the next request takes the new way.
     fun dropConnections() { if (made.isInitialized()) http.connectionPool.evictAll() }
 
-    // Opens the Maps page once a launch, a first visit's way (no referrer), when Google's session cookie isn't kept.
+    // Opens the Maps page once a launch, a first visit's way (no referrer), when Google's session cookie isn't kept. With
+    // no connection then, it is opened before the next request instead: requests without the cookies get the limited view.
     private fun warm() {
         if (warmed) return
         if (!Jar.has("NID")) runCatching {
             http.newCall(headers(Request.Builder().url(WARM_URL), document = true).build()).execute().use { it.body?.string() }
-        }
+        }.onFailure { return }
         warmed = true
     }
 
-    // A Maps data request, as the page's own script makes it. Null when Google answered with anything but 200.
+    // Google couldn't be asked: no connection, or one lost or too slow before its whole answer came.
+    internal class Unreachable(cause: java.io.IOException) : java.io.IOException("Google can't be reached: ${cause.message}", cause)
+
+    // A Maps data request, as the page's own script makes it. Null when Google answered with anything but 200; throws
+    // Unreachable when its answer didn't come.
     fun get(url: String): String? {
         // After a week: new cookies, from the Maps page opened again, and never on a connection the old ones used.
         if (Jar.renew(System.currentTimeMillis())) { warmed = false; dropConnections() }
         warm()
-        return http.newCall(headers(Request.Builder().url(url), document = false).build()).execute().use { r ->
-            if (r.code != 200) null else r.body?.string()
+        return try {
+            http.newCall(headers(Request.Builder().url(url), document = false).build()).execute().use { r ->
+                if (r.code != 200) null else r.body?.string()
+            }
+        } catch (e: java.io.IOException) {
+            throw Unreachable(e)
         }
     }
 
@@ -154,27 +173,45 @@ internal object GoogleSession {
     }
 
     // One budget for every Google request (alerts, how busy): 2.5 s apart, and none for half an hour after a limited
-    // view or a refusal, which more requests would only prolong.
+    // view or a refusal, which more requests would only prolong. When Google can't be reached, half a minute, then
+    // twice as long each time in a row, to half an hour (MapPack.pause), until it answers or the phone is on a network
+    // again: a short loss of signal costs little, and a network that blocks Google is hardly asked.
     private const val SPACING_MS = 2_500L
     private const val PAUSE_MS = 30 * 60_000L
     private val turn = kotlinx.coroutines.sync.Mutex()
     @Volatile private var lastAsk = 0L
     @Volatile private var pausedUntil = 0L
+    // How many requests in a row couldn't reach Google. 0 while it rests after a refusal.
+    private var unreached = 0
 
     val paused get() = System.currentTimeMillis() < pausedUntil
 
     // Runs one request in its turn. Throws when Google is resting, and starts the rest when the request fails.
     suspend fun <T> spaced(request: () -> T): T = turn.withLock {
-        if (paused) throw java.io.IOException("Google is resting after a limited view")
+        if (paused) throw java.io.IOException("Google is resting")
         val gap = lastAsk + SPACING_MS - System.currentTimeMillis()
         if (gap > 0) kotlinx.coroutines.delay(gap)
         lastAsk = System.currentTimeMillis()
         try {
-            request()
+            request().also { answered() }
         } catch (e: java.io.IOException) {
-            pausedUntil = System.currentTimeMillis() + PAUSE_MS
+            rest(e)
             throw e
         }
+    }
+
+    @Synchronized private fun answered() { unreached = 0 }
+
+    @Synchronized private fun rest(e: java.io.IOException) {
+        unreached = if (e is Unreachable) unreached + 1 else 0
+        pausedUntil = System.currentTimeMillis() + if (unreached > 0) MapPack.pause(unreached) else PAUSE_MS
+    }
+
+    // Ends a rest that came from not reaching Google, never one after a refusal.
+    @Synchronized internal fun connected() {
+        if (unreached == 0) return
+        unreached = 0
+        pausedUntil = 0L
     }
 
     internal fun chromeMajor(ua: String): Int? = Regex("""Chrome/(\d+)\.""").find(ua)?.groupValues?.get(1)?.toIntOrNull()
