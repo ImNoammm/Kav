@@ -220,7 +220,8 @@ fun TripDetailScreen(
                 else model.saveTrip(ctx, ActiveJourney(trip, r, fromLabel, toLabel, stopovers = stopovers))
             },
             onShare = { if (!Actions.take(ctx, "share") { JSONObject().put("trip", Slots.trip(trip, r)) }) sharingOpen = true }, asked = asked,
-            chosen = model.activeJourney?.takeIf { it.trip === trip }?.chosen.orEmpty())
+            chosen = model.activeJourney?.takeIf { it.trip === trip }?.chosen.orEmpty(),
+            left = model.activeJourney?.trip === trip && model.journeyStep > 0)
     }
     androidx.compose.animation.AnimatedContent(
         targetState = Triple(tracking != null, navigating || planFromNavigation, tracking),
@@ -294,11 +295,13 @@ private fun TripDetailBody(
     asked: Long = 0,
     // The line the rider picked for a ride of the trip under way (ActiveJourney), which its time to leave goes by.
     chosen: Map<Int, Int> = emptyMap(),
+    // The trip is under way and the rider has set out: its times stay its own, not a later bus's they no longer need.
+    left: Boolean = false,
     extra: @Composable () -> Unit = {},
 ) {
     // What the trip's parts are told (ExtParts.kt): the trip, as route rules get it.
     val about = { JSONObject().put("trip", Slots.trip(trip, r)) }
-    val later = laterThanPlanned(trip, r, chosen, rememberNow(10_000) / 1000, asked)
+    val later = if (left) null else laterThanPlanned(trip, r, chosen, rememberNow(10_000) / 1000, asked)
     Column(Modifier.fillMaxSize()) {
         KavPart("trip.header", trip, about) {
         Row(
@@ -331,7 +334,7 @@ private fun TripDetailBody(
             }
             KavPart("trip.summary", trip, about) { Summary(trip, r, later) }
             Spacer(Modifier.height(K.gap3))
-            KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, asked, chosen, later) }
+            KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, asked, chosen, later, left) }
             Spacer(Modifier.height(K.gap4))
             extra()
             Spacer(Modifier.height(K.gap4))
@@ -428,6 +431,7 @@ private fun Timeline(
     asked: Long = 0,
     chosen: Map<Int, Int> = emptyMap(),
     later: Later? = null,
+    left: Boolean = false,
 ) {
     val shaped = trip.legs.filter { it.shape.size >= 2 && it.kind != Transit.LegKind.WALK }
     val fares = remember(trip) { rideFares(trip) }
@@ -456,7 +460,7 @@ private fun Timeline(
     ) {
         val start = rememberTripEnd(fromLabel, trip.legs.firstOrNull()?.shape?.firstOrNull())
         Rail(Mark.START, null, walk, node = endNode(start)) {
-            val (time, label) = leaveEndpoint(trip, rememberNow(10_000) / 1000, r, asked, chosen)
+            val (time, label) = leaveEndpoint(trip, rememberNow(10_000) / 1000, r, asked, chosen, left)
             Endpoint(placeLabel(fromLabel), time, label, start)
         }
         var boarded = -1
@@ -729,10 +733,15 @@ internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved, later: L
 // end: the place's tile, as a stop has its photo: a favourite's icon, a place's photo from Google Maps; none for where
 // you are or a pinned spot.
 // The trip's leave time and what it is, as its card says it: "Now" while leaving now still makes the first ride
-// (leavesNow()), else the time to leave at.
+// (leavesNow()), else the time to leave at. left: the rider has set out, so it's the time they had to leave at.
 internal fun leaveEndpoint(
     trip: Transit.Itinerary, now: Long, r: Transit.Resolved? = null, asked: Long = 0, chosen: Map<Int, Int> = emptyMap(),
+    left: Boolean = false,
 ): Pair<String, String> {
+    if (left && r != null) {
+        val at = leavePlan(trip)?.let { leaveAtFor(boardsAt(it, r, chosen), it.walkS) } ?: trip.dep
+        return hm.format(Date(at * 1000)) to T("Leave at", "יציאה בשעה")
+    }
     // A route that begins with a walk goes by the bus's live time less the walk and a margin.
     val leave = if (r != null) leaveTime(trip, r, chosen, now, asked) else null
     if (leave != null) {
