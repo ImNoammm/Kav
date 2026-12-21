@@ -180,6 +180,22 @@ object ExtSettings {
         PageSpecs.Type.COLOR -> (v as? String)?.takeIf { it.isEmpty() || COLOR.matches(it) }?.uppercase()
     }
 
+    // Saves several values at once (Kav.setSettings), all or none: the settings that changed, with their new values, or
+    // null when a key isn't declared or a value isn't valid; nothing is written then.
+    fun writeAll(stateDir: File, decl: PageSpecs.Decl, values: JSONObject): List<Pair<PageSpecs.Setting, Any>>? {
+        val now = read(stateDir, decl)
+        val changed = mutableListOf<Pair<PageSpecs.Setting, Any>>()
+        for (key in values.keys()) {
+            val s = decl.settings.firstOrNull { it.key == key } ?: return null
+            val v = valid(s, values.opt(key)) ?: return null
+            if (valid(s, now.opt(key))?.toString() != v.toString()) changed += s to v
+        }
+        if (changed.isEmpty()) return changed
+        changed.forEach { (s, v) -> now.put(s.key, v) }
+        Files.replace(File(stateDir, FILE), now.toString().toByteArray())
+        return changed
+    }
+
     // Saves one value. False when it isn't valid; nothing is written then.
     fun write(stateDir: File, decl: PageSpecs.Decl, key: String, value: Any): Boolean {
         val s = decl.settings.firstOrNull { it.key == key } ?: return false

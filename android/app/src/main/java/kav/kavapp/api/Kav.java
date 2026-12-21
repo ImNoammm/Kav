@@ -217,6 +217,13 @@ public interface Kav {
      *  Kav's, never the main one. null stops it. */
     void onSettings(SettingsChanged changed);
 
+    /** API 5. Changes some of its own settings, as JSON text ({"key": value, ...}, keys its manifest declares), as if
+     *  the rider set them on its page: each value as that setting takes it, or none is changed. True when they were
+     *  saved; false when a key isn't declared or a value isn't one its setting takes. Its page shows the new values,
+     *  its log says what changed, and onSettings' listener is told as when the rider changes one. From any thread.
+     *  Kav 5.2.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there). */
+    default boolean setSettings(String values) { return false; }
+
     /** Kav's own place search over the screen, the one the rider plans trips with (suggestions, their saved places, a pick on
      *  the map): told the place chosen, as JSON text ({"name", "lat", "lon"}), or null when the rider closed it. Called
      *  from any thread; told on the main thread. */

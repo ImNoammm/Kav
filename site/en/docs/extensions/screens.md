@@ -162,6 +162,17 @@ changes one:
 kav.onSettings { all -> pins.redraw(JSONObject(all)) }   // all of them, as kav.settings() gives them
 ```
 
+API 5: your code can change your own settings too, for a button of yours such as "Reset speeds":
+
+```kotlin
+val saved = kav.setSettings("""{"run-kmh": 10, "jog-kmh": 8}""")   // keys your manifest declares
+```
+
+Each value must be one its setting takes (a `number` within `min` and `max`, a `choice` one of its options, and so
+on), or none is changed and it answers `false`. Saved, your page shows the new values, your log says what changed,
+and your `onSettings` listener is told, as when the rider changes one. Kav 5.2.5 and older don't have it: there it
+throws `NoSuchMethodError` or `AbstractMethodError`, so catch that.
+
 ## Blocks
 
 `kav.ui().blocks(context, json)` turns a block tree into a view drawn with Kav's own components, in its own layout,

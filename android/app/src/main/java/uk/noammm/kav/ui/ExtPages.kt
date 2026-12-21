@@ -337,7 +337,8 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
     val scope = rememberCoroutineScope()
     var decl by remember(identity) { mutableStateOf<PageSpecs.Decl?>(null) }
     var values by remember(identity) { mutableStateOf<org.json.JSONObject?>(null) }
-    LaunchedEffect(identity) {
+    // Read again when anything changed them, the extension's own code too (Kav.setSettings).
+    LaunchedEffect(identity, ExtUi.tick) {
         val h = host()
         decl = io { h.decl(identity) }.getOrNull()
         values = io { h.settings(identity) }.getOrNull()

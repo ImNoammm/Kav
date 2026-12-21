@@ -426,6 +426,21 @@ object Native {
         override fun settings(): String =
             runCatching { ExtSettings.read(hub.registry.stateDir(i.identity), PageSpecs.of(i.manifest)).toString() }.getOrDefault("{}")
         override fun onSettings(changed: Kav.SettingsChanged?) { l.onSettings = changed }
+        // Its own settings changed by its code, as the rider would on its page: saved all or none, said in its log, its
+        // listener told and Kav's screens showing them asked again.
+        override fun setSettings(values: String): Boolean {
+            val dir = hub.registry.stateDir(i.identity) ?: return false
+            val decl = runCatching { PageSpecs.of(i.manifest) }.getOrNull() ?: return false
+            val asked = runCatching { JSONObject(values) }.getOrNull() ?: return false
+            val changed = synchronized(ExtSettings) { ExtSettings.writeAll(dir, decl, asked) } ?: return false
+            if (changed.isEmpty()) return true
+            log(hub, i.identity, "Changed its settings: " + changed.joinToString { (s, v) ->
+                "${s.label.first} ${if (v == JSONObject.NULL) "none" else v}${s.unit.first.takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()}"
+            })
+            settings().let { settingsChanged(i.identity, it) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { uk.noammm.kav.ui.ExtUi.changed() }
+            return true
+        }
         override fun settingsScreen(screen: Kav.Screen?) { l.settingsScreen = screen }
         // The answer comes on the main thread, under the crash guard like any call into its code.
         override fun pickPlace(picked: Kav.Picked) {

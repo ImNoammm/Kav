@@ -193,6 +193,7 @@ class Hello : KavExtension {
 | `provide(name, hook)` | a hook Kav calls with JSON text and that answers JSON text |
 | `settings()` | the rider's values for your settings, as JSON text (`{}` with none) |
 | `onSettings(changed)` | told each time the rider changes one of your settings, with all of them as JSON text (`null` stops it) |
+| `setSettings(values)` | API 5: changes some of your own settings, as the rider would; all or none ([screens.md](/en/docs/extensions/screens#settings)) |
 | `settingsScreen(screen)` | your own settings view, shown on your extension's page in Settings › Extensions under the settings you declare (or alone) |
 | `pickPlace(picked)` | Kav's own place search over the screen; told the place chosen as JSON text (`{"name", "lat", "lon"}`), or `null` when the rider closed it, on the main thread |
 | `log(text)` | a line in your log |
