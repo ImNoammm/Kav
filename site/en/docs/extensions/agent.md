@@ -961,7 +961,9 @@ public interface Kav {
      *  when that bus leaves the stop (its live time when Kav has one), null when canceled; "reach" when either moved
      *  to another minute, right after "eta" and "alight". A trip already under way is
      *  told at once, as "start". Only while the rider allows it on the extension's page; on a thread of Kav's, never the
-     *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
+     *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. Each event
+     *  also has stops: the trip's stops on the way, as the rider set them, each {"name", "lat", "lon", "stay",
+     *  "legIndex"}, legIndex the leg that leaves it. */
     default void onTrip(TripListener listener) {}
 
     /** API 5. Whether the rider has one of the extension's switches on now, on its page in Settings › Extensions: capability
@@ -1046,9 +1048,10 @@ public interface Kav {
     default String pieces() { return "[]"; }
 
     /** API 5. Kav's own trip planner, as Kav's search asks it. query, as JSON text: {"from": [lat, lon], "to": [lat, lon],
-     *  "at", "way", "settings", "modes"}: at in seconds since 1970 (0 or none for now), way "d" to leave at it or "a" to
-     *  get there by it, settings the planner settings' four letters (pace s/n/f, walking l/n/m, changes n/f, time at the
-     *  stop t/n/r; the rider's own by default), modes the route types (all by default). Answers {"routes": [...]}, each
+     *  "at", "way", "settings", "modes", "stops"}: at in seconds since 1970 (0 or none for now), way "d" to leave at it or
+     *  "a" to get there by it, settings the planner settings' four letters (pace s/n/f, walking l/n/m, changes n/f, time at
+     *  the stop t/n/r; the rider's own by default), modes the route types (all by default), stops the stops on the way, at
+     *  most 3, each {"name", "lat", "lon", "stay"}, stay the minutes there (0 to 60, 0 to pass by; none by default). Answers {"routes": [...]}, each
      *  route as route rules get it with a "ref" Kav keeps it by for 15 minutes (for "results.add" and switchTrip); no
      *  routes when it found none; null when the planner can't be reached. It asks the network: never on the main thread,
      *  where it throws. A query that isn't right throws. */
@@ -1058,8 +1061,8 @@ public interface Kav {
      *  route from here does: change, as JSON text, {"ref", "after", "dep", "arr", "start", "walks"}, after the ride's
      *  index in the trip's legs, dep and arr the trip's own as onTrip gives them, start and walks (optional) the route
      *  laid out as for "results.add". True when it was switched; false for a ref it doesn't know, another trip, a ride
-     *  the rider is past, walks that don't reach the ride in time, stops on the way still ahead, or Kav's screen not
-     *  running. Only while the rider allows following trips; needs a contribution with capability "trips.follow",
+     *  the rider is past, walks that don't reach the ride in time, a route plan() planned through other stops on the way
+     *  than the ones still ahead, or Kav's screen not running. Only while the rider allows following trips; needs a contribution with capability "trips.follow",
      *  without it, it throws. From any thread. */
     default boolean switchTrip(String change) { return false; }
 
@@ -1963,7 +1966,8 @@ kav.onTrip { event ->
            {"kind": "wait", "legIndex": 1, "line": "18", "place": "Allenby"},
            {"kind": "ride", "legIndex": 1, "line": "18", "place": "Azrieli Center"},
            {"kind": "walk", "legIndex": -1, "line": null, "place": "Azrieli"},
-           {"kind": "arrive", "legIndex": -1, "line": null, "place": "Azrieli"}]}
+           {"kind": "arrive", "legIndex": -1, "line": null, "place": "Azrieli"}],
+ "stops": []}
 ```
 
 - `event`: `"start"` (the rider started following it, or Kav started again with it under way), `"step"` (the rider
@@ -1996,6 +2000,10 @@ kav.onTrip { event ->
   for other steps), and the `place` the step is about: where the trip starts, the stop a walk goes to, the stop a
   wait boards at, the stop a ride gets off at (a taxi's or a bike's too, when it ends at one), or where the trip ends.
   `null` when it has none.
+- `stops`: the trip's stops on the way, as the rider set them, in order, each `{"name", "lat", "lon", "stay",
+  "legIndex"}`: `stay` the minutes there (`0` to pass by), `legIndex` the leg in `trip.legs` that leaves it, so the
+  ones whose `legIndex` is after a ride are still ahead of it. `[]` for a trip with none. Give the ones still ahead to
+  `kav.plan` for a route `kav.switchTrip` can take.
 - `eta`: when the trip gets there as Kav estimates it now, in seconds since 1970: the trip notification's "Arrive",
   worked out from where the bus is on a ride, otherwise from the plan and the live times Kav has. Kav works it out
   every few seconds in its trip service, and `step.alightAt`, `step.reachAt` and `step.boardAt` with it, so `"eta"`,
@@ -2020,7 +2028,8 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
   (the default) or `"a"` to get there by it. `settings`: the planner settings' four letters, in this order: pace
   (`s` slow, `n` normal, `f` fast), walking (`l` less, `n` normal, `m` more), changes (`n` normal, `f` fewer) and time
   at the stop (`t` tight, `n` normal, `r` relaxed); the rider's own by default. `modes`: the route types to take
-  (all by default).
+  (all by default). `stops`: the stops on the way, at most 3, each `{"name", "lat", "lon", "stay"}`, `stay` the
+  minutes there (0 to 60, `0` to pass by); none by default. The routes go through them as Kav's own search's do.
 - Each route is in the shape route rules get it ([A route](#a-route)), with a `ref`. Kav keeps the route by its
   `ref` for 15 minutes (the last 60 of yours), for `results.add` and `kav.switchTrip`; another extension's `ref` is
   unknown to you. No routes when the planner found none, `null` when it can't be reached. A query that isn't right
@@ -2029,8 +2038,7 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
 **`results.add`: your routes first in Kav's results.** Once Kav's own planner has answered a search and its routes
 are on screen, Kav asks each extension that provides `results.add`, with a contribution of that capability. Its
 routes go first. Kav asks only for its own planner (not an extension's planner, a recent trip an extension planned,
-or a shared trip), and not for a search with stops on the way or for the last departures. The rider's route rules
-judge your routes too.
+or a shared trip), and not for the last departures. The rider's route rules judge your routes too.
 
 ```json
 "contributions": [{"id": "runs", "capability": "results.add"}]
@@ -2048,10 +2056,13 @@ kav.provide("results.add") { input ->
 }
 ```
 
-- Asked `{"query": {"from", "to", "at", "way", "now", "settings", "modes", "reason"}, "routes": [...], "trip"}`:
+- Asked `{"query": {"from", "to", "at", "way", "now", "settings", "modes", "stops", "reason"}, "routes": [...], "trip"}`:
   `routes` are Kav's own, `reason` is `"search"`, or `"replan"` when Kav plans a New route from here for the trip under
   way, which also gives that `trip` (as `kav.onTrip` gives it). For `"replan"`, the first route you answer is the new
   route. `at` is as for `kav.plan`: `0` when the rider searched for now, `now` the time Kav asks, in seconds since 1970.
+  `stops` are the stops on the way still ahead, as the rider set them (`[]` for none): give the query to `kav.plan` as
+  it is and your routes go through them. A route planned through other stops, or none when there are some, is left
+  out, so the rider never loses a stop they asked for.
 - Answered `[{"ref", "start", "walks"}]`: routes from `kav.plan`, at most 3. `start` is when the rider leaves, in
   seconds since 1970 (the route's own by default); `walks` how many seconds each walk before the route's first ride
   takes (the route's own by default; as many as those walks). Kav lays the walks and waits out from `start`, and takes
@@ -2070,8 +2081,9 @@ val switched = kav.switchTrip("""{"ref": "r12", "after": 1, "dep": 1795421100, "
 `after` is the ride's index in the trip's `legs`, `dep` and `arr` the trip's own as `kav.onTrip` gives them, so a
 trip that changed since is left as it is. `start` and `walks`, both optional, lay the route out first as for
 `results.add` (a run from the stop where the ride ends, say). True when it was switched; false for a `ref` Kav doesn't
-know, another trip, a ride the rider is past, walks that don't reach the route's first ride in time, a trip with
-stops on the way still ahead (a route of `kav.plan` goes through none), or Kav's screen not running. Only while the
+know, another trip, a ride the rider is past, walks that don't reach the route's first ride in time, a route planned
+through other stops on the way than the trip's still ahead (plan it with the `stops` of `"replan"`'s query, or the
+places and stays the trip's own steps show), or Kav's screen not running. Only while the
 rider allows following trips, with a `trips.follow` contribution (without it, it throws). From any thread. The
 listener is then told `"replan"`.
 

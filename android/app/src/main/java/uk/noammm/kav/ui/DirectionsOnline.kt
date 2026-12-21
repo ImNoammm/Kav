@@ -586,13 +586,13 @@ fun DirectionsOnline(model: KavModel) {
                 if (!refresh) show()
             }
             // Extensions that add routes (ext/KavPlans.kt) are asked once Kav's own planner's routes are on screen, for a
-            // search without stops on the way; theirs go first, judged by the rider's route rules too.
-            if (link == null && pinned == null && planner == KavPlan.source.key && timeType != Transit.TIME_LAST && stopovers.isEmpty() &&
+            // search with or without stops on the way; theirs go first, judged by the rider's route rules too.
+            if (link == null && pinned == null && planner == KavPlan.source.key && timeType != Transit.TIME_LAST &&
                 planned.isNotEmpty() && failure == null && uk.noammm.kav.ext.KavPlans.wanted()) {
                 if (!refresh) { planning = false; plannedFor = planKey }
                 val kavRoutes = planned
                 // "at" is 0 for a search for now, as in Kav.plan, so an extension can tell it from one for a time picked.
-                val asked = uk.noammm.kav.ext.KavPlans.Query(fromLL, toLL, departAt / 1000, if (q.way == 'a') 'a' else 'd', settings, types)
+                val asked = uk.noammm.kav.ext.KavPlans.Query(fromLL, toLL, departAt / 1000, if (q.way == 'a') 'a' else 'd', settings, types, stopovers)
                 val added = withContext(Dispatchers.IO) {
                     runCatching { uk.noammm.kav.ext.KavPlans.ask("search", asked, q.nowS, kavRoutes.filterNot(res::isTaxiCard), known) }.getOrNull()
                         ?.let { a ->

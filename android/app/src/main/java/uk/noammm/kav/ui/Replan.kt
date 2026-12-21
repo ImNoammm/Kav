@@ -511,9 +511,9 @@ internal fun replanned(journey: ActiveJourney, from: ReplanFrom, routeTypes: Lis
     val planned = KavPlan.plan(from.at, end, from.time * 1000, Transit.TIME_DEPARTURE, routeTypes, false, stopovers, planner)
     val now = System.currentTimeMillis() / 1000
     // On Kav's own planner, an extension that adds routes (ext/KavPlans.kt) may give the new route: theirs come first.
-    val added = if (trip.provider.isNotEmpty() || stopovers.isNotEmpty()) null else runCatching {
+    val added = if (trip.provider.isNotEmpty()) null else runCatching {
         uk.noammm.kav.ext.KavPlans.ask("replan", uk.noammm.kav.ext.KavPlans.Query(from.at, end, if (from.time > 0) from.time else now, 'd',
-            KavPlan.settings, routeTypes), now, planned.plan.laidOut().filterNot(planned.plan::isTaxiCard), planned.resolved,
+            KavPlan.settings, routeTypes, stopovers), now, planned.plan.laidOut().filterNot(planned.plan::isTaxiCard), planned.resolved,
             uk.noammm.kav.ext.Pipeline.routeJson(trip, journey.resolved))
     }.getOrNull()
     val found = added?.routes.orEmpty() + planned.plan.laidOut()
@@ -530,7 +530,8 @@ internal fun replanned(journey: ActiveJourney, from: ReplanFrom, routeTypes: Lis
         c.routes
     }
     val route = routes.firstOrNull { !planned.plan.isTaxiCard(it) && it.legs.isNotEmpty() } ?: return null
-    val next = switched(journey, from, route, resolved, stopovers)
+    // The trip's stops on the way stay all of them, the ones passed too: the legs kept still visit those.
+    val next = switched(journey, from, route, resolved, journey.stopovers.take(visitsDone) + stopovers)
     return next to stepAfterSwitch(next, from, current)
 }
 
