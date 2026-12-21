@@ -223,7 +223,8 @@ fun TripDetailScreen(
                 if (kept != null) model.removeSavedTrip(ctx, kept.id)
                 else model.saveTrip(ctx, ActiveJourney(trip, r, fromLabel, toLabel, stopovers = stopovers))
             },
-            onShare = { if (!Actions.take(ctx, "share") { JSONObject().put("trip", Slots.trip(trip, r)) }) sharingOpen = true }, asked = asked)
+            onShare = { if (!Actions.take(ctx, "share") { JSONObject().put("trip", Slots.trip(trip, r)) }) sharingOpen = true }, asked = asked,
+            chosen = model.activeJourney?.takeIf { it.trip === trip }?.chosen.orEmpty())
     }
     androidx.compose.animation.AnimatedContent(
         targetState = Triple(tracking != null, navigating || planFromNavigation, tracking),
@@ -295,6 +296,8 @@ private fun TripDetailBody(
     saved: Boolean,
     onSave: () -> Unit,
     asked: Long = 0,
+    // The line the rider picked for a ride of the trip under way (ActiveJourney), which its time to leave goes by.
+    chosen: Map<Int, Int> = emptyMap(),
     extra: @Composable () -> Unit = {},
 ) {
     // What the trip's parts are told (ExtParts.kt): the trip, as route rules get it.
@@ -331,7 +334,7 @@ private fun TripDetailBody(
             }
             KavPart("trip.summary", trip, about) { Summary(trip, r) }
             Spacer(Modifier.height(K.gap3))
-            KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, asked) }
+            KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, asked, chosen) }
             Spacer(Modifier.height(K.gap4))
             extra()
             Spacer(Modifier.height(K.gap4))
@@ -426,6 +429,7 @@ private fun Timeline(
     onTrack: (Transit.Leg, Int) -> Unit,
     onReport: (ReportFor) -> Unit,
     asked: Long = 0,
+    chosen: Map<Int, Int> = emptyMap(),
 ) {
     val shaped = trip.legs.filter { it.shape.size >= 2 && it.kind != Transit.LegKind.WALK }
     val fares = remember(trip) { rideFares(trip) }
@@ -454,7 +458,7 @@ private fun Timeline(
     ) {
         val start = rememberTripEnd(fromLabel, trip.legs.firstOrNull()?.shape?.firstOrNull())
         Rail(Mark.START, null, walk, node = endNode(start)) {
-            val (time, label) = leaveEndpoint(trip, System.currentTimeMillis() / 1000, r, asked)
+            val (time, label) = leaveEndpoint(trip, rememberNow(10_000) / 1000, r, asked, chosen)
             Endpoint(placeLabel(fromLabel), time, label, start)
         }
         var boarded = -1
@@ -726,9 +730,11 @@ internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved): Pair<St
 // you are or a pinned spot.
 // The trip's leave time and what it is, as its card says it: "Now" while leaving now still makes the first ride
 // (leavesNow()), else the time to leave at.
-internal fun leaveEndpoint(trip: Transit.Itinerary, now: Long, r: Transit.Resolved? = null, asked: Long = 0): Pair<String, String> {
+internal fun leaveEndpoint(
+    trip: Transit.Itinerary, now: Long, r: Transit.Resolved? = null, asked: Long = 0, chosen: Map<Int, Int> = emptyMap(),
+): Pair<String, String> {
     // A route that begins with a walk goes by the bus's live time less the walk and a margin.
-    val leave = if (r != null) leaveTime(trip, r, emptyMap(), now, asked) else null
+    val leave = if (r != null) leaveTime(trip, r, chosen, now, asked) else null
     if (leave != null) {
         return if (leave.now) T("Now", "עכשיו") to T("Leave", "יציאה")
         else hm.format(Date(leave.at * 1000)) to T("Leave at", "יציאה בשעה")
