@@ -139,7 +139,7 @@ object ExtNative {
             window(c) { done ->
                 BottomSheet(onDismiss = done, pullable = { !scrolled(content) }) {
                     Text(title, style = K.type.title, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap3))
-                    AndroidView({ (content.parent as? ViewGroup)?.removeView(content); content }, Modifier.fillMaxWidth().padding(horizontal = K.gap4))
+                    AndroidView({ (content.parent as? ViewGroup)?.removeView(content); content }, Modifier.fillMaxWidth().clipToBounds().padding(horizontal = K.gap4))
                     Spacer(Modifier.height(K.gap6))
                 }
             }
