@@ -55,6 +55,8 @@ import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.Timetable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 
 import java.util.Calendar
@@ -90,12 +92,15 @@ internal fun lineAlert(r: Transit.Resolved, ride: Transit.Leg?, wait: Transit.Le
 @Composable
 internal fun FreshAlerts(rides: List<Pair<Transit.Leg, Transit.Resolved>> = emptyList()) {
     val shown by androidx.compose.runtime.rememberUpdatedState(rides)
-    LaunchedEffect(T.rtl, RideAlerts.source, RideAlerts.language) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(T.rtl, RideAlerts.source, RideAlerts.language, lifecycle) {
         // Once the screen has come in, so the first ask doesn't share its opening's frames.
         kotlinx.coroutines.delay(900)
-        while (true) {
-            RideAlerts.refresh(shown)
-            kotlinx.coroutines.delay(60_000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                RideAlerts.refresh(shown)
+                kotlinx.coroutines.delay(60_000)
+            }
         }
     }
 }
@@ -106,12 +111,15 @@ internal fun FreshAlerts(rides: List<Pair<Transit.Leg, Transit.Resolved>> = empt
 internal fun FreshCrowd(rides: List<Pair<Transit.Leg, Transit.Resolved>>) {
     if (!uk.noammm.kav.data.GoogleCrowd.enabled && !uk.noammm.kav.data.KavCrowd.enabled) return
     val shown by androidx.compose.runtime.rememberUpdatedState(rides)
-    LaunchedEffect(Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
         kotlinx.coroutines.delay(1_500)
-        while (true) {
-            if (uk.noammm.kav.data.GoogleCrowd.enabled) uk.noammm.kav.data.GoogleCrowd.refresh(shown)
-            if (uk.noammm.kav.data.KavCrowd.enabled) uk.noammm.kav.data.KavCrowd.refresh(shown.mapNotNull { uk.noammm.kav.data.KavPlan.routeOf(it.first.lineId) })
-            kotlinx.coroutines.delay(60_000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                if (uk.noammm.kav.data.GoogleCrowd.enabled) uk.noammm.kav.data.GoogleCrowd.refresh(shown)
+                if (uk.noammm.kav.data.KavCrowd.enabled) uk.noammm.kav.data.KavCrowd.refresh(shown.mapNotNull { uk.noammm.kav.data.KavPlan.routeOf(it.first.lineId) })
+                kotlinx.coroutines.delay(60_000)
+            }
         }
     }
 }
