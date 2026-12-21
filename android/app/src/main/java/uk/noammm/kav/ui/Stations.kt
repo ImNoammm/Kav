@@ -382,10 +382,10 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
 @Composable
 private fun StopNameEditor(stopName: String, given: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(given.orEmpty()) }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    StartDialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap4),
-            verticalArrangement = Arrangement.spacedBy(K.gap3),
+            Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5),
+            verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
             Text(stopName, style = K.type.title)
             KavField(name, { name = SavedStopNames.limit(it) }, T("Name", "שם"), autoFocus = true, ime = ImeAction.Done, onIme = { onSave(name) })

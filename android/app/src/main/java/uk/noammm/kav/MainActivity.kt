@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
@@ -1696,7 +1695,7 @@ internal fun ImportPrompt(model: KavModel) {
     val scope = rememberCoroutineScope()
     uk.noammm.kav.ui.StartDialog(onDismissRequest = { if (!busy) PendingBackup.uri = null }) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.surface1).padding(K.gap5),
+            Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
             Text(T("Import this backup?", "לייבא את הגיבוי הזה?"), style = K.type.title)
@@ -1706,7 +1705,7 @@ internal fun ImportPrompt(model: KavModel) {
                     "It replaces your saved places, trips, searches and settings.",
                     "הוא מחליף את המקומות השמורים, הנסיעות, החיפושים וההגדרות שלכם.",
                 ),
-            ) { said -> Text(said, fontSize = 14.sp, color = if (said == failed) K.critical else K.dim, lineHeight = 20.sp) }
+            ) { said -> Text(said, style = K.type.subhead, color = if (said == failed) K.critical else K.textSecondary) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                 KavButton(
                     T("Cancel", "ביטול"), { if (!busy) PendingBackup.uri = null }, Modifier.weight(1f).heightIn(min = 52.dp),
@@ -1759,13 +1758,13 @@ internal fun LookPrompt(onDone: () -> Unit) {
 // What happens to a trip under way is said only while there is one.
 @Composable
 private fun ExitPrompt(tripKept: Boolean, onStay: () -> Unit, onExit: () -> Unit) {
-    Dialog(onDismissRequest = onStay) {
+    uk.noammm.kav.ui.StartDialog(onDismissRequest = onStay) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.surface1).padding(K.gap5),
+            Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
             Text(T("Exit Kav?", "לצאת מKav?"), style = K.type.title)
-            if (tripKept) Text(T("A trip in progress is kept until you end it.", "נסיעה שמתבצעת נשמרת עד שתסיימו אותה."), fontSize = 14.sp, color = K.dim, lineHeight = 20.sp)
+            if (tripKept) Text(T("A trip in progress is kept until you end it.", "נסיעה שמתבצעת נשמרת עד שתסיימו אותה."), style = K.type.subhead)
             // Back or a tap outside stays; no Stay button beside it (Noam, 27 Nov 2026).
             KavButton(T("Exit", "יציאה"), onExit, wide = true)
         }

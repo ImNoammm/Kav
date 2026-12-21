@@ -41,7 +41,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import uk.noammm.kav.data.Transit
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
@@ -456,10 +455,10 @@ fun FavouriteEditor(
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var icon by remember { mutableStateOf(existing?.icon ?: "star") }
-    Dialog(onDismissRequest = onDismiss) {
+    StartDialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap4),
-            verticalArrangement = Arrangement.spacedBy(K.gap3),
+            Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5),
+            verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
             Text(
                 if (existing == null) T("New favorite", "מועדף חדש") else existing.label,
