@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -58,8 +59,10 @@ fun LiveText(
     morph.ids = inlineContent.keys
     // Each new text starts its change at once, so its first frame still shows the old one.
     val change = remember(text) { Animatable(if (morph.now == null) 1f else 0f) }
+    val ctx = LocalContext.current
     LaunchedEffect(change) {
-        change.animateTo(1f, tween(MORPH_MS, easing = LinearEasing))
+        // With the phone's power saver on, the new words are simply there.
+        if (savingPower(ctx)) change.snapTo(1f) else change.animateTo(1f, tween(MORPH_MS, easing = LinearEasing))
         morph.was = null
         morph.plan = null
     }
@@ -68,7 +71,7 @@ fun LiveText(
         modifier
             .layout { measurable, constraints ->
                 val p = measurable.measure(constraints)
-                val s = morph.size(text, IntSize(p.width, p.height), change.value)
+                val s = morph.size(text, IntSize(p.width, p.height)) { change.value }
                 layout(s.width, s.height) { p.placeRelative(0, 0) }
             }
             .drawWithContent { drawMorph(morph, change.value) },
@@ -113,13 +116,15 @@ private class Morph {
         plan = null
     }
 
-    // The box from where it was when the text changed to the new text's size.
-    fun size(text: AnnotatedString, size: IntSize, t: Float): IntSize {
+    // The box from where it was when the text changed to the new text's size. How far the change has got is read only
+    // when the two differ: read, it lays the text and all around it out again at each frame of the change.
+    fun size(text: AnnotatedString, size: IntSize, t: () -> Float): IntSize {
         if (text != sizedFor) {
             from = shown ?: size
             sizedFor = text
         }
-        val e = FastOutSlowInEasing.transform(t)
+        if (from == size) return size.also { shown = it }
+        val e = FastOutSlowInEasing.transform(t())
         return IntSize(lerp(from.width, size.width, e), lerp(from.height, size.height, e)).also { shown = it }
     }
 }

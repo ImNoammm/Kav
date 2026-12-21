@@ -1603,8 +1603,9 @@ private fun ageSaid(s: Long): String = when {
 private fun RollingDigit(d: Char, style: androidx.compose.ui.text.TextStyle, color: Color, late: Boolean) {
     var last by remember { mutableStateOf(if (late) ' ' else d) }
     val roll = remember(d) { Animatable(if (last == d) 1f else 0f) }
+    val ctx = LocalContext.current
     LaunchedEffect(d) {
-        roll.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+        if (savingPower(ctx)) roll.snapTo(1f) else roll.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
         last = d
     }
     val old = last
