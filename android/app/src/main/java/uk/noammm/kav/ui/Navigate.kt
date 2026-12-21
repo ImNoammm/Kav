@@ -412,10 +412,13 @@ fun NavigateScreen(
     onStop: () -> Unit,
     onExit: () -> Unit = onStop,
     onPlan: () -> Unit = onExit,
+    // The trip's plan lies over the whole of it.
+    covered: Boolean = false,
 ) {
     // With Kav away it doesn't tick, and each new position still has the time as it is then: what follows the rider (a
-    // detour on a walk) goes by it with the screen off too.
-    val now = maxOf(rememberNow(), System.currentTimeMillis()) / 1000
+    // detour on a walk) goes by it with the screen off too. Under the trip's plan or the small window's card nobody sees
+    // the seconds, and what else goes by it here looks every five.
+    val now = maxOf(rememberNow(if (covered || uk.noammm.kav.Pip.active) 5_000L else 1_000L), System.currentTimeMillis()) / 1000
     val journey = model.activeJourney?.takeIf { it.trip === trip }
     val steps = remember(trip, fromLabel, toLabel, journey?.cut) { journey?.steps() ?: buildSteps(trip, fromLabel, toLabel) }
     // The route with a destination changed on the way: what the map draws, the arrival counted down and the bus

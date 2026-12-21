@@ -2278,9 +2278,10 @@ fun TileMap(
         }
     }
     val headingNow by rememberUpdatedState(riderHeading)
-    LaunchedEffect(style, rider != null, inViewport) {
+    val covered = LocalMapCovered.current
+    LaunchedEffect(style, rider != null, inViewport, covered) {
         val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
-        if (rider == null || !inViewport) return@LaunchedEffect
+        if (rider == null || !inViewport || covered) return@LaunchedEffect
         s.ensureKavLayers()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
@@ -2610,8 +2611,9 @@ fun TileMap(
     val mapStarted = lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.STARTED) && inViewport
     val liveActive by rememberUpdatedState(mapStarted)
     val pace = remember(mapView) { MapPace(mapView) }
-    // Under the small trip window's card nobody sees the map.
-    LaunchedEffect(pace) { snapshotFlow { Pip.active }.collect { pace.covered = it } }
+    // Under the small trip window's card, or a page over it all, nobody sees the map.
+    val hidden = covered || Pip.active
+    LaunchedEffect(pace, hidden) { pace.covered = hidden }
     // Any source's features changing is something moving (stirredAt): a glide's step, the rider, lines or marks.
     DisposableEffect(mapView) {
         val changed = MapView.OnSourceChangedListener { stirred() }
@@ -3048,8 +3050,9 @@ fun TileMap(
     }
     if (live?.halos?.isNotEmpty() == true) {
         // The pulse goes on only while the map's screen is started, not on a tab kept behind another, where it would keep
-        // the app drawing frames and setting the halos' size. It goes on from where it stopped, so the halos don't jump.
-        val started = mapStarted
+        // the app drawing frames and setting the halos' size, nor on one nobody sees (hidden). It goes on from where it
+        // stopped, so the halos don't jump.
+        val started = mapStarted && !hidden
         val pulse = remember { PulseClock() }
         LaunchedEffect(style, started) {
             val s = style?.takeIf { it.isFullyLoaded && started } ?: return@LaunchedEffect

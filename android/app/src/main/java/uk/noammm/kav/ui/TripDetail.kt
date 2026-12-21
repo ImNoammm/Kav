@@ -241,12 +241,16 @@ fun TripDetailScreen(
             // Under way, navigation stays as it is under the trip's plan, its map just where it was, and the plan slides
             // over it and away as any screen does.
             underWay -> Box(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalBottomBarInset provides WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()) {
+                // The plan has come in whole and isn't leaving yet: navigation under it isn't seen.
+                var covered by remember { mutableStateOf(false) }
+                CompositionLocalProvider(LocalBottomBarInset provides WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                    LocalMapCovered provides covered) {
                 NavigateScreen(
                     model, trip, r, fromLabel, toLabel,
                     onStop = { if (!Actions.take(ctx, "trip.end") { JSONObject().put("trip", Slots.trip(trip, r)) }) end() },
                     onExit = exitNavigation,
                     onPlan = { if (!Actions.take(ctx, "nav.plan", ::navArgs)) planShown() },
+                    covered = covered,
                 )
                 }
                 androidx.compose.animation.AnimatedVisibility(
@@ -255,6 +259,8 @@ fun TripDetailScreen(
                     exit = backward().initialContentExit,
                 ) {
                     VeilMaps()
+                    val still = transition.currentState == transition.targetState
+                    DisposableEffect(still) { covered = still; onDispose { covered = false } }
                     Box(Modifier.fillMaxSize().background(K.bg)) { plan() }
                 }
             }

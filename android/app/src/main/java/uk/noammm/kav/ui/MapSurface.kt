@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +91,11 @@ internal fun AnimatedVisibilityScope.VeilMaps() {
     val t = transition
     VeilMaps { t.currentState != EnterExitState.Visible || t.targetState != EnterExitState.Visible }
 }
+
+// Whether a page lies over the whole of the maps here (navigation under the trip's plan, a tab under Settings). They stay
+// as they are, to be there at once when it goes, but nothing on them moves by itself: a map nobody sees was drawn as often
+// as the one in front of it.
+internal val LocalMapCovered = compositionLocalOf { false }
 
 // A map's last still frame and where it is, for what draws Kav's own layer where the map's hole is (the glass over a
 // map, the theme's fade): image while the map rests, its plain ground colour while it moves.
