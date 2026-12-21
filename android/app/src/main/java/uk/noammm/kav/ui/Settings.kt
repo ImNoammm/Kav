@@ -852,6 +852,7 @@ internal fun PlanChoices(model: KavModel) {
                 ToggleRow(
                     T("Usual lateness on timetable times", "איחור רגיל ליד זמני הלוח"), Shown.usualLate,
                     { Icon(Icons.Rounded.Schedule, null, tint = toggleInk(Shown.usualLate), modifier = Modifier.size(22.dp)) },
+                    titleMaxLines = 2,
                     info = T(
                         "On a line's stop card, a time with no live position says how late the line usually runs then, from Kav's server.",
                         "בכרטיס התחנה של קו, זמן בלי מיקום חי מראה בכמה הקו מאחר בדרך כלל באותה שעה, לפי השרת של Kav.",
