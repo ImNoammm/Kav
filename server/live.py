@@ -1467,6 +1467,10 @@ wake = threading.Event()
 # train's expected arrival at every station ahead, all the stations in one request.
 TRAINS_EVERY = 60
 TRAINS_KEEP = 300  # lists older than this are left out
+# A train stands at a station until this long after the station's list last had it (note_listed). A list drops a train as
+# it comes in, two to three minutes before it leaves, and by the next station's due time alone it would leave about two
+# minutes early (1,500 stops on 17 and 18 December 2026, by the ministry's positions).
+TRAIN_DWELL = 180
 trains_held = {"asked": 0.0, "at": 0.0, "doc": None, "codes": None, "codes_at": 0.0, "failed": None, "listed": {}}
 
 
@@ -1925,7 +1929,8 @@ def left_station(code, route, first, now):
 # Such positions are left out. A train's times hold, so every answer puts a train where they put it, as the app does
 # on a line's page (KavLive.trainSpot): its time at the first station ahead (Kav's own where it has one, else the
 # stations' lists') moves the timetable's clocks, and the train is that far between the station it last left and the
-# next, in a straight line, the timetable having no track for trains. One that hasn't left its first station is there.
+# next, in a straight line, the timetable having no track for trains. One that hasn't left its first station is there,
+# and one that came into a station stands there until it leaves (TRAIN_DWELL).
 failed_places = {"error": None}
 
 
@@ -1944,6 +1949,7 @@ def train_places(now, doc=None, feed=None):
         monitored = doc["Siri"]["ServiceDelivery"].get("StopMonitoringDelivery") or []
         if isinstance(monitored, dict):
             monitored = [monitored]
+        listed = trains_held.get("listed") or {}
         runs = {}
         for part in monitored:
             for v in part.get("MonitoredStopVisit") or []:
@@ -1984,6 +1990,17 @@ def train_places(now, doc=None, feed=None):
             # There at that time, now at the latest: a station's list has a train until a minute before it comes.
             k, due = found
             when = [max(due, now) + c - clocks[k - 1] for c in clocks]
+            # The station before has dropped it, so it has come in there: it stands there until its time to leave,
+            # TRAIN_DWELL after that station's list last had it at the earliest, and its times run on from then.
+            came = max(listed.get((c, route, first), 0) for c in same_station(codes[k - 2])) if k >= 3 else 0
+            if came and when[k - 2] < came + TRAIN_DWELL:
+                late = came + TRAIN_DWELL - when[k - 2]
+                when = when[:k - 2] + [w + late for w in when[k - 2:]]
+            if came and now < when[k - 2]:
+                at = station(codes[k - 2])
+                if at is not None:
+                    places[journey] = (key, round(at[0], 6), round(at[1], 6), None, True, going)
+                continue
             ahead = next(i for i, w in enumerate(when) if w >= now)
             if ahead == 0:
                 at = station(codes[0])
