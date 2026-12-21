@@ -334,7 +334,7 @@ internal fun PayCard(modifier: Modifier, showPay: Boolean) {
             T("Pay for a ride", "תשלום על נסיעה"),
             subtitle = when {
                 action -> T("Action required", "נדרשת פעולה")
-                offer -> T("Set up paying with Rav-Pass", "הגדרת תשלום עם רב-פס")
+                offer -> T("Set up paying with ${PayApp.current.label()}", "הגדרת תשלום עם ${PayApp.current.he}")
                 else -> null
             },
             subtitleColor = if (action) K.problem else K.accentInk,
