@@ -2515,11 +2515,11 @@ internal fun openTimetableLineOwn(model: KavModel, route: Int, stop: Int) {
 // The time, every second, while its screen shows: a tab behind another, or Kav away, doesn't tick.
 @Composable
 @android.annotation.SuppressLint("ProduceStateDoesNotAssignValue")
-internal fun rememberNow(): Long {
+internal fun rememberNow(everyMs: Long = 1000): Long {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     return produceState(System.currentTimeMillis(), lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            while (true) { value = System.currentTimeMillis(); delay(1000) }
+            while (true) { value = System.currentTimeMillis(); delay(everyMs) }
         }
     }.value
 }

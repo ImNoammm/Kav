@@ -829,7 +829,7 @@ private fun BoardCard(
     asked: Long = 0,
     summary: @Composable ColumnScope.() -> Unit = {},
 ) {
-    val now = System.currentTimeMillis() / 1000
+    val now = rememberNow(10_000) / 1000
     val all = Transit.boardingOptions(ride, wait)
     // Each line's next departures, which its row shows, and by which the lines are ordered (boardingOrder).
     val depsOf = all.map { (option, boarding) ->

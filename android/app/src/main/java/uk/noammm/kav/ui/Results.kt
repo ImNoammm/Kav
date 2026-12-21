@@ -588,7 +588,7 @@ fun depMark(d: Transit.Departure): DepMark = when {
 // was for, which its departures start from (cardDepartures()).
 @Composable
 fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, footer: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
-    val now = System.currentTimeMillis() / 1000
+    val now = rememberNow(10_000) / 1000
     // What comes in after the card (live departures, alerts, tags) grows it in place instead of in one jump.
     Column(
         Modifier.fillMaxWidth()
