@@ -75,6 +75,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Schedule
 import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.RiderProxy
 import uk.noammm.kav.data.GoogleCrowd
@@ -850,7 +851,7 @@ internal fun PlanChoices(model: KavModel) {
             row {
                 ToggleRow(
                     T("Usual lateness on timetable times", "איחור רגיל ליד זמני הלוח"), Shown.usualLate,
-                    { Icon(Icons.Rounded.NewReleases, null, tint = toggleInk(Shown.usualLate), modifier = Modifier.size(22.dp)) },
+                    { Icon(Icons.Rounded.Schedule, null, tint = toggleInk(Shown.usualLate), modifier = Modifier.size(22.dp)) },
                     info = T(
                         "On a line's stop card, a time with no live position says how late the line usually runs then, from Kav's server.",
                         "בכרטיס התחנה של קו, זמן בלי מיקום חי מראה בכמה הקו מאחר בדרך כלל באותה שעה, לפי השרת של Kav.",
