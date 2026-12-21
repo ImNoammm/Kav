@@ -722,7 +722,7 @@ fun NavigateScreen(
                     verticalAlignment = Alignment.Bottom,
                     beyondViewportPageCount = 1,
                 ) { page ->
-                    Column(Modifier.fillMaxWidth().onSizeChanged { pageHeights[page] = it.height }.animateContentSize()) {
+                    Column(Modifier.fillMaxWidth().onSizeChanged { pageHeights[page] = it.height }.animateContentSize(spring(dampingRatio = 1f, stiffness = 500f))) {
                         CurrentStepButton(page, currentStep, shown = page == pager.targetPage, modifier = Modifier.touched(cards, page to 0)) { stepTapped(currentStep) }
                         Box(Modifier.touched(cards, page to 1)) {
                             KavPart("nav.card", page to (page == currentStep), { tripArgs().put("step", page).put("current", currentStep) }) {
