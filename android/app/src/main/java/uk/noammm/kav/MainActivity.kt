@@ -1482,7 +1482,9 @@ private fun Shell(model: KavModel) {
     LaunchedEffect(mapShown) {
         if (mapShown) tripMapKept = true else { delay(MAP_SENSORS_KEPT_MS); tripMapKept = false }
     }
-    val headingWanted = model.navigating || tripMapKept || model.tab == Tab.Live || model.homeMapShown
+    // Settings lies over the whole of the tab it was opened on: no map there is seen.
+    var underSettings by remember { mutableStateOf(false) }
+    val headingWanted = !underSettings && (model.navigating || tripMapKept || model.tab == Tab.Live || model.homeMapShown)
     var headingKept by remember { mutableStateOf(false) }
     LaunchedEffect(headingWanted) {
         if (headingWanted) headingKept = true else { delay(MAP_SENSORS_KEPT_MS); headingKept = false }
@@ -1572,7 +1574,7 @@ private fun Shell(model: KavModel) {
             start = pad.calculateStartPadding(direction), top = pad.calculateTopPadding(),
             end = pad.calculateEndPadding(direction),
         ).fillMaxSize().clipUnderTopBar()) {
-        CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+        CompositionLocalProvider(LocalLiquidBackdrop provides null, uk.noammm.kav.ui.LocalMapCovered provides underSettings) {
             // Only the tabs feed the bar's glass.
             Box(Modifier.fillMaxSize()
                 .then(if (K.liquid && liquid != null && StreetViewer.open == null) Modifier.liquidSource(liquid) else Modifier)) {
@@ -1602,7 +1604,9 @@ private fun Shell(model: KavModel) {
             LaunchedEffect(Unit) { delay(500); settingsReady = true }
             val settingsSlide = remember { androidx.compose.animation.core.Animatable(1f) }
             LaunchedEffect(model.settingsOpen) {
+                underSettings = false
                 settingsSlide.animateTo(if (model.settingsOpen) 0f else 1f, tween(300))
+                underSettings = model.settingsOpen
             }
             if (settingsReady || model.settingsOpen) {
                 TabLifecycle(model.settingsOpen) {
