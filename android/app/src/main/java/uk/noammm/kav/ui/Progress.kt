@@ -407,7 +407,7 @@ private fun done(
             val reached = live != null && (ride.shape.size < 2 ||
                 RideAlong.of(ride, live.lat to live.lon) > pathLength(ride.shape) - REACHED_M - slack)
             (live != null && ride.shape.isNotEmpty() && reached && live.distanceTo(ride.shape.last()) < 60 + slack) ||
-                if (live != null && target != null) reached && live.distanceTo(target) < 45 + slack else now >= ride.arr + 60
+                if (live != null && target != null) reached && live.distanceTo(target) < 45 + slack else now >= r.alightAt(ride) + 60
         }
         is Step.Taxi -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
         is Step.Cycle -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
