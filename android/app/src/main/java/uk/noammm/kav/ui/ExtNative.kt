@@ -2,6 +2,7 @@ package uk.noammm.kav.ui
 
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Typeface
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -16,9 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -134,13 +138,17 @@ object ExtNative {
 
         override fun sheet(c: Context, title: String, content: View) {
             window(c) { done ->
-                BottomSheet(onDismiss = done) {
+                BottomSheet(onDismiss = done, pullable = { !scrolled(content) }) {
                     Text(title, style = K.type.title, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap3))
-                    AndroidView({ (content.parent as? ViewGroup)?.removeView(content); content }, Modifier.fillMaxWidth().padding(horizontal = K.gap4))
+                    AndroidView({ (content.parent as? ViewGroup)?.removeView(content); content }, Modifier.fillMaxWidth().clipToBounds().padding(horizontal = K.gap4))
                     Spacer(Modifier.height(K.gap6))
                 }
             }
         }
+
+        // Whether any of it is scrolled down from its top.
+        private fun scrolled(v: View): Boolean =
+            v.canScrollVertically(-1) || (v is ViewGroup && (0 until v.childCount).any { scrolled(v.getChildAt(it)) })
 
         override fun dialog(c: Context, title: String, text: String, confirm: String, onConfirm: Runnable) {
             window(c) { done ->
@@ -161,7 +169,26 @@ object ExtNative {
         private fun window(c: Context, content: @Composable (done: () -> Unit) -> Unit) {
             val a = c as? ComponentActivity ?: throw IllegalArgumentException("a sheet or dialog needs the screen's context")
             val d = Dialog(a, android.R.style.Theme_Translucent_NoTitleBar)
-            val v = ComposeView(a).apply { setContent { content { d.dismiss() } } }
+            // Under the system's bars with their icons as the screen's, as Kav's own sheets are: this theme paints them black.
+            d.window?.let { w ->
+                WindowCompat.setDecorFitsSystemWindows(w, false)
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                w.statusBarColor = android.graphics.Color.TRANSPARENT
+                w.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
+                // As the activity's own: the sheet itself rises over the keyboard, and the window isn't moved up as well.
+                w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                val screen = WindowCompat.getInsetsController(a.window, a.window.decorView)
+                WindowCompat.getInsetsController(w, w.decorView).run {
+                    isAppearanceLightStatusBars = screen.isAppearanceLightStatusBars
+                    isAppearanceLightNavigationBars = screen.isAppearanceLightNavigationBars
+                }
+            }
+            // Laid out in Kav's direction, as MainActivity does, not the phone's: a window of its own takes the phone's.
+            val v = ComposeView(a).apply { setContent {
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides
+                    if (T.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr) { content { d.dismiss() } }
+            } }
             d.setContentView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             d.window?.decorView?.let { w -> w.setViewTreeLifecycleOwner(a); w.setViewTreeViewModelStoreOwner(a); w.setViewTreeSavedStateRegistryOwner(a) }
             d.show()
@@ -201,6 +228,11 @@ object ExtNative {
             "subhead" -> K.type.subhead; "caption" -> K.type.caption
             else -> null
         }?.fontSize?.value ?: 0f
+
+        // Found by Compose itself, as for Kav's own text, so a theme's font, a variable font's weights and the bold made
+        // for a font of a single weight are the same in an extension's views.
+        override fun typeface(c: Context, weight: Int): Typeface =
+            createFontFamilyResolver(c).resolve(K.font, FontWeight(weight.coerceIn(1, 1000))).value as? Typeface ?: Typeface.DEFAULT
     }
 }
 
@@ -286,8 +318,11 @@ internal fun NativeScreen(model: KavModel, identity: String, title: String, page
                 // The scaffold draws the tab bar over tabs, so reserve its measured area instead of letting it
                 // cover the bottom of the extension's own scroller. With the keyboard up, use the larger cover.
                 val bottom = maxOf(LocalBottomBarInset.current, bottomCover())
+                val frame = remember { arrayOfNulls<View>(1) }
+                TopOnTap(model, uk.noammm.kav.Tab.Ext) { frame[0]?.let(::scrollToTop) }
                 AndroidView(factory = { c ->
                     FrameLayout(c).apply {
+                        frame[0] = this
                         // AndroidView does not clip its native content by default.
                         outlineProvider = ViewOutlineProvider.BOUNDS
                         clipToOutline = true
@@ -299,5 +334,17 @@ internal fun NativeScreen(model: KavModel, identity: String, title: String, page
                     .padding(start = K.gap4, end = K.gap4, bottom = bottom).clipToBounds())
             }
         }
+    }
+}
+
+// What an extension's own view has scrolled down, back to its top: Android's scrolling views, the outermost of each. One
+// that keeps its place some other way stays where it is.
+private fun scrollToTop(v: View) {
+    when {
+        !v.isShown -> {}
+        v is android.widget.AbsListView -> v.smoothScrollToPositionFromTop(0, 0)
+        v is android.widget.ScrollView && v.scrollY > 0 -> v.smoothScrollTo(0, 0)
+        v is android.webkit.WebView && v.scrollY > 0 -> android.animation.ObjectAnimator.ofInt(v, "scrollY", 0).start()
+        v is ViewGroup -> for (i in 0 until v.childCount) scrollToTop(v.getChildAt(i))
     }
 }

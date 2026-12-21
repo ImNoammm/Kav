@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +49,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
@@ -61,6 +66,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.*
+import kotlinx.coroutines.launch
 
 val LocalBottomBarInset = compositionLocalOf { 0.dp }
 
@@ -1027,6 +1033,9 @@ fun BottomSheet(
     onDismiss: () -> Unit,
     scrolls: Boolean = false,
     animateSize: Boolean = true,
+    // Whether it can be pulled down by its content too, not only by its grabber: asked as a finger starts down on it,
+    // false while the content itself is scrolled and goes back up with that finger. null for the grabber only.
+    pullable: (() -> Boolean)? = null,
     content: @Composable ColumnScope.(close: (then: () -> Unit) -> Unit) -> Unit,
 ) {
     val state = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
@@ -1045,6 +1054,11 @@ fun BottomSheet(
     // otherwise it springs back.
     var pulled by remember { mutableFloatStateOf(0f) }
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
+    val letGo: suspend (Float) -> Unit = { speed ->
+        if (pulled > far || speed > 1500f) close(onDismiss)
+        else androidx.compose.animation.core.animate(pulled, 0f, speed, spring(dampingRatio = 1f, stiffness = 500f)) { v, _ -> pulled = v }
+    }
+    val scope = rememberCoroutineScope()
     androidx.compose.animation.AnimatedVisibility(
         state,
         enter = androidx.compose.animation.EnterTransition.None,
@@ -1074,6 +1088,32 @@ fun BottomSheet(
                             androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutLinearInEasing),
                         ) { it },
                     )
+                    // Before the offset, so the finger's way down is measured from a place that stays still. Seen in the
+                    // first pass, before the content: a scrolling view in it takes every move it gets, also at its top.
+                    .then(if (pullable == null) Modifier else Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                            var moved = androidx.compose.ui.geometry.Offset.Zero
+                            var pulling = false
+                            var lifted = false
+                            while (true) {
+                                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed) { lifted = true; break }
+                                if (!pulling) {
+                                    moved += c.positionChange()
+                                    if (moved.getDistance() < viewConfiguration.touchSlop) continue
+                                    // Down more than sideways, with the content at its top; else the content has the finger.
+                                    if (moved.y <= abs(moved.x) || !pullable()) break
+                                    pulling = true
+                                    pulled += (moved.y - viewConfiguration.touchSlop).coerceAtLeast(0f)
+                                } else pulled = (pulled + c.positionChange().y).coerceAtLeast(0f)
+                                speed.addPosition(c.uptimeMillis, c.position)
+                                c.consume()
+                            }
+                            if (pulling) scope.launch { letGo(if (lifted) speed.calculateVelocity().y else 0f) }
+                        }
+                    })
                     .offset { androidx.compose.ui.unit.IntOffset(0, pulled.roundToInt()) }
                     // Never under the status bar: a sheet taller than the screen scrolls inside itself (scrolls).
                     .statusBarsPadding()
@@ -1087,10 +1127,7 @@ fun BottomSheet(
                     Modifier.fillMaxWidth().height(24.dp).draggable(
                         androidx.compose.foundation.gestures.rememberDraggableState { d -> pulled = (pulled + d).coerceAtLeast(0f) },
                         androidx.compose.foundation.gestures.Orientation.Vertical,
-                        onDragStopped = { speed ->
-                            if (pulled > far || speed > 1500f) close(onDismiss)
-                            else androidx.compose.animation.core.animate(pulled, 0f, speed, spring(dampingRatio = 1f, stiffness = 500f)) { v, _ -> pulled = v }
-                        },
+                        onDragStopped = { speed -> letGo(speed) },
                     ),
                     contentAlignment = Alignment.Center,
                 ) {

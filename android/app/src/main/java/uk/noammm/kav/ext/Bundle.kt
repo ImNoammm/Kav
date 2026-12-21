@@ -3,14 +3,15 @@ package uk.noammm.kav.ext
 import org.json.JSONObject
 
 // A bundle (.kavb): every extension of one source in one zip, as its GitHub Release carries it or the rider picks it
-// on the phone. bundle.json ({"format": 1, "name": "...", "icon": "icon.png"}, the name and icon optional) and one folder
-// per extension, named as its manifest names it, holding its manifest.json, its dex and its own files. Nothing else at
-// the top but the icon: the source's own picture, a PNG or JPEG within SourceImages' limits.
+// on the phone. bundle.json ({"format": 1, "name": "...", "nameHe": "...", "icon": "icon.png"}, the names and icon
+// optional; nameHe is the name for a rider who has Kav in Hebrew) and one folder per extension, named as its manifest
+// names it, holding its manifest.json, its dex and its own files. Nothing else at the top but the icon: the source's own
+// picture, a PNG or JPEG within SourceImages' limits.
 //
 // Read whole and checked before anything is written (Archive's limits, each manifest's rules, each extension's dex where
 // its manifest says). One without Android code (a JavaScript one, or one with none) is kept in the list, marked older:
 // it shows, with why, and can't be switched on.
-class Bundle(val name: String, val sha256: String, val extensions: List<Ext>, val icon: ByteArray? = null) {
+class Bundle(val name: String, val sha256: String, val extensions: List<Ext>, val icon: ByteArray? = null, val nameHe: String = "") {
     // sha256: a digest of the extension's own files, so an update replaces only what changed.
     class Ext(val name: String, val manifest: Manifest, val files: Map<String, ByteArray>, val sha256: String) {
         val older get() = manifest.older
@@ -39,7 +40,7 @@ class Bundle(val name: String, val sha256: String, val extensions: List<Ext>, va
                 val own = names.associate { it.substringAfter('/') to files.getValue(it) }
                 ext(folder, own)
             }
-            return Bundle(Names.clean(head.optString("name"), 64), digest, exts, icon)
+            return Bundle(Names.clean(head.optString("name"), 64), digest, exts, icon, Names.clean(head.optString("nameHe"), 64))
         }
 
         private fun ext(folder: String, files: Map<String, ByteArray>): Ext {

@@ -1,4 +1,4 @@
-<p align="left"><sub><a href="README.en.md">English</a></sub></p>
+<p align="left"><a href="README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/buttons/language-en-dark.png"><img alt="English" src=".github/buttons/language-en-light.png" height="36"></picture></a></p>
 
 <p align="center">
   <img src=".github/icon.png" width="96" alt="Kav">

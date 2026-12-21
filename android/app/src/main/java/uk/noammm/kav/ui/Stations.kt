@@ -135,6 +135,7 @@ suspend fun warmStops(net: Net, here: Pair<Double, Double>?) {
 @Composable
 private fun StationList(model: KavModel, net: Net, list: StationListState) {
     val listState = list.scroll
+    TopOnTap(model, uk.noammm.kav.Tab.Stations) { listState.animateScrollToItem(0) }
     val ctx = LocalContext.current
     var q by model::stopQuery
     var locating by remember { mutableStateOf(false) }
