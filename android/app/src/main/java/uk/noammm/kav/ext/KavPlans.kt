@@ -13,12 +13,13 @@ import uk.noammm.kav.ui.isFresh
 // Kav's own planner for an extension (Kav.plan), and its routes put first in Kav's own results (the hook "results.add").
 //
 // Kav.plan asks Kav's planner as Kav's search does, through the stops on the way it's given, and answers each route as
-// route rules get it with a "ref". Kav keeps
-// the route by it for KEEP_S, the last MOST of each extension, so the extension can give it back (results.add,
-// Kav.switchTrip); a ref of another extension's is unknown to it.
+// route rules get it with a "ref". Kav keeps the route by it for KEEP_S, the last MOST of each extension, so the extension
+// can give it back (results.add, Kav.switchTrip); a ref of another extension's is unknown to it.
 //
 // results.add: once Kav's own planner has answered a search (not an extension's planner, a recent trip an extension
-// planned or a shared trip) and its routes are on screen, each extension that provides it is asked:
+// planned or a shared trip) and its routes are on screen, each extension that provides it is asked, on a search or trip
+// with stops on the way only one whose contribution says "stops": true (one made before Kav gave them would answer routes
+// that skip them):
 //   asked:    {"query": {"from": [lat, lon], "to", "at", "way", "now", "settings", "modes", "stops", "reason"}, "routes":
 //              [Kav's], "trip"}: reason "search", or "replan" for Kav's New route from here, which also gives the trip under
 //              way; at 0 for a search for now; stops the stops on the way still ahead, as the rider set them
@@ -76,7 +77,7 @@ object KavPlans {
         require(way == "d" || way == "a") { "way is \"d\" or \"a\"" }
         val modes = o.optJSONArray("modes")?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: ALL_MODES
         val letters = o.optString("settings").takeIf { it.isNotEmpty() }
-        val stops = o.optJSONArray("stops")?.let { a ->
+        val stops = (if (o.isNull("stops")) null else o.optJSONArray("stops") ?: throw IllegalArgumentException("stops is a list"))?.let { a ->
             require(a.length() <= uk.noammm.kav.data.LegByLeg.MAX_STOPS) { "stops has at most ${uk.noammm.kav.data.LegByLeg.MAX_STOPS}" }
             (0 until a.length()).map { i ->
                 val s = a.optJSONObject(i) ?: throw IllegalArgumentException("each stop is {\"name\", \"lat\", \"lon\", \"stay\"}")
@@ -104,6 +105,30 @@ object KavPlans {
 
     // The same spot, give or take rounding.
     private const val SAME_STOP_M = 10.0
+
+    // A route an extension gives back, for a trip from one place to another through these stops on the way: null unless it
+    // was planned through those same stops and starts and ends there. The stops keep the names the rider sees.
+    internal fun fitting(k: Kept, from: Pair<Double, Double>?, to: Pair<Double, Double>?, stops: List<Transit.Place>): Kept? {
+        val legs = k.route.legs
+        if (!sameStops(k.stops, stops) || legs.count { it.visit != null } != stops.size) return null
+        fun near(a: Pair<Double, Double>?, b: Pair<Double, Double>?) =
+            a == null || b == null || uk.noammm.kav.ui.metres(a.first, a.second, b.first, b.second) <= SAME_PLACE_M
+        if (!near(startOf(k.route, k.resolved), from) || !near(endOf(k.route, k.resolved), to)) return null
+        if (stops.isEmpty()) return k
+        var n = 0
+        val named = legs.map { l -> l.visit?.let { v -> l.copy(visit = v.copy(place = stops[n++].name)) } ?: l }
+        return Kept(k.route.with(legs = named), k.resolved, k.at, k.stops)
+    }
+
+    // How far from where the trip goes on, or ends, a route may start or end and still be for that trip: the other side of a
+    // station or a junction.
+    private const val SAME_PLACE_M = 500.0
+
+    // Where a route starts and ends, as far as it says.
+    private fun startOf(t: Transit.Itinerary, r: Transit.Resolved) =
+        t.legs.firstNotNullOfOrNull { it.shape.firstOrNull() ?: r.stop(it.fromStop)?.point }
+    private fun endOf(t: Transit.Itinerary, r: Transit.Resolved) =
+        t.legs.asReversed().firstNotNullOfOrNull { it.shape.lastOrNull() ?: r.stop(it.toStop)?.point }
 
     private val ALL_MODES = listOf(0, 1, 2, 3, 4, 5, 6, 7)
 
@@ -133,25 +158,32 @@ object KavPlans {
         val legs = k.route.legs.toMutableList()
         val first = legs.indexOfFirst { it.kind == Transit.LegKind.RIDE }
         if (first < 0) return null
+        // Through a stop on the way before its first ride: only as it was planned, as nothing says how the stay would move.
+        if (start == null && walks == null && (0 until first).any { legs[it].visit != null }) return k.route.takeIf { it.dep >= nowS - 60 }
         if ((0 until first).any { (legs[it].kind != Transit.LegKind.WALK && legs[it].kind != Transit.LegKind.WAIT) || legs[it].visit != null }) return null
         val access = (0 until first).filter { legs[it].kind == Transit.LegKind.WALK }
-        if (walks != null && (walks.size != access.size || walks.any { it < 0 })) return null
+        if (walks != null && (walks.size != access.size || walks.any { it !in 0..DAY_S })) return null
         fun walkS(j: Int): Long = walks?.get(access.indexOf(j)) ?: (legs[j].arr - legs[j].dep).coerceAtLeast(0)
         val at0 = start ?: k.route.dep
         val boards = Pipeline.liveDep(legs[first], k.resolved) ?: legs[first].dep
-        if (at0 < nowS - 60 || at0 + access.sumOf(::walkS) > boards) return null
+        if (at0 < nowS - 60 || access.sumOf(::walkS) > boards - at0) return null
         Pipeline.place(legs, 0, first, at0, legs[first].dep, ::walkS)
         return k.route.with(legs = legs, dep = legs.first().dep, tags = k.route.tags - KavPlan.LIKELY_MISSED)
     }
 
-    // An extension's answer read: its routes laid out, at most MOST_ADDED, and the details they need. Only routes planned
-    // through the search's stops on the way: one that skips a stop the rider asked for is left out. Null for one Kav
+    // No walk to a ride is longer than a day.
+    private const val DAY_S = 86_400L
+
+    // An extension's answer read: its routes laid out, at most MOST_ADDED, and the details they need. Only routes for the
+    // search asked (fitting): one that skips a stop the rider asked for, or goes elsewhere, is left out. Null for one Kav
     // can't read.
-    internal fun read(identity: String, text: String, nowS: Long, stops: List<Transit.Place> = emptyList()): List<Kept>? = runCatching {
+    internal fun read(
+        identity: String, text: String, nowS: Long, from: Pair<Double, Double>? = null, to: Pair<Double, Double>? = null,
+        stops: List<Transit.Place> = emptyList(),
+    ): List<Kept>? = runCatching {
         val a = JSONArray(text)
         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
-            val k = kept(identity, o.optString("ref"), nowS)?.takeIf { sameStops(it.stops, stops) } ?: return@mapNotNull null
-            given(k, o, nowS)
+            kept(identity, o.optString("ref"), nowS)?.let { fitting(it, from, to, stops) }?.let { given(it, o, nowS) }
         }.take(MOST_ADDED)
     }.getOrNull()
 
@@ -162,12 +194,14 @@ object KavPlans {
         return laidOut(k, start, walks, nowS)?.let { Kept(it, k.resolved, k.at, k.stops) }
     }
 
-    // Whether any extension switched on would add routes: only then is the question put together.
-    fun wanted(): Boolean = holders().isNotEmpty()
+    // Whether any extension switched on would add routes: only then is the question put together. stops: the search has stops
+    // on the way.
+    fun wanted(stops: Boolean): Boolean = holders(stops).isNotEmpty()
 
-    // Of those that provide it, the extensions switched on, the one switched on last first.
-    private fun holders(): List<String> {
-        val on = Hooks.offered(ADD).map { it.first.identity }.toSet()
+    // Of those that provide it, the extensions switched on, the one switched on last first; with stops on the way, only
+    // those that know of them.
+    private fun holders(stops: Boolean): List<String> {
+        val on = Hooks.offered(ADD).filter { !stops || it.second.stops }.map { it.first.identity }.toSet()
         return Native.providing(ADD).filter { it.first in on }.sortedByDescending { it.second }.map { it.first }
     }
 
@@ -178,7 +212,7 @@ object KavPlans {
     fun ask(
         reason: String, q: Query, nowS: Long, routes: List<Transit.Itinerary>, r: Transit.Resolved, trip: JSONObject? = null,
     ): Added? {
-        val who = holders()
+        val who = holders(q.stops.isNotEmpty())
         if (who.isEmpty()) return null
         val asked = JSONObject()
             .put("query", JSONObject().put("from", JSONArray().put(q.from.first).put(q.from.second))
@@ -189,41 +223,42 @@ object KavPlans {
             .toString()
         val answers = arrayOfNulls<List<Kept>>(who.size)
         who.mapIndexed { n, id ->
-            Thread({ answers[n] = Native.hook(id, ADD, asked, ASK_MS)?.getOrNull()?.let { read(id, it, nowS, q.stops) } }, "kav-results-add").apply { isDaemon = true; start() }
+            Thread({ answers[n] = Native.hook(id, ADD, asked, ASK_MS)?.getOrNull()?.let { read(id, it, nowS, q.from, q.to, q.stops) } }, "kav-results-add").apply { isDaemon = true; start() }
         }.forEach { it.join(ASK_MS + 1_000) }
         val all = answers.filterNotNull().flatten()
         if (all.isEmpty()) return null
         return Added(all.map { it.route }, all.fold(r) { a, k -> merged(a, k.resolved) })
     }
 
-    // Kav.switchTrip: {"ref", "after", "dep", "arr", "start", "walks"}. The trip under way goes on with the route, from where
+    // Kav.switchTrip: {"ref", "after", "dep", "arr", "start", "walks", "off"}. The trip under way goes on with the route, from where
     // its ride at leg index after ends: the legs up to that ride kept, the route after them, as Kav's own New route from here
     // does. With start or walks, the route is laid out by them first, as for results.add.
     // dep and arr are the trip's own as trip events give them, so a trip changed since is left as it is. False when it
     // wasn't switched: no such route of this extension's, no trip under way or another one, a ride the rider is past, a
-    // route planned through other stops on the way than the ones still ahead, or Kav's screen isn't running.
+    // route for another trip (from or to elsewhere, or through other stops on the way than the ones still ahead), one whose
+    // first ride the rider can't make from there, or Kav's screen isn't running.
     fun switchTrip(identity: String, o: JSONObject, nowS: Long): Boolean {
         val k = kept(identity, o.optString("ref"), nowS)?.let { if (o.has("start") || o.has("walks")) given(it, o, nowS) else it }
             ?: return false
         val (journey, step) = uk.noammm.kav.TripBridge.journey?.invoke() ?: return false
+        val fix = uk.noammm.kav.TripBridge.fixNow?.invoke()
         // With "off", the ride is left at that earlier stop of it, and the route goes on from there.
-        val off = o.optString("off").takeIf { it.isNotEmpty() }
-        val from = if (off == null) journey
-            else gettingOffAt(journey, step, o.optInt("after", -1), off, uk.noammm.kav.TripBridge.fixNow?.invoke(), nowS) ?: return false
-        val (next, at) = switched(from, step, k, o.optInt("after", -1), o.optLong("dep"), o.optLong("arr")) ?: return false
+        val off = if (o.isNull("off")) null else o.getString("off")
+        val from = if (off == null) journey else gettingOffAt(journey, step, o.optInt("after", -1), off, fix, nowS) ?: return false
+        val (next, at) = switched(from, step, k, o.optInt("after", -1), o.optLong("dep"), o.optLong("arr"), fix, nowS) ?: return false
         // The trip as it was kept, not the copy with the shorter ride, opens the journey it became.
         val kept = if (off == null) next else next.copy(before = journey.before + journey.trip)
         return onMain { uk.noammm.kav.TripBridge.switchTo?.invoke(journey, kept, at) == true }
     }
 
     internal fun switched(
-        journey: uk.noammm.kav.ActiveJourney, step: Int, k: Kept, after: Int, dep: Long, arr: Long,
+        journey: uk.noammm.kav.ActiveJourney, step: Int, given: Kept, after: Int, dep: Long, arr: Long,
+        fix: uk.noammm.kav.ui.Fix? = null, nowS: Long = 0,
     ): Pair<uk.noammm.kav.ActiveJourney, Int>? {
         // The trip as its events tell it, with a destination changed on the way.
         val trip = journey.cutTrip()
         if (trip.dep != dep || trip.arr != arr) return null
         val ride = trip.legs.getOrNull(after)?.takeIf { it.kind == Transit.LegKind.RIDE } ?: return null
-        if (k.route.legs.none { it.kind == Transit.LegKind.RIDE }) return null
         val steps = journey.steps()
         // Past that ride already (on a walk or ride after it, or there): the rider isn't where the route starts.
         fun leg(s: uk.noammm.kav.ui.Step): Int = when (s) {
@@ -233,14 +268,32 @@ object KavPlans {
         }
         if (steps.take(step + 1).any { leg(it) > after }) return null
         val at = ride.shape.lastOrNull() ?: journey.resolved.stop(ride.toStop)?.point ?: return null
-        val from = uk.noammm.kav.ui.ReplanFrom(at, k.route.dep.coerceAtLeast(1), after + 1, after + 1)
         // The stops on the way still ahead, as New route from here counts them: the route must go through those, as the rider
-        // set them, or the trip would lose one. The ones already passed stay the trip's.
+        // set them, or the trip would lose one. The ones already passed stay the trip's. A trip whose list doesn't match its
+        // legs is left as it is.
         val done = trip.legs.take(after + 1).count { it.visit != null }
-        val ahead = journey.stopovers.drop(done).take((trip.legs.count { it.visit != null } - done).coerceAtLeast(0))
-        if (!sameStops(k.stops, ahead)) return null
+        val visits = trip.legs.count { it.visit != null }
+        if (if (journey.cut == null) journey.stopovers.size != visits else journey.stopovers.size < visits) return null
+        val ahead = journey.stopovers.take(visits).drop(done)
+        val k = fitting(given, at, endOf(trip, journey.resolved), ahead) ?: return null
+        if (!makes(journey, steps, step, after, k, fix, nowS)) return null
+        val from = uk.noammm.kav.ui.ReplanFrom(at, k.route.dep.coerceAtLeast(1), after + 1, after + 1)
         val next = uk.noammm.kav.ui.switched(journey, from, k.route, k.resolved, journey.stopovers.take(done) + ahead)
         return next to uk.noammm.kav.ui.stepAfterSwitch(next, from, step)
+    }
+
+    // Whether the rider can still make the route's first ride from where the trip's ride at leg index after ends, by Kav's
+    // estimate of getting there now and the route's own walks: as Kav judges a change (CHANGE_LATE_S), so it never goes on
+    // with a route it would at once warn about. False for a route with no ride.
+    private fun makes(
+        journey: uk.noammm.kav.ActiveJourney, steps: List<uk.noammm.kav.ui.Step>, step: Int, after: Int, k: Kept, fix: uk.noammm.kav.ui.Fix?, nowS: Long,
+    ): Boolean {
+        val first = k.route.legs.firstOrNull { it.kind == Transit.LegKind.RIDE } ?: return false
+        val before = k.route.legs.takeWhile { it !== first }.filter { it.kind != Transit.LegKind.WAIT }.sumOf { (it.arr - it.dep).coerceAtLeast(0) }
+        val riding = steps.firstOrNull { it is uk.noammm.kav.ui.Step.Ride && it.legIndex == after } ?: return false
+        val there = TripEvents.alightAt(riding, journey, fix.takeIf { steps.getOrNull(step) === riding }, nowS) ?: return false
+        val leaves = Pipeline.liveDep(first, k.resolved) ?: first.dep
+        return leaves + uk.noammm.kav.ui.CHANGE_LATE_S >= maxOf(there, nowS) + before
     }
 
     private fun onMain(run: () -> Boolean): Boolean {
@@ -278,7 +331,8 @@ object KavPlans {
         val line = uk.noammm.kav.ui.boardingChoice(cut, null, pick).first
         if (line.toStop != on.stops[i]) return null
         val leg = if (cut.toStop == on.stops[i]) cut else line.copy(alternatives = cut.alternatives)
-        return journey.copy(trip = trip.with(legs = trip.legs.toMutableList().also { it[after] = leg }), cut = null)
+        return journey.copy(trip = trip.with(legs = trip.legs.toMutableList().also { it[after] = leg }),
+            stopovers = journey.stopovers.take(trip.legs.count { it.visit != null }), cut = null)
     }
 
     // How long before the bus gets to the stop the rider is to get off at instead it may still be asked for: time to see it

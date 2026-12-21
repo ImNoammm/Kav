@@ -585,10 +585,10 @@ fun DirectionsOnline(model: KavModel) {
                 else { planned = checked.routes; note = { rulesSaid(checked) }; hidden = checked.hiddenRoutes }
                 if (!refresh) show()
             }
-            // Extensions that add routes (ext/KavPlans.kt) are asked once Kav's own planner's routes are on screen, for a
-            // search with or without stops on the way; theirs go first, judged by the rider's route rules too.
+            // Extensions that add routes (ext/KavPlans.kt) are asked once Kav's own planner's routes are on screen; theirs go
+            // first, judged by the rider's route rules too.
             if (link == null && pinned == null && planner == KavPlan.source.key && timeType != Transit.TIME_LAST &&
-                planned.isNotEmpty() && failure == null && uk.noammm.kav.ext.KavPlans.wanted()) {
+                planned.isNotEmpty() && failure == null && uk.noammm.kav.ext.KavPlans.wanted(stopovers.isNotEmpty())) {
                 if (!refresh) { planning = false; plannedFor = planKey }
                 val kavRoutes = planned
                 // "at" is 0 for a search for now, as in Kav.plan, so an extension can tell it from one for a time picked.
