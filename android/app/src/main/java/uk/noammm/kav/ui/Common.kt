@@ -820,9 +820,9 @@ private fun DetourStopMark(net: uk.noammm.kav.data.Net?, stop: Int?, added: Bool
     }
 }
 
-private fun alertWindow(a: RideAlerts.Notice): String? {
-    val day = java.text.SimpleDateFormat("d MMM, $CLOCK", T.locale).apply { timeZone = ISRAEL }
-    fun at(t: Long) = day.format(java.util.Date(t * 1000))
+internal fun alertWindow(a: RideAlerts.Notice): String? {
+    val day = java.text.SimpleDateFormat("d MMM", T.locale).apply { timeZone = ISRAEL }
+    fun at(t: Long) = java.util.Date(t * 1000).let { day.format(it) + ", " + clockFormat().format(it) }
     return when {
         a.activeFrom > 0 && a.activeTo > 0 -> T("${at(a.activeFrom)} to ${at(a.activeTo)}", "${at(a.activeFrom)} עד ${at(a.activeTo)}")
         a.activeFrom > 0 -> T("From ${at(a.activeFrom)}", "מ-${at(a.activeFrom)}")
