@@ -2130,8 +2130,9 @@ fun TileMap(
         LaunchedEffect(drawn, resumed) {
             if (!drawn || !resumed) return@LaunchedEffect
             val surface = mapView.findSurface() ?: return@LaunchedEffect
-            val changed = booleanArrayOf(true)
-            val frame = MapView.OnDidFinishRenderingFrameListener { _, _, _ -> changed[0] = true }
+            // Whether it has drawn since the last still, and drawn with pieces of it still to come.
+            val changed = booleanArrayOf(true, true)
+            val frame = MapView.OnDidFinishRenderingFrameListener { fully, _, _ -> changed[0] = true; if (!fully) changed[1] = true }
             mapView.addOnDidFinishRenderingFrameListener(frame)
             try {
                 // A whole still once the map rests, for what stands in for it while its page comes or goes (MapVeil) or its
@@ -2146,8 +2147,10 @@ fun TileMap(
                     val now = android.os.SystemClock.uptimeMillis()
                     if (cameraMoves.intValue != seen) { seen = cameraMoves.intValue; movedAt = now; wholeAt = -1L }
                     val resting = now - movedAt >= STILL_REST_MS && !touching.value
-                    if (resting && (wholeAt < 0 || changed[0] && now - wholeAt >= STILL_EVERY_MS)) {
-                        changed[0] = false
+                    // With only the halos' pulse moving since the last one, that one still does for a good while.
+                    val every = if (changed[1] || stirredAt + REST_AFTER_MS >= wholeAt) STILL_EVERY_MS else STILL_PULSE_MS
+                    if (resting && (wholeAt < 0 || changed[0] && now - wholeAt >= every)) {
+                        changed[0] = false; changed[1] = false
                         still.take(surface, still.size.width, still.size.height)?.let { still.image = it }
                         wholeAt = now
                     }
@@ -3503,9 +3506,11 @@ fun TileMap(
     }
 }
 
-// How long a map on its own surface rests before its still is taken, and how often it's taken again at rest.
+// How long a map on its own surface rests before its still is taken, and how often it's taken again at rest: while
+// something on it changes, and while only its halos pulse.
 private const val STILL_REST_MS = 250L
 private const val STILL_EVERY_MS = 1_000L
+private const val STILL_PULSE_MS = 10_000L
 
 // The halos' pulse, rememberLivePulse's curve (0.85 to 1.35 and back, 1.4 s each way), by the time it has run.
 // More halos than this on a map and they stop pulsing (TileMap).
