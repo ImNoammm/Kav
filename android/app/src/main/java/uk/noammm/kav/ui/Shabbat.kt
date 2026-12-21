@@ -24,27 +24,27 @@ internal class DaysOff(val before: Boolean, val shabbat: Boolean, val holiday: B
     val note get() = when {
         shabbat && holiday && before -> T(
             "Most lines stop early before Shabbat and the holiday. Try a time after they end.",
-            "רוב הקווים מסיימים מוקדם לפני השבת והחג. נסו שעה אחרי צאתם.",
+            "רוב הקווים מסיימים מוקדם לפני השבת והחג. בחרו שעה שאחרי צאתם.",
         )
         shabbat && holiday -> T(
             "Most lines don't run on Shabbat and the holiday. Try a time after they end.",
-            "רוב הקווים לא פועלים בשבת ובחג. נסו שעה אחרי צאתם.",
+            "רוב הקווים לא פועלים בשבת ובחג. בחרו שעה שאחרי צאתם.",
         )
         holiday && before -> T(
             "Most lines stop early before the holiday. Try a time after it ends.",
-            "רוב הקווים מסיימים מוקדם בערב חג. נסו שעה אחרי צאת החג.",
+            "רוב הקווים מסיימים מוקדם בערב חג. בחרו שעה שאחרי צאת החג.",
         )
         holiday -> T(
             "Most lines don't run on the holiday. Try a time after it ends.",
-            "רוב הקווים לא פועלים בחג. נסו שעה אחרי צאת החג.",
+            "רוב הקווים לא פועלים בחג. בחרו שעה שאחרי צאת החג.",
         )
         before -> T(
             "Most lines stop early on Fridays. Try a time after Shabbat ends.",
-            "רוב הקווים מסיימים מוקדם ביום שישי. נסו שעה אחרי צאת השבת.",
+            "רוב הקווים מסיימים מוקדם ביום שישי. בחרו שעה שאחרי צאת השבת.",
         )
         else -> T(
             "Most lines don't run on Shabbat. Try a time after it ends.",
-            "רוב הקווים לא פועלים בשבת. נסו שעה אחרי צאת השבת.",
+            "רוב הקווים לא פועלים בשבת. בחרו שעה שאחרי צאת השבת.",
         )
     }
 }
