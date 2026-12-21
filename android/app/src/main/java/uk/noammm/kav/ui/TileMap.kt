@@ -3553,7 +3553,7 @@ fun MapWarmUp(here: Pair<Double, Double>?) {
     val tall = if (step == 2) 190.dp else 210.dp
     Box(
         Modifier
-            // Under the screen: where it isn't left of it (below), it lay unseen over its top and took the taps there.
+            // Under the screen, as an unseen view still takes taps: on Android 17 it isn't left of the screen (below).
             .zIndex(-1f)
             .layout { measurable, constraints ->
                 val p = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(
