@@ -10,6 +10,9 @@ class KavApp : Application() {
         // The rider's payment app, once for every part of Kav in this process (the ticket reader, the quick settings tile
         // and the ticket's notification run without Kav's screens); choosing another updates it (PayApp.choose).
         uk.noammm.kav.ui.PayApp.refresh(this)
+        // Their language and clock too: started for one of them alone, Kav would name the ticket in English and in 24 hours.
+        uk.noammm.kav.ui.T.lang = Prefs.lang(this)
+        uk.noammm.kav.ui.Shown.twelveHour = Prefs.twelveHour(this)
         // Debug builds only: a test block list's address and key first, as ExtApp.start makes the hub at once (since the
         // Home body, ExtShown) and the hub keeps the key it was made with (src/debug, Fixtures.kt).
         if (BuildConfig.DEBUG) runCatching {
