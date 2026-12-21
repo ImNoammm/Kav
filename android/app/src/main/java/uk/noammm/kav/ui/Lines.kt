@@ -690,7 +690,7 @@ private fun leadSections(
     return out
 }
 
-private fun operatorLabel(name: String): String = when (name) {
+internal fun operatorLabel(name: String): String = when (name) {
     "סבבוס" -> T("Sababus", "סבבוס")
     "רכבת ישראל" -> T("Israel Railways", "רכבת ישראל")
     "כרמלית" -> T("Carmelit", "כרמלית")

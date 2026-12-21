@@ -113,7 +113,7 @@ fun LiveLocationScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 r.agencyName(agency)?.let {
-                    Text(it, fontSize = 12.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(operatorLabel(it), fontSize = 12.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
