@@ -305,7 +305,7 @@ fun FavouriteStrip(
                             ) { onRemove?.invoke(f) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = null, tint = K.bg, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = T("Remove ${f.label}", "הסרת ${f.label}"), tint = K.bg, modifier = Modifier.size(14.dp))
                     }
                 }
             }

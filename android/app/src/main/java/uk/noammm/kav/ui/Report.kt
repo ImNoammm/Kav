@@ -1341,7 +1341,7 @@ private fun Photos(d: Draft) {
                         Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).clip(CircleShape).background(K.bg.copy(alpha = .8f))
                             .clickable(role = Role.Button, onClickLabel = T("Remove", "הסרה")) { d.photos = d.photos - p; p.file.delete() },
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Close, contentDescription = null, tint = K.text, modifier = Modifier.size(16.dp)) }
+                    ) { Icon(Icons.Rounded.Close, contentDescription = T("Remove", "הסרה"), tint = K.text, modifier = Modifier.size(16.dp)) }
                 } }
             }
             repeat(working) {
@@ -1355,7 +1355,7 @@ private fun Photos(d: Draft) {
                         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Add, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(28.dp)) }
+            ) { Icon(Icons.Rounded.Add, contentDescription = T("Add photos", "הוספת תמונות"), tint = K.textSecondary, modifier = Modifier.size(28.dp)) }
         }
         Under(null, T("Up to 4. The ministry's form takes photos, not video or sound.", "עד 4. הטופס של משרד התחבורה מקבל תמונות, לא וידאו או הקלטות."))
     }
