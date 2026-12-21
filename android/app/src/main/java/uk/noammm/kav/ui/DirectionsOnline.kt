@@ -237,9 +237,9 @@ fun DirectionsOnline(model: KavModel) {
     var linkTrip by remember { mutableStateOf<List<TripLink.Ride>?>(null) }
     // The recent trip opened, whose planner plans it again when it was an extension.
     var recent by remember { mutableStateOf<RecentTrip?>(null) }
-    // The latest route's rides, when it's opened after its first bus left: planned again for now on the planner chosen,
+    // The latest route or a saved trip, when it's opened after its first bus left: planned again for now on the planner chosen,
     // it opens on the soonest departure of the same lines, else on the list of routes.
-    var againTrip by remember { mutableStateOf<List<TripLink.Ride>?>(null) }
+    var againTrip by remember { mutableStateOf<Transit.Itinerary?>(null) }
     var openingLink by remember { mutableStateOf(false) }
     var linkError by remember { mutableStateOf<(() -> String)?>(null) }
     var lastLink by remember { mutableStateOf<TripLink.Plan?>(null) }
@@ -368,7 +368,7 @@ fun DirectionsOnline(model: KavModel) {
             // Planned again by the planner that planned it, when that was an extension (as a recent trip is).
             recent = RecentTrip(from, to, 0L, journey.stopovers, journey.trip.provider)
             departAt = 0L; timeType = Transit.TIME_DEPARTURE
-            againTrip = journey.trip.rides.map { TripLink.Ride(it.lineId, it.tripId, it.dep) }
+            againTrip = journey.trip
             showResults = true
         }
     }
@@ -638,7 +638,7 @@ fun DirectionsOnline(model: KavModel) {
             val named = linkTrip
             val again = againTrip
             val match = named?.let { raw.firstOrNull { exactTrip(it, named) } ?: raw.firstOrNull { sameLines(it, named) } }
-                ?: again?.let { raw.filter { sameLines(it, again) }.minByOrNull { it.dep } }
+                ?: again?.let { raw.filter { sharesLines(it, again) }.minByOrNull { it.dep } }
             val fromName = fromPlace?.name ?: hereName()
             val toName = toPlace?.name ?: T("Destination", "יעד")
             if (match != null) {
@@ -1331,6 +1331,15 @@ internal fun sameLines(candidate: Transit.Itinerary, named: List<TripLink.Ride>)
     val rides = candidate.rides
     if (named.isEmpty() || rides.size != named.size) return false
     return named.indices.all { i -> named[i].lineId in rides[i].lineChoices }
+}
+
+// The same route as a kept one: each ride by a line both can take. The planner makes whichever line leaves first a
+// ride's own, so the kept ride's own line is often missing from the same ride an hour later.
+internal fun sharesLines(candidate: Transit.Itinerary, kept: Transit.Itinerary): Boolean {
+    val rides = candidate.rides
+    val old = kept.rides
+    if (old.isEmpty() || rides.size != old.size) return false
+    return old.indices.all { i -> old[i].lineChoices.any { it != -1 && it in rides[i].lineChoices } }
 }
 
 // English section names come in Title Case; Kav writes sentence case. Hebrew has no case to change.
