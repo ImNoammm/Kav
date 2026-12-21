@@ -511,7 +511,7 @@ internal fun OnTheWayChoices(onChange: () -> Unit) {
 // What a trip does by itself and what its cards show while it's under way: in Settings › Trips.
 @Composable
 private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, suggestBus: Boolean, onSuggestBus: (Boolean) -> Unit,
-    walkTurns: Boolean, onWalkTurns: (Boolean) -> Unit) {
+    walkTurns: Boolean, onWalkTurns: (Boolean) -> Unit, confirmEnd: Boolean, onConfirmEnd: (Boolean) -> Unit) {
     SectionHeader(T("During a trip", "במהלך נסיעה"))
     ListGroup {
         row {
@@ -532,7 +532,7 @@ private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, 
             ToggleRow(T("Walking directions on cards", "הוראות הליכה בכרטיסים"), walkTurns, { WalkGlyph(toggleInk(walkTurns), 16.dp) },
                 onChange = onWalkTurns)
         }
-        row { ConfirmEndRow() }
+        row { ConfirmEndRow(confirmEnd, onConfirmEnd) }
     }
 }
 
@@ -814,10 +814,11 @@ internal fun PlanChoices(model: KavModel) {
     var startNow by remember { mutableStateOf(Prefs.beginTripsImmediately(ctx)) }
     var suggestBus by remember { mutableStateOf(OnBus.suggest(ctx)) }
     var walkTurns by remember { mutableStateOf(Prefs.walkTurnsOnCards(ctx)) }
-    // Kav's: every way of getting there, the usual routes, a card with wheelchair access and without emissions, and a
-    // trip that waits for its time, follows no bus by itself and keeps its cards short.
-    val kavs = offered.all { it in model.filters } && KavPlan.settings == PlanSettings() && Shown.accessibility && !Shown.co2 &&
-        !startNow && !suggestBus && !walkTurns
+    var confirmEnd by remember { mutableStateOf(Prefs.confirmEndTrip(ctx)) }
+    // Kav's: every way of getting there, the usual routes, a card with wheelchair access and usual lateness and without
+    // emissions, and a trip that waits for its time, follows no bus by itself, keeps its cards short and asks before it ends.
+    val kavs = offered.all { it in model.filters } && KavPlan.settings == PlanSettings() && Shown.accessibility && Shown.usualLate && !Shown.co2 &&
+        !startNow && !suggestBus && !walkTurns && confirmEnd
     // The page opens on its choices themselves, set to Kav's; a page holding only a Default or Custom choice was a page
     // for one setting (Noam, 27 Nov 2026). Reset to default shows once something differs.
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
@@ -866,6 +867,7 @@ internal fun PlanChoices(model: KavModel) {
             startNow, { startNow = it; Prefs.setBeginTripsImmediately(ctx, it) },
             suggestBus, { suggestBus = it; OnBus.setSuggest(ctx, it) },
             walkTurns, { walkTurns = it; Prefs.setWalkTurnsOnCards(ctx, it) },
+            confirmEnd, { confirmEnd = it; Prefs.setConfirmEndTrip(ctx, it) },
         )
         // Back to Kav's own, once anything differs.
         AnimatedVisibility(
@@ -877,10 +879,12 @@ internal fun PlanChoices(model: KavModel) {
                 offered.filter { it !in model.filters }.forEach { model.setFilter(ctx, it, true) }
                 KavPlan.settings = PlanSettings(); Prefs.setPlanSettings(ctx, PlanSettings())
                 Shown.accessibility = true; Prefs.setShowAccessibility(ctx, true)
+                Shown.usualLate = true; Prefs.setUsualLate(ctx, true)
                 Shown.co2 = false; Prefs.setShowCo2(ctx, false)
                 startNow = false; Prefs.setBeginTripsImmediately(ctx, false)
                 suggestBus = false; OnBus.setSuggest(ctx, false)
                 walkTurns = false; Prefs.setWalkTurnsOnCards(ctx, false)
+                confirmEnd = true; Prefs.setConfirmEndTrip(ctx, true)
             }, Modifier.padding(top = K.gap4), style = ButtonStyle.Plain)
         }
     }
