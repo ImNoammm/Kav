@@ -1880,8 +1880,7 @@ private fun VehicleCard(
             val d = a.departure()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val upcoming = eta > now && d.state != Transit.TimeState.CANCELED && d.state != Transit.TimeState.OUT_OF_SHAPE
-                val label = if (upcoming) T("Will arrive to $it: ", "יגיע לתחנה $it: ")
-                    else T("At $it: ", "בתחנה $it: ")
+                val label = if (upcoming) T("Arrives at $it: ", "הגעה ל$it: ") else T("At $it: ", "ב$it: ")
                 Text(label, style = K.type.subhead, modifier = Modifier.weight(1f, fill = false))
                 DepMarkGlyph(d, 12.dp); Spacer(Modifier.width(4.dp))
                 LiveText(whenLabel(eta, now), style = K.type.subhead, color = depColour(d), fontWeight = FontWeight.SemiBold)
