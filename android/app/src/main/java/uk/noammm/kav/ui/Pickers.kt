@@ -8,10 +8,12 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -23,7 +25,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,9 +50,11 @@ import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.nearestStops
 import uk.noammm.kav.data.stopsMatching
 import uk.noammm.kav.data.placesAround
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.rounded.MyLocation
@@ -146,9 +155,9 @@ fun KavField(
 // The line under a stop's name: its platform first, which tells a station's platforms apart, then its code, as on
 // its sign, and its town.
 internal fun stopDetail(net: Net, stop: Int, town: Boolean = true): String = listOfNotNull(
-    net.platform.getOrElse(stop) { "" }.takeIf { it.isNotEmpty() }?.let { T("Platform $it", "רציף $it") },
-    net.code.getOrElse(stop) { 0 }.takeIf { it > 0 }?.let { T("Stop $it", "תחנה $it") },
-    net.cityName(stop).takeIf { town && it.isNotBlank() },
+    net.platform.getOrElse(stop) { "" }.takeIf { it.isNotEmpty() }?.let { T.iso(T("Platform $it", "רציף $it")) },
+    net.code.getOrElse(stop) { 0 }.takeIf { it > 0 }?.let { T.iso(T("Stop $it", "תחנה $it")) },
+    net.cityName(stop).takeIf { town && it.isNotBlank() }?.let { T.iso(it) },
 ).joinToString(" · ")
 
 // A place as the place search's spots tell it (place.pick, search.result): its name, detail, where it is, its type and
@@ -627,6 +636,105 @@ private fun nearestLabel(net: Net, lat: Double, lon: Double): String =
         T("near ", "ליד ") + net.stopName(i) + " · " + distanceLabel(d)
     } ?: ""
 
+// Full-screen stop picker thresholds: larger than Live Map's half-screen box so panning at the
+// opening zoom or tapping My location (zoom 16) never hides stops, with a wider off-screen buffer.
+private const val PICKER_REACH_KM = 4.5
+private const val PICKER_BACK_KM = 3.9
+private const val PICKER_MIN_KM = 0.6
+private const val PICKER_MARGIN_M = 300.0
+private const val PICKER_MOVE_M = 150.0
+private const val PICKER_ZOOM_SHARE = 0.25
+private const val PICKER_STOPS_MAX = 5000
+private const val PICKER_LOOK_DELAY_MS = 150L
+private const val PICKER_MAX_BADGES = 8
+
+internal fun pickerStopsOff(reach: Double?, wasOff: Boolean): Boolean =
+    reach != null && reach > if (wasOff) PICKER_BACK_KM else PICKER_REACH_KM
+
+internal fun pickerStopsRadiusM(reachKm: Double): Double =
+    reachKm.coerceIn(PICKER_MIN_KM, PICKER_REACH_KM) * 1000.0 + PICKER_MARGIN_M
+
+internal fun pickerLookChanged(
+    was: Pair<Pair<Double, Double>, Double>?,
+    centre: Pair<Double, Double>,
+    reachKm: Double,
+    wasOff: Boolean = false,
+): Boolean = wasOff || was == null ||
+    metres(was.first.first, was.first.second, centre.first, centre.second) > PICKER_MOVE_M ||
+    kotlin.math.abs(reachKm - was.second) > was.second * PICKER_ZOOM_SHARE
+
+// Rapid-transit and rail stations stand out on the picker map as larger mode discs rather than plain bus dots.
+internal fun isStationMarkerType(routeType: Int): Boolean = routeType >= 0 && when (modeOf(routeType)) {
+    Mode.TRAIN, Mode.TRAM, Mode.SUBWAY, Mode.FUNICULAR, Mode.CABLE, Mode.GONDOLA -> true
+    else -> false
+}
+
+// Distinct numbered routes leaving a stop, sorted numerically, so LineBadge can draw each with its mode/operator colour.
+internal fun Net.routesAt(stop: Int): List<Int> {
+    if (stop !in 0 until nStops) return emptyList()
+    val byKey = LinkedHashMap<Pair<Int, String>, Int>()
+    for (i in dStart[stop] until dStart[stop + 1]) {
+        val r = tripRoute[tripOf(dConn[i])]
+        val num = rShort.getOrElse(r) { "" }
+        if (num.isNotBlank()) byKey.putIfAbsent(rType[r] to num, r)
+    }
+    return byKey.values.sortedWith(
+        compareBy<Int> { rShort[it].takeWhile(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }
+            .thenBy { rShort[it] },
+    )
+}
+
+// Top train termini leaving a station (most trips first), for rail stations whose GTFS routes carry no short number.
+internal fun Net.trainDestinationsAt(stop: Int, limit: Int = 3): List<Int> {
+    if (stop !in 0 until nStops) return emptyList()
+    val counts = HashMap<String, Int>()
+    val first = HashMap<String, Int>()
+    for (i in dStart[stop] until dStart[stop + 1]) {
+        val trip = tripOf(dConn[i])
+        val end = tripLast(trip)
+        val endName = name.getOrElse(end) { "" }
+        if (endName.isBlank() || endName == name[stop]) continue
+        counts[endName] = (counts[endName] ?: 0) + 1
+        first.putIfAbsent(endName, end)
+    }
+    return counts.entries.sortedByDescending { it.value }.take(limit).map { first.getValue(it.key) }
+}
+
+private val stationMarkerCache = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
+
+// Style 2 station disc: filled ModePlate circle with a MapInk.bg halo and centred Kav mode glyph.
+private fun stationMarker(
+    mode: Mode,
+    plate: ModePlate,
+    bg: Color,
+    density: Float,
+): Pair<String, androidx.compose.ui.graphics.ImageBitmap> {
+    val name = "kav-picker-station-${mode.name}-${plate.fill.toArgb()}-${bg.toArgb()}-${(density * 10).roundToInt()}"
+    val image = stationMarkerCache.getOrPut(name) {
+        val outerR = 11.5f * density
+        val innerR = 10f * density
+        val size = (outerR * 2f).toInt() + 2
+        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val mid = size / 2f
+        paint.color = bg.toArgb()
+        canvas.drawCircle(mid, mid, outerR, paint)
+        paint.color = plate.fill.toArgb()
+        canvas.drawCircle(mid, mid, innerR, paint)
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = 0.8f * density
+        paint.color = plate.edge.toArgb()
+        canvas.drawCircle(mid, mid, innerR - 0.4f * density, paint)
+        val glyphPx = (12f * density).roundToInt().coerceAtLeast(8)
+        val glyph = modeMark(mode, glyphPx, plate.ink).asAndroidBitmap()
+        canvas.drawBitmap(glyph, mid - glyph.width / 2f, mid - glyph.height / 2f, null)
+        out.asImageBitmap()
+    }
+    return name to image
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StopMapBody(
     net: Net,
@@ -637,12 +745,39 @@ private fun StopMapBody(
     onStop: ((Int) -> Unit)?,
 ) {
     val centre = here ?: (32.0759 to 34.7745)
-    val stops = remember(net, centre) {
-        net.nearestStops(centre.first, centre.second, k = 500, radius = 6000.0).map { it.first }
+    var look by remember { mutableStateOf<Pair<Pair<Double, Double>, Double>?>(null) }
+    var zoomedOut by remember { mutableStateOf(false) }
+    // Active trip tracking updates `here` every second; only refresh initialStops past 300 m
+    // and only before the user has panned away.
+    var stopsAt by remember { mutableStateOf(centre) }
+    LaunchedEffect(centre, look == null) {
+        if (look == null && metres(centre.first, centre.second, stopsAt.first, stopsAt.second) > 300) {
+            stopsAt = centre
+        }
     }
+    val initialStops = remember(net, stopsAt) {
+        net.nearestStops(stopsAt.first, stopsAt.second, k = 500, radius = 6000.0).map { it.first }
+    }
+    var pannedStops by remember(net) { mutableStateOf<List<Int>?>(null) }
+    // LaunchedEffect cancels any in-flight query when look changes, so a slower older search cannot overwrite newer stops.
+    LaunchedEffect(net, look, zoomedOut) {
+        val current = look
+        if (current == null) { pannedStops = null; return@LaunchedEffect }
+        if (zoomedOut) return@LaunchedEffect
+        pannedStops = withContext(Dispatchers.Default) {
+            net.nearestStops(
+                current.first.first, current.first.second,
+                k = PICKER_STOPS_MAX, radius = pickerStopsRadiusM(current.second),
+            ).map { it.first }
+        }
+    }
+    val stops = if (look == null) initialStops else pannedStops ?: initialStops
+    val stopsShown = animateFloatAsState(if (zoomedOut) 0f else 1f, tween(220), label = "pickerStops")
     var chosen by remember { mutableStateOf<MapPick?>(null) }
-    val reach = with(LocalDensity.current) { 26.dp.toPx() }
-    val points = remember(stops, centre) { listOf(centre) + stops.take(12).map { net.lat[it] to net.lon[it] } }
+    androidx.activity.compose.BackHandler(chosen != null) { chosen = null }
+    val density = LocalDensity.current
+    val reach = with(density) { 26.dp.toPx() }
+    val points = remember(initialStops, stopsAt) { listOf(stopsAt) + initialStops.take(12).map { net.lat[it] to net.lon[it] } }
     // The pick's ring comes and goes as the map's focus (TileMap's focus, FOCUS_IN): by its layer's opacity, frame by
     // frame. Its own dots, over the stop's unchanged ones, kept while it fades out; the five hundred stops around
     // aren't sent again for it.
@@ -662,37 +797,50 @@ private fun StopMapBody(
         } else {
             ring.animateTo(0f, tween(220))
             ringAt = null
+            ringOnMap = null
         }
     }
-    val geometry = remember(stops, ringAt, here, MapInk.bg, MapInk.muted, MapInk.accent) {
+    val geometry = remember(stops, ringAt, here, density.density, MapInk.bg, MapInk.muted, MapInk.accent) {
         val pick = ringAt
-        MapGeometry(
-            dots = stops.flatMap { i ->
-                listOf(
-                    MapDot(net.lat[i], net.lon[i], MapInk.bg, 6f),
-                    MapDot(net.lat[i], net.lon[i], androidx.compose.ui.graphics.Color.Transparent, 4.2f, MapInk.muted, 1.6f),
+        val dots = ArrayList<MapDot>(stops.size * 2 + 6)
+        val markers = ArrayList<MapMarker>()
+        val images = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
+        val types = net.stopType
+        for (i in stops) {
+            val type = types.getOrElse(i) { 3 }
+            if (isStationMarkerType(type)) {
+                val mode = modeOf(type)
+                val plate = plateFor(type) ?: ModePlate(MapInk.muted, MapInk.muted, MapInk.bg)
+                val (iconName, bmp) = stationMarker(mode, plate, MapInk.bg, density.density)
+                images[iconName] = bmp
+                markers += MapMarker(net.lat[i], net.lon[i], iconName)
+            } else {
+                dots += MapDot(net.lat[i], net.lon[i], MapInk.bg, 6f, fade = FADE_STOPS)
+                dots += MapDot(net.lat[i], net.lon[i], androidx.compose.ui.graphics.Color.Transparent, 4.2f, MapInk.muted, 1.6f, fade = FADE_STOPS)
+            }
+        }
+        when (pick) {
+            is MapPick.Stop -> {
+                val station = isStationMarkerType(types.getOrElse(pick.index) { 3 })
+                // DOT_IN renders directly under kav-mark, so a wider ring frames the circular station disc cleanly.
+                dots += MapDot(net.lat[pick.index], net.lon[pick.index], MapInk.bg, if (station) 16f else 8f, id = "pick-fill", fade = FOCUS_IN)
+                dots += MapDot(
+                    net.lat[pick.index], net.lon[pick.index], androidx.compose.ui.graphics.Color.Transparent,
+                    if (station) 14f else 6f, MapInk.accent, 2.4f, id = "pick-ring", fade = FOCUS_IN,
                 )
-            } + when (pick) {
-                is MapPick.Stop -> listOf(
-                    MapDot(net.lat[pick.index], net.lon[pick.index], MapInk.bg, 8f, id = "pick-fill", fade = FOCUS_IN),
-                    MapDot(net.lat[pick.index], net.lon[pick.index], androidx.compose.ui.graphics.Color.Transparent, 6f,
-                        MapInk.accent, 2.4f, id = "pick-ring", fade = FOCUS_IN),
-                )
-                is MapPick.Point -> listOf(
-                    MapDot(pick.lat, pick.lon, MapInk.bg, 9f, id = "pick-fill", fade = FOCUS_IN),
-                    MapDot(pick.lat, pick.lon, MapInk.accent, 6f, id = "pick-ring", fade = FOCUS_IN),
-                )
-                null -> emptyList()
-            } + (
-                here?.let { (lat, lon) ->
-                    listOf(
-                        MapDot(lat, lon, MapInk.accent.copy(alpha = .18f), 13f, id = "here-halo"),
-                        MapDot(lat, lon, MapInk.bg, 6f, id = "here-ring"),
-                        MapDot(lat, lon, MapInk.accent, 4f, id = "here-dot"),
-                    )
-                } ?: emptyList()
-                ),
-        )
+            }
+            is MapPick.Point -> {
+                dots += MapDot(pick.lat, pick.lon, MapInk.bg, 9f, id = "pick-fill", fade = FOCUS_IN)
+                dots += MapDot(pick.lat, pick.lon, MapInk.accent, 6f, id = "pick-ring", fade = FOCUS_IN)
+            }
+            null -> Unit
+        }
+        here?.let { (lat, lon) ->
+            dots += MapDot(lat, lon, MapInk.accent.copy(alpha = .18f), 13f, id = "here-halo")
+            dots += MapDot(lat, lon, MapInk.bg, 6f, id = "here-ring")
+            dots += MapDot(lat, lon, MapInk.accent, 4f, id = "here-dot")
+        }
+        MapGeometry(dots = dots, markers = markers, images = images)
     }
     // A new one each tap of My location, so the same spot can be gone back to again.
     var locateTo by remember { mutableStateOf<MapZoomTo?>(null) }
@@ -708,9 +856,36 @@ private fun StopMapBody(
                 zoomTo = locateTo,
                 geometry = geometry,
                 focus = { ring.value },
-                onDotsSent = { sent -> ringOnMap = sent.firstOrNull { it.id == "pick-ring" }?.let { it.lat to it.lon } },
+                outStops = { stopsShown.value },
+                onDotsSent = if (ringAt != null) {
+                    { sent -> ringOnMap = sent.firstOrNull { it.id == "pick-ring" }?.let { it.lat to it.lon } }
+                } else null,
+                onLook = { at, reachKm ->
+                    val wasOut = zoomedOut
+                    zoomedOut = pickerStopsOff(at?.let { reachKm }, zoomedOut)
+                    val was = look
+                    when {
+                        at == null -> look = null
+                        zoomedOut -> Unit
+                        pickerLookChanged(was, at, reachKm, wasOut) -> look = at to reachKm
+                    }
+                },
+                lookDelayMs = PICKER_LOOK_DELAY_MS,
+                status = {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = zoomedOut,
+                        enter = fadeIn(tween(200, delayMillis = 60)),
+                        exit = fadeOut(tween(120)),
+                    ) {
+                        Text(
+                            T("Zoom in to load stops here", "התקרבו כדי לטעון כאן תחנות"),
+                            style = K.type.caption,
+                            modifier = Modifier.panel(K.pill(14.dp)).padding(horizontal = K.gap3, vertical = 6.dp),
+                        )
+                    }
+                },
                 onTap = { at, proj ->
-                    val stop = stops
+                    val stop = (if (zoomedOut) emptyList() else stops)
                         .map { it to (proj.point(net.lat[it], net.lon[it]) - at).getDistance() }
                         .filter { it.second <= reach }.minByOrNull { it.second }?.first
                     chosen = when {
@@ -722,7 +897,7 @@ private fun StopMapBody(
             )
             StopMapHeader(allowPin, onDismiss, here?.let { (lat, lon) -> { locateTo = MapZoomTo(lat, lon, 16f) } })
             var last by remember { mutableStateOf<MapPick?>(null) }
-            LaunchedEffect(chosen) { chosen?.let { last = it } }
+            if (chosen != null) last = chosen
             androidx.compose.animation.AnimatedVisibility(
                 visible = chosen != null,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -732,45 +907,140 @@ private fun StopMapBody(
                 exit = slideOutVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) { it } +
                     fadeOut(tween(160, delayMillis = 90)),
             ) {
-                last?.let { pick ->
-                val stopAt = (pick as? MapPick.Stop)?.index
-                val detail = if (stopAt != null) listOfNotNull(
-                    net.cityName(stopAt).takeIf { it.isNotBlank() },
-                    net.code.getOrElse(stopAt) { 0 }.takeIf { it > 0 }?.toString(),
-                ).joinToString(" · ")
-                else (pick as MapPick.Point).let { nearestLabel(net, it.lat, it.lon) }
-                Column(
+                Box(
                     Modifier.fillMaxWidth()
                         .padding(bottom = maxOf(bottomCover(), LocalBottomBarInset.current))
                         .padding(K.gap3)
-                        .glassSurface(K.rCard).padding(K.gap4),
-                    verticalArrangement = Arrangement.spacedBy(K.gap2),
-                ) {
-                    Text(
-                        if (stopAt != null) (if (stopAt in net.name.indices) net.stopName(stopAt) else T("Stop", "תחנה"))
-                        else T("Pinned location", "מיקום מסומן"),
-                        style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (detail.isNotBlank()) Text(detail, fontSize = 14.sp, color = K.dim, maxLines = 1)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
-                        KavButton(
-                            T("Not this one", "לא זו"), { chosen = null }, Modifier.heightIn(min = 52.dp),
-                            style = ButtonStyle.Secondary,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        KavButton(if (stopAt != null) T("Choose this stop", "בחירת התחנה") else T("Go here", "לכאן"), {
-                            when (pick) {
-                                is MapPick.Stop ->
-                                    if (onStop != null) onStop(pick.index) else onPick(placeOf(net, pick.index))
-                                is MapPick.Point ->
-                                    onPick(Transit.Place(
-                                        T("Pinned location", "מיקום מסומן"),
-                                        nearestLabel(net, pick.lat, pick.lon), pick.lat, pick.lon,
-                                    ))
+                        .glassSurface(K.rCard)
+                        // Consume taps and drags on the card surface so they never pass through to the map underneath.
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
                             }
-                        })
+                        },
+                ) {
+                    AnimatedContent(
+                        targetState = last,
+                        contentKey = { p ->
+                            when (p) {
+                                is MapPick.Stop -> "stop:${p.index}"
+                                is MapPick.Point -> "pin:${p.lat}:${p.lon}"
+                                null -> "none"
+                            }
+                        },
+                        transitionSpec = {
+                            (fadeIn(tween(200, delayMillis = 60)) togetherWith fadeOut(tween(120)))
+                                .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) })
+                        },
+                        label = "stopPickCard",
+                    ) { pick ->
+                        if (pick == null) return@AnimatedContent
+                        val stopAt = (pick as? MapPick.Stop)?.index
+                        val detail = if (stopAt != null) {
+                            listOfNotNull(
+                                stopDetail(net, stopAt).takeIf { it.isNotBlank() },
+                                here?.let { T.iso(distanceLabel(metres(it.first, it.second, net.lat[stopAt], net.lon[stopAt]))) },
+                            ).joinToString(" · ")
+                        } else {
+                            (pick as MapPick.Point).let { pt ->
+                                nearestLabel(net, pt.lat, pt.lon).ifBlank {
+                                    here?.let { distanceLabel(metres(it.first, it.second, pt.lat, pt.lon)) }.orEmpty()
+                                }
+                            }
+                        }
+                        val routes = remember(net, stopAt) { stopAt?.let { net.routesAt(it) }.orEmpty() }
+                        val trainEnds = remember(net, stopAt, routes.isEmpty()) {
+                            if (stopAt != null && routes.isEmpty() && stopMode(net, stopAt) == Mode.TRAIN) {
+                                net.trainDestinationsAt(stopAt)
+                            } else emptyList()
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().padding(K.gap4),
+                            verticalArrangement = Arrangement.spacedBy(K.gap3),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(K.gap3),
+                            ) {
+                                if (stopAt != null) {
+                                    StopGlyphOrPhoto(net, stopAt, null, thumb = 44.dp, kind = stopMode(net, stopAt), opened = true)
+                                } else {
+                                    Box(
+                                        Modifier.size(44.dp).clip(RoundedCornerShape(K.rTile)).background(K.fill),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = K.accentInk, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(K.gap1)) {
+                                    Text(
+                                        if (stopAt != null) (if (stopAt in net.name.indices) net.stopName(stopAt) else T("Stop", "תחנה"))
+                                        else T("Pinned location", "מיקום מסומן"),
+                                        style = K.type.headline,
+                                    )
+                                    if (detail.isNotBlank()) {
+                                        Text(detail, style = K.type.subhead.tabular, color = K.textSecondary)
+                                    }
+                                }
+                                KavIconButton(Icons.Rounded.Close, T("Close", "סגירה"), { chosen = null }, size = 36.dp)
+                            }
+                            if (routes.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(K.gap1),
+                                    verticalArrangement = Arrangement.spacedBy(K.gap1),
+                                ) {
+                                    routes.take(PICKER_MAX_BADGES).forEach { r ->
+                                        LineBadge(net, r, dense = true)
+                                    }
+                                    val extra = routes.size - PICKER_MAX_BADGES
+                                    if (extra > 0) {
+                                        Box(
+                                            Modifier.height(24.dp).clip(RoundedCornerShape(K.rBadge))
+                                                .background(K.fill).padding(horizontal = K.gap2),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("+$extra", style = K.type.subhead.tabular, color = K.textSecondary)
+                                        }
+                                    }
+                                }
+                            } else if (trainEnds.isNotEmpty()) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(K.gap2),
+                                ) {
+                                    LinePlateBadge(null, Mode.TRAIN, plateFor(2), dense = true)
+                                    Text(
+                                        trainEnds.joinToString(" · ") { T.iso(net.stopName(it)) },
+                                        style = K.type.subhead, color = K.textSecondary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            KavButton(
+                                when {
+                                    stopAt == null -> T("Use this spot", "בחירת המקום")
+                                    onStop != null -> T("View departures", "לוח יציאות")
+                                    else -> T("Choose stop", "בחירת התחנה")
+                                },
+                                onClick = {
+                                    when (pick) {
+                                        is MapPick.Stop ->
+                                            if (onStop != null) onStop(pick.index) else onPick(placeOf(net, pick.index))
+                                        is MapPick.Point ->
+                                            onPick(Transit.Place(
+                                                T("Pinned location", "מיקום מסומן"),
+                                                nearestLabel(net, pick.lat, pick.lon), pick.lat, pick.lon,
+                                            ))
+                                    }
+                                },
+                                wide = true,
+                            )
+                        }
                     }
-                }
                 }
             }
         }
