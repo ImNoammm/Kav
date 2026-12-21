@@ -94,24 +94,14 @@ fun WhenSheet(
         // Back from setting a time goes to the list it was opened from, as the sheet's own Back does; from the list it
         // closes the sheet.
         androidx.activity.compose.BackHandler(chosen != null) { mode = null }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                when (chosen) {
-                    Transit.TIME_ARRIVAL -> T("Arrive by", "הגעה עד")
-                    Transit.TIME_DEPARTURE -> T("Depart at", "יציאה בשעה")
-                    else -> T("When", "מתי")
-                },
-                style = K.type.headline,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                if (chosen == null) T("Close", "סגירה") else T("Back", "חזרה"),
-                fontSize = 14.sp, color = K.accentInk,
-                modifier = Modifier.clip(K.capsule)
-                    .clickable(role = Role.Button) { if (chosen == null) close(onDismiss) else mode = null }
-                    .padding(horizontal = K.gap2, vertical = K.gap1),
-            )
-        }
+        SheetHeader(
+            when (chosen) {
+                Transit.TIME_ARRIVAL -> T("Arrive by", "הגעה עד")
+                Transit.TIME_DEPARTURE -> T("Depart at", "יציאה בשעה")
+                else -> T("When", "מתי")
+            },
+            { close(onDismiss) }, onBack = if (chosen == null) null else ({ mode = null }),
+        )
         Spacer(Modifier.height(K.gap3))
 
         if (chosen == null) {
@@ -135,7 +125,7 @@ fun WhenSheet(
             WhenRow(T("+15 min", "${T.ltr("+15")} דק׳"), last = !resettable) {
                 close { onPick(System.currentTimeMillis() + 15 * 60_000L, Transit.TIME_DEPARTURE) }
             }
-            if (resettable) WhenRow(T("Leave now", "צאו עכשיו"), tint = K.accentInk, last = true) { close(onNow) }
+            if (resettable) WhenRow(T("Leave now", "יציאה עכשיו"), tint = K.accentInk, last = true) { close(onNow) }
         } else {
             TimeEntry(hour, minute) { h, m -> hour = h; minute = m }
             Spacer(Modifier.height(K.gap2))
@@ -284,15 +274,7 @@ private fun Period(text: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 fun ChoiceSheet(title: String, choices: List<String>, selected: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
     BottomSheet(onDismiss, scrolls = true) { close ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = K.type.headline, modifier = Modifier.weight(1f))
-            Text(
-                T("Close", "סגירה"), fontSize = 14.sp, color = K.accentInk,
-                modifier = Modifier.clip(K.capsule)
-                    .clickable(role = Role.Button) { close(onDismiss) }
-                    .padding(horizontal = K.gap2, vertical = K.gap1),
-            )
-        }
+        SheetHeader(title, { close(onDismiss) })
         Spacer(Modifier.height(K.gap3))
         choices.forEachIndexed { i, label ->
             WhenRow(label, tint = if (i == selected) K.accentInk else K.text, last = i == choices.lastIndex, checked = i == selected) {
@@ -314,7 +296,7 @@ private fun WhenRow(label: String, tint: Color = K.text, last: Boolean = false, 
             if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = K.accentInk, modifier = Modifier.size(18.dp))
             trailing?.invoke()
         }
-        if (!last) Box(Modifier.fillMaxWidth().height(1.dp).background(K.border))
+        if (!last) Separator(0.dp)
     }
 }
 

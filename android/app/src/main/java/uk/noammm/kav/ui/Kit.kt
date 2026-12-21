@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -595,10 +596,14 @@ fun NoteCard(text: String, modifier: Modifier = Modifier, color: Color = K.textS
     )
 }
 
-// A sheet's title row: its title, a line under it where there is one, and Close.
+// A sheet's title row: its title, a line under it where there is one, and Close; onBack: a page inside the sheet, with
+// the way back to the one before it.
 @Composable
-fun SheetHeader(title: String, onClose: () -> Unit, subtitle: String? = null, action: (@Composable () -> Unit)? = null) {
+fun SheetHeader(
+    title: String, onClose: () -> Unit, subtitle: String? = null, onBack: (() -> Unit)? = null, action: (@Composable () -> Unit)? = null,
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+        if (onBack != null) KavIconButton(Icons.AutoMirrored.Rounded.ArrowBack, T("Back", "חזרה"), onBack, size = 36.dp)
         Column(Modifier.weight(1f)) {
             Text(title, style = K.type.title)
             subtitle?.let { Text(it, style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis) }
