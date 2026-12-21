@@ -111,6 +111,7 @@ object TripEvents {
         val stepJson = JSONObject().put("index", step).put("count", steps.size).put("kind", kind(s))
             .put("leg", leg?.let { Pipeline.legJson(it, r) } ?: JSONObject.NULL).put("legIndex", legIndex(s, j.trip))
             .put("alightAt", alightAt(s, j, fix, now) ?: JSONObject.NULL).put("shown", shown)
+            .put("reachAt", reachAt(s, fix, now) ?: JSONObject.NULL).put("boardAt", boardAt(s, j, now) ?: JSONObject.NULL)
         return JSONObject().put("event", event).put("trip", Slots.trip(j.cutTrip(), r)).put("from", j.fromLabel).put("to", j.endLabel())
             .put("step", stepJson).put("steps", stepList(j, steps)).put("eta", journeyArrival(j, steps, step, fix, now))
             .apply { if (reason != null) put("reason", reason) }
@@ -129,13 +130,14 @@ object TripEvents {
     }
 
     // What was last told, with its trip and step, so "eta" is told only as Kav's estimate of the arrival moves to
-    // another minute, and "alight" as its estimate of getting off the step's ride does.
-    private class Told(val trip: Transit.Itinerary, val step: Int, val eta: Long, val alight: Long?)
+    // another minute, "alight" as its estimate of getting off the step's ride does, and "reach" as its estimate of
+    // getting to the end of the walk, or the time its bus leaves, does.
+    private class Told(val trip: Transit.Itinerary, val step: Int, val eta: Long, val alight: Long?, val reach: Long?, val board: Long?)
     private var told: Told? = null
 
     // Kav working out the trip's arrival again (the trip service, every few seconds, with Kav in the background too):
-    // an "eta" event when it moved to another minute, and an "alight" event when getting off the step's ride did ("eta"
-    // first when both did). A trip just started or planned again on the way, or a step just begun, was told them with
+    // an "eta" event when it moved to another minute, an "alight" event when getting off the step's ride did, and a
+    // "reach" event when getting to the end of the walk or its bus leaving did (in that order when more did). A trip just started or planned again on the way, or a step just begun, was told them with
     // that event.
     fun arrival(j: ActiveJourney, step: Int, fix: Fix?) {
         if (!Native.listensToTrips()) return
@@ -143,9 +145,12 @@ object TripEvents {
         val now = System.currentTimeMillis() / 1000
         val eta = journeyArrival(j, steps, step, fix, now)
         val alight = alightAt(steps.getOrNull(step), j, fix, now)
-        val was = synchronized(this) { told.also { told = Told(j.trip, step, eta, alight) } }
+        val reach = reachAt(steps.getOrNull(step), fix, now)
+        val board = boardAt(steps.getOrNull(step), j, now)
+        val was = synchronized(this) { told.also { told = Told(j.trip, step, eta, alight, reach, board) } }
         if (was == null || was.trip !== j.trip || was.step != step) return
-        val events = listOfNotNull("eta".takeIf { was.eta / 60 != eta / 60 }, "alight".takeIf { was.alight?.div(60) != alight?.div(60) })
+        val events = listOfNotNull("eta".takeIf { was.eta / 60 != eta / 60 }, "alight".takeIf { was.alight?.div(60) != alight?.div(60) },
+            "reach".takeIf { was.reach?.div(60) != reach?.div(60) || was.board?.div(60) != board?.div(60) })
         if (events.isEmpty()) return
         val shown = uk.noammm.kav.TripBridge.shown?.invoke() ?: -1
         val e = json(events.first(), j, step, steps, shown = shown, fix = fix, now = now)
@@ -205,6 +210,24 @@ object TripEvents {
         is Step.Cycle -> "cycle"
         is Step.Arrive -> "arrive"
         null -> "none"
+    }
+
+    // When the rider gets to the end of the walk they are on (the stop they walk to, or where the trip ends), as Kav
+    // estimates it now: at the plan's pace over what is left of the walk, by where they are (all of it with no fresh
+    // fix), as its warning that a ride can't be made counts it (walkEnds()). null for any other step.
+    internal fun reachAt(s: Step?, fix: Fix?, now: Long): Long? =
+        (s as? Step.Walk)?.let { uk.noammm.kav.ui.walkEnds(it.leg, fix?.takeIf { f -> f.isFresh(now) }, now) }
+
+    // When the bus the rider walks to, or waits for, leaves its stop, by its live time when Kav has one: the line the
+    // rider chose there. null for any other step, a walk with no ride after it, and a bus canceled at the stop.
+    internal fun boardAt(s: Step?, j: ActiveJourney, now: Long): Long? {
+        val (ride, wait) = when (s) {
+            is Step.Walk -> uk.noammm.kav.ui.boardingChoice(s.toRide ?: return null, s.toWait, j.chosen[s.toLeg] ?: 0)
+            is Step.Wait -> uk.noammm.kav.ui.boardingChoice(s.ride, s.wait, j.chosen[s.legIndex] ?: 0)
+            else -> return null
+        }
+        val d = j.resolved.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: return ride.dep
+        return if (d.status == 3) null else d.timeUtc
     }
 
     // A listener set while a trip is under way: told it at once, as its start.

@@ -516,7 +516,7 @@ kav.onTrip { event ->
 {"event": "step", "from": "Home", "to": "Azrieli",
  "trip": {"provider": "", "dep": 1795421100, "arr": 1795422900, "legs": [...]},
  "step": {"index": 2, "count": 6, "kind": "wait", "legIndex": 1, "leg": {"kind": "ride", "lineNumber": "18", ...},
-          "alightAt": 1795422300, "shown": 2},
+          "alightAt": 1795422300, "reachAt": null, "boardAt": 1795421160, "shown": 2},
  "steps": [{"kind": "start", "legIndex": -1, "line": null, "place": "Home"},
            {"kind": "walk", "legIndex": -1, "line": null, "place": "Allenby"},
            {"kind": "wait", "legIndex": 1, "line": "18", "place": "Allenby"},
@@ -530,7 +530,8 @@ kav.onTrip { event ->
   way; `trip` is the new one), `"shown"` (the rider swiped navigation's cards to another step, or opened or left
   navigation; only `step.shown` changed), `"eta"` (Kav's estimate of when the trip gets there moved to another
   minute; only `eta` changed), `"alight"` (Kav's estimate of `step.alightAt` moved to another minute; only it changed.
-  When both move at once, Kav tells `"eta"` and then `"alight"`, each with both new times) or `"end"`, with
+  When both move at once, Kav tells `"eta"` and then `"alight"`, each with both new times), `"reach"` (`step.reachAt`
+  or `step.boardAt` moved to another minute; it comes after `"eta"` and `"alight"` when they move too) or `"end"`, with
   `"reason": "arrived"` when it ended at its last step, or `"ended"` when the rider ended it before. Ignore an event
   you don't know: a later Kav may add more.
 - `trip`: the trip as slots, parts and route rules get it (its legs, stops, lines and times).
@@ -540,7 +541,12 @@ kav.onTrip { event ->
   or the start and end). For a wait or a ride, `alightAt` is when its ride gets to the stop the rider gets off at, as
   Kav estimates it now, in seconds since 1970: on board, by the bus the rider is on and where they are on its road
   (as Kav's warning that a change won't work counts it), not only by its live times as `leg.liveArr`. `null` for
-  other steps; Kav 5.2.5 and older don't give it, nor `"alight"` events.
+  other steps; Kav 5.2.5 and older don't give it, nor `"alight"` events. For a walk, `reachAt` is when the rider gets to
+  its end (the stop they walk to, or where the trip ends), as Kav estimates it now: at the plan's pace over what is
+  left of the walk, by where they are, as its warning that a bus can't be made counts it. For a walk to a ride and for
+  a wait, `boardAt` is when that bus leaves the stop, by its live time when Kav has one (the line the rider chose
+  there), `null` when it's canceled at the stop; `boardAt - reachAt` is the rider's time to spare. Both are `null` for
+  other steps, and older Kavs give neither, nor `"reach"` events.
   Getting off a bus is the step after its ride. `shown` is the step whose card navigation shows: the rider can swipe
   the cards, or tap the step dots, to look at another step than the one the trip is on. It's `-1` while navigation
   isn't open (the rider went back to Home during the trip).
@@ -551,8 +557,8 @@ kav.onTrip { event ->
   `null` when it has none.
 - `eta`: when the trip gets there as Kav estimates it now, in seconds since 1970: the trip notification's "Arrive",
   worked out from where the bus is on a ride, otherwise from the plan and the live times Kav has. Kav works it out
-  every few seconds in its trip service, and `step.alightAt` with it, so `"eta"` and `"alight"` events also come with
-  Kav in the background.
+  every few seconds in its trip service, and `step.alightAt`, `step.reachAt` and `step.boardAt` with it, so `"eta"`,
+  `"alight"` and `"reach"` events also come with Kav in the background.
 - Set while a trip is under way (from `start()`, or when the rider allows it during a trip), the listener is told that
   trip at once, as `"start"`. `null` stops it. Without a `trips.follow` contribution `kav.onTrip` throws.
 

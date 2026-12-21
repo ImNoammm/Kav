@@ -41,7 +41,10 @@ public interface Kav {
      *  did, right after "eta") or "end" (reason "arrived", or "ended" when the rider ended it before). eta: when the
      *  trip gets there as Kav estimates it now, in seconds since 1970, the trip notification's "Arrive". step.alightAt:
      *  for a ride or a wait, when its ride gets to the stop the rider gets off at, as Kav estimates it now (as its
-     *  warning that a change won't work does), in seconds since 1970; null for other steps. A trip already under way is
+     *  warning that a change won't work does), in seconds since 1970; null for other steps. step.reachAt: on a walk, when
+     *  the rider gets to its end at the plan's pace from where they are; step.boardAt: on a walk to a ride or a wait,
+     *  when that bus leaves the stop (its live time when Kav has one), null when canceled; "reach" when either moved
+     *  to another minute, right after "eta" and "alight". A trip already under way is
      *  told at once, as "start". Only while the rider allows it on the extension's page; on a thread of Kav's, never the
      *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
     default void onTrip(TripListener listener) {}
