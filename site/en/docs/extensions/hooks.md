@@ -482,6 +482,13 @@ events come.
 ]
 ```
 
+**Is it on: `kav.allows(...)`.** `kav.allows("trips.follow")` (or `"trips.history"`) says whether the rider has that
+switch on now, so you can tell the rider what turning it on gives and take them to it:
+`kav.kavAction("settings.page.open", activity, """{"page": "extensions", "extension": "${kav.id()}"}""")` opens your
+extension's own page. It answers only for your own switches, and throws for a capability your manifest doesn't
+declare. Kav 5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there), and open the
+list of extensions instead of your page.
+
 **Trip history: `kav.trips()`.** The trips of Kav's Recent trips list (Home › Recent trips), newest first, as JSON
 text, or `null` while the rider hasn't allowed it:
 

@@ -5,7 +5,9 @@ import androidx.compose.animation.core.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.composed
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -65,6 +68,14 @@ fun underSearch(open: Boolean): State<Float> = animateFloatAsState(
     if (open) tween(120, easing = LinearOutSlowInEasing) else tween(200, delayMillis = 80, easing = LinearOutSlowInEasing),
     label = "underSearch",
 )
+
+// A tab's icon tapped while the tab is in front: its list glides to its top. Each tap starts afresh, so a glide the
+// rider's finger stopped doesn't keep the next tap from working.
+@Composable
+internal fun TopOnTap(model: uk.noammm.kav.KavModel, tab: uk.noammm.kav.Tab, toTop: suspend () -> Unit) {
+    val go by rememberUpdatedState(toTop)
+    LaunchedEffect(model, tab) { model.toTop.collectLatest { if (it == tab) go() } }
+}
 
 @Composable
 fun LanguageSwitch(content: @Composable () -> Unit) {
