@@ -488,6 +488,7 @@ fun DirectionsOnline(model: KavModel) {
         // A pull asks again for the trip on screen; anything else changed since makes it a search.
         val refresh = refreshing && showResults && !openingLink && plannedFor == planKey && raw.isNotEmpty()
         refreshing = refresh
+        if (!showResults) againTrip = null
         if (!showResults || openingLink) { planning = false; return@LaunchedEffect }
         if (departAt != 0L && departAt < System.currentTimeMillis() && timeType != Transit.TIME_LAST) {
             departAt = 0L; timeType = Transit.TIME_DEPARTURE
@@ -516,7 +517,7 @@ fun DirectionsOnline(model: KavModel) {
         }
         if (fromLL == null || toLL == null) { planning = false; return@LaunchedEffect }
         if (metres(fromLL.first, fromLL.second, toLL.first, toLL.second) < TOO_CLOSE_M) {
-            error = TOO_CLOSE; planning = false; linkTrip = null; return@LaunchedEffect
+            error = TOO_CLOSE; planning = false; linkTrip = null; againTrip = null; return@LaunchedEffect
         }
         // An extension holding "plan" goes first: one that takes the search closes the results, and Kav plans nothing.
         val own = planOwn.also { planOwn = false }
