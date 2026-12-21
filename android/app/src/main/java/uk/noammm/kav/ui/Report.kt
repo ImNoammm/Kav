@@ -52,7 +52,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -1346,7 +1345,7 @@ private fun Photos(d: Draft) {
             }
             repeat(working) {
                 Box(Modifier.size(76.dp).panel(K.rTile), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(20.dp), color = K.muted, strokeWidth = 2.dp)
+                    Spinner(20.dp)
                 }
             }
             if (d.photos.size + working < MAX_PHOTOS) Box(
