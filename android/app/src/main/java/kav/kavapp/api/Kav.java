@@ -170,8 +170,8 @@ public interface Kav {
      *  it replaces this one, and starts at once). What its code started on its own (a notification, a thread, a timer)
      *  keeps going until Kav closes, so stop it here; on "update" the new release can take over what this one showed. On
      *  a thread of Kav's, never the main one: keep it quick, as Kav goes on without waiting for it. Set after Kav stopped
-     *  it (from a start() still running), it's told at once. null stops it. Kav 5.5 and older don't have it (it throws
-     *  NoSuchMethodError or AbstractMethodError there). */
+     *  it (from a start() still running), it's told at once. null stops it. Kav 5.5 and older have neither it nor
+     *  Stopped: a call to it throws NoClassDefFoundError there, so catch LinkageError. */
     default void onStop(Stopped listener) {}
 
     /** API 5. Android's picker over Kav's screen: its photo picker when types are all images ("image/*"), else its file

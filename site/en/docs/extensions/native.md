@@ -830,8 +830,8 @@ caused it:
   stops calling you, on a thread of Kav's, with `"off"` (switched off, by the rider or by Kav), `"removed"`,
   `"blocked"` or `"update"` (a new release replaces this one and starts at once, so it can take over what this one
   showed). Keep it quick: Kav goes on without waiting for it. Switched off while `start` was still running, you're told
-  as you set it. Kav 5.5 and older don't have it: there it throws `NoSuchMethodError` or `AbstractMethodError`, so
-  catch that.
+  as you set it. Kav 5.5 and older have neither it nor `Kav.Stopped`: there the call throws `NoClassDefFoundError`, so
+  catch `LinkageError`, or your start fails.
 - **Safe mode** starts Kav with every extension off, so a crash can never leave Kav unable to start. The rider turns
   it on under Settings › Extensions › Options ("Safe mode", from the next time Kav opens), and Kav turns it on by
   itself after closing with an error 3 times within 10 minutes. Your code never loads in safe mode.
