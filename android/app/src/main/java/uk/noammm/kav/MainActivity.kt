@@ -623,6 +623,9 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     var returnHome by mutableStateOf(false)
 
     var navigating by mutableStateOf(false)
+    // Navigation on screen, without the tab bar and with its own Back: not while another tab is open over it, as a line
+    // alert tapped on the way opens its stop.
+    val navigationShown get() = navigating && tab == Tab.Directions
     var liveShow by mutableStateOf(LiveShow.ALL)
 
     var journeyStep by mutableIntStateOf(0)
@@ -1510,7 +1513,7 @@ private fun Shell(model: KavModel) {
     // The report form keeps Kav's own look under a theme (ExtLook); Settings and navigation are in the theme's.
     ExtLook.Protected(model.report != null)
     var exitAsk by remember { mutableStateOf(false) }
-    BackHandler(enabled = !model.navigating) {
+    BackHandler(enabled = !model.navigationShown) {
         when {
             // As Settings' own back button: it closes onto the tab it was opened over.
             model.settingsOpen -> model.settingsOpen = false
@@ -1539,7 +1542,7 @@ private fun Shell(model: KavModel) {
         bottomBar = {
             // Settings covers the bar in the overlay above this scaffold; its opening doesn't resize the tabs.
             val covered = model.report != null
-            val shown = !model.navigating && !covered
+            val shown = !model.navigationShown && !covered
             // While Settings or a sheet is open, the bar keeps its size but isn't placed: hidden only by its alpha it still
             // took taps, so a sheet's button over it (Done in the time sheet) opened a tab instead.
             androidx.compose.ui.layout.Layout({
