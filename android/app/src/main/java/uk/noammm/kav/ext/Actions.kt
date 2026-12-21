@@ -76,7 +76,7 @@ object Actions {
     }
 
     // Actions whose own handling needs to know which extension asked (its namespace, put in the arguments as "caller").
-    private val NEEDS_CALLER = setOf("results.route.pin")
+    private val NEEDS_CALLER = setOf("results.route.pin", "settings.page.open")
 
     // Kav's own handling, asked for by an extension: on the main thread, with no extension asked. caller: the asking
     // extension's namespace, given to the actions that need it (set by Kav, so an extension can't speak for another).

@@ -40,7 +40,8 @@ class Hub(
         val key: String,
         val kind: Kind,
         val repo: String,
-        val name: String,
+        // Its name, and nameHe for a rider who has Kav in Hebrew ("": none); name is the one the rider sees.
+        val defaultName: String,
         val bundle: String = "",
         val tag: String = "",
         val etag: String = "",
@@ -55,22 +56,25 @@ class Hub(
         val token: String = "",
         // Its bundle's file name in the release, for when GitHub's API is limiting the rider's network (GitHub.latest).
         val asset: String = "",
+        val nameHe: String = "",
     ) {
+        val name: String get() = if (uk.noammm.kav.ui.T.rtl) nameHe.ifEmpty { defaultName } else defaultName
         // The id its extensions' identities and namespaces start with: "github.<owner>.<repo>" or "file.<digest>".
         val publisher get() = if (kind == Kind.GITHUB) "github." + repo.lowercase().replace('/', '.') else "file." + key.substringAfter(':')
         val address get() = if (kind == Kind.GITHUB) "github.com/$repo" else name
         val page get() = if (kind == Kind.GITHUB) "https://github.com/$repo" else null
         val issuesLink get() = page?.let { "$it/issues" }.orEmpty()
 
-        fun json(): JSONObject = JSONObject().put("key", key).put("kind", kind.key).put("repo", repo).put("name", name)
+        fun json(): JSONObject = JSONObject().put("key", key).put("kind", kind.key).put("repo", repo).put("name", defaultName).put("nameHe", nameHe)
             .put("bundle", bundle).put("tag", tag).put("etag", etag).put("checkedAt", checkedAt).put("updatedAt", updatedAt)
             .put("error", error).put("addedAt", addedAt).put("icon", icon).put("asset", asset).apply { if (token.isNotEmpty()) put("token", token) }
 
         companion object {
+            // Kept by a Kav from before Hebrew names: without its ETag, so the next check reads its bundle again for one.
             fun of(o: JSONObject) = Source(
                 o.getString("key"), Kind.entries.first { it.key == o.getString("kind") }, o.optString("repo"), o.getString("name"),
-                o.optString("bundle"), o.optString("tag"), o.optString("etag"), o.optLong("checkedAt"), o.optLong("updatedAt"),
-                o.optString("error"), o.optLong("addedAt"), o.optBoolean("icon"), o.optString("token"), o.optString("asset"),
+                o.optString("bundle"), o.optString("tag"), if (o.has("nameHe")) o.optString("etag") else "", o.optLong("checkedAt"), o.optLong("updatedAt"),
+                o.optString("error"), o.optLong("addedAt"), o.optBoolean("icon"), o.optString("token"), o.optString("asset"), o.optString("nameHe"),
             )
 
             fun github(repo: String) = "github:" + repo.lowercase()
@@ -152,7 +156,7 @@ class Hub(
         val bytes = fetch.get(r.bundleUrl, Archive.LIMIT_ARCHIVE, t)
         val b = Bundle.read(bytes)
         val s = Source(key, Kind.GITHUB, repo, b.name.ifEmpty { repo.substringAfter('/') }, b.sha256, r.tag, r.etag, addedAt = now(), icon = b.icon != null,
-            token = if (t.isEmpty()) "" else seal.close(t), asset = r.asset)
+            token = if (t.isEmpty()) "" else seal.close(t), asset = r.asset, nameHe = b.nameHe)
         return Preview(s, b, source(key) != null, blocked(s)).also { staged[key] = bytes }
     }
 
@@ -162,7 +166,7 @@ class Hub(
         val b = Bundle.read(bytes)
         val key = "file:" + b.sha256.take(16)
         val shown = b.name.ifEmpty { Names.clean(fileName.removeSuffix(Bundle.SUFFIX), 64).ifEmpty { "Bundle" } }
-        val s = Source(key, Kind.FILE, "", shown, b.sha256, addedAt = now(), icon = b.icon != null)
+        val s = Source(key, Kind.FILE, "", shown, b.sha256, addedAt = now(), icon = b.icon != null, nameHe = b.nameHe)
         return Preview(s, b, source(key) != null, blocked(s)).also { staged[key] = bytes }
     }
 
@@ -260,7 +264,7 @@ class Hub(
                 else -> {
                     val bytes = fetch.get(r.bundleUrl, Archive.LIMIT_ARCHIVE, token)
                     val b = Bundle.read(bytes)
-                    val fresh = s.copy(name = b.name.ifEmpty { s.name }, bundle = b.sha256, tag = r.tag, etag = r.etag, checkedAt = now(), error = "", icon = b.icon != null, asset = r.asset)
+                    val fresh = s.copy(defaultName = b.name.ifEmpty { s.defaultName }, nameHe = b.nameHe, bundle = b.sha256, tag = r.tag, etag = r.etag, checkedAt = now(), error = "", icon = b.icon != null, asset = r.asset)
                     if (useBlockList) blockList.source(s.repo, b.sha256)?.let { throw Registry.Refused("on the security block list (${it.reason})") }
                     if (b.sha256 != s.bundle) { take(fresh, bytes, b); fresh.copy(updatedAt = now()) } else fresh
                 }

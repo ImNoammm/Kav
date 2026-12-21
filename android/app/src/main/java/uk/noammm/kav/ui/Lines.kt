@@ -176,6 +176,7 @@ private fun LineList(model: KavModel, net: Net, list: LineListState, note: Strin
     var q by model::lineQuery
     var types by list::types
     val listState = list.scroll
+    TopOnTap(model, uk.noammm.kav.Tab.Lines) { listState.animateScrollToItem(0) }
     var sections by list::sections
     var endpoints by list::endpoints
     LaunchedEffect(net) {
@@ -1432,6 +1433,7 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
     var sections by state::sections
     var lead by state::lead
     var leadReady by state::leadReady
+    TopOnTap(model, uk.noammm.kav.Tab.Lines) { state.scroll.animateScrollToItem(0) }
     LaunchedEffect(lines, q, types) {
         val key = state.sectionsKey(lines, q, types)
         if (state.sectionsFor == key) return@LaunchedEffect

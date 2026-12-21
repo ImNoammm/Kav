@@ -10,7 +10,8 @@ import android.content.Context;
 public interface Kav {
     /** This API's version. A newer Kav keeps every method of an older one. 2: map, provide, home, onSettings, pickPlace, settingsScreen.
      *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
-     *  plan, switchTrip, alarm, onAlarm, pickFile. */
+     *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface, KavMap's marker beside its
+     *  place, and allows. */
     int API = 5;
 
     int apiVersion();
@@ -45,6 +46,14 @@ public interface Kav {
      *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
     default void onTrip(TripListener listener) {}
 
+    /** API 5. Whether the rider has one of the extension's switches on now, on its page in Settings › Extensions: capability
+     *  is "trips.history", "trips.follow", "slot.home", "slot.results", "slot.trip" or "slot.stop". Another one, or one the
+     *  manifest has no contribution with, throws. Only its own switches, never another extension's. From any thread. To
+     *  take the rider to that page: kavAction("settings.page.open", activity, {"page": "extensions", "extension": id()});
+     *  another extension's id opens the list of extensions. Kav 5.5 and older don't have allows (it throws
+     *  NoSuchMethodError or AbstractMethodError there), and open the list of extensions for that page. */
+    default boolean allows(String capability) { return false; }
+
     /** API 5. A home screen widget's content, for a widget the manifest declares in "widgets" (with a contribution with
      *  capability "widget.provide"; without it, it throws). Kav owns the widgets on the home screen; the rider places one
      *  and chooses this one for it. Kav asks for its content when it shows, refreshes or the rider opens Kav, on a thread
@@ -57,9 +66,10 @@ public interface Kav {
     /** API 5. Stops from Kav's timetable on the phone. query, as JSON text: {"near": [lat, lon], "name", "mode", "code",
      *  "limit"}, each optional; the stops that match all given, nearest first with near, else by name, at most limit (20
      *  by default, 200 at most; with a mode other than bus, no cap). mode is the GTFS route type of a stop's lines (a
-     *  train station 2). Answers a JSON array of {"stop", "code", "name", "nameHe", "city", "lat", "lon", "mode",
-     *  "platform"}, name as Kav shows it and nameHe the timetable's own, with "metres" when near is given; null until the
-     *  timetable has loaded. From any thread. */
+     *  train station 2). Answers a JSON array of {"stop", "code", "name", "nameHe", "nameEn", "city", "lat",
+     *  "lon", "mode", "platform"}, name as Kav shows it, nameHe and nameEn the timetable's own in each language (nameEn ""
+     *  where it has none; Kav 5.5 and older don't give it), with "metres" when near is given; null until the timetable has
+     *  loaded. From any thread. */
     default String stops(String query) { return null; }
 
     /** API 5. The live vehicles Kav has, as its Live tab and a line's page show them. query: {"line": "<number>"}, every

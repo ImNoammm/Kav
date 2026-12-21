@@ -69,6 +69,8 @@ internal fun HomeScreen(
     val savedTrips = model.savedTrips
     var reminderFor by remember { mutableStateOf<SavedTrips.Entry?>(null) }
     androidx.activity.compose.BackHandler(allTrips || allSaved) { allTrips = false; allSaved = false }
+    // Home's icon closes these pages, as the other tabs' icons close theirs.
+    TopOnTap(model, uk.noammm.kav.Tab.Directions) { allTrips = false; allSaved = false }
     androidx.compose.animation.AnimatedContent(
         targetState = allTrips to allSaved, modifier = Modifier.fillMaxSize(),
         transitionSpec = { if (targetState.first || targetState.second) forward() else backward() }, label = "recentTrips",
@@ -143,6 +145,7 @@ internal fun HomeScreen(
     val mapLiquid = rememberLiquidBackdrop()
     val payButton = !OldHome.on && (Shown.payments || PayMode.lost.isNotEmpty() || PayMode.offer)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    TopOnTap(model, uk.noammm.kav.Tab.Directions) { listState.animateScrollToItem(0) }
     val payFade = with(LocalDensity.current) { 56.dp.toPx() }
     val payGone by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset >= payFade } }
     Box(Modifier.fillMaxSize()) {

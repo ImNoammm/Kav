@@ -1,6 +1,7 @@
 package kav.kavapp.api;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.view.View;
 
 /**
@@ -48,7 +49,8 @@ public interface KavUi {
     /** A section header. */
     View header(Context context, String text);
 
-    /** A sheet over the screen with a title and the extension's content. */
+    /** A sheet over the screen with a title and the extension's content. The rider closes it by pulling it down from
+     *  anywhere on it; a view in content that is scrolled down scrolls back to its top first. */
     void sheet(Context context, String title, View content);
 
     /** A dialog with a title, a text, and a confirm button (and Cancel). */
@@ -67,6 +69,12 @@ public interface KavUi {
 
     /** A text style's size in sp: largeTitle, title, headline, body, subhead, caption. 0 for a name Kav doesn't know. */
     float textSize(String style);
+
+    /** The font Kav's text is drawn in now, at a weight: Kav's own, or a theme's or font pack's while one sets it. Kav's
+     *  largeTitle, title and headline are 600, caption is 500, body and subhead are 400. Ask again when a view is made,
+     *  as with color. API 5: Kav
+     *  5.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there), so keep Android's font there. */
+    default Typeface typeface(Context context, int weight) { return Typeface.DEFAULT; }
 
     /** A value that changed. */
     interface Changed<T> {
