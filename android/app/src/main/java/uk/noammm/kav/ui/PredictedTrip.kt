@@ -27,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -48,15 +51,17 @@ internal fun List<Favourite>.workPlace(): Transit.Place? =
         ?: firstOrNull { it.place != null && it.id != Favourite.HOME && it.name.trim().lowercase() in WORK_NAMES })
         ?.let { f -> f.named(f.place!!) }
 
+// Long enough for a first fix of where the rider is.
+private const val OPENING_MS = 3_000L
+
 // Where the rider is likely going now, from their past searches (RoutePredictor), planned from where they are with a
 // tap. Nothing at all until the searches say something, nor until Kav knows where the rider is: without that it would
 // suggest the place they are at.
 @Composable
 internal fun PredictedTrip(model: KavModel, onTrip: (RecentTrip) -> Unit, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    val log by produceState(SearchLog.read) {
-        value = withContext(Dispatchers.IO) { runCatching { SearchLog.load(ctx) }.getOrNull() }
-    }
+    val log = SearchLog.read
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { SearchLog.load(ctx) } } }
     // Looked at again every few minutes, as the hour moves on, and as the rider moves some 100 m.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
@@ -68,11 +73,19 @@ internal fun PredictedTrip(model: KavModel, onTrip: (RecentTrip) -> Unit, modifi
             RoutePredictor.predict(searched, now, here, favourites.homePlace(), favourites.workPlace())
         }
     }
-    // The last one shown stays through its fade out.
-    val shown = remember { mutableStateOf<RoutePredictor.Prediction?>(null) }
-    prediction?.let { shown.value = it }
-    AnimatedVisibility(prediction != null, enter = fadeIn(tween(220)), exit = fadeOut(tween(150))) {
-        val p = shown.value ?: return@AnimatedVisibility
+    // It comes or changes only as Home comes up, never later under a finger on its way to a card below; one whose searches
+    // were deleted goes at once. The last one shown stays through its fade out.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var opening by remember { mutableStateOf(true) }
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { opening = true; delay(OPENING_MS); opening = false } }
+    var held by remember { mutableStateOf<RoutePredictor.Prediction?>(null) }
+    var shown by remember { mutableStateOf<RoutePredictor.Prediction?>(null) }
+    LaunchedEffect(prediction, opening, log) {
+        if (opening || log.isNullOrEmpty()) held = prediction
+        held?.let { shown = it }
+    }
+    AnimatedVisibility(held != null, enter = fadeIn(tween(220)), exit = fadeOut(tween(150))) {
+        val p = shown ?: return@AnimatedVisibility
         Column(modifier.fillMaxWidth().panel(K.rCard)) {
             Caption(T("Suggested for now", "מוצע לעכשיו"))
             SuggestionRow(

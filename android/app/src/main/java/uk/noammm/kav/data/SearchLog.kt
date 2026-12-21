@@ -1,6 +1,9 @@
 package uk.noammm.kav.data
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import uk.noammm.kav.Prefs
@@ -17,8 +20,8 @@ object SearchLog {
     // A search planned again (another time, other filters) or opened again soon after is the same search, kept once.
     private const val SAME_MS = 30 * 60_000L
 
-    // As last read or written, so Home's card needn't read it again.
-    @Volatile var read: List<RoutePredictor.Searched>? = null
+    // As last read or written: Home's card follows it, so a suggestion goes as soon as the searches behind it do.
+    var read by mutableStateOf<List<RoutePredictor.Searched>?>(null)
         private set
 
     private fun store(ctx: Context) = ctx.applicationContext.getSharedPreferences("search-log", Context.MODE_PRIVATE)
