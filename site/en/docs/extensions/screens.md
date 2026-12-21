@@ -169,8 +169,11 @@ val saved = kav.setSettings("""{"run-kmh": 10, "jog-kmh": 8}""")   // keys your 
 ```
 
 Each value must be one its setting takes (a `number` within `min` and `max`, a `choice` one of its options, and so
-on), or none is changed and it answers `false`. Saved, your page shows the new values, your log says what changed,
-and your `onSettings` listener is told, as when the rider changes one. Kav 5.2.5 and older don't have it: there it
+on), or none is changed and it answers `false`. Saved, your page shows the new values, your log says which settings
+changed (the value of a text, a place or a stop is never written there), and your `onSettings` listener is told, as when
+the rider changes one. A change you make while `onSettings` is telling you of one is saved but not told, so the two
+never go round. At most 30 changes a minute; after that it answers `false`, so save when the rider lets go of a slider,
+not while they drag it. Only your own settings, and only while Kav runs you. Kav 5.5 and older don't have it: there it
 throws `NoSuchMethodError` or `AbstractMethodError`, so catch that.
 
 ## Blocks

@@ -123,6 +123,7 @@ declares it too:
 | `kav.provide("stop.photo", ...)` | a contribution `stop.photo` ([hooks.md](/en/docs/extensions/hooks#stop-photos-stopphoto)) |
 | `kav.prefs()` | `"api": 5` |
 | `kav.onStop(...)` | `"api": 5` |
+| `kav.setSettings(...)` | `"api": 5` and `settings` ([screens.md](/en/docs/extensions/screens#settings)) |
 | `kav.trips()` | `"api": 5` and a contribution `trips.history` ([hooks.md](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `kav.onTrip(...)` | `"api": 5` and a contribution `trips.follow` (the same) |
 | `kav.allows("trips.follow")` and the other switches | `"api": 5` and a contribution with that capability |
@@ -192,7 +193,7 @@ class Hello : KavExtension {
 | `map()` | Kav's maps (`KavMap`) |
 | `provide(name, hook)` | a hook Kav calls with JSON text and that answers JSON text |
 | `settings()` | the rider's values for your settings, as JSON text (`{}` with none) |
-| `onSettings(changed)` | told each time the rider changes one of your settings, with all of them as JSON text (`null` stops it) |
+| `onSettings(changed)` | told each time the rider changes one of your settings, or you change some yourself, with all of them as JSON text (`null` stops it) |
 | `setSettings(values)` | API 5: changes some of your own settings, as the rider would; all or none ([screens.md](/en/docs/extensions/screens#settings)) |
 | `settingsScreen(screen)` | your own settings view, shown on your extension's page in Settings › Extensions under the settings you declare (or alone) |
 | `pickPlace(picked)` | Kav's own place search over the screen; told the place chosen as JSON text (`{"name", "lat", "lon"}`), or `null` when the rider closed it, on the main thread |
@@ -531,6 +532,10 @@ The ride `pay` is told, from a ride's own Pay button and the trip's notification
 on `pay`, Kav's Pay buttons show without Rav-Pass, egg or Kav payments (the trip notification's Pay,
 the Pay tile and the reminder to make a train's exit ticket too), and Settings' Paying says "With &lt;your name>".
 
+The shortcut, the tile and the notification's Pay may start Kav for the tap. It then waits for your `start` to take
+`pay`, 6 seconds at most, and goes on without you after that: Kav's own paying if it's on, else a word that you didn't
+start. So take it in `start` itself, before anything slow.
+
 ### Screen parts
 
 ```java
@@ -824,8 +829,9 @@ caused it:
   until Kav closes, so stop it then. API 5: `kav.onStop { reason -> ... }`, set in `start`, is told once as Kav
   stops calling you, on a thread of Kav's, with `"off"` (switched off, by the rider or by Kav), `"removed"`,
   `"blocked"` or `"update"` (a new release replaces this one and starts at once, so it can take over what this one
-  showed). Keep it quick. Kav 5.2.5 and older don't have it: there it throws `NoSuchMethodError` or
-  `AbstractMethodError`, so catch that.
+  showed). Keep it quick: Kav goes on without waiting for it. Switched off while `start` was still running, you're told
+  as you set it. Kav 5.5 and older don't have it: there it throws `NoSuchMethodError` or `AbstractMethodError`, so
+  catch that.
 - **Safe mode** starts Kav with every extension off, so a crash can never leave Kav unable to start. The rider turns
   it on under Settings › Extensions › Options ("Safe mode", from the next time Kav opens), and Kav turns it on by
   itself after closing with an error 3 times within 10 minutes. Your code never loads in safe mode.
