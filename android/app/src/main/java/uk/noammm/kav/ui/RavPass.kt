@@ -549,7 +549,8 @@ private fun PayModeRow() {
     val action = PayMode.lost.isNotEmpty()
     val on = Shown.payments || action
     val app = PayApp.current
-    ToggleRow(T("Pay with ${app.label()}", "תשלום עם ${app.he}"), on, { Canvas(Modifier.size(18.dp)) { drawQr() } },
+    ToggleRow(T("Pay with ${app.label()}", "תשלום עם ${app.he}"), on,
+        { Icon(Icons.Rounded.QrCodeScanner, null, tint = toggleInk(on), modifier = Modifier.size(22.dp)) },
         subtitle = if (action) T("Action required", "נדרשת פעולה") else null,
         subtitleMaxLines = 2, subtitleColor = if (action) K.problem else null,
         info = T("Pay buttons on Home and on each ride open ${app.label()}. Kav payments, a small app of Kav's, reads its ticket screens and brings you back to Kav.",
@@ -688,7 +689,7 @@ private fun PayAppRow() {
         leading = { Icon(Icons.Rounded.Wallet, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(22.dp)) },
         onClick = { open = true })
     if (open) PageSheet({ open = false }) { close ->
-        Text(T("Payment app", "אפליקציית התשלום"), style = K.type.title, color = K.text)
+        SheetHeader(T("Payment app", "אפליקציית התשלום"), { close { open = false } })
         Spacer(Modifier.height(K.gap2))
         Text(T("Pay buttons open the app you choose. Both work the same in Kav.",
             "כפתורי התשלום פותחים את האפליקציה שתבחרו. שתיהן עובדות באותה צורה בKav."),
