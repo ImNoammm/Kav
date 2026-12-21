@@ -551,7 +551,8 @@ kav.onTrip { event ->
   other steps, and older Kavs give neither, nor `"reach"` events.
   Getting off a bus is the step after its ride. `shown` is the step whose card navigation shows: the rider can swipe
   the cards, or tap the step dots, to look at another step than the one the trip is on. It's `-1` while navigation
-  isn't open (the rider went back to Home during the trip).
+  isn't on screen: the rider went back to Home during the trip, or opened the trip's plan over navigation (Show trip
+  plan), and it's the card's step again once they close the plan.
 - `steps`: every step of the trip, in navigation's order, so `step.index` and `step.shown` are places in it. Each
   has its `kind` and `legIndex` as above, the `line` a wait or a ride is for (the line the rider chose there, `null`
   for other steps), and the `place` the step is about: where the trip starts, the stop a walk goes to, the stop a

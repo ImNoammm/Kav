@@ -412,6 +412,8 @@ fun NavigateScreen(
     onStop: () -> Unit,
     onExit: () -> Unit = onStop,
     onPlan: () -> Unit = onExit,
+    // The trip's plan open over it: navigation stays as it is underneath, but no card of it is on screen.
+    covered: Boolean = false,
 ) {
     val now by produceState(System.currentTimeMillis() / 1000) {
         while (true) { kotlinx.coroutines.delay(1000); value = System.currentTimeMillis() / 1000 }
@@ -452,9 +454,10 @@ fun NavigateScreen(
         ?.let { leg -> shownArrival(leg, waitingFor, r, now)?.takeIf { it.hasLocation }?.let { leg to it } }
     val pager = rememberPagerState(initialPage = currentStep) { steps.size }
     LaunchedEffect(currentStep) { pager.animateScrollToPage(currentStep) }
-    // The card on screen, for extensions following the trip: the page the cards settled on, -1 once navigation leaves.
-    LaunchedEffect(pager, journey != null) {
-        if (journey == null) { model.journeyShown = -1; return@LaunchedEffect }
+    // The card on screen, for extensions following the trip: the page the cards settled on, -1 once navigation leaves or
+    // while the trip's plan covers it.
+    LaunchedEffect(pager, journey != null, covered) {
+        if (journey == null || covered) { model.journeyShown = -1; return@LaunchedEffect }
         snapshotFlow { pager.settledPage }.collect { model.journeyShown = it }
     }
     DisposableEffect(pager) { onDispose { model.journeyShown = -1 } }
