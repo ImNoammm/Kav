@@ -591,7 +591,7 @@ fun NavigateScreen(
     // A stop tapped on the ride being ridden, to change the destination to (StepCard's pickStop), awaiting its confirm.
     var cutAsk by remember(trip) { mutableStateOf<uk.noammm.kav.DestCut?>(null) }
     val stopNow = onStop
-    val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx)) confirmEnd = true else stopNow() }
+    val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx) && currentStep < steps.lastIndex) confirmEnd = true else stopNow() }
     var voiceChanged by remember { mutableIntStateOf(0) }
     val speaks = remember(voiceChanged) { Prefs.spokenAlerts(ctx) || Prefs.spokenTurns(ctx) }
     val liquid = rememberLiquidBackdrop()
