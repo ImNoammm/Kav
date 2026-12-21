@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnLayout
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -178,6 +179,21 @@ object ExtNative {
         private fun window(c: Context, content: @Composable (done: () -> Unit) -> Unit) {
             val a = c as? ComponentActivity ?: throw IllegalArgumentException("a sheet or dialog needs the screen's context")
             val d = Dialog(a, android.R.style.Theme_Translucent_NoTitleBar)
+            // Under the system's bars with their icons as the screen's, as Kav's own sheets are: this theme paints them black.
+            d.window?.let { w ->
+                WindowCompat.setDecorFitsSystemWindows(w, false)
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                w.statusBarColor = android.graphics.Color.TRANSPARENT
+                w.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
+                // As the activity's own: the sheet itself rises over the keyboard, and the window isn't moved up as well.
+                w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                val screen = WindowCompat.getInsetsController(a.window, a.window.decorView)
+                WindowCompat.getInsetsController(w, w.decorView).run {
+                    isAppearanceLightStatusBars = screen.isAppearanceLightStatusBars
+                    isAppearanceLightNavigationBars = screen.isAppearanceLightNavigationBars
+                }
+            }
             // Laid out in Kav's direction, as MainActivity does, not the phone's: a window of its own takes the phone's.
             val v = ComposeView(a).apply { setContent {
                 CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides
