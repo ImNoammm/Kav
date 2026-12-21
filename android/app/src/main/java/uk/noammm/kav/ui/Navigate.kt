@@ -368,7 +368,8 @@ private fun waitedOn(
 ): Long {
     val own = r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]?.departure()
         ?: r.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
-    if (own.timeUtc >= now - 60) return 0L
+    // A train may still stand at the station after its time.
+    if (own.timeUtc >= now - 60 || r.isTrain(ride) && now <= r.trainLeaves(ride) + Transit.TRAIN_LEFT_S) return 0L
     val (line, next) = lines.flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
         .filter { (_, d) -> d.timeUtc >= now - 60 && d.state != Transit.TimeState.CANCELED }
         .minByOrNull { it.second.timeUtc } ?: return now - ride.dep

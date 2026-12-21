@@ -428,6 +428,11 @@ object Transit {
 
         fun isTrain(ride: Leg): Boolean = routeType(line(ride.lineId)?.agencyId ?: -1) == 2
 
+        // When a train leaves the rider's station: its live time there, else the plan's moved by its delay. Never before
+        // the plan's time: a train doesn't leave early, and its live time is when it comes in.
+        fun trainLeaves(ride: Leg): Long = maxOf(ride.dep,
+            live[ArrivalKey(ride.fromStop, ride.tripId)]?.rtUtc?.takeIf { it > 0 } ?: (ride.dep + (delays[ride.tripId] ?: 0L)))
+
         // A route card's departures: every way of taking its first ride (its line and the others from the same stop to
         // the same stop), each line's from where the ride's own start. asked: the time a search leaving at a time was
         // for, and no bus before its minute is listed, another line's first one neither (the plan's lists start there
@@ -453,10 +458,13 @@ object Transit {
             fun aged(d: Departure) =
                 if (d.givenUtc > 0 && d.rtUtc > 0 && now - d.givenUtc > STALE_LIVE_S) d.copy(rtUtc = 0, statisticalUtc = d.rtUtc) else d
             val future = boarding?.nextDeps.orEmpty().filter { it.tripId != 0L }.map(::aged)
+            // A trip's train its station's board no longer has, which is as it comes in, keeps its delay (trainLeaves).
+            val standing = since == null && isTrain(ride) && live[ArrivalKey(ride.fromStop, ride.tripId)] == null
             val selected = aged(future.firstOrNull { it.tripId == ride.tripId }
                 ?: ride.nextDeps.firstOrNull()
                 ?: boarding?.nextDeps?.firstOrNull { it.tripId == 0L }?.copy(tripId = ride.tripId)
                 ?: Departure(ride.tripId, ride.dep))
+                .let { if (standing && it.tripId == ride.tripId && it.timeUtc < trainLeaves(ride)) it.copy(rtUtc = 0, statisticalUtc = trainLeaves(ride)) else it }
             val alert = boarding?.alertCategory ?: 0
             // A bus its live record says is canceled for the stop (status 3) is shown so, though
             // the plan still has it coming.
@@ -472,10 +480,13 @@ object Transit {
             val current = arrivals.map { it.departure(alert) }
             // Each train run is a route of its own in the ministry's timetable, so the live times are the train's own
             // and those of the plan's other trains found on the board: the rest of its line's trains before and after
-            // it come from the plan, the train's own too once it has left.
+            // it come from the plan, the train's own too once it has left. On a trip it stays while it may still stand at
+            // the station (TRAIN_LEFT_S).
             if (isTrain(ride) && current.isNotEmpty()) {
                 val known = current.map { it.tripId }.toSet()
-                return out((current + planned.filter { it.tripId !in known && it.timeUtc >= from }).sortedBy { it.timeUtc })
+                return out((current + planned.filter {
+                    it.tripId !in known && (it.timeUtc >= from || standing && mine(it) && now <= trainLeaves(ride) + TRAIN_LEFT_S)
+                }).sortedBy { it.timeUtc })
             }
             if (current.any { mine(it) || it.timeUtc >= selected.timeUtc }) {
                 // Past what the stop's live times cover, the plan's own later ones. Kav's own timetable rows on a stop's
@@ -519,6 +530,11 @@ object Transit {
     }
 
     private const val PASSED_M = 200.0
+
+    // A train has surely left its station this long after the time it has there. That time is when it comes in, by the
+    // ministry's lists, and is often a few minutes short: by the ministry's positions of 1,500 stops in December 2026,
+    // trains left more than 2 minutes after it at 4 stops in 10, more than 5 minutes after it at 3 in 100.
+    internal const val TRAIN_LEFT_S = 300L
 
     // How far each ride runs from the plan: the live time at the stop where the rider gets off, else where they
     // board. Against the plan, not the timetable: the plan already counts the delay expected when it was planned.
