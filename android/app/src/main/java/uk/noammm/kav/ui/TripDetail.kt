@@ -183,7 +183,8 @@ fun TripDetailScreen(
         }
     }
     var sharingOpen by remember(trip) { mutableStateOf(false) }
-    fun start() { navigating = true; planFromNavigation = false; onStart() }
+    val askStart = askBeforeStart(model)
+    fun start() = askStart(trip) { navigating = true; planFromNavigation = false; onStart() }
     fun end() { onEnd() }
     // Kav's own, for Kav.kavAction: on the trip on this page.
     DisposableEffect(trip) {

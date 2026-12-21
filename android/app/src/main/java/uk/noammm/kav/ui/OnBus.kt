@@ -330,6 +330,7 @@ internal fun OnBusSheet(model: KavModel) {
 private fun FollowSheet(model: KavModel, net: Net, pk: BusPick, d: OnBusStops, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val askStart = askBeforeStart(model)
     BottomSheet(onDismiss, scrolls = true) { close ->
         SheetHeader(
             T("Where do you get off?", "איפה יורדים?"), { close(onDismiss) },
@@ -345,13 +346,15 @@ private fun FollowSheet(model: KavModel, net: Net, pk: BusPick, d: OnBusStops, o
                                 android.widget.Toast.LENGTH_SHORT).show()
                             return@launch
                         }
-                        close {
-                            onDismiss()
-                            // On board from the start: the trip opens on its ride, under way.
-                            model.journeyStep = buildSteps(built.trip, built.from, built.to).indexOfFirst { it is Step.Ride }.coerceAtLeast(0)
-                            model.activeJourney = uk.noammm.kav.ActiveJourney(built.trip, built.resolved, built.from, built.to)
-                            model.openJourney = true
-                            model.tab = uk.noammm.kav.Tab.Directions
+                        askStart(null) {
+                            close {
+                                onDismiss()
+                                // On board from the start: the trip opens on its ride, under way.
+                                model.journeyStep = buildSteps(built.trip, built.from, built.to).indexOfFirst { it is Step.Ride }.coerceAtLeast(0)
+                                model.activeJourney = uk.noammm.kav.ActiveJourney(built.trip, built.resolved, built.from, built.to)
+                                model.openJourney = true
+                                model.tab = uk.noammm.kav.Tab.Directions
+                            }
                         }
                     }
                 })
