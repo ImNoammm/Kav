@@ -1980,7 +1980,12 @@ fun TileMap(
     // A screen that frames its map again a frame after it opens (a line's page, once it knows its open stop) shows it
     // framed so at once, not moving there with its tiles coming in as it goes.
     var shownAt by remember { mutableLongStateOf(0L) }
-    camera.jump = { !drawn || android.os.SystemClock.uptimeMillis() - shownAt < 100 }
+    // Under the small trip window's card, or a page over it all, nobody sees the map: what moves on it is put in its new
+    // place at once, a frame drawn for each instead of a whole second of them.
+    val covered = LocalMapCovered.current
+    val hidden = covered || Pip.active
+    val hiddenNow by rememberUpdatedState(hidden)
+    camera.jump = { hiddenNow || !drawn || android.os.SystemClock.uptimeMillis() - shownAt < 100 }
     // What the screen first gives the map to draw, each taken in before the map shows, so it shows with all of them
     // instead of its road first and its marks a frame or two later.
     val awaiting = remember {
@@ -2281,7 +2286,6 @@ fun TileMap(
         }
     }
     val headingNow by rememberUpdatedState(riderHeading)
-    val covered = LocalMapCovered.current
     LaunchedEffect(style, rider != null, inViewport, covered) {
         val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
         if (rider == null || !inViewport || covered) return@LaunchedEffect
@@ -2614,8 +2618,6 @@ fun TileMap(
     val mapStarted = lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.STARTED) && inViewport
     val liveActive by rememberUpdatedState(mapStarted)
     val pace = remember(mapView) { MapPace(mapView) }
-    // Under the small trip window's card, or a page over it all, nobody sees the map.
-    val hidden = covered || Pip.active
     LaunchedEffect(pace, hidden) { pace.covered = hidden }
     // Any source's features changing is something moving (stirredAt): a glide's step, the rider, lines or marks.
     DisposableEffect(mapView) {
@@ -2831,7 +2833,7 @@ fun TileMap(
                     namedLast = g.images.keys.toSet()
                 } else s.addKavImages(g.images)
                 times.begin()
-                val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+                val scale = if (hiddenNow) 0f else currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
                 // Only the rider moved (a fix, about every second on Live): the update stepping goes on to its end first,
                 // as it was going, instead of starting over from where it had got, and the rider glides on after it.
                 flight?.takeIf { it.t < 1f && g.together && it.g.together && g.sameButRider(it.g) }?.let { fly(it, scale) {} }
