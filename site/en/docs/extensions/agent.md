@@ -152,6 +152,7 @@ declares it too:
 | `kav.prefs()` | `"api": 5` |
 | `kav.trips()` | `"api": 5` and a contribution `trips.history` ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `kav.onTrip(...)` | `"api": 5` and a contribution `trips.follow` (the same) |
+| `kav.allows("trips.follow")` and the other switches | `"api": 5` and a contribution with that capability |
 | `kav.widget("next", ...)`, `kav.refreshWidget("next")` | `"api": 5`, a contribution `widget.provide` and the widget `{"id": "next", ...}` under `widgets` ([screens.md](https://kavapp.link/en/docs/extensions/screens#home-screen-widgets)) |
 | `kav.part("screen.overlay", "after", ...)` | `"api": 5` and a contribution `part.screen.overlay` ([below](#over-the-whole-screen)) |
 | `kav.capture(...)`, `kav.captureBehind(...)`, `kav.pieces()` | `"api": 5` and a contribution `screen.capture` (the same) |
@@ -198,6 +199,7 @@ class Hello : KavExtension {
 | `onTrip(listener)` | API 5: told as the trip the rider follows starts, moves from step to step and ends, once the rider allows it (the same) |
 | `widget(id, widget)` | API 5: a home screen widget's content, as JSON text Kav draws, and its taps ([screens.md](https://kavapp.link/en/docs/extensions/screens#home-screen-widgets)) |
 | `refreshWidget(id)` | API 5: asks Kav to ask that widget for its content again now |
+| `allows(capability)` | API 5: whether the rider has one of your switches on now, on your page in Settings › Extensions: `trips.history`, `trips.follow`, `slot.home`, `slot.results`, `slot.trip` or `slot.stop`, one your manifest declares; another throws. Only your own. Not in Kav 5.5 and older (it throws `NoSuchMethodError` or `AbstractMethodError` there) |
 | `stops(query)` | API 5: stops from Kav's timetable on the phone, nearest first or by name ([below](#kavs-timetable-live-vehicles-and-ride-history)) |
 | `vehicles(query)` | API 5: the live vehicles of a line, or around a place, as Kav's Live tab has them (the same) |
 | `departures(query)` | API 5: a stop's next departures, as its board in Kav shows them (the same) |
@@ -315,6 +317,7 @@ ui.blocks(c, pageJson)                                    // a whole screen from
 val text = ui.color("text")                               // ARGB, 0 for a name Kav doesn't know
 val gap = ui.dp("gap3")                                   // dp
 val size = ui.textSize("body")                            // sp
+val font = ui.typeface(c, 600)                            // Kav's font at a weight, for your own TextViews
 ```
 
 - Icons for `row` and `iconButton`: `back`, `star`, `heart`, `bus`, `train`, `walk`, `bike`, `clock`, `map`, `pin`, `info`, `warning`,
@@ -324,6 +327,11 @@ val size = ui.textSize("body")                            // sp
   `realtime`, `accent`.
 - Sizes (`dp`): `rCard`, `rSheet`, `rTile`, `rBadge`, `gap1` to `gap8`. Text styles (`textSize`): `largeTitle`,
   `title`, `headline`, `body`, `subhead`, `caption`.
+- `typeface(c, weight)` is the font Kav's text is in now, Open Sans or a theme's or font pack's, at a weight from 100
+  to 900: Kav's `largeTitle`, `title` and `headline` are 600, `caption` 500, `body` and `subhead` 400. Set it on your
+  own `TextView`s so they match Kav's text around them, and ask again each time you make a view, as with `color`. Kav
+  5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and keep
+  Android's font.
 - The `Changed<T>` callbacks (`switchRow`, `textField`) are told each new value.
 - A multi-line `textField` grows as it fills and Enter makes a new line. On a one-line one, `action` is the keyboard's
   key: `next` (on to the next field), `done`, `search` or `go`.
@@ -331,6 +339,9 @@ val size = ui.textSize("body")                            // sp
   with Kav's own transition, the way its Settings pages move. Build each view fresh when you move to it.
 - The API 3 calls (the multi-line `textField`, `iconButton`, `pages`) need a Kav whose `apiVersion()` is 3 or more:
   set `"api": 3` in the manifest when you use them.
+- The rider closes a `sheet` by pulling it down from anywhere on it, as Kav's own sheets close by their grabber. A
+  view in it that is scrolled down (a `ScrollView`, a `ListView`) scrolls back to its top first, and only then does the
+  pull take the sheet down, so your list scrolls as it always does. A short pull springs back.
 - `blocks` throws when Kav can't read the tree ([screens.md](https://kavapp.link/en/docs/extensions/screens#blocks) says what that means). Inside a
   card's or screen's `create`, an uncaught throw counts as a crash.
 
@@ -343,6 +354,7 @@ shape; adding one with an id you used before replaces it.
 ```kotlin
 val map = kav.map()
 map.marker("star", null, 32.0725, 34.7795, Color.RED, starBitmap)       // icon centered on the place; null: a dot
+map.marker("info", "live", 32.0725, 34.7795, 0, infoBitmap, 20f, -20f)  // its center 20 dp right of the place and 20 dp above
 map.line("route", "live", doubleArrayOf(32.06, 34.77, 32.07, 34.78), 0xFF7B1FA2.toInt(), 6f)
 map.area("park", null, doubleArrayOf(32.070, 34.771, 32.072, 34.772, 32.070, 34.774), 0x5500C853, 0xFF00C853.toInt())
 map.remove("route")
@@ -352,6 +364,12 @@ map.stopLook { stop, name, lat, lon ->                                  // your 
     if (stop.endsWith("0")) KavMap.Look(0, 0, squareBitmap) else KavMap.Look(0xFFC8E6C9.toInt(), 0xFF1B5E20.toInt(), null)
 }
 ```
+
+The `marker` with `dxDp` and `dyDp` sets the icon's center that far from the place, right and down (negative: left and
+up), so it can sit beside a stop's mark instead of over it. It keeps that distance at any zoom or turn of the map, and
+a tap counts where the icon is drawn. Kav holds each within 48 dp of the place, and a dot (no icon) stays on it. Kav 5.5
+and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and add the marker
+without an offset.
 
 `stopLook` is asked once per stop (its reference is `"il.mot/gtfs/stop/<code>"`) and the answer is kept until you
 set a look again, so keep it quick. Return `null` for Kav's own look for that stop; `stopLook(null)` gives every stop
@@ -366,7 +384,7 @@ transit data, and a ride you add is your own, so none of these needs a contribut
 ```kotlin
 // Stops: any of near, name, mode (the GTFS route type of its lines, a train station 2), code; limit 20 by default.
 val stations = kav.stops("""{"near": [32.08, 34.78], "mode": 2, "limit": 5}""")
-// [{"stop": "il.mot/gtfs/stop/37292", "code": 37292, "name": "...", "nameHe": "...", "city": "...", "lat", "lon", "mode": 2, "platform": "", "metres": 840}]
+// [{"stop": "il.mot/gtfs/stop/37292", "code": 37292, "name": "...", "nameHe": "...", "nameEn": "...", "city": "...", "lat", "lon", "mode": 2, "platform": "", "metres": 840}]
 
 // Off the main thread: these two ask the network.
 val buses = kav.vehicles("""{"line": "37"}""")            // or {"near": [lat, lon], "km": 1}, or both
@@ -382,7 +400,9 @@ kav.addRides("""[{"key": "r1", "removed": true}]""")
 
 - `stops` answers `null` until Kav's timetable has loaded; nearest first with `near`, else by name. At most `limit`,
   200 at most; with a `mode` other than bus (3) there is no cap, so a list of every station of one is whole. `name` is
-  the stop's name as Kav shows it, `nameHe` the timetable's own Hebrew name. From any thread.
+  the stop's name as Kav shows it, `nameHe` and `nameEn` the timetable's own Hebrew and English names whichever Kav
+  shows, so a name you kept can be matched to its stop in either language. `nameEn` is `""` for a stop the timetable has
+  no English name for; Kav 5.5 and older don't give it. From any thread.
 - `vehicles` and `departures` throw on the main thread. `vehicles` answers `null` when Kav's live source can't be
   reached; for `near`, Kav's server is told only the box around the place, in whole hundredths of a degree, as for the
   Live tab. With both `line` and `near`, the line's vehicles come nearest the place first, each with `metres`. `at` is
@@ -469,7 +489,7 @@ for the screen it was asked from, so `kavAction` on one of those works while tha
 | `line.save` | `{"lines": [keys]}` | a line saved or removed: `KavModel.saveLines` | `MainActivity.kt:476` |
 | `settings.open` | `{}` | Home's Settings button: `ui/Home.kt` | `ui/Home.kt:108` |
 | `tab.open` | `{"tab": "directions" \| "stations" \| "lines" \| "live" \| ...}` | a tap on the tab bar: `MainActivity.kt` `TabBar` | `MainActivity.kt:1548` |
-| `settings.page.open` | `{"page"}` | Opens a Settings page by ID. See the Settings parts below. | `ui/Settings.kt:266` |
+| `settings.page.open` | `{"page", "extension"}` | Opens a Settings page by ID. See the Settings parts below. With `"page": "extensions"` and `"extension"` your own `id()`, Kav opens your extension's own page there, with its switches; any other id opens the list of extensions, as does Kav 5.5 and older. | `ui/Settings.kt:266` |
 | `pay.history.open` | `{"source": "home" \| "settings"}` | Opens ride history. Both entry points use the same default action. | `ui/PayHistory.kt:43` |
 | `plan.stop` | `{"end": "from" \| "to", "stop", "name", "place": {"name", "detail", "lat", "lon", "type", "mode"}}` | Sets the start or destination from a ministry or extension stop board and opens the planner. The default uses the coordinates in `place`. | `ui/ExtActions.kt:29` |
 | `live.show` | `{"show": "all" \| "vehicles" \| "stops"}` | Changes the Live map filter. | `ui/LiveScreen.kt:605` |
@@ -503,7 +523,7 @@ for the screen it was asked from, so `kavAction` on one of those works while tha
 | `place.pick` | `{"place": {"name", "detail", "lat", "lon", "type", "mode"}, "title"}` | A place chosen in Kav's place search (a result, a saved place, a recent one, a stop), for any end of a trip. `title` is the search's heading. Kav's own uses the place given, so `kavAction` can give another; while the search is open. Needs `"api": 5`. | `ui/Pickers.kt:223` |
 | `link.open` | `{"from", "to", "toName", "at", "shared"}` | A trip link Kav was opened with (`kav://trip`, a shared trip, a `geo:` place). Each place is `{"name", "lat", "lon"}`, or `null` when the link leaves it to the rider; `at` in seconds, 0 for now; `shared` for a whole trip someone shared. Kav's own opens it in the planner. Needs `"api": 5`. | `MainActivity.kt:1065` |
 | `link.shared` | `{"text", "links"}` | Text shared to Kav (Android's Share) with no link Kav opens itself: another app's link, say. `text` is what was shared, at most 8,000 characters; `links` every `http(s)` link in it, in order. Shared as Kav starts, Kav waits for its extensions to start before asking. Kav's own says there's no trip link in it. Needs `"api": 5`. | `MainActivity.kt` |
-| `results.route.pin` | `{"plan", "title"}`: a plan in `plan.provide`'s format with the one route to pin, and its title; no `plan` takes the pin away | Kav's own only, for `kavAction`: pins a route on top of the calling extension's own results tab (a route someone shared, say), under its title, as Kav's own route card: the same look as every route, with the lines extensions add under routes, opening its trip page when tapped. It shows over the tab's routes in any sort, while they're found, and when there are none, until the extension takes it away. Kav reads `plan` as the extension's planner answers are read, in its namespace. Works while the planner screen is open. Kav sets `"caller"` to the calling extension itself. | `ui/DirectionsOnline.kt` |
+| `results.route.pin` | `{"plan", "title"}`: a plan in `plan.provide`'s format with the one route to pin, and its title; no `plan` takes the pin away | Kav's own only, for `kavAction`: pins a route on top of the calling extension's own results tab (a route someone shared, say). It is Kav's own route card, with the lines extensions add under routes, opening its trip page when tapped, framed and tinted in the rider's accent color with a pin and its title ("Pinned route" without one) at its top, so it stands apart from the routes under it. It shows over the tab's routes in any sort, while they're found, and when there are none, until the extension takes it away. Kav reads `plan` as the extension's planner answers are read, in its namespace. Works while the planner screen is open. Kav sets `"caller"` to the calling extension itself. | `ui/DirectionsOnline.kt` |
 
 The sort orders are `recommended`, `fastest`, `earliest_departure`, `earliest_arrival`, `least_transfers`,
 `least_walking`, `cheapest` and `lowest_co2` (when emissions are shown). Call the default `results.*` actions
@@ -905,7 +925,8 @@ import android.content.Context;
 public interface Kav {
     /** This API's version. A newer Kav keeps every method of an older one. 2: map, provide, home, onSettings, pickPlace, settingsScreen.
      *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
-     *  plan, switchTrip, alarm, onAlarm, pickFile. */
+     *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface, KavMap's marker beside its
+     *  place, and allows. */
     int API = 5;
 
     int apiVersion();
@@ -940,6 +961,14 @@ public interface Kav {
      *  main one. null stops it. Needs a contribution with capability "trips.follow"; without it, it throws. */
     default void onTrip(TripListener listener) {}
 
+    /** API 5. Whether the rider has one of the extension's switches on now, on its page in Settings › Extensions: capability
+     *  is "trips.history", "trips.follow", "slot.home", "slot.results", "slot.trip" or "slot.stop". Another one, or one the
+     *  manifest has no contribution with, throws. Only its own switches, never another extension's. From any thread. To
+     *  take the rider to that page: kavAction("settings.page.open", activity, {"page": "extensions", "extension": id()});
+     *  another extension's id opens the list of extensions. Kav 5.5 and older don't have allows (it throws
+     *  NoSuchMethodError or AbstractMethodError there), and open the list of extensions for that page. */
+    default boolean allows(String capability) { return false; }
+
     /** API 5. A home screen widget's content, for a widget the manifest declares in "widgets" (with a contribution with
      *  capability "widget.provide"; without it, it throws). Kav owns the widgets on the home screen; the rider places one
      *  and chooses this one for it. Kav asks for its content when it shows, refreshes or the rider opens Kav, on a thread
@@ -952,9 +981,10 @@ public interface Kav {
     /** API 5. Stops from Kav's timetable on the phone. query, as JSON text: {"near": [lat, lon], "name", "mode", "code",
      *  "limit"}, each optional; the stops that match all given, nearest first with near, else by name, at most limit (20
      *  by default, 200 at most; with a mode other than bus, no cap). mode is the GTFS route type of a stop's lines (a
-     *  train station 2). Answers a JSON array of {"stop", "code", "name", "nameHe", "city", "lat", "lon", "mode",
-     *  "platform"}, name as Kav shows it and nameHe the timetable's own, with "metres" when near is given; null until the
-     *  timetable has loaded. From any thread. */
+     *  train station 2). Answers a JSON array of {"stop", "code", "name", "nameHe", "nameEn", "city", "lat",
+     *  "lon", "mode", "platform"}, name as Kav shows it, nameHe and nameEn the timetable's own in each language (nameEn ""
+     *  where it has none; Kav 5.5 and older don't give it), with "metres" when near is given; null until the timetable has
+     *  loaded. From any thread. */
     default String stops(String query) { return null; }
 
     /** API 5. The live vehicles Kav has, as its Live tab and a line's page show them. query: {"line": "<number>"}, every
@@ -1272,6 +1302,14 @@ public interface KavMap {
     /** A marker: its icon, centred on the place, or a dot of the colour when icon is null. */
     void marker(String id, String on, double lat, double lon, int color, Bitmap icon);
 
+    /** The same, with the icon's center dxDp to the right of the place and dyDp below it (negative: left, above), so it
+     *  can sit beside a stop instead of over it. It keeps that distance at any zoom and turn of the map, and a tap is
+     *  taken where the icon is. Each is held within 48 dp of the place. A dot (icon null) stays on the place. API 5: Kav
+     *  5.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there), so use the one above there. */
+    default void marker(String id, String on, double lat, double lon, int color, Bitmap icon, float dxDp, float dyDp) {
+        marker(id, on, lat, lon, color, icon);
+    }
+
     /** A line through points (lat, lon, lat, lon, ...). */
     void line(String id, String on, double[] points, int color, float widthDp);
 
@@ -1323,6 +1361,7 @@ public interface KavMap {
 package kav.kavapp.api;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.view.View;
 
 /**
@@ -1370,7 +1409,8 @@ public interface KavUi {
     /** A section header. */
     View header(Context context, String text);
 
-    /** A sheet over the screen with a title and the extension's content. */
+    /** A sheet over the screen with a title and the extension's content. The rider closes it by pulling it down from
+     *  anywhere on it; a view in content that is scrolled down scrolls back to its top first. */
     void sheet(Context context, String title, View content);
 
     /** A dialog with a title, a text, and a confirm button (and Cancel). */
@@ -1389,6 +1429,12 @@ public interface KavUi {
 
     /** A text style's size in sp: largeTitle, title, headline, body, subhead, caption. 0 for a name Kav doesn't know. */
     float textSize(String style);
+
+    /** The font Kav's text is drawn in now, at a weight: Kav's own, or a theme's or font pack's while one sets it. Kav's
+     *  largeTitle, title and headline are 600, caption is 500, body and subhead are 400. Ask again when a view is made,
+     *  as with color. API 5: Kav
+     *  5.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there), so keep Android's font there. */
+    default Typeface typeface(Context context, int weight) { return Typeface.DEFAULT; }
 
     /** A value that changed. */
     interface Changed<T> {
@@ -1874,6 +1920,13 @@ events come.
 ]
 ```
 
+**Is it on: `kav.allows(...)`.** `kav.allows("trips.follow")` (or `"trips.history"`) says whether the rider has that
+switch on now, so you can tell the rider what turning it on gives and take them to it:
+`kav.kavAction("settings.page.open", activity, """{"page": "extensions", "extension": "${kav.id()}"}""")` opens your
+extension's own page. It answers only for your own switches, and throws for a capability your manifest doesn't
+declare. Kav 5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there), and open the
+list of extensions instead of your page.
+
 **Trip history: `kav.trips()`.** The trips of Kav's Recent trips list (Home › Recent trips), newest first, as JSON
 text, or `null` while the rider hasn't allowed it:
 
@@ -2086,6 +2139,9 @@ kav.screen("log") { context, args -> RidesView(context, kav) }
   words (`en`); Hebrew (`he`) is optional.
 - Kav shows your view under its own header, with the page's title.
 - `"tab": true` lets the rider pin the page as a tab in Kav. You cannot pin it yourself.
+  A tap on the tab's icon while it is in front brings your page back to its top, as Kav's own tabs do: Kav scrolls
+  the outermost `ScrollView`, `ListView`, `GridView` or `WebView` in your view. One that scrolls another way (a
+  `RecyclerView`, say) stays where it is.
 - `"icon"` names a PNG in your extension, with a see-through background, for the tab's picture. Kav draws only its
   shape, in the tab bar's own colors, at 22 dp. Without one, or with one Kav can't use (missing, not a PNG, over
   256 KB or 1024 px, nothing see-through), the tab shows Kav's four squares. It never refuses your extension.
@@ -2445,7 +2501,7 @@ this page and Kav's code disagree, the code is right.
 A bundle (`.kavb`) is a ZIP archive with every extension of one source in it:
 
 ```
-bundle.json                    {"format": 1, "name": "Dana's extensions", "icon": "icon.png"}
+bundle.json                    {"format": 1, "name": "Dana's extensions", "nameHe": "התוספים של דנה", "icon": "icon.png"}
 icon.png
 speed-card/manifest.json
 speed-card/classes.dex
@@ -2454,8 +2510,11 @@ map-pins/manifest.json
 map-pins/classes.dex
 ```
 
-- `bundle.json` has `format` (`1`), `name` and `icon`, all optional. `name` is the source's name as riders see it
-  ("Names" below). Without one, Kav shows the repository's name, or the file's name for a bundle added from a file.
+- `bundle.json` has `format` (`1`), `name`, `nameHe` and `icon`, all optional. `name` is the source's name as riders
+  see it ("Names" below). Without one, Kav shows the repository's name, or the file's name for a bundle added from a file.
+  `nameHe` is its name for riders who have Kav in Hebrew, cleaned the same way; without it they see `name`. Start it
+  with a Hebrew word: a name that begins with a Latin one (`Kav`, a brand) is laid out left to right. Kav 5.5 and older
+  show `name` only.
   `icon` names the source's picture, a file at the top beside `bundle.json`: a PNG or JPEG of at most 256 KB and 1024
   by 1024 pixels. Without one, Kav shows the GitHub owner's picture, or a letter. At most 16 KB.
 - One folder per extension, named exactly as its manifest's `name`. It holds its `manifest.json`, its dex (where its
@@ -2464,7 +2523,7 @@ map-pins/classes.dex
 - At least one extension and at most 64.
 
 `kavx bundle <folder>` builds every extension under `<folder>/extensions/` (or `<folder>` itself, when it is one
-extension) and writes the bundle. `--name` sets `bundle.json`'s name, `--icon` the source's picture, `--out` the file. `kavx verify <file.kavb>`
+extension) and writes the bundle. `--name` sets `bundle.json`'s name, `--name-he` its Hebrew name, `--icon` the source's picture, `--out` the file. `kavx verify <file.kavb>`
 reads a bundle as Kav does.
 
 Kav reads the whole bundle and checks it before it writes anything: the archive's rules, each manifest's rules, each
@@ -2669,8 +2728,8 @@ never refuses one for it:
 - any run of spaces one space, none at the ends;
 - at most 64 characters.
 
-A `displayName` that is empty after cleaning is the extension's `name` instead, and a `displayNameHe` that is empty
-after cleaning is no Hebrew name.
+A `displayName` that is empty after cleaning is the extension's `name` instead, and a `displayNameHe` (or a bundle's
+`nameHe`) that is empty after cleaning is no Hebrew name.
 
 Kav lists extensions (in Settings › Extensions, a source's page, the themes and the home screen widget picker) by the
 name riders see, alphabetically in Kav's language. In Hebrew, names whose first letter is Latin come after the rest.

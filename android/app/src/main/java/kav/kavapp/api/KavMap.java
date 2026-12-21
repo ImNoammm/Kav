@@ -15,6 +15,14 @@ public interface KavMap {
     /** A marker: its icon, centred on the place, or a dot of the colour when icon is null. */
     void marker(String id, String on, double lat, double lon, int color, Bitmap icon);
 
+    /** The same, with the icon's center dxDp to the right of the place and dyDp below it (negative: left, above), so it
+     *  can sit beside a stop instead of over it. It keeps that distance at any zoom and turn of the map, and a tap is
+     *  taken where the icon is. Each is held within 48 dp of the place. A dot (icon null) stays on the place. API 5: Kav
+     *  5.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there), so use the one above there. */
+    default void marker(String id, String on, double lat, double lon, int color, Bitmap icon, float dxDp, float dyDp) {
+        marker(id, on, lat, lon, color, icon);
+    }
+
     /** A line through points (lat, lon, lat, lon, ...). */
     void line(String id, String on, double[] points, int color, float widthDp);
 

@@ -253,8 +253,9 @@ class TripService : Service() {
         TripBridge.journey?.let { return it() }
         val at = JourneyFile.mtime(this)
         if (at != cachedAt) { cached = JourneyFile.load(this); cachedAt = at }
-        cached?.let { (journey, _) ->
+        cached?.let { (journey, step) ->
             if (System.currentTimeMillis() / 1000 > journey.trip.arr + JourneyFile.KEEP_S) {
+                tellEnd(journey, step)
                 JourneyFile.clear(this)
                 cached = null
                 cachedAt = -1L
@@ -358,6 +359,13 @@ class TripService : Service() {
         arrivals.execute { runCatching { uk.noammm.kav.ext.TripEvents.arrival(journey, step, latest) } }
     }
 
+    // A trip ended here with Kav's screen gone: extensions following it are told, after any arrival still on its way to
+    // them. With the screen there, MainActivity tells them as it sees the trip go.
+    private fun tellEnd(journey: ActiveJourney, step: Int) {
+        val latest = fix
+        arrivals.execute { runCatching { uk.noammm.kav.ext.TripEvents.ended(journey, step, latest) } }
+    }
+
     private fun post(force: Boolean = false) {
         if (!foreground || ending) return
         val wait = MIN_GAP_MS - (System.currentTimeMillis() - postedAt)
@@ -381,6 +389,7 @@ class TripService : Service() {
         handler.removeCallbacksAndMessages(null)
         tracking?.invoke()
         tracking = null
+        if (TripBridge.end == null) journey()?.let { (journey, step) -> tellEnd(journey, step) }
         cached = null
         cachedAt = -1L
         // As onDestroy does, which no longer sees itself as running: an extension's button change can't reach it.
