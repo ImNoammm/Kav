@@ -944,7 +944,8 @@ private fun CheckStep(d: Draft, named: (ReportStop) -> ReportStop, onFill: (Fill
     ) {
         Summary(T("What happened", "מה קרה"), listOf("${aboutLabel(about)} · ${issue.label}")) { d.go(ReportStep.WHAT) }
         Summary(T("The ride", "הנסיעה"), listOfNotNull(
-            listOf(T("Line ${ride.line}", "קו ${ride.line}"), formOperator(d.report.agency)).filter { it.isNotBlank() }.joinToString(" · "),
+            if (d.report.train) trainLabel(d.report, ride.line)
+            else listOf(T("Line ${ride.line}", "קו ${ride.line}"), formOperator(d.report.agency)).filter { it.isNotBlank() }.joinToString(" · "),
             ride.from?.name?.ifBlank { null }?.let { from ->
                 if (issue.atStop) T("At $from", "בתחנה $from")
                 else ride.to?.name?.ifBlank { null }?.let { T("From $from to $it", "מ$from אל $it") } ?: T("From $from", "מ$from")
@@ -1015,14 +1016,18 @@ private fun StepBar(step: ReportStep) {
     }
 }
 
+// A train or a light rail by its railway, and its number where it's known.
+private fun trainLabel(r: ReportFor, line: String): String =
+    if (r.lightRail) railName(r) + (line.ifBlank { null }?.let { T(", line $it", ", קו $it") } ?: "")
+    else line.ifBlank { null }?.let { T("Israel Railways, train $it", "רכבת ישראל, רכבת $it") } ?: T("Israel Railways", "רכבת ישראל")
+
 // The bus being reported, as Kav knows it.
 @Composable
 private fun BusCard(r: ReportFor) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.plateStrong)
         .padding(horizontal = K.gap4, vertical = K.gap3), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            if (r.lightRail) railName(r) + (r.line.ifBlank { null }?.let { T(", line $it", ", קו $it") } ?: "")
-            else if (r.train) r.line.ifBlank { null }?.let { T("Israel Railways, train $it", "רכבת ישראל, רכבת $it") } ?: T("Israel Railways", "רכבת ישראל")
+            if (r.train) trainLabel(r, r.line)
             else listOf(T("Line ${r.line}", "קו ${r.line}"), formOperator(r.agency)).filter { it.isNotBlank() }.joinToString(" · "),
             fontSize = 16.sp, color = K.text, fontWeight = FontWeight.Medium)
         r.destination.ifBlank { null }?.let { Text(T("to $it", "לכיוון $it"), style = K.type.subhead) }
