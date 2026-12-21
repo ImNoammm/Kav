@@ -100,15 +100,55 @@ internal object PayEntry {
     fun resumed(a: Activity) {
         val (s, ride) = waiting ?: return
         waiting = null
+        // Kav just started for this tap, and an extension that takes over paying may not have said so yet: decided once
+        // it has, or once the extensions have started (ExtApp.starting), still on this screen.
+        if (uk.noammm.kav.ext.ExtApp.starting() && !uk.noammm.kav.ext.Actions.held("pay")) {
+            whenStarted { if (a.isFinishing || a.isDestroyed || !front(a)) return@whenStarted; go(a, s, ride) }
+            return
+        }
+        go(a, s, ride)
+    }
+
+    private fun go(a: Activity, s: RavPass.Section, ride: PayFor?) {
         if (on(a)) RavPass.open(a, s, ride) else if (chosen(a)) uk.noammm.kav.ui.PaySetup.show()
+    }
+
+    private fun front(a: Activity) = (a as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+        ?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) != false
+
+    // Extensions load on a thread of their own as Kav starts. Told on the main thread once one holds paying, they've all
+    // started, or WAIT_MS passed (Native gives each start 5 seconds).
+    private const val WAIT_MS = 6_000L
+
+    private fun whenStarted(then: () -> Unit) {
+        Thread({
+            val until = android.os.SystemClock.elapsedRealtime() + WAIT_MS
+            while (uk.noammm.kav.ext.ExtApp.starting() && !uk.noammm.kav.ext.Actions.held("pay") &&
+                android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(50)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching(then) }
+        }, "kav-pay-wait").apply { isDaemon = true }.start()
     }
 
     // Everything outside Kav brought up to date: after a ticket is kept or ends, when Kav goes to the background (where
     // its paying switch may have changed), and when a trip starts or ends.
     private var synced: String? = null
     private var syncing = false
+    private var deferred = false
 
     fun sync(ctx: Context) {
+        // Extensions still loading as Kav starts: one that takes over paying hasn't said so yet, and the shortcut and tile
+        // would be switched off for nothing (and Android may drop the tile). Brought up to date once they've loaded.
+        if (uk.noammm.kav.ext.ExtApp.starting() && !uk.noammm.kav.ext.Actions.held("pay")) {
+            if (deferred) return
+            deferred = true
+            val app = ctx.applicationContext
+            whenStarted { deferred = false; syncNowOnce(app) }
+            return
+        }
+        syncNowOnce(ctx)
+    }
+
+    private fun syncNowOnce(ctx: Context) {
         if (syncing) return
         syncing = true
         runCatching { syncNow(ctx.applicationContext) }
@@ -170,7 +210,7 @@ class PayTile : TileService() {
     private fun show() {
         val tile = qsTile ?: return
         val live = live()
-        tile.state = when { !PayEntry.chosen(this) -> Tile.STATE_UNAVAILABLE; live != null -> Tile.STATE_ACTIVE; else -> Tile.STATE_INACTIVE }
+        tile.state = when { !PayEntry.chosen(this) && !uk.noammm.kav.ext.ExtApp.starting() -> Tile.STATE_UNAVAILABLE; live != null -> Tile.STATE_ACTIVE; else -> Tile.STATE_INACTIVE }
         tile.label = if (live != null) PayEntry.t(this, "Show ticket", "הצגת הכרטיס") else PayEntry.t(this, "Pay for a ride", "תשלום על נסיעה")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = live?.let { ticketName(it) } ?: PayEntry.appName(this)
         tile.icon = Icon.createWithResource(this, if (live != null) R.drawable.ic_ticket else R.drawable.ic_pay)
@@ -178,7 +218,9 @@ class PayTile : TileService() {
     }
 
     override fun onClick() {
-        if (!PayEntry.chosen(this)) return
+        // Kav just started for this tap: an extension that takes over paying may still be loading, so Kav's screen opens
+        // and decides once it has (PayEntry.resumed).
+        if (!PayEntry.chosen(this) && !uk.noammm.kav.ext.ExtApp.starting()) return
         val i = live()?.let { PayEntry.ticket(this, it.key) } ?: PayEntry.pay(this, RavPass.Section.BUS)
         val go = {
             if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PayEntry.pending(this, i, 2))
