@@ -428,8 +428,9 @@ private fun LiveScreenForSource(model: KavModel) {
             }
         }
     }
-    LaunchedEffect(vehicles.size, area != null || stopBuses.isNotEmpty()) {
-        if (area != null || stopBuses.isNotEmpty()) { val n = vehicles.size; status = { busCount(n) } }
+    // The count again too once the server answers after a round it didn't, the same number of vehicles or not.
+    LaunchedEffect(vehicles.size, area != null || stopBuses.isNotEmpty(), unreached) {
+        if (!unreached && (area != null || stopBuses.isNotEmpty())) { val n = vehicles.size; status = { busCount(n) } }
     }
 
     androidx.activity.compose.BackHandler(focus != null) {
