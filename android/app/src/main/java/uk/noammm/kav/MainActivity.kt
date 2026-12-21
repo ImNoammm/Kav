@@ -2842,6 +2842,13 @@ object Prefs {
             .put("spokenAlerts", spokenAlerts(ctx))
             .put("spokenTurns", spokenTurns(ctx))
             .put("spokenInCalls", spokenInCalls(ctx))
+            .put("confirmEndTrip", confirmEndTrip(ctx))
+            .put("usualLate", usualLate(ctx))
+            .put("mapLabels", mapLabels(ctx).code)
+            .put("lineBadgeAppearance", lineBadges(ctx).name)
+            .put("suggestBus", uk.noammm.kav.ui.OnBus.suggest(ctx))
+            .put("oldHome", uk.noammm.kav.ui.OldHome.run { load(ctx); on })
+            .apply { uk.noammm.kav.ui.HomeOrder.run { load(ctx); saved }?.let { put("homeOrder", org.json.JSONArray(it)) } }
             .apply { store(ctx).let { s -> if (s.contains("twelveHour")) put("twelveHour", s.getBoolean("twelveHour", false)) } }
     }
 
@@ -2898,7 +2905,9 @@ object Prefs {
         if (o.has("plannerTabsHidden")) e.putString("plannerTabsHidden", o.optString("plannerTabsHidden"))
         Source.of(o.optString("shareServer"))?.takeIf { it == Source.KAV || it == Source.OWN }?.let { e.putString("shareServer", it.key) }
         o.optJSONObject("linkStyle")?.let { e.putString("linkStyle", uk.noammm.kav.data.ShareStyle.read(it).json().toString()) }
-        for (key in listOf("ravPass", "updatePrompts", "autoUpdate", "updatesOnMobile", "timetableOnMobile", "everyPlanner", "askOnOpen", "stopPhotos", "houseCheck")) {
+        o.optString("mapLabels").takeIf { it == "en" || it == "he" }?.let { e.putString("mapLabels", it) }
+        o.optString("lineBadgeAppearance").takeIf { it.isNotEmpty() }?.let { e.putString("lineBadgeAppearance", LineBadgeAppearance.of(it).name) }
+        for (key in listOf("confirmEndTrip", "usualLate", "ravPass", "updatePrompts", "autoUpdate", "updatesOnMobile", "timetableOnMobile", "everyPlanner", "askOnOpen", "stopPhotos", "houseCheck")) {
             if (o.has(key)) e.putBoolean(key, o.optBoolean(key))
         }
         if (o.has("spokenAlerts")) e.putBoolean("spokenAlerts", o.optBoolean("spokenAlerts"))
@@ -2916,6 +2925,10 @@ object Prefs {
         }
         e.putStringSet("filtersOff", off.map { it.name }.toSet())
         e.apply()
+        // Kept in files of their own.
+        if (o.has("suggestBus")) uk.noammm.kav.ui.OnBus.setSuggest(ctx, o.optBoolean("suggestBus"))
+        if (o.has("oldHome")) uk.noammm.kav.ui.OldHome.run { load(ctx); set(ctx, o.optBoolean("oldHome")) }
+        o.optJSONArray("homeOrder")?.let { a -> uk.noammm.kav.ui.HomeOrder.run { load(ctx); set(ctx, (0 until a.length()).map(a::optString)) } }
     }
 
     fun favourites(ctx: Context): List<Favourite> = try {
