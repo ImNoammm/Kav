@@ -2372,7 +2372,7 @@ fun TileMap(
             }
             val out = (1f - f) * stopsA
             s.getLayer(DOT_OUT)?.setProperties(PropertyFactory.circleOpacity(out), PropertyFactory.circleStrokeOpacity(out))
-            s.getLayer(DOT_STOPS)?.setProperties(PropertyFactory.circleOpacity(stopsA), PropertyFactory.circleStrokeOpacity(stopsA))
+            if (stopsA != sent?.get(2)) s.getLayer(DOT_STOPS)?.setProperties(PropertyFactory.circleOpacity(stopsA), PropertyFactory.circleStrokeOpacity(stopsA))
             for (id in listOf(HALO_OUT, GLIDE_HALO_OUT)) alpha.layer(id, (1f - f) * vehiclesA * liveA)
             // Never quite 0: a symbol layer at 0 isn't drawn, and coming back its marks would be placed anew and fade in
             // on the map's own 300 ms, after their halos.

@@ -800,9 +800,10 @@ private fun StopMapBody(
             ringOnMap = null
         }
     }
-    val geometry = remember(stops, ringAt, here, density.density, MapInk.bg, MapInk.muted, MapInk.accent) {
-        val pick = ringAt
-        val dots = ArrayList<MapDot>(stops.size * 2 + 6)
+    // The stops' own marks, made again only when the stops change: there can be well over a thousand, and the rider's
+    // place and the pick change under them.
+    val stopMarks = remember(stops, density.density, MapInk.bg, MapInk.muted) {
+        val dots = ArrayList<MapDot>(stops.size * 2)
         val markers = ArrayList<MapMarker>()
         val images = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
         val types = net.stopType
@@ -819,9 +820,14 @@ private fun StopMapBody(
                 dots += MapDot(net.lat[i], net.lon[i], androidx.compose.ui.graphics.Color.Transparent, 4.2f, MapInk.muted, 1.6f, fade = FADE_STOPS)
             }
         }
+        MapGeometry(dots = dots, markers = markers, images = images)
+    }
+    val geometry = remember(stopMarks, ringAt, here, MapInk.bg, MapInk.accent) {
+        val pick = ringAt
+        val dots = ArrayList<MapDot>(5)
         when (pick) {
             is MapPick.Stop -> {
-                val station = isStationMarkerType(types.getOrElse(pick.index) { 3 })
+                val station = isStationMarkerType(net.stopType.getOrElse(pick.index) { 3 })
                 // DOT_IN renders directly under kav-mark, so a wider ring frames the circular station disc cleanly.
                 dots += MapDot(net.lat[pick.index], net.lon[pick.index], MapInk.bg, if (station) 16f else 8f, id = "pick-fill", fade = FOCUS_IN)
                 dots += MapDot(
@@ -840,7 +846,7 @@ private fun StopMapBody(
             dots += MapDot(lat, lon, MapInk.bg, 6f, id = "here-ring")
             dots += MapDot(lat, lon, MapInk.accent, 4f, id = "here-dot")
         }
-        MapGeometry(dots = dots, markers = markers, images = images)
+        stopMarks.copy(dots = stopMarks.dots + dots)
     }
     // A new one each tap of My location, so the same spot can be gone back to again.
     var locateTo by remember { mutableStateOf<MapZoomTo?>(null) }
