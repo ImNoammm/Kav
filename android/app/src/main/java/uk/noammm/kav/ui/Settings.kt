@@ -1604,7 +1604,8 @@ private fun SourceChoice(
                     onDismissRequest = { scanning = false },
                     properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
                 ) { BottomSheet({ scanning = false }) { close ->
-                    Column(Modifier.fillMaxWidth().padding(K.gap4), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
+                    SheetHeader(T("The server's QR code", "קוד הQR של השרת"), { close { scanning = false } })
+                    Column(Modifier.fillMaxWidth().padding(top = K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
                         Text(T("Point the camera at the code on your server's setup page", "כוונו את המצלמה לקוד בדף ההגדרה של השרת שלכם"),
                             style = K.type.body)
                         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(K.rCard))) {

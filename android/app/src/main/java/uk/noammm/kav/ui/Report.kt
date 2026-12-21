@@ -1271,12 +1271,7 @@ private fun MomentSheet(
     var minute by remember { mutableIntStateOf(start.get(Calendar.MINUTE)) }
     val now = remember { System.currentTimeMillis() / 1000 }
     BottomSheet(onDismiss, scrolls = true) { close ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = K.type.headline, modifier = Modifier.weight(1f))
-            Text(T("Close", "סגירה"), fontSize = 14.sp, color = K.accentInk,
-                modifier = Modifier.clip(K.capsule).clickable(role = Role.Button) { close(onDismiss) }
-                    .padding(horizontal = K.gap2, vertical = K.gap1))
-        }
+        SheetHeader(title, { close(onDismiss) })
         Spacer(Modifier.height(K.gap3))
         TimeEntry(hour, minute) { h, m -> hour = h; minute = m }
         Spacer(Modifier.height(K.gap2))
