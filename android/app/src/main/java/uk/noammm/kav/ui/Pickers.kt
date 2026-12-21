@@ -469,7 +469,7 @@ fun PlacePicker(
         if (showRecents) {
             item(key = "recentHead") {
                 SectionHeader(T("Recent", "אחרונים"), listMotion(quick = true).padding(horizontal = K.gap4), action = T("Clear", "ניקוי"),
-                    onAction = { uk.noammm.kav.Prefs.clearRecents(ctx); recents = emptyList() })
+                    onAction = { uk.noammm.kav.Prefs.clearRecents(ctx); uk.noammm.kav.data.SearchLog.clear(ctx); recents = emptyList() })
             }
             val recentKeys = uniqueKeys(recentShown.map { "recent:${it.name}|${it.lat}|${it.lon}" })
             itemsIndexed(recentShown, key = { i, _ -> recentKeys[i] }) { i, p -> Box(listMotion(quick = true)) { KavPart("search.result", p, { resultArgs(p, "recent", i) }) { PlaceRow(p, here, i == 0, i == recentShown.lastIndex) { pick(p) } } } }

@@ -260,7 +260,7 @@ private fun swap() = ContentTransform(
 )
 
 @Composable
-private fun Caption(text: String) {
+internal fun Caption(text: String) {
     Text(text, style = K.type.caption, color = K.textSecondary,
         modifier = Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap4, bottom = K.gap1))
 }
@@ -289,7 +289,7 @@ private fun PageDots(count: Int, pager: androidx.compose.foundation.pager.PagerS
 // baseline, or how far the station is), a value and a chevron. The line keeps gap1 under it as the title keeps room over
 // its capitals, so both sit evenly between the hairlines, and the row is as tall as a list row with a subtitle.
 @Composable
-private fun SuggestionRow(
+internal fun SuggestionRow(
     title: String,
     clickLabel: String,
     onClick: () -> Unit,

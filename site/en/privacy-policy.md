@@ -229,6 +229,11 @@ Your places, favorites, recent trips and settings stay on your phone. Backups ar
 choose. Location is used on the phone to plan from where you are and to follow your trip; it isn't sent anywhere except
 as described above.
 
+To suggest on Home where you may be going next, Kav keeps on your phone the hour of each trip you searched for in the
+last half year, where to, and where from to within about 100 meters. This list is sent nowhere and isn't in backups.
+Clear, above your recent searches, empties it, and turning off Suggested trips under Privacy in Settings deletes it and
+keeps no more.
+
 Glyph alerts and trip progress on supported Nothing phones run on the phone and send nothing.
 
 ## This website

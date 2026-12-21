@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
@@ -2038,6 +2039,7 @@ internal fun PrivacyRows(model: KavModel, onChoose: () -> Unit) {
     val ctx = LocalContext.current
     var priv by remember(model.prefsVersion) { mutableStateOf(Prefs.privateSearch(ctx)) }
     var house by remember(model.prefsVersion) { mutableStateOf(Prefs.houseCheck(ctx)) }
+    var suggest by remember(model.prefsVersion) { mutableStateOf(uk.noammm.kav.data.SearchLog.on(ctx)) }
     PlaceSearchChoice()
     ListGroup(Modifier.padding(top = K.gap6)) {
         row {
@@ -2058,6 +2060,14 @@ internal fun PrivacyRows(model: KavModel, onChoose: () -> Unit) {
             ), titleMaxLines = Int.MAX_VALUE) { on ->
                 house = on; uk.noammm.kav.data.Addresses.checkHouse = on; uk.noammm.kav.Prefs.setHouseCheck(ctx, on)
             }
+        }
+        row {
+            ToggleRow(T("Suggested trips", "הצעות לנסיעה"), suggest, {
+                Icon(Icons.Rounded.Route, null, tint = toggleInk(suggest), modifier = Modifier.size(20.dp))
+            }, info = T(
+                "Home suggests where to, from the hours and places of your searches in the last half year. They stay on your phone, and turning this off deletes them.",
+                "מסך הבית מציע לאן לנסוע, לפי השעות והמקומות של החיפושים שלכם בחצי השנה האחרונה. הם נשארים בטלפון, וכיבוי מוחק אותם.",
+            )) { on -> suggest = on; uk.noammm.kav.data.SearchLog.setOn(ctx, on) }
         }
     }
     androidx.compose.animation.AnimatedVisibility(

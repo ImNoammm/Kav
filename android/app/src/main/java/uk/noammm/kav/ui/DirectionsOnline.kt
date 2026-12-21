@@ -633,8 +633,11 @@ fun DirectionsOnline(model: KavModel) {
                     ?: Place(T("Saved start", "נקודת ההתחלה השמורה"), "", fromLL.first, fromLL.second)
                 val trip = RecentTrip(start, dest, System.currentTimeMillis(), stopovers, found.first().provider)
                 withContext(Dispatchers.IO) {
-                    // Where it started, as the planner had it: the rider's own position for a trip from here.
-                    runCatching { Prefs.logSearch(ctx, uk.noammm.kav.data.RoutePredictor.Searched(trip.at, fromLL.first, fromLL.second, dest)) }
+                    // Where it started, as the planner had it: the rider's own position for a trip from here. At the hour the
+                    // trip is for: one planned at night for the morning says nothing of nights. Someone else's trip,
+                    // opened from its link, isn't the rider's habit.
+                    if (link == null) runCatching { uk.noammm.kav.data.SearchLog.add(ctx, uk.noammm.kav.data.RoutePredictor.Searched(
+                        if (departAt > 0) found.first().dep * 1000L else trip.at, fromLL.first, fromLL.second, dest)) }
                     runCatching { Prefs.rememberTrip(ctx, trip) }
                 }
             }

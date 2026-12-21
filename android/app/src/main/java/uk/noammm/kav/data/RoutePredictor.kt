@@ -16,7 +16,7 @@ import kotlin.math.sqrt
 // morning, home in the evening, unless the searches show the rider goes there only now and then. Nothing until the log
 // holds enough to go by, and nothing where no place clearly stands out.
 object RoutePredictor {
-    // One search that found routes: when (epoch ms), where it started and where to.
+    // One search that found routes: when the trip was for (epoch ms), where it started and where to.
     class Searched(val at: Long, val fromLat: Double, val fromLon: Double, val to: Transit.Place)
 
     enum class Why { HABIT, WORK, HOME }
@@ -43,7 +43,7 @@ object RoutePredictor {
     private const val DAY_MS = 86_400_000L
     private const val HOUR_SIGMA_MIN = 60.0
     private const val HALF_LIFE_DAYS = 90.0
-    private const val MAX_AGE_DAYS = 365
+    const val MAX_AGE_DAYS = 180
 
     // The routine windows: work on a workday (Sunday to Thursday) morning, home in the evening, minutes of the day.
     private val WORK_HOURS = 5 * 60 until 11 * 60

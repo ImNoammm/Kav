@@ -411,7 +411,10 @@ class MainActivity : ComponentActivity() {
         uk.noammm.kav.ui.StopPhotos.init(this)
         uk.noammm.kav.data.PlacePhotos.init(this)
         // Home's card opens with the latest route and its end's photo already read.
-        Thread { uk.noammm.kav.ui.LatestRoute.preload(applicationContext) }.start()
+        Thread {
+            uk.noammm.kav.ui.LatestRoute.preload(applicationContext)
+            runCatching { uk.noammm.kav.data.SearchLog.load(applicationContext) }
+        }.start()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             // Set here too: a window swiped away as the small one never says it left it, and a trip keeps the process (and
             // this with it), so the next window would open covered by the small one's card.
@@ -2315,44 +2318,6 @@ object Prefs {
         saveTrips(ctx, kept)
     }
 
-    // Every search that found routes, each time it was made, for guessing where the rider is going next
-    // (RoutePredictor). The recent trips keep a route once; this keeps it as often as it was searched. Oldest first.
-    private const val SEARCH_LOG = "searchLog"
-    private const val MAX_SEARCH_LOG = 400
-
-    fun searchLog(ctx: Context): List<uk.noammm.kav.data.RoutePredictor.Searched> {
-        val raw = store(ctx).getString(SEARCH_LOG, null)
-            // Started from the recent trips, once, so the guesses needn't wait for a fresh history.
-            ?: return trips(ctx).filter { it.from != null && it.stopovers.isEmpty() }.reversed()
-                .map { uk.noammm.kav.data.RoutePredictor.Searched(it.at, it.from!!.lat, it.from.lon, it.to) }
-                .also { saveSearchLog(ctx, it) }
-        return try {
-            val arr = org.json.JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                val to = o.optJSONObject("to") ?: return@mapNotNull null
-                uk.noammm.kav.data.RoutePredictor.Searched(o.optLong("at"), o.optDouble("lat"), o.optDouble("lon"), place(to))
-            }
-        } catch (e: Exception) { emptyList() }
-    }
-
-    private fun saveSearchLog(ctx: Context, log: List<uk.noammm.kav.data.RoutePredictor.Searched>) {
-        val arr = org.json.JSONArray()
-        for (s in log.takeLast(MAX_SEARCH_LOG)) {
-            arr.put(org.json.JSONObject().put("at", s.at).put("lat", s.fromLat).put("lon", s.fromLon).put("to", json(s.to)))
-        }
-        store(ctx).edit().putString(SEARCH_LOG, arr.toString()).apply()
-    }
-
-    // A search planned again (another time, other filters) or opened again soon after is the same search, kept once.
-    fun logSearch(ctx: Context, s: uk.noammm.kav.data.RoutePredictor.Searched) {
-        val log = searchLog(ctx)
-        val last = log.lastOrNull()
-        val again = last != null && s.at - last.at in 0..30 * 60_000L &&
-            uk.noammm.kav.data.RoutePredictor.samePlace(last.to, s.to)
-        saveSearchLog(ctx, if (again) log else log + s)
-    }
-
     fun clearRecents(ctx: Context) = store(ctx).edit().remove(RECENTS).apply()
 
     private const val RECENT_LINES = "recentLines"
@@ -2845,7 +2810,6 @@ object Prefs {
         return org.json.JSONObject()
             .put("favourites", arr("favourites"))
             .put("trips", arr("trips"))
-            .put(SEARCH_LOG, arr(SEARCH_LOG))
             .put("recents", arr("recents"))
             .put("recentLines", arr(RECENT_LINES))
             .put("savedStops", arr("savedStops"))
@@ -2859,6 +2823,7 @@ object Prefs {
             .put("liquidGlass", s.getBoolean("liquidGlass", true))
             .put("privateSearch", privateSearch(ctx))
             .put("houseCheck", houseCheck(ctx))
+            .put("suggestTrips", uk.noammm.kav.data.SearchLog.on(ctx))
             .put("placeSearch", placeSearch(ctx))
             .put("liveSource", liveSource(ctx).key)
             .put("planSource", planSource(ctx).key)
@@ -2919,7 +2884,7 @@ object Prefs {
     fun restoreBackup(ctx: Context, o: org.json.JSONObject) {
         val on = filters(ctx)
         val e = store(ctx).edit()
-        for (key in listOf("favourites", "trips", SEARCH_LOG, "recents", RECENT_LINES, "savedStops", "savedLines", "lineAlerts")) {
+        for (key in listOf("favourites", "trips", "recents", RECENT_LINES, "savedStops", "savedLines", "lineAlerts")) {
             o.optJSONArray(key)?.let { e.putString(key, it.toString()) }
         }
         uk.noammm.kav.data.SavedStopNames.restored(o)?.let { e.putString(uk.noammm.kav.data.SavedStopNames.KEY, it) }
@@ -2929,6 +2894,7 @@ object Prefs {
         o.optString("look").takeIf { it in looks }?.let { e.putString("look", it) }
         if (o.has("liquidGlass")) e.putBoolean("liquidGlass", o.optBoolean("liquidGlass"))
         if (o.has("privateSearch")) e.putBoolean("privateSearch", o.optBoolean("privateSearch"))
+        if (o.has("suggestTrips")) uk.noammm.kav.data.SearchLog.setOn(ctx, o.optBoolean("suggestTrips"))
         uk.noammm.kav.data.Search.ALL.firstOrNull { it.key == o.optString("placeSearch") }?.let { e.putString("placeSearch", it.key) }
         if (o.has("beginTripsImmediately")) e.putBoolean("beginTripsImmediately", o.optBoolean("beginTripsImmediately"))
         if (o.has("walkTurnsOnCards")) e.putBoolean("walkTurnsOnCards", o.optBoolean("walkTurnsOnCards"))
