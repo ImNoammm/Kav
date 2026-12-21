@@ -298,7 +298,7 @@ object Transit {
     // The suggested routes, the list itself, in Kav's server's plans.
     const val SECTION_MAIN = 1
     const val SECTION_NO_GROUPING = 15
-    // The "Taxi & Ride Hailing" section, the same id in every plan.
+    // The "Taxi & ride hailing" section, the same id in every plan.
     const val SECTION_TAXI = 1581
     const val TIME_ARRIVAL = 1
     const val TIME_DEPARTURE = 2

@@ -405,9 +405,9 @@ object KavPlan {
 
     // A section's heading by its id, in the language Kav is shown in now; null for a section Kav doesn't name.
     fun sectionName(id: Int): String? = when (id) {
-        Transit.SECTION_TAXI -> T("Taxi & Ride Hailing", "מוניות")
-        522 -> T("Combined Transit & Personal Bike Routes", "מסלולי תחב\"צ בשילוב אופניים")
-        521 -> T("Walking & Biking Routes", "מסלולי הליכה ואופניים")
+        Transit.SECTION_TAXI -> T("Taxi & ride hailing", "מוניות")
+        522 -> T("Combined transit & personal bike routes", "מסלולי תחב\"צ בשילוב אופניים")
+        521 -> T("Walking & biking routes", "מסלולי הליכה ואופניים")
         1461 -> T("Suggested routes including East Jerusalem agencies", "מסלולים הכוללים את קווי מזרח ירושלים")
         else -> null
     }
