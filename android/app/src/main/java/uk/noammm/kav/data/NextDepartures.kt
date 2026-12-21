@@ -5,6 +5,23 @@ import java.time.ZoneId
 
 internal class LineDepartures(val route: Int, val departures: List<Transit.Departure>, val number: String = "")
 
+// The timetable's own departure of a ride from where it boards, matched by the public codes of its stops, for opening its
+// line: by the line's number, and by the time nearest its own among those that also reach where it gets off. A train,
+// which the timetable gives no number, by its two stations and its time alone. null for a ride the timetable doesn't have.
+internal fun Net.departureOf(ride: Transit.Leg, r: Transit.Resolved): Int? {
+    val from = r.stop(ride.fromStop)?.ministryCode()?.takeIf { it > 0 } ?: return null
+    val to = r.stop(ride.toStop)?.ministryCode()
+    val train = r.isTrain(ride)
+    val number = ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }
+    val runs = code.indices.filter { code[it] == from }
+        .flatMap { s -> (dStart[s] until dStart[s + 1]).map { dConn[it] } }
+        .filter { st -> tripRoute[tripOf(st)].let { if (train) rType[it] == 2 else rShort[it] == number } }
+    val there = runs.filter { st -> (st + 1 until tripStart[tripOf(st) + 1]).any { code[stStop[it]] == to } }
+    val at = KavLive.secondOfDay(ride.dep)
+    return there.ifEmpty { if (train) emptyList() else runs }
+        .minByOrNull { val gap = kotlin.math.abs(stDep[it] % 86_400 - at); minOf(gap, 86_400 - gap) }
+}
+
 // Catchable alternatives for an old ride, still boarding and alighting at the same public stops.
 // Called in the background: a busy stop can have thousands of timetable rows.
 internal fun Net.nextDepartures(

@@ -45,6 +45,7 @@ import uk.noammm.kav.data.shownName
 import uk.noammm.kav.data.StopNames
 import uk.noammm.kav.data.representativeTrip
 import uk.noammm.kav.data.DAY_STARTS
+import uk.noammm.kav.data.departureOf
 import uk.noammm.kav.data.lineTimesAt
 import uk.noammm.kav.data.nearestStops
 import uk.noammm.kav.data.searchRoutes
@@ -331,17 +332,9 @@ private fun rememberRideNow(model: KavModel, net: Net): RideNow? {
     }.value
 }
 
-// The timetable route with the ride's number that leaves its boarding stop, matched by the stop's public code, as a
-// trip's page opens a ride's line (TripDetail's openLine). null for a ride the timetable doesn't have.
-private fun rideRoute(net: Net, res: Transit.Resolved, ride: Transit.Leg): RideNow? {
-    val code = res.stop(ride.fromStop)?.ministryCode() ?: return null
-    val number = ride.shortName.ifBlank { res.line(ride.lineId)?.number.orEmpty() }
-    val stop = net.code.indexOfFirst { it == code }.takeIf { it >= 0 } ?: return null
-    val route = (net.dStart[stop] until net.dStart[stop + 1]).asSequence()
-        .map { net.tripRoute[net.tripOf(net.dConn[it])] }
-        .firstOrNull { net.rShort[it] == number } ?: return null
-    return RideNow(route, ride, res, stop)
-}
+// The ride's line in the timetable, as a trip's page opens it (TripDetail's openLine).
+private fun rideRoute(net: Net, res: Transit.Resolved, ride: Transit.Leg): RideNow? =
+    net.departureOf(ride, res)?.let { RideNow(net.tripRoute[net.tripOf(it)], ride, res, net.stStop[it]) }
 
 // The stop of the ride the rider is at or nearest now, by the phone's location, so the line opens there; the stop
 // where they got on when there's no location yet.

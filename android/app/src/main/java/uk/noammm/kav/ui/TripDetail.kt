@@ -41,6 +41,7 @@ import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.RailTrip
 import uk.noammm.kav.data.Transit
+import uk.noammm.kav.data.departureOf
 import uk.noammm.kav.data.shownName
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
@@ -159,10 +160,10 @@ fun TripDetailScreen(
         val stops = rides.flatMap { listOf(it.fromStop, it.toStop) } + rides.flatMap { it.stops }
         BoardsAhead.stops(ctx, stops.mapNotNull { r.stop(it)?.ministryCode() }, 16)
     }
-    // The timetable route with this ride's number that leaves its boarding stop, matched by the stop's public code.
+    // The timetable's line of this ride, at the stop it boards at.
     val openLine: (Transit.Leg, Transit.Resolved) -> Unit = { ride, res ->
         scope.launch {
-            val code = res.stop(ride.fromStop)?.ministryCode() ?: return@launch
+            res.stop(ride.fromStop)?.ministryCode() ?: return@launch
             val number = ride.shortName.ifBlank { res.line(ride.lineId)?.number.orEmpty() }
             val net = model.net ?: runCatching { withContext(Dispatchers.Default) { uk.noammm.kav.loadNet(ctx) } }.getOrNull()?.also { model.net = it }
             if (net == null) {
@@ -172,14 +173,8 @@ fun TripDetailScreen(
                 model.lineQuery = number; model.tab = uk.noammm.kav.Tab.Lines
                 return@launch
             }
-            val found = withContext(Dispatchers.Default) {
-                val stop = net.code.indexOfFirst { it == code }.takeIf { it >= 0 } ?: return@withContext null
-                val route = (net.dStart[stop] until net.dStart[stop + 1]).asSequence()
-                    .map { net.tripRoute[net.tripOf(net.dConn[it])] }
-                    .firstOrNull { net.rShort[it] == number } ?: return@withContext null
-                route to stop
-            } ?: return@launch
-            openTimetableLine(model, found.first, found.second)
+            val st = withContext(Dispatchers.Default) { net.departureOf(ride, res) } ?: return@launch
+            openTimetableLine(model, net.tripRoute[net.tripOf(st)], net.stStop[st])
         }
     }
     var sharingOpen by remember(trip) { mutableStateOf(false) }
