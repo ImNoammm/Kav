@@ -355,8 +355,11 @@ internal fun liveArrival(
     val waiting = if (riding != null) null else steps.drop(current.coerceAtLeast(0))
         .takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait } as? Step.Wait
     val boarding = waiting?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
-    return tripArrival(trip, r, chosen, riding, fix, now, boarding,
+    val arrive = tripArrival(trip, r, chosen, riding, fix, now, boarding,
         waiting?.let { Transit.boardingOptions(it.ride, it.wait) }.orEmpty())
+    // Not set out yet, it goes with the time to leave.
+    return if (steps.getOrNull(current) !is Step.Start) arrive
+    else maxOf(arrive, tripEndAt(trip, r, laterThanPlanned(trip, r, chosen, now)))
 }
 
 // Waiting for a bus over a minute past its time with nothing saying it's still coming (its own live time at the stop,

@@ -79,3 +79,21 @@ internal fun leaveTime(trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map
     val at = boarding(p, r, chosen, now, asked).second
     return LeaveTime(leaveAtFor(at, p.walkS), leaveNowFor(at, p.walkS, now))
 }
+
+// How much later than planned the trip's times are when its time to leave is for a later bus than the plan's (the
+// plan's own can't be made any more, or runs late): at the stop the first ride leaves from, where it gets off, and at the
+// trip's end, less what the waits after it take up. A card and a trip's page show their times by it, so none comes before
+// the time to leave beside it. Null while that bus leaves by the plan.
+internal class Later(val legIndex: Int, val board: Long, val alight: Long, val end: Long)
+
+internal fun laterThanPlanned(trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, asked: Long = 0): Later? {
+    val p = leavePlan(trip) ?: return null
+    val (ride, at) = boarding(p, r, chosen, now, asked)
+    val plan = trip.legs[p.legIndex]
+    if (at - plan.dep <= 60) return null
+    // A train's end is already as the railway expects it in (tripEndAt).
+    val off = if (r.isTrain(plan)) r.alightAt(plan) else plan.arr
+    val alight = (at + (ride.arr - ride.dep) - off).coerceAtLeast(0)
+    val waits = trip.legs.drop(p.legIndex + 1).filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep }
+    return Later(p.legIndex, at - plan.dep, alight, (alight - waits).coerceAtLeast(0))
+}

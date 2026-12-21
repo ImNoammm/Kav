@@ -298,6 +298,7 @@ private fun TripDetailBody(
 ) {
     // What the trip's parts are told (ExtParts.kt): the trip, as route rules get it.
     val about = { JSONObject().put("trip", Slots.trip(trip, r)) }
+    val later = laterThanPlanned(trip, r, chosen, rememberNow(10_000) / 1000, asked)
     Column(Modifier.fillMaxSize()) {
         KavPart("trip.header", trip, about) {
         Row(
@@ -328,9 +329,9 @@ private fun TripDetailBody(
                 RouteMap(trip, r, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap2),
                     me = me, heading = heading, onShown = onMapShown)
             }
-            KavPart("trip.summary", trip, about) { Summary(trip, r) }
+            KavPart("trip.summary", trip, about) { Summary(trip, r, later) }
             Spacer(Modifier.height(K.gap3))
-            KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, asked, chosen) }
+            KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, asked, chosen, later) }
             Spacer(Modifier.height(K.gap4))
             extra()
             Spacer(Modifier.height(K.gap4))
@@ -339,12 +340,12 @@ private fun TripDetailBody(
 }
 
 @Composable
-private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved) {
+private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = K.gap4)
             .glassSurface(K.rCard).padding(K.gap4),
     ) {
-        val (length, arrives) = summaryTimes(trip, r)
+        val (length, arrives) = summaryTimes(trip, r, later)
         Text(length, style = K.type.largeTitle.tabular)
         // When it arrives, what it costs and the rest of what's true of it, in one line: facts, not buttons.
         val facts = ArrayList<String>()
@@ -426,6 +427,7 @@ private fun Timeline(
     onReport: (ReportFor) -> Unit,
     asked: Long = 0,
     chosen: Map<Int, Int> = emptyMap(),
+    later: Later? = null,
 ) {
     val shaped = trip.legs.filter { it.shape.size >= 2 && it.kind != Transit.LegKind.WALK }
     val fares = remember(trip) { rideFares(trip) }
@@ -493,6 +495,7 @@ private fun Timeline(
                     Step(cycleLabel(l), null)
                 }
                 Transit.LegKind.RIDE -> {
+                    val first = later?.takeIf { it.legIndex == i }
                     val wait = trip.legs.getOrNull(i - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }
                     val tint = tintOf(l)
                     val ride = Seg(tint)
@@ -502,7 +505,7 @@ private fun Timeline(
                         Rail(Mark.STOP, walk, ride, tint) {
                             StopRowDetail(
                                 stopRowName(r, l.fromStop, T("Board here", "עלייה כאן")), board?.code,
-                                hm.format(Date(l.dep * 1000)), mode,
+                                hm.format(Date((l.dep + (first?.board ?: 0)) * 1000)), mode,
                                 platform = r.platform(l, wait),
                                 stopId = l.fromStop,
                                 streetView = (board?.point ?: l.shape.firstOrNull())?.let { lookAt(it, l, r, board) },
@@ -517,7 +520,7 @@ private fun Timeline(
                         val next = trip.legs[n]
                         val nextWait = trip.legs.getOrNull(n - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }
                         // A train as the railway expects it in, a bus as planned.
-                        val arrive = hm.format(Date((if (r.isTrain(l)) r.alightAt(l) else l.arr) * 1000))
+                        val arrive = hm.format(Date(((if (r.isTrain(l)) r.alightAt(l) else l.arr) + (first?.alight ?: 0)) * 1000))
                         // From train to train: where the next one leaves from, against where this one comes in.
                         val change = trainChange(l, next, nextWait, r)
                         Rail(Mark.STOP, ride, Seg(tintOf(next)), tintOf(next)) {
@@ -542,7 +545,7 @@ private fun Timeline(
                         Rail(Mark.STOP, ride, walk, tint) {
                             StopRowDetail(
                                 stopRowName(r, l.toStop, T("Get off here", "ירידה כאן")), alight?.code,
-                                hm.format(Date((if (r.isTrain(l)) r.alightAt(l) else l.arr) * 1000)), mode,
+                                hm.format(Date(((if (r.isTrain(l)) r.alightAt(l) else l.arr) + (first?.alight ?: 0)) * 1000)), mode,
                                 platform = if (r.isTrain(l)) r.alightPlatform(l) else "",
                                 stopId = if (l === lastRide) l.toStop else -1,
                                 streetView = alight?.point?.let { lookAt(it, l, r, alight) },
@@ -555,7 +558,7 @@ private fun Timeline(
         }
         val end = rememberTripEnd(toLabel, trip.legs.lastOrNull()?.shape?.lastOrNull())
         Rail(Mark.END, walk, null, node = endNode(end)) {
-            Endpoint(toLabel, hm.format(Date(tripEndAt(trip, r) * 1000)), T("Arrive", "הגעה"), end)
+            Endpoint(toLabel, hm.format(Date(tripEndAt(trip, r, later) * 1000)), T("Arrive", "הגעה"), end)
         }
     }
 }
@@ -708,18 +711,19 @@ private fun Rail(
 
 // A trip ending on a train, or on the walk from one, arrives when the train does, as the railway expects it in, and
 // the walk after it as long as planned: else a late train's trip arrived before its train. Past a stop on the way,
-// the plan.
-internal fun tripEndAt(trip: Transit.Itinerary, r: Transit.Resolved): Long {
+// the plan. later: how much later its times are when it leaves on a later bus than the plan's.
+internal fun tripEndAt(trip: Transit.Itinerary, r: Transit.Resolved, later: Later? = null): Long {
+    val planned = trip.arr + (later?.end ?: 0L)
     val i = trip.legs.indexOfLast { it.kind == Transit.LegKind.RIDE }
-    val ride = trip.legs.getOrNull(i)?.takeIf(r::isTrain) ?: return trip.arr
-    if (trip.legs.drop(i + 1).any { it.kind != Transit.LegKind.WALK || it.visit != null }) return trip.arr
-    return trip.arr + (r.alightAt(ride) - ride.arr)
+    val ride = trip.legs.getOrNull(i)?.takeIf(r::isTrain) ?: return planned
+    if (trip.legs.drop(i + 1).any { it.kind != Transit.LegKind.WALK || it.visit != null }) return planned
+    return planned + (r.alightAt(ride) - ride.arr)
 }
 
 // The summary's length of the trip and when it arrives, by the same end as the trip's last row (tripEndAt).
-internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved): Pair<String, String> {
-    val end = tripEndAt(trip, r)
-    return dur((end - trip.dep).toInt()) to T("Arrives ${hm.format(Date(end * 1000))}", "הגעה ב-${hm.format(Date(end * 1000))}")
+internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved, later: Later? = null): Pair<String, String> {
+    val end = tripEndAt(trip, r, later)
+    return dur((tripEndAt(trip, r) - trip.dep).toInt()) to T("Arrives ${hm.format(Date(end * 1000))}", "הגעה ב-${hm.format(Date(end * 1000))}")
 }
 
 // end: the place's tile, as a stop has its photo: a favourite's icon, a place's photo from Google Maps; none for where

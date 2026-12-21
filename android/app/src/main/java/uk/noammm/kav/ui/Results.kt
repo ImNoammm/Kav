@@ -622,7 +622,7 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
             val leave = leaveTime(it, r, emptyMap(), now, asked)
             val leaving = leave?.now ?: leavesNow(it, now)
             val dep = if (leaving) T("Now", "עכשיו") else hm.format(Date((leave?.at ?: it.dep) * 1000))
-            val arr = hm.format(Date(it.arr * 1000))
+            val arr = hm.format(Date(tripEndAt(it, r, laterThanPlanned(it, r, emptyMap(), now, asked)) * 1000))
             Row(
                 Modifier.clearAndSetSemantics {
                     contentDescription = if (leaving) T("Leaves now, arrives $arr", "יציאה עכשיו, הגעה ב-$arr")
