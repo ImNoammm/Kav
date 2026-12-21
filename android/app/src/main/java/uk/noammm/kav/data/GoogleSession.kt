@@ -122,13 +122,16 @@ internal object GoogleSession {
     // Connections already open go on as they were: closed when the proxy changes, so the next request takes the new way.
     fun dropConnections() { if (made.isInitialized()) http.connectionPool.evictAll() }
 
-    // Opens the Maps page once a launch, a first visit's way (no referrer), when Google's session cookie isn't kept. With
-    // no connection then, it is opened before the next request instead: requests without the cookies get the limited view.
+    // Opens the Maps page once a launch, a first visit's way (no referrer), when Google's session cookie isn't kept. When
+    // it can't be reached the request behind it isn't made either: without the cookies Google gives its limited view, and
+    // that rests for half an hour. The cookies come before the page itself, so a page cut short is enough.
     private fun warm() {
         if (warmed) return
-        if (!Jar.has("NID")) runCatching {
+        if (!Jar.has("NID")) try {
             http.newCall(headers(Request.Builder().url(WARM_URL), document = true).build()).execute().use { it.body?.string() }
-        }.onFailure { return }
+        } catch (e: java.io.IOException) {
+            if (!Jar.has("NID")) throw Unreachable(e)
+        }
         warmed = true
     }
 
