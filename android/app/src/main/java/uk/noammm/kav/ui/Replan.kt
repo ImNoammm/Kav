@@ -193,9 +193,13 @@ private fun walkBetween(trip: Transit.Itinerary, from: Int, to: Int): Long {
     return trip.legs.subList(after, to.coerceIn(after, trip.legs.size)).filter { it.kind == Transit.LegKind.WALK }.sumOf { it.arr - it.dep }
 }
 
+// The leg a walk goes to: its ride, or with none the leg after the walk (on from a stop on the way, or the trip's end).
+private fun walkedTo(step: Step.Walk, trip: Transit.Itinerary): Int =
+    step.toLeg.takeIf { it >= 0 } ?: if (step.legs.isEmpty()) trip.legs.size else step.legs.last + 1
+
 // The legs behind a rider on this step.
 private fun legsDone(step: Step, trip: Transit.Itinerary): Int = when (step) {
-    is Step.Walk -> step.toLeg.takeIf { it >= 0 } ?: trip.legs.size
+    is Step.Walk -> walkedTo(step, trip)
     is Step.Wait -> step.legIndex
     is Step.Ride -> step.legIndex + 1
     is Step.Taxi -> trip.legs.indexOfFirst { it === step.leg } + 1
@@ -209,7 +213,7 @@ private fun legsDone(step: Step, trip: Transit.Itinerary): Int = when (step) {
 private fun legsKept(step: Step, trip: Transit.Itinerary): Int {
     val legs = trip.legs
     var n = when (step) {
-        is Step.Walk -> step.toLeg.takeIf { it >= 0 } ?: legs.size
+        is Step.Walk -> walkedTo(step, trip)
         is Step.Wait -> step.legIndex
         is Step.Ride -> step.legIndex + 1
         is Step.Taxi -> legs.indexOfFirst { it === step.leg } + 1
@@ -530,8 +534,10 @@ internal fun replanned(journey: ActiveJourney, from: ReplanFrom, routeTypes: Lis
         c.routes
     }
     val route = routes.firstOrNull { !planned.plan.isTaxiCard(it) && it.legs.isNotEmpty() } ?: return null
-    // The trip's stops on the way stay all of them, the ones passed too: the legs kept still visit those.
-    val next = switched(journey, from, route, resolved, journey.stopovers.take(visitsDone) + stopovers)
+    // The stops on the way that the legs kept visit stay the trip's too, so its list goes on matching its legs. One passed
+    // whose leg on isn't kept (the rider is on the walk from it) is behind the trip.
+    val visitsKept = trip.legs.take(from.keep).count { it.visit != null }
+    val next = switched(journey, from, route, resolved, journey.stopovers.take(visitsKept) + stopovers)
     return next to stepAfterSwitch(next, from, current)
 }
 
