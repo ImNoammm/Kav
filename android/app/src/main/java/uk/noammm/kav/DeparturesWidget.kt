@@ -23,9 +23,9 @@ import java.util.Date
 // (ExtWidgets): Kav's look, light or dark, a line plate, where each goes and its time. Its departures are the stop's board
 // in Kav (boardJson): live times from Kav's server where it has them, green, and the timetable on the phone for the rest,
 // and for all of them when the server can't be reached. Times are clock times, which stay true between refreshes as
-// minutes wouldn't; one that has gone leaves at its time, drawn again from what was last fetched, asking nothing. Android
-// refreshes it every half hour at most, starting Kav for it if Kav isn't running; Kav refreshes it besides when its
-// saved stops change. A tap opens the stop's board.
+// minutes wouldn't; one that has gone leaves at its time, drawn again from what was last fetched, asking nothing until all
+// of that has gone. Android refreshes it every half hour at most, starting Kav for it if Kav isn't running; Kav refreshes
+// it besides when its saved stops change. A tap opens the stop's board.
 class DeparturesWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) = work { NextBuses.update(ctx, ids.toList(), fetch = true) }
 
@@ -94,6 +94,9 @@ internal object NextBuses {
     // Those it shows at now: not gone yet, within the next two hours, soonest first.
     fun due(deps: List<Dep>, now: Long): List<Dep> = deps.filter { it.at >= now - 30 && it.at <= now + AHEAD_S }.sortedBy { it.at }
 
+    // Whether all that was kept has gone: at a busy stop that's minutes after it was fetched, with more buses to come.
+    fun ranOut(deps: List<Dep>, now: Long): Boolean = deps.isNotEmpty() && deps.none { it.at >= now - 30 }
+
     // When the first of them goes, to be drawn again without it; null with none.
     fun nextRedraw(deps: List<Dep>, now: Long): Long? = due(deps, now).firstOrNull()?.let { it.at + 60 }
 
@@ -137,10 +140,11 @@ internal object NextBuses {
         for (id in ids) runCatching {
             // The stop chosen for this widget, else the first saved stop.
             val key = Prefs.widgetStop(app, id) ?: saved.firstOrNull()
-            // Fetched now when asked to, else what was kept for its stop; fetched anyway when nothing was.
+            // Fetched now when asked to, else what was kept for its stop; fetched anyway when nothing was, or all of it has
+            // gone.
             val got = key?.let { k ->
                 val kept = kept(app, id)?.takeIf { it.key == k }
-                (if (fetch || kept == null) fetched(app, k, now)?.also { keep(app, id, it) } else null) ?: kept
+                (if (fetch || kept == null || ranOut(kept.deps, now)) fetched(app, k, now)?.also { keep(app, id, it) } else null) ?: kept
             }
             val (content, live) = content(named(got, names), key != null, now) { clock.format(Date(it * 1000)) }
             ExtWidgets.drawOwn(app, id, content, live, open(app, id, key))
