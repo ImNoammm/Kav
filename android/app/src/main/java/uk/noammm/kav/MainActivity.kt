@@ -414,6 +414,9 @@ class MainActivity : ComponentActivity() {
         // Home's card opens with the latest route and its end's photo already read.
         Thread { uk.noammm.kav.ui.LatestRoute.preload(applicationContext) }.start()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Set here too: a window swiped away as the small one never says it left it, and a trip keeps the process (and
+            // this with it), so the next window would open covered by the small one's card.
+            Pip.active = isInPictureInPictureMode
             addOnPictureInPictureModeChangedListener { Pip.active = it.isInPictureInPictureMode }
         }
         T.lang = Prefs.lang(this)
