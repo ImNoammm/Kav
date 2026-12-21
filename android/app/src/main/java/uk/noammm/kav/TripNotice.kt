@@ -88,9 +88,16 @@ internal data class TripNotice(
     // text for the small picture-in-picture window, which has little room and a chip whose color already says how live
     // the time is: waiting, the stop and its platform; riding, only the stops left.
     val brief: String = text,
+    // The notification asks whether to end the trip (askingEnd), its buttons the answers.
+    val asking: Boolean = false,
 ) {
     val max get() = parts.sumOf { it.first }
 }
+
+// The notice while the notification asks before End trip ends the trip, in the words navigation asks it with.
+internal fun TripNotice.askingEnd(): TripNotice = copy(
+    title = T("End the trip?", "לסיים את הנסיעה?"), text = T("The route won't be kept.", "המסלול לא יישמר."), asking = true,
+)
 
 private val TRAVELLED get() = K.routeIdle.toArgb()
 private val WALK get() = K.muted.toArgb()

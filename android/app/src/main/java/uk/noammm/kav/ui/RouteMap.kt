@@ -504,6 +504,88 @@ internal fun pointOnRoute(path: List<Pair<Double, Double>>, along: Double): Pair
     return path.last()
 }
 
+// Walks on a map: clear of the rides' roads, and over them, where a ride's line would cover the walk's.
+internal class WalksOver(val clear: List<List<Pair<Double, Double>>>, val over: List<List<Pair<Double, Double>>>)
+
+// How near a road a walk is drawn under its line: a pavement's way is mapped a few metres off the road's.
+private const val OVER_ROAD_M = 15.0
+// A walk this long along a road goes along it; a shorter one only crosses it. One at the walk's end, as to a stop
+// across a side street, is on one side of the road only.
+private const val ALONG_ROAD_M = 45.0
+private const val ALONG_ROAD_END_M = 25.0
+// Off the road for less than this between two stretches along it, the walk still goes along it.
+private const val OFF_ROAD_M = 30.0
+
+internal fun walksOver(walks: List<List<Pair<Double, Double>>>, roads: List<List<Pair<Double, Double>>>): WalksOver {
+    val clear = ArrayList<List<Pair<Double, Double>>>(); val over = ArrayList<List<Pair<Double, Double>>>()
+    for (walk in walks) splitWalk(walk, roads, clear, over)
+    return WalksOver(clear, over)
+}
+
+private fun splitWalk(
+    walk: List<Pair<Double, Double>>, roads: List<List<Pair<Double, Double>>>,
+    clear: MutableList<List<Pair<Double, Double>>>, over: MutableList<List<Pair<Double, Double>>>,
+) {
+    if (walk.size < 2) { clear += walk; return }
+    val (lat0, lon0) = walk.first()
+    val kx = kotlin.math.cos(Math.toRadians(lat0)) * 111_320.0
+    val ky = 110_574.0
+    // The walk in metres, with a place every 5 m or less; corner: one of the walk's own points.
+    val x = ArrayList<Double>(); val y = ArrayList<Double>(); val at = ArrayList<Double>(); val corner = ArrayList<Boolean>()
+    fun place(px: Double, py: Double, own: Boolean) {
+        at += if (x.isEmpty()) 0.0 else at.last() + kotlin.math.hypot(px - x.last(), py - y.last())
+        x += px; y += py; corner += own
+    }
+    for (i in walk.indices) {
+        val px = (walk[i].second - lon0) * kx; val py = (walk[i].first - lat0) * ky
+        if (i > 0) {
+            val fx = x.last(); val fy = y.last()
+            val n = ceil(kotlin.math.hypot(px - fx, py - fy) / 5.0).toInt()
+            for (j in 1 until n) place(fx + (px - fx) * j / n, fy + (py - fy) * j / n, false)
+        }
+        place(px, py, true)
+    }
+    // Only the stretches of road around the walk: a line's whole road can be a hundred kilometres.
+    val west = x.min() - OVER_ROAD_M; val east = x.max() + OVER_ROAD_M
+    val south = y.min() - OVER_ROAD_M; val north = y.max() + OVER_ROAD_M
+    val near = ArrayList<DoubleArray>()
+    for (road in roads) for (i in 0 until road.lastIndex) {
+        val ax = (road[i].second - lon0) * kx; val ay = (road[i].first - lat0) * ky
+        val bx = (road[i + 1].second - lon0) * kx; val by = (road[i + 1].first - lat0) * ky
+        if (maxOf(ax, bx) >= west && minOf(ax, bx) <= east && maxOf(ay, by) >= south && minOf(ay, by) <= north) {
+            near += doubleArrayOf(ax, ay, bx, by)
+        }
+    }
+    val on = BooleanArray(x.size) { i ->
+        near.any { (ax, ay, bx, by) ->
+            val dx = bx - ax; val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 == 0.0) 0.0 else (((x[i] - ax) * dx + (y[i] - ay) * dy) / len2).coerceIn(0.0, 1.0)
+            kotlin.math.hypot(ax + dx * t - x[i], ay + dy * t - y[i]) <= OVER_ROAD_M
+        }
+    }
+    // Each stretch on or off the road, from its first place to its last.
+    fun each(of: Boolean, run: (Int, Int) -> Unit) {
+        var i = 0
+        while (i <= on.lastIndex) {
+            var j = i
+            while (j < on.lastIndex && on[j + 1] == on[i]) j++
+            if (on[i] == of) run(i, j)
+            i = j + 1
+        }
+    }
+    val last = on.lastIndex
+    each(false) { i, j -> if (i > 0 && j < last && at[j] - at[i] < OFF_ROAD_M) on.fill(true, i, j + 1) }
+    each(true) { i, j ->
+        val least = if (i == 0 && j == last) 0.0 else if (i == 0 || j == last) ALONG_ROAD_END_M else ALONG_ROAD_M
+        if (at[j] - at[i] < least) on.fill(false, i, j + 1)
+    }
+    // A stretch off the road reaches the ones on it at both ends, so the walk stays one line.
+    fun points(i: Int, j: Int) = (i..j).filter { it == i || it == j || corner[it] }.map { (lat0 + y[it] / ky) to (lon0 + x[it] / kx) }
+    each(false) { i, j -> clear += points((i - 1).coerceAtLeast(0), (j + 1).coerceAtMost(last)) }
+    each(true) { i, j -> over += points(i, j) }
+}
+
 // me and heading: where the rider is and which way the phone faces. onShown says whether the map is on
 // screen, scrolled into view, for as long as it's there.
 @Composable
@@ -528,17 +610,21 @@ fun RouteMap(
     val greyRoads = greys.map { it.road }.filter { it.size >= 2 }
     val greyStops = greys.flatMap { it.stops }
     val tints = routeTints(rides, r, MapInk.light, MapInk.route)
+    val walks = remember(legs, greyRoads) {
+        walksOver(legs.filter { it.kind == Transit.LegKind.WALK }.map { it.shape }, rides.map { it.shape } + greyRoads)
+    }
     val marks = remember(trip, tints, r, MapInk.light) { stationMarks(trip.legs, rides, tints, r) }
     val entrance = rememberVectorPainter(Icons.AutoMirrored.Rounded.Login)
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(legs, greyRoads, greyStops, r.stops, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(legs, walks, greyRoads, greyStops, r.stops, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.last().shape.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             lines = greyRoads.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f) } +
-                legs.filter { it.kind == Transit.LegKind.WALK }.map { MapLine(it.shape, MapInk.muted, 2f, dashed = true) } +
+                walks.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true) } +
                 rides.mapIndexed { i, l -> MapLine(l.shape, tints[i], 4f, casing = 7f) }.asReversed(),
+            overRides = walks.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true) },
             tripStops = tripStops(rides, rides.indices.toList(), tints, r.stops, greyStops,
                 listOf(legs.first().shape.first()) + legs.filter { it.visit != null }.map { it.shape.first() }),
             markers = station.markers,
