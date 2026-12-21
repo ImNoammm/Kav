@@ -3057,6 +3057,9 @@ fun TileMap(
         LaunchedEffect(style, started) {
             val s = style?.takeIf { it.isFullyLoaded && started } ?: return@LaunchedEffect
             var sent = 0L
+            var sentAt = 0f
+            var calm = false
+            var calmAt = -2_001L
             var seen: MapGeometry? = null
             var one: Float? = null
             var before = -1L
@@ -3076,18 +3079,27 @@ fun TileMap(
                     snapshotFlow { liveNow?.halos.isNullOrEmpty() }.first { !it }
                     before = -1L
                 }
+                // With the phone's power saver on or its animations off, the halos stay the size they are.
+                if (android.os.SystemClock.uptimeMillis() - calmAt > 2_000) {
+                    calmAt = android.os.SystemClock.uptimeMillis()
+                    calm = currentCoroutineContext()[MotionDurationScale]?.scaleFactor == 0f || savingPower(ctx)
+                }
                 withFrameMillis { t ->
                     // At rest once the pulse is all that's moved for a while (MapPace): nothing under a finger, turning
                     // or changing around the map.
                     pace.rest = !touching.value && !turning.value && !settling &&
                         android.os.SystemClock.uptimeMillis() - stirredAt > REST_AFTER_MS
-                    if (before >= 0) pulse.ms += t - before
+                    if (before >= 0 && !calm) pulse.ms += t - before
                     before = t
                     val p = pulse.value()
                     // Halos all one size (the Live tab's) get that size as a plain number: a radius read from each feature
                     // makes the map lay out every halo again at each step, one plain number only draws them again.
                     val g = liveNow
-                    if (g !== seen) { seen = g; one = g?.halos?.map { it.radius }?.distinct()?.singleOrNull() }
+                    if (g !== seen) {
+                        val was = one
+                        seen = g; one = g?.halos?.map { it.radius }?.distinct()?.singleOrNull()
+                        if (one != was) sentAt = 0f
+                    }
                     // A crowd of vehicles (a city centre's hundreds) holds still once its halos are near their
                     // smallest: the map then draws them once, not sixty times a second, which on a slower phone took
                     // the frames a pan or a zoom needed. Held where they are, they don't jump, and the pulse goes on
@@ -3097,11 +3109,17 @@ fun TileMap(
                     // the whole screen over it drawn again, so at sixty a still screen kept over a core busy.
                     val now = android.os.SystemClock.uptimeMillis()
                     if (!s.isFullyLoaded || now - sent < 33) return@withFrameMillis
+                    // Near its ends the pulse goes slowly: a step under half a pixel shows nothing, and still had the
+                    // whole map drawn again.
+                    if (!pulseShows(sentAt, p, one ?: g?.halos?.maxOfOrNull { it.radius } ?: 0f, density.density)) return@withFrameMillis
                     sent = now
+                    sentAt = p
                     val radius = one?.let { PropertyFactory.circleRadius((it.toDouble() * p.toDouble()).toFloat()) }
                         ?: PropertyFactory.circleRadius(Expression.product(Expression.toNumber(Expression.get("r")), Expression.literal(p)))
                     for (id in HALO_LAYERS) s.getLayer(id)?.setProperties(radius)
                 }
+                // The next step is a frame or more away: no frame is asked for only to wait for it.
+                kotlinx.coroutines.delay(if (calm) 500 else 20)
             } } finally { pace.rest = false }
         }
     }
@@ -3522,6 +3540,9 @@ internal const val GROUP_ID = "grp."
 private const val PICKED_ID = "kav-picked-stop"
 // How long the camera rests before its zoom is told (onZoom): a move or a glide in between changes nothing.
 private const val ZOOM_TOLD_AFTER_MS = 150L
+
+// Whether the pulse at p looks any different from the one last sent, for halos of this radius (dp).
+internal fun pulseShows(sent: Float, p: Float, radius: Float, density: Float): Boolean = abs(p - sent) * radius * density >= .5f
 
 private class PulseClock {
     var ms = 0L

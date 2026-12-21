@@ -91,6 +91,10 @@ fun LanguageSwitch(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+// The phone's power saver is on: what moves only for looks stays still.
+internal fun savingPower(ctx: android.content.Context): Boolean =
+    ctx.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+
 @Composable
 fun rememberLivePulse(): State<Float> {
     val t = rememberInfiniteTransition(label = "pulse")
