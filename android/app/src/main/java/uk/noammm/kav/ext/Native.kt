@@ -62,6 +62,7 @@ object Native {
         @Volatile var onStop: Kav.Stopped? = null
     }
 
+        @Volatile var stopped: String? = null
     private val loaded = ConcurrentHashMap<String, Loaded>()
     private val starting = ConcurrentHashMap<String, Loaded>()
 
@@ -106,9 +107,7 @@ object Native {
         if (gone != null || pending != null) {
             NativeMap.drop(identity)
             listOfNotNull(gone, pending).forEach(::release)
-            listOfNotNull(gone, pending).mapNotNull { it.onStop }.forEach { s ->
-                hooks.execute { NativeGuard.call(identity, "stop") { s.stopped(reason) } }
-            }
+            listOfNotNull(gone, pending).forEach { l -> l.stopped = reason; tellStopped(l) }
             // Its widgets on the home screen say it's off.
             Widgets.refresh(identity, ask = false)
         }
@@ -116,6 +115,14 @@ object Native {
 
     // What it added that outlives a call: its hooks taken out, and the screens that ask for its actions told.
     private fun release(l: Loaded) {
+    // Its stop listener told, once, on a thread of its own: however long it takes, nothing of Kav's waits for it.
+    private fun tellStopped(l: Loaded) = synchronized(loaded) {
+        val reason = l.stopped ?: return@synchronized
+        val s = l.onStop ?: return@synchronized
+        l.onStop = null
+        hooks.execute { NativeGuard.call(l.identity, "stop") { s.stopped(reason) } }
+    }
+
         l.unhooks.forEach { runCatching { it.unhook() } }
         l.unhooks.clear()
         if (l.actions.isNotEmpty()) Actions.notifyChanged()
@@ -398,7 +405,8 @@ object Native {
 
         override fun onAlarm(listener: Kav.Alarm?) { l.onAlarm = listener }
 
-        override fun onStop(listener: Kav.Stopped?) { l.onStop = listener }
+        // Stopped while its start() was still running: told at once.
+        override fun onStop(listener: Kav.Stopped?) { l.onStop = listener; tellStopped(l) }
 
         override fun pickFile(types: Array<String>?, picked: Kav.Picked) {
             uk.noammm.kav.ui.ExtPicks.file(types?.toList().orEmpty().ifEmpty { listOf("*/*") }) { uri ->
@@ -464,6 +472,8 @@ object Native {
             needs("action", Actions.CAPABILITY + name)
             require(name in Actions.NAMES) { "$name isn't one of Kav's actions" }
             if (action == null) l.actions.remove(name) else l.actions[name] = action
+            // Its log went with it: nothing of it is left behind for one added again.
+            if (l.stopped == "removed") return
             if (loaded[i.identity] === l) Actions.notifyChanged()
         }
 

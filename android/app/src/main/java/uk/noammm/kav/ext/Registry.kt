@@ -143,7 +143,7 @@ class Registry(val dir: File) {
             // "update" only when the new release will start in its place; else it's gone or off.
             if (m?.sha256 != i.sha256) Native.retire(i.identity, when {
                 m == null -> "removed"
-                m.enabled && m.problem.isEmpty() -> "update"
+                m.enabled && m.problem.isEmpty() && m.manifest.api <= kav.kavapp.api.Kav.API -> "update"
                 else -> "off"
             })
         }
