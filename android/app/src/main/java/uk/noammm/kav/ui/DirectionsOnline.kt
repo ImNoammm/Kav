@@ -771,8 +771,12 @@ fun DirectionsOnline(model: KavModel) {
             Sort.LOWEST_CO2 -> kept.sortedWith(compareBy({ uk.noammm.kav.data.Emissions.grams(it, resolved).let { g -> if (g < 0) Int.MAX_VALUE else g } }, { it.durationMin }))
         }
     }
-    // The first route's time, between Earlier and Later once routes show; before that, the time they are for (loadingTime()).
-    val firstTime = shown.firstOrNull()?.let { clockFormat().format(java.util.Date(it.dep * 1000)) }
+    // The first route's time to leave, as its card has it, between Earlier and Later once routes show; before that, the
+    // time they are for (loadingTime()).
+    val firstTime = shown.firstOrNull()?.let {
+        val leave = leaveTime(it, resolved, emptyMap(), System.currentTimeMillis() / 1000, if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L)
+        clockFormat().format(java.util.Date((leave?.at ?: it.dep) * 1000))
+    }
 
     androidx.activity.compose.BackHandler(enabled = showResults && open == null && picking == null && linkTrip == null) {
         leaveResults()
