@@ -24,7 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ConfirmationNumber
@@ -317,7 +317,7 @@ private fun squareIcon(icon: android.graphics.drawable.Drawable, px: Int): andro
 @Composable
 private fun Header(title: String, step: Int?, onClose: () -> Unit, onBack: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-        if (onBack != null) KavIconButton(Icons.AutoMirrored.Rounded.ArrowBack, T("Back", "חזרה"), onBack, size = 36.dp)
+        if (onBack != null) KavIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, T("Back", "חזרה"), onBack, size = 36.dp)
         Column(Modifier.weight(1f)) {
             Text(title, style = K.type.title.copy(lineBreak = LineBreak.Heading))
             if (step != null) Text(T("Step $step of 2", "שלב $step מתוך 2"), style = K.type.subhead)
