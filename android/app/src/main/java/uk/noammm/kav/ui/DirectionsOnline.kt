@@ -751,10 +751,10 @@ fun DirectionsOnline(model: KavModel) {
         }
     }
 
-    // On Shabbat: whether nothing to ride was found at all (Shabbat.kt).
-    val nothingOnShabbat = remember(raw, departAt, timeType) {
-        timeType == Transit.TIME_DEPARTURE &&
-            nothingOnShabbat(if (departAt > 0) departAt / 1000 else System.currentTimeMillis() / 1000, raw)
+    // On Shabbat and the holidays, or the afternoon before: which, when nothing to ride was found at all (Shabbat.kt).
+    val daysOff = remember(raw, plan, fromLL, departAt, timeType) {
+        if (timeType != Transit.TIME_DEPARTURE || fromLL == null) null
+        else nothingOnDaysOff(if (departAt > 0) departAt / 1000 else System.currentTimeMillis() / 1000, fromLL, raw)
     }
     val shown = remember(raw, sort, filters, resolved, showHidden, hiddenRoutes) {
         val kept = filterResults(if (showHidden) uk.noammm.kav.ext.Pipeline.showOnce(raw, hiddenRoutes) else raw, filters, resolved)
@@ -1068,7 +1068,7 @@ fun DirectionsOnline(model: KavModel) {
                 }
                 shown.isEmpty() -> {
                     tabsRow()
-                    val hid = uk.noammm.kav.ext.Pipeline.hiddenNotice(hiddenRoutes).takeIf { raw.isEmpty() && !nothingOnShabbat }
+                    val hid = uk.noammm.kav.ext.Pipeline.hiddenNotice(hiddenRoutes).takeIf { raw.isEmpty() && daysOff?.before != false }
                     // Every route found was left out by the rider's own rules: that, not "none found".
                     if (hid != null) {
                         item(key = "hidden-routes") {
@@ -1078,10 +1078,10 @@ fun DirectionsOnline(model: KavModel) {
                         }
                         ruleNote?.invoke()?.let { note -> item(key = "rules") { NoteCard(note, listMotion().padding(horizontal = K.gap4, vertical = K.gap2)) } }
                     } else item(key = "empty") {
-                        val reason = if (raw.isEmpty() && nothingOnShabbat) "shabbat" else if (raw.isEmpty()) "none" else "filtered"
+                        val reason = if (raw.isEmpty() && daysOff != null) "shabbat" else if (raw.isEmpty()) "none" else "filtered"
                         KavPartRow("results.empty", reason, { emptyArgs(reason) }, listMotion().padding(K.gap4)) { m ->
                         NoteCard(
-                            if (raw.isEmpty() && nothingOnShabbat) SHABBAT_NOTHING
+                            if (raw.isEmpty() && daysOff != null) daysOff.note
                             else if (raw.isEmpty()) T("No routes found for this trip.", "לא נמצאו מסלולים לנסיעה הזו.")
                             else T("Every route found is switched off in your filters.", "כל המסלולים שנמצאו הוסתרו על ידי המסננים שלכם."),
                             m,
@@ -1101,7 +1101,7 @@ fun DirectionsOnline(model: KavModel) {
                     // Shabbat or a holiday ends say so on their own cards.
                     if (raw.none { t -> t.legs.any { it.kind == Transit.LegKind.RIDE } }) item(key = "no-transit") {
                         NoteCard(
-                            if (nothingOnShabbat) SHABBAT_NOTHING
+                            if (daysOff != null) daysOff.note
                             else T("No public transport found for this time.", "לא נמצאה תחבורה ציבורית לשעה הזו."),
                             listMotion().padding(horizontal = K.gap4, vertical = K.gap2),
                         )
@@ -1360,7 +1360,7 @@ internal fun loadingTime(departAt: Long, nowMs: Long = System.currentTimeMillis(
 
 // What the rider's route rules did to a search, in a line; null when they changed nothing worth saying.
 // What the results' notes are told (results.empty): why there are no routes to show, "none", "filtered" (the rider's
-// filters hide them all), "shabbat", "error" or "too_close".
+// filters hide them all), "shabbat" (or a holiday, or the afternoon before either), "error" or "too_close".
 // How far the results are pulled down before letting go asks for them again, and the room Kav's track holds meanwhile.
 private val PULL_REACH = 64.dp
 
