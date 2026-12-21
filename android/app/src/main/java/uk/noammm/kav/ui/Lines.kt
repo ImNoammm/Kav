@@ -150,12 +150,13 @@ private suspend fun warmSchedule(ctx: android.content.Context, net: Net, here: P
     val lines = withContext(Dispatchers.IO) { runCatching { Schedules.keptLines(ctx, source) }.getOrNull() } ?: return
     val types = FILTERS[0].second
     val saved = uk.noammm.kav.Prefs.savedLines(ctx)
+    val recent = uk.noammm.kav.Prefs.recentLines(ctx)
     val sections = withContext(Dispatchers.Default) { foldSchedule(lines, "", types) }
     val lead = withContext(Dispatchers.Default) { scheduleLead(ctx, net, here, lines) }
     if (state.lines != null || Schedules.source != source) return
     state.lines = lines
     state.sections = sections; state.sectionsFor = state.sectionsKey(lines, "", types)
-    state.lead = lead; state.leadFor = state.leadKey(lines, here, "", types, saved); state.leadReady = true
+    state.lead = lead; state.leadFor = state.leadKey(lines, here, "", types, saved, recent); state.leadReady = true
 }
 
 // Kept while a line is open, so coming back lands where the list was.
@@ -1383,8 +1384,8 @@ private class ScheduleListState(val source: Source) {
     var leadReady by mutableStateOf(false)
 
     fun sectionsKey(lines: List<Schedules.Line>, q: String, types: IntArray) = listOf(lines, q, types, T.lang, StopNames.english)
-    fun leadKey(lines: List<Schedules.Line>, here: Pair<Double, Double>?, q: String, types: IntArray, saved: List<String>) =
-        listOf(lines, here, q, types, saved, T.lang, StopNames.english)
+    fun leadKey(lines: List<Schedules.Line>, here: Pair<Double, Double>?, q: String, types: IntArray, saved: List<String>, recent: List<String>) =
+        listOf(lines, here, q, types, saved, recent, T.lang, StopNames.english)
 }
 
 private var keptSchedule: ScheduleListState? = null
@@ -1445,7 +1446,7 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
     }
     // T.lang and the stop names' language are in the key (leadKey), so a change of either makes the sections again.
     LaunchedEffect(lines, model.here, q, types, model.savedLines, T.lang, StopNames.english) {
-        val key = state.leadKey(lines, model.here, q, types, model.savedLines)
+        val key = state.leadKey(lines, model.here, q, types, model.savedLines, uk.noammm.kav.Prefs.recentLines(ctx))
         if (state.leadFor == key) return@LaunchedEffect
         val here = model.here
         lead = if (q.isNotBlank()) {
