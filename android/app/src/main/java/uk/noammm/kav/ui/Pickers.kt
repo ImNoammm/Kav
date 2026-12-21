@@ -382,7 +382,7 @@ fun PlacePicker(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
         ) {
             BackButton(leave)
-            KavField(q, onQuery, setting?.let { T("where is ${it.label}?", "היכן נמצא ${it.label}?") } ?: title, Modifier.weight(1f), autoFocus = true, floating = true, search = true)
+            KavField(q, onQuery, setting?.let { T("Where is ${it.label}?", "היכן נמצא ${it.label}?") } ?: title, Modifier.weight(1f), autoFocus = true, floating = true, search = true)
         }
     }, estimate = K.gap3 + 52.dp) { topSpace, backdrop ->
     LazyColumn(
