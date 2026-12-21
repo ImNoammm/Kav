@@ -44,6 +44,7 @@ import uk.noammm.kav.ui.busOn
 import uk.noammm.kav.ui.minsLeft
 import uk.noammm.kav.ui.minutesToAlight
 import uk.noammm.kav.ui.leaveTime
+import uk.noammm.kav.ui.liveArrival
 import uk.noammm.kav.ui.leavesNow
 import uk.noammm.kav.ui.platformChange
 import uk.noammm.kav.ui.rideTimes
@@ -53,7 +54,6 @@ import uk.noammm.kav.ui.pathLength
 import uk.noammm.kav.ui.routeTints
 import uk.noammm.kav.ui.stopAlongs
 import uk.noammm.kav.ui.stopsProgress
-import uk.noammm.kav.ui.tripArrival
 import uk.noammm.kav.ui.whenLabel
 import java.util.Date
 import kotlin.math.max
@@ -126,12 +126,10 @@ private fun along(run: Run, live: Fix?, now: Long): Double {
     return if (span > 0) ((now - run.dep).toDouble() / span).coerceIn(0.0, 1.0) * run.metres else 0.0
 }
 
-// When the trip gets there as Kav estimates it now, the notification's "Arrive": on a ride by where it is, otherwise by
-// the plan and the live times it has. Extensions are told it too (TripEvents).
-internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long): Long {
-    val riding = (steps.getOrNull(step) as? Step.Ride)?.let { boardingChoice(it.ride, it.wait, journey.chosen[it.legIndex] ?: 0).first }
-    return tripArrival(journey.cutTrip(), journey.resolved, journey.chosen, riding, fix?.takeIf { it.isFresh(now) }, now)
-}
+// When the trip gets there as Kav estimates it now, the notification's "Arrive", as the trip's top bar shows it
+// (liveArrival). Extensions are told it too (TripEvents).
+internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long): Long =
+    liveArrival(journey.cutTrip(), steps, step, journey.resolved, journey.chosen, fix?.takeIf { it.isFresh(now) }, now)
 
 internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Long, accent: Int): TripNotice? {
     val steps = journey.steps()
