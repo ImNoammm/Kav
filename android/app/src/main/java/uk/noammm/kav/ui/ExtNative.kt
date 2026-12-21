@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -56,7 +57,16 @@ object ExtNative {
     fun started() { android.os.Handler(android.os.Looper.getMainLooper()).post { ready++ } }
 
     private class Look(private val identity: String) : KavUi {
-        private fun compose(c: Context, content: @Composable () -> Unit): View = ComposeView(c).apply { setContent(content) }
+        // In Kav's direction from its first frame, then in that of the layout it's in. A new view takes the phone's until it
+        // has been laid out once: with Kav in Hebrew on an English phone, an extension that makes its views again when
+        // something changes had them all mirrored for a moment at each tap.
+        private fun compose(c: Context, view: ComposeView = ComposeView(c), content: @Composable () -> Unit): View = view.apply { setContent {
+            var laidOut by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { view.doOnLayout { laidOut = true } }
+            val given = androidx.compose.ui.platform.LocalLayoutDirection.current
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides if (laidOut) given
+                else if (T.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr, content = content)
+        } }
 
         override fun button(c: Context, label: String, primary: Boolean, onClick: Runnable) =
             compose(c) { KavButton(label, { onClick.run() }, style = if (primary) ButtonStyle.Primary else ButtonStyle.Secondary) }
@@ -85,7 +95,7 @@ object ExtNative {
           // Next: on to the next of Kav's text fields in the extension's own layout (each a view of its own, which
           // Compose's own focus can't leave), never out of it.
           val onNext: (() -> Unit)? = if (action == "next" && !multiline) ({ nextField(field)?.requestFocus() }) else null
-          return field.apply { setContent {
+          return compose(c, field) {
             var v by remember { mutableStateOf(value) }
             KavField(v, { v = it; onChange.changed(it) }, placeholder, multiline = multiline, onIme = onNext, ime = when (action) {
                 "next" -> androidx.compose.ui.text.input.ImeAction.Next
@@ -93,7 +103,7 @@ object ExtNative {
                 "go" -> androidx.compose.ui.text.input.ImeAction.Go
                 else -> androidx.compose.ui.text.input.ImeAction.Done
             })
-          } }
+          }
         }
 
         // The text fields made here, to find the next one after a field's Next.
