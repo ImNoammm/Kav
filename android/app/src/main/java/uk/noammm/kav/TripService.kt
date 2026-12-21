@@ -103,8 +103,9 @@ class TripService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Asked first when the rider wants it (Settings > Trips), as navigation's End trip does.
-        val ask = intent?.action == ACT_END && Prefs.confirmEndTrip(this)
+        // Asked first when the rider wants it (Settings > Trips), as navigation's End trip does: not at the last step, nor
+        // with the trip gone.
+        val ask = intent?.action == ACT_END && Prefs.confirmEndTrip(this) && journey()?.let { (on, step) -> !uk.noammm.kav.ui.atLastStep(on, step) } == true
         if (intent?.action == ACT_END && !ask) { end(); return START_NOT_STICKY }
         if (intent?.action == ACT_END_SURE) {
             // A double tap on End trip, its second tap landing on the question's own: not an answer.

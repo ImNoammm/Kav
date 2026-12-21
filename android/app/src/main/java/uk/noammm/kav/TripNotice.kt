@@ -88,8 +88,6 @@ internal data class TripNotice(
     // text for the small picture-in-picture window, which has little room and a chip whose color already says how live
     // the time is: waiting, the stop and its platform; riding, only the stops left.
     val brief: String = text,
-    // The rider is there: the last step, at its place.
-    val arrived: Boolean = false,
     // The notification asks whether to end the trip (askingEnd), its buttons the answers.
     val asking: Boolean = false,
 ) {
@@ -97,9 +95,7 @@ internal data class TripNotice(
 }
 
 // The notice while the notification asks before End trip ends the trip, in the words navigation asks it with.
-internal fun TripNotice.askingEnd(): TripNotice = if (arrived) copy(
-    title = T("You've arrived", "הגעתם"), text = T("End the trip?", "לסיים את הנסיעה?"), asking = true,
-) else copy(
+internal fun TripNotice.askingEnd(): TripNotice = copy(
     title = T("End the trip?", "לסיים את הנסיעה?"), text = T("The route won't be kept.", "המסלול לא יישמר."), asking = true,
 )
 
@@ -120,7 +116,6 @@ private class Run(
 private class Say(
     val title: String, val text: String, val chip: String, val glyph: Glyph, val tint: Int,
     val dueText: String = "", val due: Transit.Departure? = null, val brief: String = text,
-    val arrived: Boolean = false,
 )
 
 private fun lengthOf(leg: Transit.Leg): Double =
@@ -331,7 +326,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
                 if (here) T("Arrived · ${step.label}", "הגעתם · ${step.label}") else "${distanceLabel(away!!)} · ${step.label}",
                 T("Planned arrival ${time(step.time)}", "הגעה מתוכננת בשעה ${time(step.time)}"),
                 if (here) T("Here", "כאן") else distanceLabel(away!!),
-                Glyph(null, here = true), accent, arrived = here,
+                Glyph(null, here = true), accent,
             )
         }
     }
@@ -343,7 +338,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
         say.title, say.text, T("Arrive ${time(arrive)}", "הגעה ב-${time(arrive)}"),
         say.chip, parts, progress, say.glyph, say.tint, dueText = say.dueText, due = say.due, stops = stops,
         arriveShort = if (twelve) listOf(T("Arrive $bare", "הגעה ב-$bare")) else emptyList(), arriveTime = bare,
-        brief = say.brief, arrived = say.arrived,
+        brief = say.brief,
     )
 }
 
