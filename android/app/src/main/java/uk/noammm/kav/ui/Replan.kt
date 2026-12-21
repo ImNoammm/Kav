@@ -67,9 +67,10 @@ private const val OFF_WALK_ACCURACY_M = 50f
 // A walk walked again keeps its planned pace, but never quicker than this, seconds a metre: about 24 km/h, quicker than
 // anyone runs to a bus (walkSecondsAtPace()).
 private const val PACE_FASTEST = 0.15
-// And only when it was planned clearly faster than the planner walks, by this much: a walk planned at the planner's own
-// pace is walked again as the planner says.
-private const val PACE_KEPT = 0.9
+// And only when it was planned quicker than anyone walks, seconds a metre: about 6.5 km/h, past Kav's own fast walking
+// pace (1.6 m/s, server/live.py). Not told by the planner's pace: its walk from here can be slower by the metre for the
+// street's own reasons (stairs, a crossing), and a walker would be taken for a runner who makes the bus.
+private const val PACE_WALKED = 0.55
 
 // The fixes off the walk in a row: since, the first one's time, 0 with none; last, the last fix looked at.
 internal data class OffWalk(val since: Long = 0, val fixes: Int = 0, val last: Long = 0) {
@@ -117,13 +118,13 @@ internal fun walkFromHere(trip: Transit.Itinerary, here: Pair<Double, Double>, t
 }
 
 // The seconds the planner's walk from here takes at the pace of the walk it replaces, when that walk was planned faster
-// than the planner walks (an extension's route laid out at a jog or a run, by "results.add"): a rider who took another
+// than walking (an extension's route laid out at a jog or a run, by "results.add"): a rider who took another
 // street keeps the pace they set out at. Never faster than PACE_FASTEST.
 internal fun walkSecondsAtPace(walkSeconds: Long, walkMeters: Int, plannedSeconds: Long, plannedMeters: Int): Long {
     if (walkMeters <= 0 || plannedMeters <= 0 || plannedSeconds <= 0) return walkSeconds
     val pace = maxOf(plannedSeconds.toDouble() / plannedMeters, PACE_FASTEST)
-    if (pace > PACE_KEPT * walkSeconds / walkMeters) return walkSeconds
-    return Math.round(walkMeters * pace)
+    if (pace > PACE_WALKED) return walkSeconds
+    return minOf(walkSeconds, Math.round(walkMeters * pace))
 }
 
 // The trip with its walk's street part walked from here, leaving now: the planner's walk as one leg in its place, and
