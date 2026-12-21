@@ -194,14 +194,17 @@ class TripService : Service() {
     // How closely the trip needs the rider's position: every second while walking and in the minutes before boarding
     // and getting off; once a minute while the ride is still a few minutes off; every two minutes on board far from
     // the stop, where the bus's own position tells the trip where it is.
-    private enum class Need(val every: Long, val quality: Int) {
+    internal enum class Need(val every: Long, val quality: Int) {
         CLOSE(1_000L, LocationRequestCompat.QUALITY_HIGH_ACCURACY),
         // On those same steps with the screen off or another app in front, while the rider is still far from the step's
         // place (farFromStep): a
         // fix every five seconds, which every alert of a trip still comes in time by.
         AWAY(5_000L, LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY),
         WAITING(60_000L, LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY),
-        RIDING(120_000L, LocationRequestCompat.QUALITY_LOW_POWER),
+        RIDING(120_000L, LocationRequestCompat.QUALITY_LOW_POWER);
+
+        // Whether each fix looks if this rate still holds (closeAgain).
+        val eachFix get() = this != CLOSE
     }
     private var need = Need.CLOSE
 
@@ -235,9 +238,9 @@ class TripService : Service() {
         }
     }
 
-    // While the position is asked for less often far from the step's place, each fix says whether that still holds:
-    // the tick that picks the rate sleeps with the screen, and the rider would be at the stop before it ran again.
-    private fun closeAgain() { if (need == Need.AWAY) retune() }
+    // While the position is asked for less often than every second, each fix says whether that still holds: the tick
+    // that picks the rate sleeps with the screen, and the rider would be at the stop before it ran again.
+    private fun closeAgain() { if (need.eachFix) retune() }
 
     // Asks for the position as often as the step needs, whenever that changes.
     private fun retune() {
