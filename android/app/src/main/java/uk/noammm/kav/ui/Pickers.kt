@@ -268,7 +268,10 @@ fun PlacePicker(
         }
     }
 
-    LaunchedEffect(q) {
+    // Whether the last search got no answer from the places' provider, as with no connection; asked again with Try again.
+    var unanswered by remember { mutableStateOf(false) }
+    var asks by remember { mutableIntStateOf(0) }
+    LaunchedEffect(q, asks) {
         if (q.isBlank()) {
             places = emptyList(); stations = emptyList(); busy = false; doneFor = q
             return@LaunchedEffect
@@ -336,6 +339,7 @@ fun PlacePicker(
         val fromGoogle = suggested?.places.orEmpty()
             .filter { p -> number == null || uk.noammm.kav.data.searchWords(p.name).none { it == number } }
         places = (exact + fromGoogle).take(5)
+        unanswered = typed == null
         busy = false
         doneFor = q
     }
@@ -436,6 +440,12 @@ fun PlacePicker(
             (busy || doneFor != q) && places.isEmpty() && stations.isEmpty() -> item(key = "searching") {
                 Box(listMotion(quick = true).fillMaxWidth().padding(vertical = K.gap8), contentAlignment = Alignment.Center) {
                     LoadingPulse(T("Searching", "מחפשים"))
+                }
+            }
+            places.isEmpty() && stations.isEmpty() && unanswered -> item(key = "unanswered") {
+                Column(listMotion(quick = true).padding(horizontal = K.gap4, vertical = K.gap4), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+                    NoteCard(T("The search didn't load. Check your connection and try again.", "החיפוש לא נטען. בדקו את החיבור לאינטרנט ונסו שוב."))
+                    KavButton(T("Try again", "נסו שוב"), { doneFor = ""; asks++ }, style = ButtonStyle.Secondary)
                 }
             }
             places.isEmpty() && stations.isEmpty() -> item(key = "nothing") {
