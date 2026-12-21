@@ -58,6 +58,8 @@ object Native {
         val widgets = ConcurrentHashMap<String, Kav.Widget>()
         // API 5: told its alarms (ExtAlarms).
         @Volatile var onAlarm: Kav.Alarm? = null
+        // API 5: told once when Kav stops calling it (retire).
+        @Volatile var onStop: Kav.Stopped? = null
     }
 
     private val loaded = ConcurrentHashMap<String, Loaded>()
@@ -96,13 +98,17 @@ object Native {
 
     // Switched off, revoked, blocked or uninstalled: Kav stops calling its code for the rest of this run (its cards,
     // screens, hooks and map things go). What its code started on its own runs until Kav closes; it loads again, if on,
-    // at the next start.
-    fun retire(identity: String) = synchronized(loaded) {
+    // at the next start. Its stop listener is told why (Kav.onStop): "off", "removed", "blocked" or "update", so it can
+    // stop what it started.
+    fun retire(identity: String, reason: String = "off") = synchronized(loaded) {
         val pending = starting.remove(identity)
         val gone = loaded.remove(identity)
         if (gone != null || pending != null) {
             NativeMap.drop(identity)
             listOfNotNull(gone, pending).forEach(::release)
+            listOfNotNull(gone, pending).mapNotNull { it.onStop }.forEach { s ->
+                hooks.execute { NativeGuard.call(identity, "stop") { s.stopped(reason) } }
+            }
             // Its widgets on the home screen say it's off.
             Widgets.refresh(identity, ask = false)
         }
@@ -201,7 +207,7 @@ object Native {
     @Synchronized fun start(ctx: Context, hub: Hub) {
         if (SafeMode.active) return
         for (i in hub.registry.installed) {
-            loaded[i.identity]?.takeIf { it.sha256 != i.sha256 }?.let { retire(i.identity) }
+            loaded[i.identity]?.takeIf { it.sha256 != i.sha256 }?.let { retire(i.identity, "update") }
             if (!hub.active(i) || loaded.containsKey(i.identity) || starting.containsKey(i.identity)) continue
             // Built for a newer API than this Kav has: its calls would fail, so it isn't started.
             if (i.manifest.api > Kav.API) { Log.i(TAG, "${i.identity}: needs API ${i.manifest.api}, this Kav has ${Kav.API}"); continue }
@@ -391,6 +397,8 @@ object Native {
         override fun alarm(id: String, atMillis: Long) = ExtAlarms.set(app, i.identity, id, atMillis)
 
         override fun onAlarm(listener: Kav.Alarm?) { l.onAlarm = listener }
+
+        override fun onStop(listener: Kav.Stopped?) { l.onStop = listener }
 
         override fun pickFile(types: Array<String>?, picked: Kav.Picked) {
             uk.noammm.kav.ui.ExtPicks.file(types?.toList().orEmpty().ifEmpty { listOf("*/*") }) { uri ->

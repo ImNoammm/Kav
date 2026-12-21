@@ -160,6 +160,14 @@ public interface Kav {
     /** API 5. Told each of its alarms by id, on a thread of Kav's, never the main one. null stops it. */
     default void onAlarm(Alarm listener) {}
 
+    /** API 5. Told once when Kav stops calling this extension's code, with why: "off" (the rider switched it off, or Kav
+     *  did), "removed" (it or its source was removed), "blocked" (the security block list) or "update" (a new release of
+     *  it replaces this one, and starts at once). What its code started on its own (a notification, a thread, a timer)
+     *  keeps going until Kav closes, so stop it here; on "update" the new release can take over what this one showed. On
+     *  a thread of Kav's, never the main one: keep it quick. null stops it. Kav 5.2.5 and older don't have it (it throws
+     *  NoSuchMethodError or AbstractMethodError there). */
+    default void onStop(Stopped listener) {}
+
     /** API 5. Android's picker over Kav's screen: its photo picker when types are all images ("image/*"), else its file
      *  picker for those MIME types (all files when types is null or empty). Told the file chosen as a content:// address
      *  this extension can read with the Context's ContentResolver while Kav runs, or null when the rider closed it. Called
@@ -305,6 +313,11 @@ public interface Kav {
     /** API 5. One of its alarms (alarm), by its id. */
     interface Alarm {
         void ring(String id);
+    }
+
+    /** API 5. Kav stopped calling this extension's code (onStop), and why. */
+    interface Stopped {
+        void stopped(String reason);
     }
 
     /** Its settings, all of them, as JSON text, after the rider changed one. */

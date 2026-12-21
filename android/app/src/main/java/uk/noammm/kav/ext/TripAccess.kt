@@ -38,10 +38,21 @@ object TripAccess {
 
     @Synchronized fun set(dir: File, identity: String, capability: String, on: Boolean) {
         val key = "$identity|$capability"
+        // No longer allowed to follow trips: told the trip under way has ended for it, while it still may be told.
+        if (!on && capability == FOLLOW && key in allowed) runCatching { notAllowed(identity) }
         allowed = if (on) allowed + key else allowed - key
         save(dir)
         // Its home screen widgets may show what it reads.
         Widgets.refresh(identity)
+    }
+
+    // The trip under way told once more to an extension the rider stops allowing to follow it, as an "end" with reason
+    // "not allowed", so it lets go of what it showed for it. The same trip it was told, nothing new.
+    private fun notAllowed(identity: String) {
+        val (j, step) = uk.noammm.kav.TripBridge.journey?.invoke() ?: return
+        val shown = uk.noammm.kav.TripBridge.shown?.invoke() ?: -1
+        val fix = uk.noammm.kav.TripBridge.fixNow?.invoke()
+        Native.tripEvent(TripEvents.json("end", j, step, j.steps(), reason = "not allowed", shown = shown, fix = fix).toString(), only = identity)
     }
 
     // Everything allowed to one extension, forgotten (it was uninstalled). Nothing written when it had nothing.

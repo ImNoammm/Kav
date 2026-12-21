@@ -141,6 +141,7 @@ declares it too:
 | `kav.provide("board.stops", ...)`, `"board.departures"` | a contribution `board.provide` |
 | `kav.provide("stop.photo", ...)` | a contribution `stop.photo` ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#stop-photos-stopphoto)) |
 | `kav.prefs()` | `"api": 5` |
+| `kav.onStop(...)` | `"api": 5` |
 | `kav.trips()` | `"api": 5` and a contribution `trips.history` ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `kav.onTrip(...)` | `"api": 5` and a contribution `trips.follow` (the same) |
 | `kav.allows("trips.follow")` and the other switches | `"api": 5` and a contribution with that capability |
@@ -199,6 +200,7 @@ class Hello : KavExtension {
 | `switchTrip(change)` | API 5: the trip under way goes on with a route `plan` gave (the same) |
 | `alarm(id, atMillis)` | API 5: wakes Kav at a time, with Kav closed too, and tells `onAlarm` ([below](#alarms-and-files)) |
 | `onAlarm(listener)` | API 5: told each of your alarms by its id (the same) |
+| `onStop(listener)` | API 5: told once when Kav stops calling your code, and why ([below](#the-crash-guard-and-safe-mode)) |
 | `pickFile(types, picked)` | API 5: Android's photo or file picker over Kav's screen; told the file chosen, or `null` (the same) |
 | `capture(captured)` | API 5: a picture of Kav's screen as it shows now and the boxes of its pieces, on the main thread ([below](#over-the-whole-screen)) |
 | `captureBehind(captured)` | API 5: the same, and with it the screen without its pieces (the same) |
@@ -836,8 +838,12 @@ caused it:
   loads. Kav says which extension it turned off and why ("It made Kav close twice"). The rider turns it on again on
   its page in Settings › Extensions; its count starts again.
 - **Switched off, removed or blocked** while Kav runs, your extension stops being called at once: its cards,
-  screens, hooks and map shapes go. What your code started on its own (a thread, a listener) runs until Kav closes,
-  so stop your own work when your views go away.
+  screens, hooks and map shapes go. What your code started on its own (a notification, a thread, a listener) runs
+  until Kav closes, so stop it then. API 5: `kav.onStop { reason -> ... }`, set in `start`, is told once as Kav
+  stops calling you, on a thread of Kav's, with `"off"` (switched off, by the rider or by Kav), `"removed"`,
+  `"blocked"` or `"update"` (a new release replaces this one and starts at once, so it can take over what this one
+  showed). Keep it quick. Kav 5.2.5 and older don't have it: there it throws `NoSuchMethodError` or
+  `AbstractMethodError`, so catch that.
 - **Safe mode** starts Kav with every extension off, so a crash can never leave Kav unable to start. The rider turns
   it on under Settings › Extensions › Options ("Safe mode", from the next time Kav opens), and Kav turns it on by
   itself after closing with an error 3 times within 10 minutes. Your code never loads in safe mode.
@@ -1066,6 +1072,14 @@ public interface Kav {
     /** API 5. Told each of its alarms by id, on a thread of Kav's, never the main one. null stops it. */
     default void onAlarm(Alarm listener) {}
 
+    /** API 5. Told once when Kav stops calling this extension's code, with why: "off" (the rider switched it off, or Kav
+     *  did), "removed" (it or its source was removed), "blocked" (the security block list) or "update" (a new release of
+     *  it replaces this one, and starts at once). What its code started on its own (a notification, a thread, a timer)
+     *  keeps going until Kav closes, so stop it here; on "update" the new release can take over what this one showed. On
+     *  a thread of Kav's, never the main one: keep it quick. null stops it. Kav 5.2.5 and older don't have it (it throws
+     *  NoSuchMethodError or AbstractMethodError there). */
+    default void onStop(Stopped listener) {}
+
     /** API 5. Android's picker over Kav's screen: its photo picker when types are all images ("image/*"), else its file
      *  picker for those MIME types (all files when types is null or empty). Told the file chosen as a content:// address
      *  this extension can read with the Context's ContentResolver while Kav runs, or null when the rider closed it. Called
@@ -1211,6 +1225,11 @@ public interface Kav {
     /** API 5. One of its alarms (alarm), by its id. */
     interface Alarm {
         void ring(String id);
+    }
+
+    /** API 5. Kav stopped calling this extension's code (onStop), and why. */
+    interface Stopped {
+        void stopped(String reason);
     }
 
     /** Its settings, all of them, as JSON text, after the rider changed one. */
@@ -1908,7 +1927,8 @@ Two capabilities give an extension the rider's trips. Each is a contribution in 
 line on your extension's page ("Reads your recent trips, if you allow it", "Follows the trips you take, if you allow
 it") and its own switch there, **off until the rider turns it on**: "Read your trip history" and "Follow your trips".
 Kav never turns them on for the rider. Turned off, Kav stops at once: `kav.trips()` gives `null` again, and no more
-events come.
+events come. When "Follow your trips" is turned off during a trip, the listener is first told that trip once more as
+an `"end"`, with `"reason": "not allowed"`, so it can take down what it showed for it.
 
 ```json
 "contributions": [

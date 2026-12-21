@@ -473,7 +473,8 @@ Two capabilities give an extension the rider's trips. Each is a contribution in 
 line on your extension's page ("Reads your recent trips, if you allow it", "Follows the trips you take, if you allow
 it") and its own switch there, **off until the rider turns it on**: "Read your trip history" and "Follow your trips".
 Kav never turns them on for the rider. Turned off, Kav stops at once: `kav.trips()` gives `null` again, and no more
-events come.
+events come. When "Follow your trips" is turned off during a trip, the listener is first told that trip once more as
+an `"end"`, with `"reason": "not allowed"`, so it can take down what it showed for it.
 
 ```json
 "contributions": [

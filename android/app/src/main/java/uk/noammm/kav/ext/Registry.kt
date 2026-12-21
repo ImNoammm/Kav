@@ -139,7 +139,14 @@ class Registry(val dir: File) {
                 enabledAt = old?.enabledAt ?: 0)
         }
         val gone = list.filter { it.source == source && mine.none { m -> m.identity == it.identity } }
-        for (i in list.filter { it.source == source }) if (mine.firstOrNull { it.identity == i.identity }?.sha256 != i.sha256) Native.retire(i.identity)
+        for (i in list.filter { it.source == source }) mine.firstOrNull { it.identity == i.identity }.let { m ->
+            // "update" only when the new release will start in its place; else it's gone or off.
+            if (m?.sha256 != i.sha256) Native.retire(i.identity, when {
+                m == null -> "removed"
+                m.enabled && m.problem.isEmpty() -> "update"
+                else -> "off"
+            })
+        }
         commit(list.filter { it.source != source } + mine)
         work.deleteRecursively()
         gone.forEach(::forget)
@@ -158,7 +165,7 @@ class Registry(val dir: File) {
     @Synchronized fun removeSource(source: String) {
         val gone = list.filter { it.source == source }
         if (gone.isEmpty()) return
-        gone.forEach { Native.retire(it.identity) }
+        gone.forEach { Native.retire(it.identity, "removed") }
         commit(list.filter { it.source != source })
         gone.forEach(::forget)
         collect()
