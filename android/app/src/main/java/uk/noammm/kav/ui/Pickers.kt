@@ -419,7 +419,7 @@ fun PlacePicker(
                 }
                 // What the row says fades from one state of finding you to the next.
                 androidx.compose.animation.Crossfade(
-                    if (locateFailed) T("Couldn't get an accurate location. Tap to retry", "לא התקבל מיקום מדויק. לחצו לנסות שוב")
+                    if (locateFailed) T("Couldn't get an accurate location. Tap to retry", "לא התקבל מיקום מדויק. הקישו כדי לנסות שוב")
                     else if (ready) T("My location", "המיקום שלי")
                     else T("Use my location", "השתמשו במיקום שלי"),
                     Modifier.weight(1f, fill = false), animationSpec = androidx.compose.animation.core.tween(220), label = "here",

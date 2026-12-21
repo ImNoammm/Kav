@@ -303,7 +303,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             )
         }
         is Step.Taxi -> Say(
-            "$togo · ${place(step.leg.toStop)}", T("Take a taxi", "קחו מונית"),
+            "$togo · ${place(step.leg.toStop)}", T("Take a taxi", "נסיעה במונית"),
             togo, Glyph(Mode.TAXI), colourOf(step.leg),
         )
         is Step.Cycle -> Say(

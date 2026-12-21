@@ -321,11 +321,11 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                         }
                     }
                 }
-                item(key = "nearby") { SectionHeader(T("Nearby", "בסביבה"), listMotion(quick = true)) }
+                item(key = "nearby") { SectionHeader(T("Nearby", "בקרבת מקום"), listMotion(quick = true)) }
                 when {
                     here == null -> item(key = "where") {
                         Column(listMotion(quick = true)) {
-                            NoteCard(if (locating) T("Waiting for a fix…", "ממתינים למיקום…") else T("Kav doesn't know where you are yet.", "Kav עדיין לא יודע איפה אתם."))
+                            NoteCard(if (locating) T("Waiting for a fix…", "ממתינים למיקום…") else T("Kav doesn't know where you are yet.", "Kav עדיין לא יודעת איפה אתם."))
                             Spacer(Modifier.height(K.gap3))
                             KavButton(
                                 T("Use my location", "השתמשו במיקום שלי"), style = ButtonStyle.Secondary, busy = locating,

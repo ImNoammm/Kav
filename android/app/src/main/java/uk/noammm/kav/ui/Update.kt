@@ -371,7 +371,7 @@ fun UpdateSection(model: KavModel) {
                 when {
                     release != null -> T("Update", "עדכון")
                     // Short, so the status beside it stays on one line on a narrow screen.
-                    else -> T("Check now", "בדקו עכשיו")
+                    else -> T("Check now", "בדיקה עכשיו")
                 },
                 {
                     if (release != null) model.startUpdate(ctx)

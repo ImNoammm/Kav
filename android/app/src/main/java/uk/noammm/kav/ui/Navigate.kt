@@ -944,7 +944,7 @@ internal fun StepDot(looked: Boolean, now: Boolean) {
 private fun Arrow(back: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(CircleShape)
-            .semantics { contentDescription = if (back) T("Previous step", "שלב קודם") else T("Next step", "שלב הבא") }
+            .semantics { contentDescription = if (back) T("Previous step", "השלב הקודם") else T("Next step", "השלב הבא") }
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {

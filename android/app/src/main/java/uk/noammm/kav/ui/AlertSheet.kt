@@ -187,7 +187,7 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
         Spacer(Modifier.height(K.gap2))
         Text(T("Alerts then refresh on the minute.", "כך ההתראות מתעדכנות בדיוק בזמן."), style = K.type.body, color = K.textSecondary)
         Spacer(Modifier.height(K.gap4))
-        KavButton(T("Continue", "להמשיך"), onClick = { close { explainExact = false; openExact() } }, wide = true)
+        KavButton(T("Continue", "המשך"), onClick = { close { explainExact = false; openExact() } }, wide = true)
         Spacer(Modifier.height(K.gap2))
         KavButton(T("Not now", "לא עכשיו"), onClick = { close { explainExact = false } }, style = ButtonStyle.Secondary, wide = true)
     }

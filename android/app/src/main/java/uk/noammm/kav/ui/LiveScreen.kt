@@ -1496,7 +1496,7 @@ private fun LiveVehicleCard(
         }
         val (headline, shade) = when {
             a.vehicleStatus == 3 -> T("Not departed yet", "טרם יצא") to K.dim
-            !a.hasLocation -> T("No live location right now", "אין מיקום בזמן אמת כרגע") to K.dim
+            !a.hasLocation -> T("No live location right now", "אין כרגע מיקום בזמן אמת") to K.dim
             offRoute -> T("Reported location is off this route", "המיקום שדווח נמצא מחוץ למסלול הזה") to K.problem
             a.vehicleStatus == 2 -> T("Out of route", "מחוץ למסלול") to K.problem
             else -> locationHeadline(a.sampleUtc, now)

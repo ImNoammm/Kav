@@ -1545,7 +1545,7 @@ private fun MinistryForm(filling: Filling, onBack: () -> Unit, onDone: () -> Uni
                     }
                 }
                 AnimatedVisibility(failed, enter = fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 60)), exit = fadeOut(androidx.compose.animation.core.tween(150))) {
-                    Text(T("Try again", "ניסיון חוזר"), style = K.type.body, color = K.accentInk,
+                    Text(T("Try again", "נסו שוב"), style = K.type.body, color = K.accentInk,
                         modifier = Modifier.clickable(role = Role.Button) {
                             failed = false
                             progress = Progress()
