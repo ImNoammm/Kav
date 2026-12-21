@@ -2512,14 +2512,16 @@ internal fun openTimetableLineOwn(model: KavModel, route: Int, stop: Int) {
     model.lineFocusStop = stop; model.lineRoute = route; model.tab = uk.noammm.kav.Tab.Lines
 }
 
-// The time, every second, while its screen shows: a tab behind another, or Kav away, doesn't tick.
+// The time, every second (or every so many ms), while its screen shows: a tab behind another, or Kav away, doesn't tick.
+// Compose makes a screen again as its clock ticks even with the phone's screen off, so a clock that went on in the
+// background had a trip's whole screen made every second in the rider's pocket.
 @Composable
 @android.annotation.SuppressLint("ProduceStateDoesNotAssignValue")
-internal fun rememberNow(): Long {
+internal fun rememberNow(every: Long = 1000L): Long {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    return produceState(System.currentTimeMillis(), lifecycle) {
+    return produceState(System.currentTimeMillis(), lifecycle, every) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            while (true) { value = System.currentTimeMillis(); delay(1000) }
+            while (true) { value = System.currentTimeMillis(); delay(every) }
         }
     }.value
 }

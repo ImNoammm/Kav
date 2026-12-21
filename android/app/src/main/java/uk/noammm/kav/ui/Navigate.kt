@@ -413,9 +413,9 @@ fun NavigateScreen(
     onExit: () -> Unit = onStop,
     onPlan: () -> Unit = onExit,
 ) {
-    val now by produceState(System.currentTimeMillis() / 1000) {
-        while (true) { kotlinx.coroutines.delay(1000); value = System.currentTimeMillis() / 1000 }
-    }
+    // With Kav away it doesn't tick, and each new position still has the time as it is then: what follows the rider (a
+    // detour on a walk) goes by it with the screen off too.
+    val now = maxOf(rememberNow(), System.currentTimeMillis()) / 1000
     val journey = model.activeJourney?.takeIf { it.trip === trip }
     val steps = remember(trip, fromLabel, toLabel, journey?.cut) { journey?.steps() ?: buildSteps(trip, fromLabel, toLabel) }
     // The route with a destination changed on the way: what the map draws, the arrival counted down and the bus
