@@ -64,6 +64,13 @@ private const val OFF_WALK_FIXES = 3
 private const val OFF_WALK_S = 15L
 private const val OFF_WALK_GAP_S = 60L
 private const val OFF_WALK_ACCURACY_M = 50f
+// A walk walked again keeps its planned pace, but never quicker than this, seconds a metre: about 24 km/h, quicker than
+// anyone runs to a bus (walkSecondsAtPace()).
+private const val PACE_FASTEST = 0.15
+// And only when it was planned quicker than anyone walks, seconds a metre: about 6.5 km/h, past Kav's own fast walking
+// pace (1.6 m/s, server/live.py). Not told by the planner's pace: its walk from here can be slower by the metre for the
+// street's own reasons (stairs, a crossing), and a walker would be taken for a runner who makes the bus.
+private const val PACE_WALKED = 0.55
 
 // The fixes off the walk in a row: since, the first one's time, 0 with none; last, the last fix looked at.
 internal data class OffWalk(val since: Long = 0, val fixes: Int = 0, val last: Long = 0) {
@@ -110,15 +117,28 @@ internal fun walkFromHere(trip: Transit.Itinerary, here: Pair<Double, Double>, t
     return planned.plan.itineraries.firstOrNull { it.legs.isNotEmpty() && it.legs.all { l -> l.kind == Transit.LegKind.WALK } }?.legs
 }
 
+// The seconds the planner's walk from here takes at the pace of the walk it replaces, when that walk was planned faster
+// than walking (an extension's route laid out at a jog or a run, by "results.add"): a rider who took another
+// street keeps the pace they set out at. Never faster than PACE_FASTEST.
+internal fun walkSecondsAtPace(walkSeconds: Long, walkMeters: Int, plannedSeconds: Long, plannedMeters: Int): Long {
+    if (walkMeters <= 0 || plannedMeters <= 0 || plannedSeconds <= 0) return walkSeconds
+    val pace = maxOf(plannedSeconds.toDouble() / plannedMeters, PACE_FASTEST)
+    if (pace > PACE_WALKED) return walkSeconds
+    return minOf(walkSeconds, Math.round(walkMeters * pace))
+}
+
 // The trip with its walk's street part walked from here, leaving now: the planner's walk as one leg in its place, and
 // empty legs at its end for the rest of the legs it had, so every leg after it keeps its place (the lines chosen, the
 // alerts given). The legs after it in the walk, and the wait after the walk, move with its new end; the trip's own end
-// too when the walk ends it.
+// too when the walk ends it. The walk from here keeps the pace of the part it replaces (walkSecondsAtPace()).
 internal fun followedWalk(trip: Transit.Itinerary, step: Step.Walk, walk: List<Transit.Leg>, now: Long): Transit.Itinerary? {
     val run = streetLegs(step, trip) ?: return null
     if (walk.isEmpty() || walk.any { it.kind != Transit.LegKind.WALK }) return null
     val to = detourTarget(step, trip) ?: return null
-    val arrive = now + walk.sumOf { (it.arr - it.dep).coerceAtLeast(0) }
+    val arrive = now + walkSecondsAtPace(
+        walk.sumOf { (it.arr - it.dep).coerceAtLeast(0) }, walk.sumOf { it.meters },
+        run.sumOf { (trip.legs[it].arr - trip.legs[it].dep).coerceAtLeast(0) }, run.sumOf { trip.legs[it].meters },
+    )
     val first = trip.legs[run.first]
     val last = trip.legs[run.last]
     val walked = Transit.Leg(

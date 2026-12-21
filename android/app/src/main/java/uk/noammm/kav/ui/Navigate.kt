@@ -594,7 +594,7 @@ fun NavigateScreen(
     // A stop tapped on the ride being ridden, to change the destination to (StepCard's pickStop), awaiting its confirm.
     var cutAsk by remember(trip) { mutableStateOf<uk.noammm.kav.DestCut?>(null) }
     val stopNow = onStop
-    val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx)) confirmEnd = true else stopNow() }
+    val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx) && currentStep < steps.lastIndex) confirmEnd = true else stopNow() }
     var voiceChanged by remember { mutableIntStateOf(0) }
     val speaks = remember(voiceChanged) { Prefs.spokenAlerts(ctx) || Prefs.spokenTurns(ctx) }
     val liquid = rememberLiquidBackdrop()
@@ -1762,20 +1762,22 @@ internal fun NavigateMap(
     }
     val order = rideOrder(rideLegsShapes.size, rideLegsShapes.indexOf(current))
     val walkLegs = legs.filter { it.kind == Transit.LegKind.WALK }
+    val walks = remember(legs, lineRoutes) { walksOver(walkLegs.map { it.shape }, rideLegsShapes.map { it.shape } + lineRoutes) }
     val marks = remember(picked, tints, r, MapInk.light) { stationMarks(picked, rideLegsShapes, tints, r) }
     val entrance = rememberVectorPainter(Icons.AutoMirrored.Rounded.Login)
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(lineRoutes, lineStopPoints, legs, order, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(lineRoutes, lineStopPoints, legs, walks, order, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
             lines = lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true, underRides = true) } +
                 listOfNotNull(approachLine(approach, approachInk)) +
-                walkLegs.map { MapLine(it.shape, MapInk.muted, 2f, dashed = true, fades = true) } +
+                walks.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, fades = true) } +
                 order.asReversed().map { i -> MapLine(rideLegsShapes[i].shape, tints[i], 4f, casing = 8f, fades = true) } +
                 listOf(MapLine(behind, MapInk.routeIdle, 4f, casing = 8f)),
+            overRides = walks.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true) },
             tripStops = tripStops(rideLegsShapes, order, tints, r.stops, lineStopPoints,
                 listOfNotNull(legs.firstOrNull()?.shape?.firstOrNull()), stopPoints, passedPoints),
             markers = station.markers,
@@ -1880,7 +1882,9 @@ private fun VehicleCard(
             // Marked and coloured like the search results' departures.
             val d = a.departure()
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(T("At $it: ", "ב$it: "), style = K.type.subhead)
+                val upcoming = eta > now && d.state != Transit.TimeState.CANCELED && d.state != Transit.TimeState.OUT_OF_SHAPE
+                val label = if (upcoming) T("Arrives at $it: ", "הגעה ל$it: ") else T("At $it: ", "ב$it: ")
+                Text(label, style = K.type.subhead, modifier = Modifier.weight(1f, fill = false))
                 DepMarkGlyph(d, 12.dp); Spacer(Modifier.width(4.dp))
                 LiveText(whenLabel(eta, now), style = K.type.subhead, color = depColour(d), fontWeight = FontWeight.SemiBold)
             }
