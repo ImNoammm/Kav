@@ -149,8 +149,8 @@ object TripEvents {
 
     // Kav working out the trip's arrival again (the trip service, every few seconds, with Kav in the background too):
     // an "eta" event when it moved to another minute, an "alight" event when getting off the step's ride did, and a
-    // "reach" event when getting to the end of the walk or its bus leaving did (in that order when more did). A trip just started or planned again on the way, or a step just begun, was told them with
-    // that event.
+    // "reach" event when getting to the end of the walk or its bus leaving did (in that order when more did). A trip just
+    // started or planned again on the way, or a step just begun, was told them with that event.
     fun arrival(j: ActiveJourney, step: Int, fix: Fix?) {
         if (!Native.listensToTrips()) return
         val steps = j.steps()
