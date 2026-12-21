@@ -125,6 +125,7 @@ class InstallStatus : BroadcastReceiver() {
             if (confirm != null && runCatching { ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
         } else Log.w("KavUpdate", "install: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
         UpdateRun.installing = false
+        UpdateRun.failed = true
     }
 
     companion object {
