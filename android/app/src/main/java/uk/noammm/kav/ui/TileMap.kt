@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -3552,6 +3553,8 @@ fun MapWarmUp(here: Pair<Double, Double>?) {
     val tall = if (step == 2) 190.dp else 210.dp
     Box(
         Modifier
+            // Under the screen: where it isn't left of it (below), it lay unseen over its top and took the taps there.
+            .zIndex(-1f)
             .layout { measurable, constraints ->
                 val p = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(
                     constraints.maxWidth - 2 * side.roundToPx(), tall.roundToPx()))
