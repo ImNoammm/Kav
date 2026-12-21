@@ -143,7 +143,8 @@ public interface Kav {
     default String plan(String query) { return null; }
 
     /** API 5. The trip under way goes on with a route plan() gave, from where one of its rides ends, as Kav's own New
-     *  route from here does: change, as JSON text, {"ref", "after", "dep", "arr", "start", "walks"}, after the ride's
+     *  route from here does: change, as JSON text, {"ref", "after", "dep", "arr", "start", "walks", "off"}, off (optional)
+     *  an earlier stop of that ride to get off at instead (from its stopList, a minute or more ahead of the bus); after the ride's
      *  index in the trip's legs, dep and arr the trip's own as onTrip gives them, start and walks (optional) the route
      *  laid out as for "results.add". True when it was switched; false for a ref it doesn't know, another trip, a ride
      *  the rider is past, walks that don't reach the ride in time, a route plan() planned through other stops on the way

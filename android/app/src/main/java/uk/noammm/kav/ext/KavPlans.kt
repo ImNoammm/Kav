@@ -7,6 +7,8 @@ import uk.noammm.kav.data.PlanSettings
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.ui.steps
 import uk.noammm.kav.ui.cutTrip
+import uk.noammm.kav.ui.cutAt
+import uk.noammm.kav.ui.isFresh
 
 // Kav's own planner for an extension (Kav.plan), and its routes put first in Kav's own results (the hook "results.add").
 //
@@ -204,8 +206,14 @@ object KavPlans {
         val k = kept(identity, o.optString("ref"), nowS)?.let { if (o.has("start") || o.has("walks")) given(it, o, nowS) else it }
             ?: return false
         val (journey, step) = uk.noammm.kav.TripBridge.journey?.invoke() ?: return false
-        val (next, at) = switched(journey, step, k, o.optInt("after", -1), o.optLong("dep"), o.optLong("arr")) ?: return false
-        return onMain { uk.noammm.kav.TripBridge.switchTo?.invoke(journey, next, at) == true }
+        // With "off", the ride is left at that earlier stop of it, and the route goes on from there.
+        val off = o.optString("off").takeIf { it.isNotEmpty() }
+        val from = if (off == null) journey
+            else gettingOffAt(journey, step, o.optInt("after", -1), off, uk.noammm.kav.TripBridge.fixNow?.invoke(), nowS) ?: return false
+        val (next, at) = switched(from, step, k, o.optInt("after", -1), o.optLong("dep"), o.optLong("arr")) ?: return false
+        // The trip as it was kept, not the copy with the shorter ride, opens the journey it became.
+        val kept = if (off == null) next else next.copy(before = journey.before + journey.trip)
+        return onMain { uk.noammm.kav.TripBridge.switchTo?.invoke(journey, kept, at) == true }
     }
 
     internal fun switched(
@@ -243,6 +251,39 @@ object KavPlans {
         android.os.Handler(main).post { ok = runCatching(run).getOrDefault(false); done.countDown() }
         return done.await(3, java.util.concurrent.TimeUnit.SECONDS) && ok
     }
+
+    // The trip with its ride at leg index after left at an earlier stop of it, off ("il.mot/gtfs/stop/<code>"), as Kav's
+    // own change of destination to a stop along the ride shortens it (cutAt); the legs after it stay, for switched() to
+    // put the route in their place. Null when that stop isn't on the line the rider is on before the ride's own last stop,
+    // is its first, or the ride gets there in less than OFF_AHEAD_S by Kav's estimate now (aboard, by where the rider is):
+    // too late to tell the rider and for them to ask the bus to stop.
+    internal fun gettingOffAt(
+        journey: uk.noammm.kav.ActiveJourney, step: Int, after: Int, off: String, fix: uk.noammm.kav.ui.Fix?, nowS: Long,
+    ): uk.noammm.kav.ActiveJourney? {
+        val trip = journey.cutTrip()
+        val r = journey.resolved
+        val ride = trip.legs.getOrNull(after)?.takeIf { it.kind == Transit.LegKind.RIDE } ?: return null
+        val pick = journey.chosen[after] ?: 0
+        val on = uk.noammm.kav.ui.boardingChoice(ride, null, pick).first
+        val i = on.stops.indexOfFirst { Pipeline.stopRef(it, r) == off }
+        if (i < 1 || i >= on.stops.lastIndex) return null
+        val aboard = journey.steps().getOrNull(step).let { it is uk.noammm.kav.ui.Step.Ride && TripEvents.legIndex(it, trip) == after }
+        val live = fix?.takeIf { aboard && it.isFresh(nowS) }
+        val bus = if (aboard) uk.noammm.kav.ui.riderTrip(on, r, live, nowS) else on.tripId
+        val there = uk.noammm.kav.ui.rideTimes(on, r, bus, r.stops, live, nowS).getOrNull(i)?.utc ?: return null
+        if (there - nowS < OFF_AHEAD_S) return null
+        // As Kav's own change of destination does: the line the rider is on ends there, standing for the ride when only it
+        // stops there.
+        val cut = ride.cutAt(on.stops[i], r)
+        val line = uk.noammm.kav.ui.boardingChoice(cut, null, pick).first
+        if (line.toStop != on.stops[i]) return null
+        val leg = if (cut.toStop == on.stops[i]) cut else line.copy(alternatives = cut.alternatives)
+        return journey.copy(trip = trip.with(legs = trip.legs.toMutableList().also { it[after] = leg }), cut = null)
+    }
+
+    // How long before the bus gets to the stop the rider is to get off at instead it may still be asked for: time to see it
+    // and press the stop button. Aboard, Kav knows where the bus is from the rider's own phone.
+    private const val OFF_AHEAD_S = 60L
 
     // Two searches' details as one: the second's live times over the first's.
     internal fun merged(a: Transit.Resolved, b: Transit.Resolved) = Transit.Resolved(a.lines + b.lines, a.stops + b.stops,
