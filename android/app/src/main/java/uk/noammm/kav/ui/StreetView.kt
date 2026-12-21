@@ -400,12 +400,13 @@ private fun StreetWebView(page: String, ground: Int, onReady: () -> Unit) {
     fun command(action: String) {
         web?.evaluateJavascript("document.querySelector('iframe').contentWindow.postMessage({kavStreet:'$action'},'https://www.google.com')", null)
     }
-    DisposableEffect(web, tracking, prepared) {
+    // Only while Kav is on the screen: in the middle of a trip Android would keep the readings coming behind it.
+    androidx.lifecycle.compose.LifecycleStartEffect(web, tracking, prepared) {
         val view = web
         val sensors = view?.context?.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sensor = sensors?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: sensors?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-        if (view == null || sensors == null || sensor == null || !tracking || !prepared) return@DisposableEffect onDispose {}
+        if (view == null || sensors == null || sensor == null || !tracking || !prepared) return@LifecycleStartEffect onStopOrDispose {}
         val rotation = FloatArray(9); val camera = FloatArray(9); val angles = FloatArray(3)
         var heading: Double? = null
         val listener = object : SensorEventListener {
@@ -425,7 +426,7 @@ private fun StreetWebView(page: String, ground: Int, onReady: () -> Unit) {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
         sensors.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-        onDispose { sensors.unregisterListener(listener) }
+        onStopOrDispose { sensors.unregisterListener(listener) }
     }
     Box(Modifier.fillMaxSize().clipToBounds()) {
     AndroidView(
