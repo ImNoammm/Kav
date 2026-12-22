@@ -40,8 +40,14 @@ fun PipOverlay(model: KavModel) {
     }
     Box(Modifier.fillMaxSize().background(K.bg), contentAlignment = Alignment.CenterStart) {
         val accent = K.accent.toArgb()
-        val n = journey?.let { remember(it, model.journeyStep, model.fix, now, accent) {
-            tripNotice(it, model.journeyStep, model.fix, now, accent)
+        // Once seen gone, the bus stays so (rideGone), as on the trip's own screen.
+        var goneBefore by remember(journey?.trip) { mutableLongStateOf(0L) }
+        val gone = journey?.let { remember(it, model.journeyStep, model.fix, now, goneBefore) {
+            rideGone(goneBefore, it.steps(), model.journeyStep, it.resolved, it.chosen, model.fix, now)
+        } } ?: 0L
+        SideEffect { goneBefore = gone }
+        val n = journey?.let { remember(it, model.journeyStep, model.fix, now, accent, gone) {
+            tripNotice(it, model.journeyStep, model.fix, now, accent, gone)
         } }
         if (n == null) {
             Text(T("Trip ended", "הנסיעה הסתיימה"), style = K.type.body, color = K.dim, modifier = Modifier.padding(K.gap4))

@@ -34,6 +34,8 @@ import uk.noammm.kav.ui.drawModeMark
 import uk.noammm.kav.ui.drawWalker
 import uk.noammm.kav.ui.isFresh
 import uk.noammm.kav.ui.feminine
+import uk.noammm.kav.ui.goneTitle
+import uk.noammm.kav.ui.rideGone
 import uk.noammm.kav.ui.legMode
 import uk.noammm.kav.ui.earlyLabel
 import uk.noammm.kav.ui.lateLabel
@@ -138,7 +140,12 @@ private fun along(run: Run, live: Fix?, now: Long): Double {
 internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long): Long =
     liveArrival(journey.cutTrip(), steps, step, journey.resolved, journey.chosen, fix?.takeIf { it.isFresh(now) }, now)
 
-internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Long, accent: Int): TripNotice? {
+// gone: the bus that left without the rider (rideGone), by its trip. What holds the trip keeps it, once seen, past that bus's
+// last report.
+internal fun tripNotice(
+    journey: ActiveJourney, current: Int, fix: Fix?, now: Long, accent: Int,
+    gone: Long = rideGone(0L, journey.steps(), current, journey.resolved, journey.chosen, fix, now),
+): TripNotice? {
     val steps = journey.steps()
     if (steps.isEmpty()) return null
     val index = current.coerceIn(0, steps.lastIndex)
@@ -241,13 +248,17 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
         }
         is Step.Wait -> {
             val (ride, wait) = pick(step.ride, step.wait, step.legIndex)
-            val dep = nextWaited(ride, wait, r, now)
+            val dep = nextWaited(ride, wait, r, now, gone)
             val glyph = Glyph(legMode(ride, r))
             if (dep.status == 3) Say(
                 T("${lineName(ride)} is canceled", if (feminine(legMode(ride, r))) "${lineName(ride)} מבוטלת" else "${lineName(ride)} מבוטל"),
                 // As the app's card says it: with a later bus there known, the route is updated.
                 (uk.noammm.kav.ui.replanAlert(journey, index, fix, now)?.text ?: T("Tap for a new route from here", "הקישו למסלול חדש מכאן")) + ".",
                 T("Canceled", "בוטל"), glyph, colourOf(ride),
+            ) else if (gone != 0L && dep.tripId == gone) Say(
+                // The last one known there: no next to count to.
+                goneTitle(ride, r), T("Tap for a new route from here", "הקישו למסלול חדש מכאן") + ".",
+                T("Left", if (feminine(legMode(ride, r))) "יצאה" else "יצא"), glyph, colourOf(ride),
             ) else {
                 val mins = minsLeft(dep.timeUtc - now)
                 val leaves = whenLabel(dep.timeUtc, now)
@@ -407,10 +418,11 @@ internal fun waitedDeparture(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.R
 }
 
 // The same for the notification: once the plan's own has gone, the line's next one, as the wait card shows by then.
-internal fun nextWaited(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long): Transit.Departure {
+internal fun nextWaited(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, gone: Long = 0): Transit.Departure {
     val dep = waitedDeparture(ride, wait, r, now)
-    if (dep.status == 3 || r.stillDue(ride, dep, now)) return dep
-    return r.departures(ride, wait, now).filter { r.stillDue(ride, it, now) && it.status != 3 }.minByOrNull { it.timeUtc } ?: dep
+    val left = gone != 0L && dep.tripId == gone
+    if (!left && (dep.status == 3 || r.stillDue(ride, dep, now))) return dep
+    return r.departures(ride, wait, now).filter { (gone == 0L || it.tripId != gone) && r.stillDue(ride, it, now) && it.status != 3 }.minByOrNull { it.timeUtc } ?: dep
 }
 
 // Whether the alert given under this key is still about where the trip is, or its step is over and it leaves the shade:

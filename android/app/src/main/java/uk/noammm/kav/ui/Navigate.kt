@@ -750,6 +750,7 @@ fun NavigateScreen(
                                     report = { model.openReport(it) },
                                     tripArgs = ::tripArgs,
                                     waitNote = if (failure != null) null else missed?.takeIf { it.step == page }?.line,
+                                    gone = gone,
                                     arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now),
                                     onPayInSight = if (page == currentStep) ({ cardPay = it }) else null,
                                 )
@@ -1006,6 +1007,8 @@ internal fun StepCard(
     navParts: Boolean = true,
     // A missed ride the plan goes on without: the wait card's line about it (missedKept).
     waitNote: String? = null,
+    // The bus that left without the rider (rideGone), by its trip: not among the wait card's departures.
+    gone: Long = 0,
     // When the trip gets there now (liveArrival), for the Arrive card; 0 for the plan's time.
     arrive: Long = 0,
     // "Change destination to here": a stop on the ride being ridden tapped, to confirm ending the trip at (StopRail).
@@ -1123,7 +1126,7 @@ internal fun StepCard(
             // Each line's next departures, in boardingOrder: the soonest first, again as live times come. The line taken
             // stays the plan's, or the rider's pick.
             val depsOf = options.map { (o, b) ->
-                androidx.compose.runtime.key(o.lineId) { rememberLineDepartures(o, b, r, now).filter { r.stillDue(o, it, now) } }
+                androidx.compose.runtime.key(o.lineId) { rememberLineDepartures(o, b, r, now).filter { (gone == 0L || it.tripId != gone) && r.stillDue(o, it, now) } }
             }
             val pick = boardingIndex(chosen[step.legIndex] ?: 0, options.size)
             val order = boardingOrder(depsOf)

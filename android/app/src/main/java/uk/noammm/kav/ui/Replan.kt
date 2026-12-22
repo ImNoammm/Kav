@@ -465,12 +465,18 @@ private fun rideName(ride: Transit.Leg, r: Transit.Resolved): String {
     return (if (number.isBlank()) mode else "$mode $number").replace(' ', '\u00A0')
 }
 
+// A bus gone without the rider, as every place says it.
+internal fun goneTitle(ride: Transit.Leg, r: Transit.Resolved): String {
+    val line = rideName(ride, r)
+    return T("$line has left", if (feminine(legMode(ride, r))) "$line כבר יצאה" else "$line כבר יצא")
+}
+
 internal fun failureTitle(f: Failure, r: Transit.Resolved): String {
     val line = f.missed?.let { rideName(it, r) }.orEmpty()
     val she = f.missed?.let { feminine(legMode(it, r)) } == true
     return when (f.kind) {
         Broken.CANCELLED -> T("$line is canceled", if (she) "$line מבוטלת" else "$line מבוטל")
-        Broken.GONE -> T("$line has left", if (she) "$line כבר יצאה" else "$line כבר יצא")
+        Broken.GONE -> f.missed?.let { goneTitle(it, r) }.orEmpty()
         Broken.LATE_CHANGE -> T("This connection won't work", "לא תספיקו להחליף")
         Broken.OFF_ROUTE -> f.bus?.let { rideName(it, r) }?.let {
             if (f.otherBus) T("You're not on $it", "אתם לא ב$it") else T("$it left its route", "$it יצא מהמסלול")

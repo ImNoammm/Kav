@@ -380,7 +380,7 @@ class TripService : Service() {
     private fun notice(): TripNotice? {
         val (journey, step) = journey() ?: return null
         val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
-        val n = tripNotice(journey, step, latest, System.currentTimeMillis() / 1000, Prefs.accent(this))
+        val n = tripNotice(journey, step, latest, System.currentTimeMillis() / 1000, Prefs.accent(this), gone)
         return if (asking) n?.askingEnd() else n
     }
 
