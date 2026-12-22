@@ -126,8 +126,10 @@ OTP_URL = "" if NO_PLANNER or PLAN_URL else os.environ.get("OTP_URL", "http://ka
 MAX_PLANNING, PLAN_QUEUE = 2, 6
 # Drive times for extensions (drive()): up to DRIVES_MOST drives in one request, at most MAX_DRIVING requests at once
 # and the next ones waiting up to DRIVE_QUEUE seconds, apart from the trips' turns so they never hold up a trip. Fifty
-# short drives take the planner about half a second.
-MAX_DRIVING, DRIVE_QUEUE, DRIVES_MOST = 2, 4, 50
+# short drives take the planner about half a second. A drive costs it by how far it goes, so one request's are at most
+# DRIVES_KM in all, in straight lines: fifty from Metula to Eilat kept a planner's copy busy past ask_graphql()'s 15 s
+# (24 processor-seconds), for no answer.
+MAX_DRIVING, DRIVE_QUEUE, DRIVES_MOST, DRIVES_KM = 2, 4, 50, 1000
 MORE_WAIT = 5  # seconds a trip's other sections may take after its routes list
 # Seconds from a trip's request coming in (before its turn) by which the other lines' questions are given up, so the
 # answer still leaves inside the app's fifteen (KavLive.get's readTimeout), a second spare for the way to the phone.
@@ -9537,6 +9539,8 @@ class Handler(BaseHTTPRequestHandler):
         asked_drives = [((a, b), (c, d)) for a, b, c, d in pairs]
         if not all(inside(*end) for drive in asked_drives for end in drive):
             return self.answer(400, {"error": "outside the timetable's area"})
+        if sum(distance_km(*drive) for drive in asked_drives) > DRIVES_KM:
+            return self.answer(400, {"error": "over %d km in all" % DRIVES_KM})
         if not driving.acquire(timeout=DRIVE_QUEUE):
             return self.answer(503, {"error": "busy"})
         try:

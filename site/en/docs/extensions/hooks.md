@@ -616,7 +616,8 @@ val answer = kav.drives("""{"drives": [{"from": [32.0845, 34.7985], "to": [32.1,
 // {"drives": [{"seconds": 342, "metres": 5708, "road": "<polyline>"}]}
 ```
 
-- 1 to 50 drives a call; `road: true` gives each one's road too, as an encoded polyline (five decimals). Ask for the
+- 1 to 50 drives a call, at most 1,000 km in all in straight lines: for where a car is on a long way, ask for that one
+  drive with its road. `road: true` gives each one's road too, as an encoded polyline (five decimals). Ask for the
   road only when you need it: a long one is a few kilobytes.
 - One answer for each drive asked, in order, `null` where the planner found no way. The times are for empty roads:
   add your own spare time.

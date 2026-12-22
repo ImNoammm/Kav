@@ -271,7 +271,7 @@ How long each drive takes on the planner's roads, as for a taxi to the station, 
 "<polyline>"}, null]}`, one for each drive asked, in order, `null` where the planner found no way; `road` only with
 `/road`. For extensions that plan with a car (Kav.drives). Asked in their own turn, two requests at once, apart from
 the trips': a request waits up to 4 seconds for its turn, then is answered 503 `busy`. 400 for a place outside the
-timetable's area, 404 on a server with no planner of its own, 502 when the planner didn't answer.
+timetable's area or drives over 1,000 km in all (in straight lines), 404 on a server with no planner of its own, 502 when the planner didn't answer.
 
 ## Plan
 

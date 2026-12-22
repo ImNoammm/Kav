@@ -149,7 +149,7 @@ public interface Kav {
 
     /** API 5, newer than Kav 5.5. How long drives take, from the server that plans Kav's trips: its roads as for a taxi,
      *  on empty roads (no traffic). query, as JSON text: {"drives": [{"from": [lat, lon], "to": [lat, lon]}, ...],
-     *  "road"}: 1 to 50 drives; road true for each one's road too. Answers {"drives": [...]}, one for each drive asked, in
+     *  "road"}: 1 to 50 drives, 1,000 km in all in straight lines; road true for each one's road too. Answers {"drives": [...]}, one for each drive asked, in
      *  order: {"seconds", "metres", "road"} (road an encoded polyline, five decimals, only when asked), or null where the
      *  planner found no way; null as a whole when the server can't be reached or doesn't give drives. It asks the
      *  network: never on the main thread, where it throws. A query that isn't right throws. Kav 5.5 and older don't
