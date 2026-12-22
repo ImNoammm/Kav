@@ -341,7 +341,8 @@ internal fun tripArrival(
     if (riding != null) return now + secondsToAlight(riding, r, fix, now) + (trip.arr - riding.arr)
     val last = chosenLegs(trip, chosen).lastOrNull { it.kind == Transit.LegKind.RIDE }
     val planned = if (last == null) trip.arr else trip.arr + (r.alightAt(last) - last.arr)
-    return maxOf(planned, trip.arr + (boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now) } ?: 0L))
+    val later = boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now) } ?: 0L
+    return if (later == 0L) planned else maxOf(planned, trip.arr + later)
 }
 
 // When the trip gets there now, as the top bar shows it: from the bus ridden, else from the bus waited for next.
