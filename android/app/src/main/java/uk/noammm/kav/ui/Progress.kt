@@ -368,7 +368,6 @@ private fun done(
 ): Boolean {
     val target = stepTarget(step, r, chosen)
     val slack = live?.slack ?: 0.0
-    if (step is Step.Car) return carDone(step, live, target, slack, now)
     return when (step) {
         // At the stop itself there is no walk to time: on to the wait at its own time, or the bus's where that comes sooner.
         is Step.Start -> startNow || now >= (step.leave?.let {
@@ -418,7 +417,7 @@ private fun done(
         }
         is Step.Taxi -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
         is Step.Cycle -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
-        is Step.Car -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
+        is Step.Car -> carDone(step, live, target, slack, now)
         is Step.Arrive -> false
     }
 }

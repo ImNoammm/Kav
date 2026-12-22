@@ -362,9 +362,6 @@ internal fun liveArrival(
     val step = steps.getOrNull(current)
     if (here != null && step is Step.Walk && steps.drop(current + 1).all { it is Step.Arrive }) return walkEnds(step.leg, here, now)
     if (here != null && step is Step.Arrive && step.focus.lastOrNull()?.let { here.distanceTo(it) < THERE_M } == true) return now
-    // In a car with no ride after it: by where the car is on its road.
-    (step as? Step.Car)?.takeIf { s -> trip.legs.drop(s.legIndex + 1).none { it.kind == Transit.LegKind.RIDE } }
-        ?.let { return carOffAt(it.leg, fix, now) + (trip.arr - it.leg.arr).coerceAtLeast(0) }
     val riding = (step as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
     if (riding != null) changeArrival(trip, step as Step.Ride, riding, r, fix, now)?.let { return it }
@@ -1052,8 +1049,6 @@ internal fun StepCard(
     // shows its own only while it isn't.
     onPayInSight: ((Boolean) -> Unit)? = null,
 ) {
-    // A car ride on the way, by where the car is on its road (CarCard).
-    if (step is Step.Car) return CarCard(step, active, fix, now)
     when (step) {
         // The place is the card's first line: a Hebrew header can't end in "from" with its place on the line under it.
         is Step.Start -> Card(T("Start from", "התחלה"), active) {
@@ -1154,10 +1149,7 @@ internal fun StepCard(
             GettButton(step.leg)
         }
 
-        is Step.Car -> Card(T("Ride in a car", "נסיעה ברכב"), active, trailing = durMinutes(step.leg.minutes)) {
-            Text(carOffWords(step.leg), style = K.type.body)
-            LiveText(hm.format(Date(step.leg.arr * 1000)), style = K.type.subhead.tabular)
-        }
+        is Step.Car -> CarCard(step, active, fix, now)
 
         is Step.Cycle -> Card(cycleLabel(step.leg), active) {
             Text(T("Follow the route to your next stop", "המשיכו במסלול אל התחנה הבאה"), style = K.type.body)

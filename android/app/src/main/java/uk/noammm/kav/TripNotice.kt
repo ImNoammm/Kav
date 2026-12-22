@@ -222,15 +222,7 @@ internal fun tripNotice(
         ?: if (index > lastRide) journey.endLabel() else T("your stop", "התחנה שלכם")
     val togo = distanceLabel(left)
 
-    // In a car: the minutes left, by where it is on its road.
-    fun carSay(step: Step): Say? {
-        if (step !is Step.Car) return null
-        val mins = minsLeft(uk.noammm.kav.ui.carLeft(step.leg, live, now))
-        val soon = if (mins <= 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
-        return Say(step.leg.car?.place?.ifBlank { null }?.let { "$soon · $it" } ?: soon, T("Ride in a car", "נסיעה ברכב"),
-            soon, Glyph(Mode.OTHER), colourOf(step.leg))
-    }
-    val say = carSay(steps[index]) ?: when (val step = steps[index]) {
+    val say = when (val step = steps[index]) {
         // "Now" while leaving now still makes the first ride, as the card says it (leavesNow()), not a time just gone.
         is Step.Start -> {
             val leave = leaveTime(journey.trip, journey.resolved, journey.chosen, now)
@@ -340,10 +332,13 @@ internal fun tripNotice(
             "$togo · ${place(step.leg.toStop)}", T("Cycle", "רכיבה"),
             togo, Glyph(Mode.OTHER), colourOf(step.leg),
         )
-        is Step.Car -> Say(
-            step.leg.car?.place?.ifBlank { null }?.let { "$togo · $it" } ?: togo, T("Ride in a car", "נסיעה ברכב"),
-            togo, Glyph(Mode.OTHER), colourOf(step.leg),
-        )
+        // In a car: the minutes left, by where it is on its road.
+        is Step.Car -> {
+            val mins = minsLeft(uk.noammm.kav.ui.carLeft(step.leg, live, now))
+            val soon = if (mins <= 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
+            Say(step.leg.car?.place?.ifBlank { null }?.let { "$soon · $it" } ?: soon, T("Ride in a car", "נסיעה ברכב"),
+                soon, Glyph(Mode.OTHER), colourOf(step.leg))
+        }
         is Step.Arrive -> {
             val away = step.focus.lastOrNull()?.let { end -> live?.distanceTo(end) }
             val here = away == null || away < 40
