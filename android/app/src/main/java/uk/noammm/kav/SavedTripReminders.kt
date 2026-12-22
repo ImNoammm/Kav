@@ -285,14 +285,15 @@ internal object SavedTripReminders {
         else -> Notice.DEPARTURE
     }
 
-    // What a reminder says: the day's departure, one moved from its kept time, none at it, or the kept time unchecked.
+    // What a reminder says: the day's departure, one moved from its kept time, none found at it (the
+    // planner lists a few best ways, so one it left out may still run), or the kept time unchecked.
     // today: false for one that rings the day before.
     internal fun words(r: Rule, notice: Notice, today: Boolean = true): String {
         fun clock(at: Long) = clockFormat().format(Date((at + r.lead) * 1000))
         val time = clock(r.next)
         return when (notice) {
-            Notice.NO_ROUTE -> if (today) T("No route at $time today", "היום אין מסלול בשעה $time")
-                else T("No route at $time tomorrow", "מחר אין מסלול בשעה $time")
+            Notice.NO_ROUTE -> if (today) T("No $time trip found today, check before you leave", "לא נמצאה נסיעה היום בשעה $time, כדאי לבדוק לפני שיוצאים")
+                else T("No $time trip found tomorrow, check before you leave", "לא נמצאה נסיעה מחר בשעה $time, כדאי לבדוק לפני שיוצאים")
             Notice.MOVED -> if (today) T("Your ${clock(r.moved)} leaves at $time today", "היום היציאה בשעה $time במקום ${clock(r.moved)}")
                 else T("Your ${clock(r.moved)} leaves at $time tomorrow", "מחר היציאה בשעה $time במקום ${clock(r.moved)}")
             Notice.UNCHECKED -> T("Usual departure at $time, not checked today", "היציאה הרגילה בשעה $time, לא נבדקה היום")
