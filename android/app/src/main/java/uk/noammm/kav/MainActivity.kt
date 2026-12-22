@@ -1820,7 +1820,9 @@ private fun TabBar(model: KavModel) {
     }
     BoxWithConstraints(
         if (bar != null) Modifier.skin(bar).navigationBarsPadding().fillMaxWidth().height(56.dp)
-        else Modifier.navigationBarsPadding().padding(horizontal = K.gap4, vertical = K.gap2)
+        // Beside a camera at the screen's side, on a phone on its side, as the page above it is.
+        else Modifier.navigationBarsPadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = K.gap4, vertical = K.gap2)
             .fillMaxWidth().height(64.dp).glassSurface(K.rCard, outline = false).padding(4.dp),
     ) {
         val thumb = if (chosen != null) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(maxOf(K.rCard - 4.dp, 0.dp))
