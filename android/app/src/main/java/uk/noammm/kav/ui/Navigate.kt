@@ -360,6 +360,7 @@ internal fun liveArrival(
     if (here != null && step is Step.Arrive && step.focus.lastOrNull()?.let { here.distanceTo(it) < THERE_M } == true) return now
     val riding = (step as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
+    if (riding != null) changeArrival(trip, step as Step.Ride, riding, r, fix, now)?.let { return it }
     // The ride walked to or waited for next, before any ride: its wait card's bus is the one taken.
     val waiting = if (riding != null) null else steps.drop(current.coerceAtLeast(0))
         .takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait } as? Step.Wait

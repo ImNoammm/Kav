@@ -540,6 +540,26 @@ internal fun missedChangeNext(step: Step.Ride, r: Transit.Resolved, now: Long, a
     return minsLeft(next.timeUtc - taken.timeUtc)
 }
 
+// On board with a change ahead, when the trip gets there: by the first bus the plan offers at the change that the rider can
+// still make, as a change is made (CHANGE_LATE_S). The wait there takes up a late bus's delay, and coming early only makes
+// it longer. A change after that one takes up a delay the same way. Null without a change, or with no bus known there.
+internal fun changeArrival(
+    trip: Transit.Itinerary, step: Step.Ride, riding: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long,
+): Long? {
+    val change = step.change ?: return null
+    // Not with a stop on the way before it, where the rider stays as long as they asked.
+    if (trip.legs.subList(step.legIndex + 1, change.legIndex + 1).any { it.visit != null }) return null
+    val ready = now + secondsToAlight(riding, r, fix, now) + walkBetween(trip, step.legIndex, change.legIndex)
+    val off = Transit.boardingOptions(change.ride, change.wait).flatMap { (o, w) ->
+        r.departures(o, w, now).filter { it.status != 3 && it.timeUtc + CHANGE_LATE_S >= ready }
+            .map { if (it.tripId == o.tripId) r.alightAt(o) else it.timeUtc + (o.arr - o.dep) }
+    }.minOrNull() ?: return null
+    val later = off - change.ride.arr
+    val after = trip.legs.drop(change.legIndex + 1)
+    if (after.none { it.kind == Transit.LegKind.RIDE }) return trip.arr + later
+    return trip.arr + (later - after.filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep }).coerceAtLeast(0)
+}
+
 // Before setting out: how long after the bus the rider changes to the next one leaves, by the leg changed to, where that
 // is a long wait (LONG_MISS_MIN). By the plan's own times, which the page opens with. later: the trip's times when it
 // leaves on a later bus than the plan's.
