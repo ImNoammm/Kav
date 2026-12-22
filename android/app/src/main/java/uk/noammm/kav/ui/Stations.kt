@@ -1139,8 +1139,8 @@ private fun SavedStopRow(
             StationThumb(net, stop)
             Spacer(Modifier.width(K.gap3))
             Column(Modifier.weight(1f)) {
-                Text(given ?: net.stopName(stop), style = K.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(ownDetail(net, stop, given), style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(given ?: net.stopName(stop), style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(ownDetail(net, stop, given), style = K.type.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(K.gap2))
@@ -1202,6 +1202,8 @@ private fun StopListRow(net: Net, stop: Int, distance: String?, town: Boolean, f
         given ?: net.stopName(stop), Modifier.groupItem(first, last, inset = RowInset),
         subtitle = ownDetail(net, stop, given, town).ifBlank { null }, value = distance,
         leading = { StationThumb(net, stop) }, onClick = onClick,
+        // A long name takes a second line rather than being cut, as in the search for a place.
+        titleMaxLines = 2, subtitleMaxLines = 2,
     )
 }
 
@@ -1215,6 +1217,7 @@ private fun ExtStopListRow(stop: Int, distance: String?, first: Boolean, last: B
         subtitle = entry?.second?.code?.ifEmpty { null }?.let { T.ltr(it) },
         value = distance,
         leading = { StopGlyphOrPhoto(-1, null, kind = modeOf(entry?.second?.mode ?: 3), photo = null) }, onClick = onClick,
+        titleMaxLines = 2,
     )
 }
 
