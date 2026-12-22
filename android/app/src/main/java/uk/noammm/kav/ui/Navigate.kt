@@ -1297,7 +1297,7 @@ internal fun StepCard(
                 }, ownGap = true) {}
                 // On board, with a change after the ride: how much later the next bus there leaves, if this one is missed.
                 if (active) missedChangeNext(step, r, now, times.lastOrNull()?.utc ?: r.alightAt(ride))?.let {
-                    LiveText(T("If you miss your change, the next one is $it min later", "אם תפספסו את ההחלפה, היציאה הבאה $it דק׳ אחריה"),
+                    LiveText(T("If you miss your change, the next one is ${durMinutes(it.toInt())} later", "אם תפספסו את ההחלפה, היציאה הבאה ${durMinutes(it.toInt())} אחריה"),
                         style = K.type.subhead, color = K.textSecondary, modifier = Modifier.padding(top = K.gap2))
                 }
                 // Above the stops, so a long ride's paying is in sight without scrolling.

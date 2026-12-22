@@ -491,7 +491,7 @@ internal fun failureText(f: Failure, r: Transit.Resolved, now: Long): String? {
     fun time(utc: Long) = hm.format(java.util.Date(utc * 1000))
     val next = f.next.takeIf { it > 0 }?.let { minsLeft(it - now) }
         ?.let { if (it == 0L) T("The next one is now", "היציאה הבאה ממש עכשיו")
-            else T("The next one is in $it min", "היציאה הבאה בעוד $it דק׳") }
+            else T("The next one is in ${durMinutes(it.toInt())}", "היציאה הבאה בעוד ${durMinutes(it.toInt())}") }
     val change = f.missed?.takeIf { f.kind == Broken.LATE_CHANGE || f.kind == Broken.OFF_ROUTE }?.let { ride ->
         val stop = r.stopName(ride.fromStop)?.takeIf { it.isNotBlank() }
         val line = rideName(ride, r)
