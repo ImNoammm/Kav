@@ -536,7 +536,7 @@ object KavLive {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONArray(i) ?: continue
             val key = row.optString(0).takeIf { it.isNotEmpty() } ?: continue
-            out[key] = spotOf(row, 1)?.also { noteStand(key, it) } ?: continue
+            out[key] = spotOf(row, 1)?.let { latest(key, it) } ?: continue
         }
         return Answer(out, o.optLong("next"))
     }
@@ -551,26 +551,34 @@ object KavLive {
         return Spot(lat, lon, at, bearing, speed)
     }
 
-    // Since when each bus has reported speed 0 from within STAND_M of its report before, report after report: the time of
-    // the first report from there. Speed 0 by itself is a stop or a light, over before the report comes. The last ones seen.
-    private class Stand(val spot: Spot, val since: Long)
+    // Each bus's latest report from any of the server's answers, and since when it has reported speed 0 from within
+    // STAND_M of its report before, report after report: the time of the first report from there. Speed 0 by itself is a
+    // stop or a light, over before the report comes. The last buses seen.
+    private class Seen(val spot: Spot, val since: Long)
 
-    private val stands = object : LinkedHashMap<String, Stand>(64, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Stand>) = size > 4000
+    private val seen = object : LinkedHashMap<String, Seen>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Seen>) = size > 4000
     }
 
     private const val STAND_M = 10.0
 
-    internal fun noteStand(key: String, s: Spot) = synchronized(stands) {
-        val last = stands[key]
-        if (last != null && s.at <= last.spot.at) return@synchronized
-        val there = last != null && s.speed == 0 && uk.noammm.kav.ui.metres(last.spot.lat, last.spot.lon, s.lat, s.lon) < STAND_M
-        stands[key] = Stand(s, if (there) last!!.since else s.at)
+    // A report as it comes: itself, or the later one another answer already gave. The answers are of different ages (a
+    // followed bus's own is ahead of the map's), and a bus would go back to where it was. A place without a speed is a
+    // train's by its times, and a report from well ahead of the clock would hide every one after it: both stay as they are.
+    internal fun latest(key: String, s: Spot, now: Long = System.currentTimeMillis() / 1000): Spot {
+        if (s.speed < 0 || s.at > now + 60) return s
+        synchronized(seen) {
+            val last = seen[key]
+            if (last != null && s.at <= last.spot.at) return last.spot
+            val there = last != null && s.speed == 0 && uk.noammm.kav.ui.metres(last.spot.lat, last.spot.lon, s.lat, s.lon) < STAND_M
+            seen[key] = Seen(s, if (there) last!!.since else s.at)
+            return s
+        }
     }
 
     // How long a bus had stood at one spot at its report of that time, in seconds; 0 when it hadn't, or isn't known to have.
     internal fun stoodAt(vehicleId: String, at: Long): Long =
-        synchronized(stands) { stands[vehicleId] }?.let { (at - it.since).coerceAtLeast(0) } ?: 0
+        synchronized(seen) { seen[vehicleId] }?.let { (at - it.since).coerceAtLeast(0) } ?: 0
 
     private fun parseLines(o: JSONObject?): Map<Int, Line> {
         val out = HashMap<Int, Line>()
@@ -593,7 +601,7 @@ object KavLive {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONArray(i) ?: continue
             val key = row.optString(0).takeIf { it.isNotEmpty() } ?: continue
-            buses += Bus(key, routeOf(key) ?: continue, spotOf(row, 1)?.also { noteStand(key, it) } ?: continue)
+            buses += Bus(key, routeOf(key) ?: continue, spotOf(row, 1)?.let { latest(key, it) } ?: continue)
         }
         return Area(buses, parseLines(o.optJSONObject("lines")), o.optLong("next"))
     }
@@ -607,7 +615,7 @@ object KavLive {
             val key = r.optString(2).takeIf { it.isNotEmpty() } ?: continue
             due += Due(
                 r.optInt(0), r.optInt(1), key, r.optString(3), r.optLong(4), r.optLong(5), r.optLong(6),
-                spotOf(r, 7)?.also { noteStand(key, it) }, r.optInt(12, -1), r.optString(13, ""),
+                spotOf(r, 7)?.let { latest(key, it) }, r.optInt(12, -1), r.optString(13, ""),
             )
         }
         return Board(due, parseLines(o.optJSONObject("lines")), o.optLong("next"))
@@ -633,10 +641,11 @@ object KavLive {
         )
     }
 
-    fun busArrival(bus: Bus): Transit.Arrival = Transit.Arrival(
+    // Where it was seen last: an answer kept on screen can be older than one that has come since.
+    fun busArrival(bus: Bus): Transit.Arrival = latest(bus.key, bus.spot).let { spot -> Transit.Arrival(
         -1, -bus.route, tripIdOf(bus.key), 0, 0, 0, 0, 0, 0, false, false, true,
-        bus.spot.lat, bus.spot.lon, bus.key, bus.spot.at, 0, -1, -1, -1, -1, -1, "", bus.spot.bearing, bus.spot.speed,
-    )
+        spot.lat, spot.lon, bus.key, spot.at, 0, -1, -1, -1, -1, -1, "", spot.bearing, spot.speed,
+    ) }
 
     // A bus's position this many seconds old is live; to STALE_S it's an estimate; past that it may be well off.
     // Buses report every 15-40 s.
