@@ -94,6 +94,11 @@ internal object ExtUi {
     // The Settings page a step was opened from (Look's themes): Back from that step returns there.
     var returnTo by mutableStateOf<String?>(null)
     fun changed() { tick++ }
+
+    // The same from any thread, once for changes that come together.
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val soon = Runnable { changed() }
+    fun changedSoon() { main.removeCallbacks(soon); main.post(soon) }
 }
 
 // An add-source link (kav://add-source, kavapp.link/add-source) or a bundle file the rider opened from outside Kav:

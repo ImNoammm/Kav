@@ -136,7 +136,7 @@ class Hub(
     fun blocked(i: Registry.Installed): BlockList.Entry? = source(i.source)?.let(::blocked)
 
     fun takeBlockList(bytes: ByteArray) = blockList.take(bytes).also {
-        registry.installed.filter { blocked(it) != null }.forEach { Native.retire(it.identity) }
+        registry.installed.filter { blocked(it) != null }.forEach { Native.retire(it.identity, "blocked") }
     }
 
     // Whether an installed extension may run at all: on, nothing wrong with it, not blocked. Safe mode is checked by the

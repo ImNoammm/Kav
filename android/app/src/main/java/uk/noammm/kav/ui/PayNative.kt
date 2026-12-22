@@ -73,6 +73,23 @@ internal fun EntranceAskHost() {
     }
 }
 
+// A Pay from the shortcut, tile or notification held for the extension that pays, which is still starting (PayEntry): said
+// once it's more than a moment. Closed, the tap is let go.
+@Composable
+internal fun PayWaitHost() {
+    var shown by remember { mutableStateOf(false) }
+    val holding = uk.noammm.kav.PayEntry.holding
+    LaunchedEffect(holding) { if (holding) { kotlinx.coroutines.delay(PAY_WAIT_SHOWN_MS); shown = true } }
+    if (!shown) return
+    BottomSheet(onDismiss = { shown = false; uk.noammm.kav.PayEntry.letGo() }) { close ->
+        // Decided: down it goes, with the payment already over it.
+        LaunchedEffect(holding) { if (!holding) close { shown = false } }
+        LoadingPulse(T("Opening payment", "פותחים את התשלום"), Modifier.fillMaxWidth().padding(vertical = K.gap4))
+    }
+}
+
+private const val PAY_WAIT_SHOWN_MS = 700L
+
 // A Pay tap for a bus while Kav can't get the rider's location (switched off, or not allowed): said before the scan,
 // Kav's or an extension's, as Kav needs it after paying, to tell which bus the rider is on, and said nothing until then
 // (Ben, 13 Dec 2026).

@@ -368,7 +368,8 @@ private fun waitedOn(
 ): Long {
     val own = r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]?.departure()
         ?: r.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
-    if (own.timeUtc >= now - 60) return 0L
+    // A train may still stand at the station after its time.
+    if (own.timeUtc >= now - 60 || r.trainMayStand(ride, now)) return 0L
     val (line, next) = lines.flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
         .filter { (_, d) -> d.timeUtc >= now - 60 && d.state != Transit.TimeState.CANCELED }
         .minByOrNull { it.second.timeUtc } ?: return now - ride.dep
@@ -412,7 +413,7 @@ fun NavigateScreen(
     onStop: () -> Unit,
     onExit: () -> Unit = onStop,
     onPlan: () -> Unit = onExit,
-    // The trip's plan lies over the whole of it.
+    // The trip's plan open over it: navigation stays as it is underneath, but no card of it is on screen.
     covered: Boolean = false,
 ) {
     // With Kav away it doesn't tick, and each new position still has the time as it is then: what follows the rider (a
@@ -456,9 +457,10 @@ fun NavigateScreen(
         ?.let { leg -> shownArrival(leg, waitingFor, r, now)?.takeIf { it.hasLocation }?.let { leg to it } }
     val pager = rememberPagerState(initialPage = currentStep) { steps.size }
     LaunchedEffect(currentStep) { pager.animateScrollToPage(currentStep) }
-    // The card on screen, for extensions following the trip: the page the cards settled on, -1 once navigation leaves.
-    LaunchedEffect(pager, journey != null) {
-        if (journey == null) { model.journeyShown = -1; return@LaunchedEffect }
+    // The card on screen, for extensions following the trip: the page the cards settled on, -1 once navigation leaves or
+    // while the trip's plan covers it.
+    LaunchedEffect(pager, journey != null, covered) {
+        if (journey == null || covered) { model.journeyShown = -1; return@LaunchedEffect }
         snapshotFlow { pager.settledPage }.collect { model.journeyShown = it }
     }
     DisposableEffect(pager) { onDispose { model.journeyShown = -1 } }
@@ -595,7 +597,7 @@ fun NavigateScreen(
     // A stop tapped on the ride being ridden, to change the destination to (StepCard's pickStop), awaiting its confirm.
     var cutAsk by remember(trip) { mutableStateOf<uk.noammm.kav.DestCut?>(null) }
     val stopNow = onStop
-    val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx)) confirmEnd = true else stopNow() }
+    val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx) && currentStep < steps.lastIndex) confirmEnd = true else stopNow() }
     var voiceChanged by remember { mutableIntStateOf(0) }
     val speaks = remember(voiceChanged) { Prefs.spokenAlerts(ctx) || Prefs.spokenTurns(ctx) }
     val liquid = rememberLiquidBackdrop()
@@ -1100,7 +1102,7 @@ internal fun StepCard(
             // Each line's next departures, in boardingOrder: the soonest first, again as live times come. The line taken
             // stays the plan's, or the rider's pick.
             val depsOf = options.map { (o, b) ->
-                androidx.compose.runtime.key(o.lineId) { rememberLineDepartures(o, b, r, now).filter { it.timeUtc >= now - 60 } }
+                androidx.compose.runtime.key(o.lineId) { rememberLineDepartures(o, b, r, now).filter { r.stillDue(o, it, now) } }
             }
             val pick = boardingIndex(chosen[step.legIndex] ?: 0, options.size)
             val order = boardingOrder(depsOf)
@@ -1179,7 +1181,7 @@ internal fun StepCard(
                             Spacer(Modifier.height(K.gap2))
                         }
                         val lineDeps = depsOf[index]
-                        DepartureTimes(lineDeps, now)
+                        DepartureTimes(lineDeps, now, waited = ride.tripId)
                         CrowdMeter(ride, r, lineDeps.firstOrNull())
                         if (tripArgs != null && navParts) KavPart("nav.wait.details", Triple(step.legIndex, index, ride.tripId), {
                             tripArgs().put("leg", uk.noammm.kav.ext.Pipeline.legJson(ride, r)).put("index", step.legIndex).put("option", index)
@@ -1766,20 +1768,22 @@ internal fun NavigateMap(
     }
     val order = rideOrder(rideLegsShapes.size, rideLegsShapes.indexOf(current))
     val walkLegs = legs.filter { it.kind == Transit.LegKind.WALK }
+    val walks = remember(legs, lineRoutes) { walksOver(walkLegs.map { it.shape }, rideLegsShapes.map { it.shape } + lineRoutes) }
     val marks = remember(picked, tints, r, MapInk.light) { stationMarks(picked, rideLegsShapes, tints, r) }
     val entrance = rememberVectorPainter(Icons.AutoMirrored.Rounded.Login)
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(lineRoutes, lineStopPoints, legs, order, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(lineRoutes, lineStopPoints, legs, walks, order, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
             lines = lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true, underRides = true) } +
                 listOfNotNull(approachLine(approach, approachInk)) +
-                walkLegs.map { MapLine(it.shape, MapInk.muted, 2f, dashed = true, fades = true) } +
+                walks.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, fades = true) } +
                 order.asReversed().map { i -> MapLine(rideLegsShapes[i].shape, tints[i], 4f, casing = 8f, fades = true) } +
                 listOf(MapLine(behind, MapInk.routeIdle, 4f, casing = 8f)),
+            overRides = walks.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true) },
             tripStops = tripStops(rideLegsShapes, order, tints, r.stops, lineStopPoints,
                 listOfNotNull(legs.firstOrNull()?.shape?.firstOrNull()), stopPoints, passedPoints),
             markers = station.markers,
@@ -1884,7 +1888,9 @@ private fun VehicleCard(
             // Marked and coloured like the search results' departures.
             val d = a.departure()
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(T("At $it: ", "ב$it: "), style = K.type.subhead)
+                val upcoming = eta > now && d.state != Transit.TimeState.CANCELED && d.state != Transit.TimeState.OUT_OF_SHAPE
+                val label = if (upcoming) T("Arrives at $it: ", "הגעה ל$it: ") else T("At $it: ", "ב$it: ")
+                Text(label, style = K.type.subhead, modifier = Modifier.weight(1f, fill = false))
                 DepMarkGlyph(d, 12.dp); Spacer(Modifier.width(4.dp))
                 LiveText(whenLabel(eta, now), style = K.type.subhead, color = depColour(d), fontWeight = FontWeight.SemiBold)
             }

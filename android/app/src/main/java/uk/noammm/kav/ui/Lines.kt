@@ -1942,6 +1942,7 @@ private fun LinePage(
     // What the line page's parts are told (line.header, line.live, line.map, line.stop): its number and operator.
     val lineAbout = { org.json.JSONObject().put("number", if (route >= 0) net.rShort[route] else line?.number)
         .put("operator", if (route >= 0) net.agencyOf(route) else line?.operator) }
+    val askStart = askBeforeStart(model)
     fun getOffOwn(stops: List<PageStop>, i: Int) {
         val at = model.here?.takeIf { model.hereFresh }
         val road = shape
@@ -1957,11 +1958,13 @@ private fun LinePage(
                     android.widget.Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            // On board from the start: the trip opens on its ride, under way.
-            model.journeyStep = buildSteps(built.trip, built.from, built.to).indexOfFirst { it is Step.Ride }.coerceAtLeast(0)
-            model.activeJourney = uk.noammm.kav.ActiveJourney(built.trip, built.resolved, built.from, built.to)
-            model.openJourney = true
-            model.tab = uk.noammm.kav.Tab.Directions
+            askStart(null) {
+                // On board from the start: the trip opens on its ride, under way.
+                model.journeyStep = buildSteps(built.trip, built.from, built.to).indexOfFirst { it is Step.Ride }.coerceAtLeast(0)
+                model.activeJourney = uk.noammm.kav.ActiveJourney(built.trip, built.resolved, built.from, built.to)
+                model.openJourney = true
+                model.tab = uk.noammm.kav.Tab.Directions
+            }
         }
     }
 

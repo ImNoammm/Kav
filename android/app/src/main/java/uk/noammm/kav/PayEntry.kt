@@ -10,6 +10,9 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -97,18 +100,79 @@ internal object PayEntry {
         else -> false
     }
 
+    // Kav's screen in front with a Pay waiting. When Kav has just started, an extension that takes over paying may not have
+    // said so yet: then it's decided once it has, or after WAIT_MS at most, on the screen in front by then. Another tap
+    // meanwhile takes the place of the one waiting.
+    private var screen: Activity? = null
+
+    // A Pay held back for an extension that is starting (PayWaitHost shows it once it's more than a moment).
+    var holding by mutableStateOf(false)
+        private set
+
     fun resumed(a: Activity) {
-        val (s, ride) = waiting ?: return
-        waiting = null
+        if (waiting == null) return
+        val held = screen != null
+        screen = a
+        if (!undecided()) { go(a, late = false); return }
+        if (held) return
+        holding = true
+        whenStarted(a.applicationContext) { late -> screen?.let { if (front(it)) go(it, late) else letGo() } }
+    }
+
+    // The rider closed the wait: the tap is let go.
+    fun letGo() { waiting = null; screen = null; holding = false }
+
+    // late: the extension that takes over paying didn't start in time. Kav's own paying then, and with that off the rider
+    // is told, as nothing opens.
+    private fun go(a: Activity, late: Boolean) {
+        val (s, ride) = waiting ?: return letGo()
+        letGo()
         if (on(a)) RavPass.open(a, s, ride) else if (chosen(a)) uk.noammm.kav.ui.PaySetup.show()
+        else if (late) android.widget.Toast.makeText(a, t(a, "The payment extension didn't start. Try again.", "תוסף התשלום לא עלה. נסו שוב."),
+            android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun front(a: Activity) = (a as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+        ?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) != false
+
+    // Kav just started, and whether an extension takes over paying isn't known yet.
+    fun undecided() = uk.noammm.kav.ext.ExtApp.starting() && !uk.noammm.kav.ext.Actions.held("pay")
+
+    // Extensions load on a thread of their own as Kav starts, one after the other, each given 5 seconds (Native). Told on
+    // the main thread once one holds paying, those that take it over have started, or WAIT_MS passed; at once when none of
+    // those switched on does, so one that has nothing to do with paying never delays it. late: one of them didn't start.
+    private const val WAIT_MS = 6_000L
+
+    private fun whenStarted(app: Context, then: (late: Boolean) -> Unit) {
+        Thread({
+            val until = android.os.SystemClock.elapsedRealtime() + WAIT_MS
+            val payers = uk.noammm.kav.ext.ExtApp.payers(app)
+            fun starting() = payers.any { !uk.noammm.kav.ext.Native.isLoaded(it) }
+            while (starting() && undecided() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(50)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { then(starting()) } }
+        }, "kav-pay-wait").apply { isDaemon = true }.start()
     }
 
     // Everything outside Kav brought up to date: after a ticket is kept or ends, when Kav goes to the background (where
     // its paying switch may have changed), and when a trip starts or ends.
     private var synced: String? = null
     private var syncing = false
+    private var deferred = false
 
     fun sync(ctx: Context) {
+        // Extensions still loading as Kav starts: one that takes over paying hasn't said so yet, and the shortcut and tile
+        // would be switched off for nothing (and Android may drop the tile). Brought up to date once they've loaded.
+        if (undecided()) {
+            if (deferred) return
+            deferred = true
+            val app = ctx.applicationContext
+            whenStarted(app) { deferred = false; syncNowOnce(app) }
+            return
+        }
+        syncNowOnce(ctx)
+    }
+
+    private fun syncNowOnce(ctx: Context) {
         if (syncing) return
         syncing = true
         runCatching { syncNow(ctx.applicationContext) }
@@ -170,7 +234,7 @@ class PayTile : TileService() {
     private fun show() {
         val tile = qsTile ?: return
         val live = live()
-        tile.state = when { !PayEntry.chosen(this) -> Tile.STATE_UNAVAILABLE; live != null -> Tile.STATE_ACTIVE; else -> Tile.STATE_INACTIVE }
+        tile.state = when { !PayEntry.chosen(this) && !PayEntry.undecided() -> Tile.STATE_UNAVAILABLE; live != null -> Tile.STATE_ACTIVE; else -> Tile.STATE_INACTIVE }
         tile.label = if (live != null) PayEntry.t(this, "Show ticket", "הצגת הכרטיס") else PayEntry.t(this, "Pay for a ride", "תשלום על נסיעה")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = live?.let { ticketName(it) } ?: PayEntry.appName(this)
         tile.icon = Icon.createWithResource(this, if (live != null) R.drawable.ic_ticket else R.drawable.ic_pay)
@@ -178,7 +242,9 @@ class PayTile : TileService() {
     }
 
     override fun onClick() {
-        if (!PayEntry.chosen(this)) return
+        // Kav just started for this tap: an extension that takes over paying may still be loading, so Kav's screen opens
+        // and decides once it has (PayEntry.resumed).
+        if (!PayEntry.chosen(this) && !PayEntry.undecided()) return
         val i = live()?.let { PayEntry.ticket(this, it.key) } ?: PayEntry.pay(this, RavPass.Section.BUS)
         val go = {
             if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PayEntry.pending(this, i, 2))

@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -139,10 +140,12 @@ data class MapDot(
 const val DOT_FAR_Z = 13.0
 const val DOT_NEAR_Z = 15.5
 
-// What comes in as a map's focus does (TileMap's focus: a picked vehicle's road and stops), and what goes as it does
-// (the other vehicles and the stops around).
+// What comes in as a map's focus does (TileMap's focus: a picked vehicle's road and stops), what goes as it does
+// (the other vehicles and the stops around), and dots whose layer opacity follows outStops alone (without focus or
+// per-dot fades: the stop picker's stops).
 const val FOCUS_IN = 1
 const val FOCUS_OUT = 2
+const val FADE_STOPS = 3
 
 // id: the vehicle a mark is of, so it glides to the vehicle's next place (TileMap).
 data class MapMarker(
@@ -170,6 +173,8 @@ data class MapGeometry(
     val together: Boolean = false,
     val tripStops: List<TripStop> = emptyList(),
     val buses: Map<String, MapBus> = emptyMap(),
+    // A trip's walks where they go along a ride's road, dashed over it (walksOver).
+    val overRides: List<MapLine> = emptyList(),
 )
 
 // Every halo on a map at one size, the largest there (the vehicles'): the pulse then sets them all one plain radius. With
@@ -183,6 +188,7 @@ internal fun MapGeometry.oneHaloSize(): MapGeometry {
 private const val SRC_LINES = "kav-lines"
 private const val SRC_LINES_IN = "kav-lines-in"
 private const val SRC_LINES_OUT = "kav-lines-out"
+private const val SRC_OVER_RIDES = "kav-over-rides"
 // Each line source's layers: dashed, casing, line. The fading ones have them twice: under the main ones, for a line that
 // stays under one of theirs, and over them (MapLine.fades).
 private val LINES = listOf("kav-line-dash", "kav-line-casing", "kav-line")
@@ -191,6 +197,8 @@ private val LINES_IN = listOf("kav-line-in-dash", "kav-line-in-casing", "kav-lin
 private val LINES_OUT = listOf("kav-line-out-dash", "kav-line-out-casing", "kav-line-out",
     "kav-line-out-over-dash", "kav-line-out-over-casing", "kav-line-out-over")
 private val IN_CASINGS = listOf(LINES_IN[1], LINES_IN[4])
+// The walks over the rides (MapGeometry.overRides): their dashes' outline, and the dashes.
+private val OVER_RIDES = listOf("kav-over-rides-casing", "kav-over-rides")
 private const val SRC_DOTS = "kav-dots"
 private const val SRC_MARKS = "kav-marks"
 private const val SRC_LIVE_HALOS = "kav-live-halos"
@@ -200,6 +208,7 @@ private const val HALO_LAYER = "kav-live-halo"
 private const val HALO_OUT = "kav-live-halo-out"
 private const val DOT_IN = "kav-dot-in"
 private const val DOT_OUT = "kav-dot-out"
+private const val DOT_STOPS = "kav-dot-stops"
 private const val MARK_OUT = "kav-live-mark-out"
 private const val TURN_OUT = "kav-live-turn-out"
 // The vehicles gliding, in a source of their own, small enough to be sent again at every frame the map draws while the
@@ -233,6 +242,7 @@ private fun Style.ensureKavLayers() {
     addSource(GeoJsonSource(SRC_LINES_OUT))
     addSource(GeoJsonSource(SRC_LINES))
     addSource(GeoJsonSource(SRC_LINES_IN))
+    addSource(GeoJsonSource(SRC_OVER_RIDES))
     addSource(GeoJsonSource(SRC_DOTS))
     addSource(GeoJsonSource(SRC_MARKS))
     addSource(GeoJsonSource(SRC_LIVE_HALOS))
@@ -283,6 +293,14 @@ private fun Style.ensureKavLayers() {
     addLayer(LineLayer(DRIVEN_LAYER, SRC_RIDER).withProperties(
         PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(4f), round, join,
     ).withFilter(Expression.has("colour")))
+    // Over the driven part too, so the dashes stay whole as the vehicle goes along them. A dash is told in its line's
+    // widths: both come out 3 dp long, 11 dp from one to the next, so each outline is round its own dash.
+    for ((id, ink, dp) in listOf(Triple(OVER_RIDES[0], "casingColour", 4.5f), Triple(OVER_RIDES[1], "colour", 2.5f))) {
+        addLayer(LineLayer(id, SRC_OVER_RIDES).withProperties(
+            PropertyFactory.lineColor(Expression.toColor(Expression.get(ink))), PropertyFactory.lineWidth(dp),
+            PropertyFactory.lineDasharray(arrayOf(3f / dp, 8f / dp)), round, join,
+        ).apply { lineOpacityTransition = snap })
+    }
     // Each fade (MapDot.fade) in its own layer, so a focus coming in only changes their opacities: nothing is sent or
     // laid out again, and every frame of it is drawn at once.
     fun fading(fade: Int) = Expression.eq(Expression.toNumber(Expression.get("fade")), Expression.literal(fade))
@@ -299,6 +317,7 @@ private fun Style.ensureKavLayers() {
         PropertyFactory.circleSortKey(sort),
     ).withFilter(fading(fade)).apply { circleOpacityTransition = snap; circleStrokeOpacityTransition = snap }
     addLayer(dotLayer(DOT_OUT, FOCUS_OUT))
+    addLayer(dotLayer(DOT_STOPS, FADE_STOPS))
     addLayer(dotLayer(DOT_IN, FOCUS_IN))
     addLayer(dotLayer("kav-dot", 0))
     // A route's own marks overlap at stations, so they keep the order they were listed in, later ones in front.
@@ -1808,7 +1827,7 @@ private fun outsideMaps(map: MapLibreMap?): Boolean =
     map?.projection?.visibleRegion?.latLngBounds?.let { MapArrival.outside(it.latitudeSouth, it.longitudeWest, it.latitudeNorth, it.longitudeEast) } ?: false
 
 private val KAV_LAYERS = listOf(
-    *LINES_OUT.toTypedArray(), *LINES_IN.toTypedArray(), *LINES.toTypedArray(), DRIVEN_CASING, DRIVEN_LAYER, DOT_OUT, DOT_IN, "kav-dot", "kav-mark", "kav-mark-turn", *HALO_LAYERS.toTypedArray(), "kav-live-dot",
+    *LINES_OUT.toTypedArray(), *LINES_IN.toTypedArray(), *LINES.toTypedArray(), DRIVEN_CASING, DRIVEN_LAYER, DOT_OUT, DOT_STOPS, DOT_IN, "kav-dot", "kav-mark", "kav-mark-turn", *HALO_LAYERS.toTypedArray(), "kav-live-dot",
     MARK_OUT, TURN_OUT, GLIDE_MARK_OUT, GLIDE_TURN_OUT, "kav-live-mark", "kav-live-turn", GLIDE_MARK, GLIDE_TURN, RIDER_LAYER,
 )
 
@@ -1816,8 +1835,8 @@ private val KAV_LAYERS = listOf(
 private fun Style.removeKavLayers() {
     if (getLayer(PICKED_ID) != null) { removeLayer(PICKED_ID); removeSource(PICKED_ID) }
     if (getLayer(GHOSTS) != null) { removeLayer(GHOSTS); removeSource(GHOSTS) }
-    for (id in KAV_LAYERS) removeLayer(id)
-    for (id in listOf(SRC_LINES_OUT, SRC_LINES, SRC_LINES_IN, SRC_DOTS, SRC_MARKS, SRC_LIVE_HALOS, SRC_LIVE_DOTS, SRC_LIVE_MARKS, SRC_GLIDE_HALOS, SRC_GLIDE_MARKS, SRC_RIDER)) removeSource(id)
+    for (id in KAV_LAYERS + OVER_RIDES) removeLayer(id)
+    for (id in listOf(SRC_OVER_RIDES, SRC_LINES_OUT, SRC_LINES, SRC_LINES_IN, SRC_DOTS, SRC_MARKS, SRC_LIVE_HALOS, SRC_LIVE_DOTS, SRC_LIVE_MARKS, SRC_GLIDE_HALOS, SRC_GLIDE_MARKS, SRC_RIDER)) removeSource(id)
 }
 
 @Composable
@@ -1861,6 +1880,7 @@ fun TileMap(
     // The ids of the live marks drawn under a tap, nearest first (liveMarksAt), before onTap: true when it took the tap.
     onLiveMarks: ((List<String>) -> Boolean)? = null,
     onLook: ((centre: Pair<Double, Double>?, reachKm: Double) -> Unit)? = null,
+    lookDelayMs: Long = 600L,
     // The camera's zoom (Kav's own, MapCamera's) in quarter levels, told once it has rested a moment: what the Live map
     // merges its crowded vehicles by (LiveGroups).
     onZoom: ((Float) -> Unit)? = null,
@@ -1991,6 +2011,7 @@ fun TileMap(
     val awaiting = remember {
         HashSet<String>().apply {
             if (geometry?.lines?.any { it.points.size >= 2 } == true) add(SRC_LINES)
+            if (geometry?.overRides?.isNotEmpty() == true) add(SRC_OVER_RIDES)
             if (geometry?.markers?.isNotEmpty() == true) add(SRC_MARKS)
             if (geometry?.dots?.isNotEmpty() == true || geometry?.tripStops?.isNotEmpty() == true) add(SRC_DOTS)
             if (live?.markers?.isNotEmpty() == true) add(SRC_LIVE_MARKS)
@@ -2359,6 +2380,7 @@ fun TileMap(
             }
             val out = (1f - f) * stopsA
             s.getLayer(DOT_OUT)?.setProperties(PropertyFactory.circleOpacity(out), PropertyFactory.circleStrokeOpacity(out))
+            if (stopsA != sent?.get(2)) s.getLayer(DOT_STOPS)?.setProperties(PropertyFactory.circleOpacity(stopsA), PropertyFactory.circleStrokeOpacity(stopsA))
             for (id in listOf(HALO_OUT, GLIDE_HALO_OUT)) alpha.layer(id, (1f - f) * vehiclesA * liveA)
             // Never quite 0: a symbol layer at 0 isn't drawn, and coming back its marks would be placed anew and fade in
             // on the map's own 300 ms, after their halos.
@@ -2502,6 +2524,50 @@ fun TileMap(
             s.getSourceAs<GeoJsonSource>(SRC_LINES_OUT)?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
             landed()
         } } finally { mapView.removeOnDidFinishRenderingFrameListener(whole) }
+    }
+    // The walks over the rides are sent only when they change, not as the rider or a bus moves. Changed (another line
+    // picked), the last ones fade out and the new ones in, once the lines under them begin to (linesBegun).
+    val overRides by rememberUpdatedState(geometry?.overRides.orEmpty())
+    LaunchedEffect(style) {
+        val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
+        var sent = emptyList<MapLine>()
+        var alpha = 1f
+        fun show(a: Float) {
+            alpha = a
+            stirred()
+            for (id in OVER_RIDES) s.getLayer(id)?.setProperties(PropertyFactory.lineOpacity(a))
+        }
+        suspend fun fadeTo(end: Float, scale: Float) {
+            var last = 0L
+            while (alpha != end && s.isFullyLoaded) {
+                val at = withFrameMillis { it }
+                val step = if (last == 0L) 0f else (at - last).coerceAtMost(32L) / (240f * scale)
+                last = at
+                show(if (end > alpha) (alpha + step).coerceAtMost(end) else (alpha - step).coerceAtLeast(end))
+            }
+        }
+        snapshotFlow { overRides }.collectLatest { now ->
+            if (now == sent && alpha == 1f || !s.isFullyLoaded) return@collectLatest
+            val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+            // A map not shown yet has them there at once, to show with it.
+            val instant = !drawn || scale <= 0f
+            if (now != sent) {
+                if (!instant) {
+                    if (sent.isEmpty()) show(0f) else fadeTo(0f, scale)
+                    kotlinx.coroutines.withTimeoutOrNull(2500) {
+                        while (fadingLines?.let { l -> l.filter { it.fades } != linesBegun[0]?.filter { it.fades } } == true) withFrameMillis { }
+                    }
+                }
+                val features = withContext(Dispatchers.Default) { lineFeatures(now) }
+                if (!s.isFullyLoaded) return@collectLatest
+                s.ensureKavLayers()
+                s.getSourceAs<GeoJsonSource>(SRC_OVER_RIDES)?.setGeoJson(features)
+                sent = now
+                // The map draws them some frames after they're sent.
+                if (!instant) kotlinx.coroutines.delay(150)
+            }
+            if (instant) show(1f) else fadeTo(1f, scale)
+        }
     }
     // Stops fade in as they come (a new area loaded, or Stops picked) and out as they go, each from where it was when
     // the next change came, while the ones that stay keep still. A dot is the same one while it keeps its place and
@@ -3206,10 +3272,10 @@ fun TileMap(
         }
         val mapSize by rememberUpdatedState(w to h)
         // Only a hand on the map changes where it looks: the map growing or shrinking isn't a new place.
-        if (onLook != null) LaunchedEffect(Unit) {
+        if (onLook != null) LaunchedEffect(lookDelayMs) {
             snapshotFlow { camera.value?.takeIf { camera.manual } }.collectLatest { c ->
                 if (c == null) return@collectLatest
-                kotlinx.coroutines.delay(600)
+                kotlinx.coroutines.delay(lookDelayMs)
                 val (sw, sh) = mapSize
                 val proj = MapProjection(c.worldX, c.worldY, c.pxPerWorld, sw, camera.ref.takeIf { it > 0f } ?: sh)
                 val pivot = liveViewport.anchor
@@ -3583,6 +3649,8 @@ fun MapWarmUp(here: Pair<Double, Double>?) {
     val tall = if (step == 2) 190.dp else 210.dp
     Box(
         Modifier
+            // Under the screen, as an unseen view still takes taps: on Android 17 it isn't left of the screen (below).
+            .zIndex(-1f)
             .layout { measurable, constraints ->
                 val p = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(
                     constraints.maxWidth - 2 * side.roundToPx(), tall.roundToPx()))

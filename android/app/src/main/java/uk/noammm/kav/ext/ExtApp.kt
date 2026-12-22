@@ -89,6 +89,16 @@ object ExtApp {
     // started: one added since loads by loadNative).
     fun awaitStarted(ms: Long): Boolean = !began || started.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
 
+    // This run's native extensions still starting: what one of them takes over (paying) may not be held yet (PayEntry).
+    fun starting(): Boolean = began && started.count > 0
+
+    // Those switched on that may take over paying, by their manifests, started or not. Opens the hub: never on the main
+    // thread.
+    fun payers(ctx: Context): List<String> = runCatching {
+        val h = hub(ctx)
+        h.registry.installed.filter { i -> h.active(i) && i.manifest.contributions.any { it.capability == Actions.CAPABILITY + "pay" } }.map { it.identity }
+    }.getOrDefault(emptyList())
+
     // An extension that crashed Kav twice is switched off before anything of it loads, and Kav says which one; then the
     // others load and start (Native).
     private fun startNative(ctx: Context) {

@@ -183,7 +183,8 @@ fun TripDetailScreen(
         }
     }
     var sharingOpen by remember(trip) { mutableStateOf(false) }
-    fun start() { navigating = true; planFromNavigation = false; onStart() }
+    val askStart = askBeforeStart(model)
+    fun start() = askStart(trip) { navigating = true; planFromNavigation = false; onStart() }
     fun end() { onEnd() }
     // Kav's own, for Kav.kavAction: on the trip on this page.
     DisposableEffect(trip) {
@@ -250,7 +251,7 @@ fun TripDetailScreen(
                     onStop = { if (!Actions.take(ctx, "trip.end") { JSONObject().put("trip", Slots.trip(trip, r)) }) end() },
                     onExit = exitNavigation,
                     onPlan = { if (!Actions.take(ctx, "nav.plan", ::navArgs)) planShown() },
-                    covered = covered,
+                    covered = planFromNavigation,
                 )
                 }
                 androidx.compose.animation.AnimatedVisibility(

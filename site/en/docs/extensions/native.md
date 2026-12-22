@@ -122,6 +122,8 @@ declares it too:
 | `kav.provide("board.stops", ...)`, `"board.departures"` | a contribution `board.provide` |
 | `kav.provide("stop.photo", ...)` | a contribution `stop.photo` ([hooks.md](/en/docs/extensions/hooks#stop-photos-stopphoto)) |
 | `kav.prefs()` | `"api": 5` |
+| `kav.onStop(...)` | `"api": 5` |
+| `kav.setSettings(...)` | `"api": 5` and `settings` ([screens.md](/en/docs/extensions/screens#settings)) |
 | `kav.trips()` | `"api": 5` and a contribution `trips.history` ([hooks.md](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `kav.onTrip(...)` | `"api": 5` and a contribution `trips.follow` (the same) |
 | `kav.allows("trips.follow")` and the other switches | `"api": 5` and a contribution with that capability |
@@ -180,6 +182,7 @@ class Hello : KavExtension {
 | `switchTrip(change)` | API 5: the trip under way goes on with a route `plan` gave (the same) |
 | `alarm(id, atMillis)` | API 5: wakes Kav at a time, with Kav closed too, and tells `onAlarm` ([below](#alarms-and-files)) |
 | `onAlarm(listener)` | API 5: told each of your alarms by its id (the same) |
+| `onStop(listener)` | API 5: told once when Kav stops calling your code, and why ([below](#the-crash-guard-and-safe-mode)) |
 | `pickFile(types, picked)` | API 5: Android's photo or file picker over Kav's screen; told the file chosen, or `null` (the same) |
 | `capture(captured)` | API 5: a picture of Kav's screen as it shows now and the boxes of its pieces, on the main thread ([below](#over-the-whole-screen)) |
 | `captureBehind(captured)` | API 5: the same, and with it the screen without its pieces (the same) |
@@ -190,7 +193,8 @@ class Hello : KavExtension {
 | `map()` | Kav's maps (`KavMap`) |
 | `provide(name, hook)` | a hook Kav calls with JSON text and that answers JSON text |
 | `settings()` | the rider's values for your settings, as JSON text (`{}` with none) |
-| `onSettings(changed)` | told each time the rider changes one of your settings, with all of them as JSON text (`null` stops it) |
+| `onSettings(changed)` | told each time the rider changes one of your settings, or you change some yourself, with all of them as JSON text (`null` stops it) |
+| `setSettings(values)` | API 5: changes some of your own settings, as the rider would; all or none ([screens.md](/en/docs/extensions/screens#settings)) |
 | `settingsScreen(screen)` | your own settings view, shown on your extension's page in Settings › Extensions under the settings you declare (or alone) |
 | `pickPlace(picked)` | Kav's own place search over the screen; told the place chosen as JSON text (`{"name", "lat", "lon"}`), or `null` when the rider closed it, on the main thread |
 | `log(text)` | a line in your log |
@@ -528,6 +532,10 @@ The ride `pay` is told, from a ride's own Pay button and the trip's notification
 on `pay`, Kav's Pay buttons show without Rav-Pass, egg or Kav payments (the trip notification's Pay,
 the Pay tile and the reminder to make a train's exit ticket too), and Settings' Paying says "With &lt;your name>".
 
+The shortcut, the tile and the notification's Pay may start Kav for the tap. It then waits for your `start` to take
+`pay`, 6 seconds at most, and goes on without you after that: Kav's own paying if it's on, else a word that you didn't
+start. So take it in `start` itself, before anything slow.
+
 ### Screen parts
 
 ```java
@@ -817,8 +825,13 @@ caused it:
   loads. Kav says which extension it turned off and why ("It made Kav close twice"). The rider turns it on again on
   its page in Settings › Extensions; its count starts again.
 - **Switched off, removed or blocked** while Kav runs, your extension stops being called at once: its cards,
-  screens, hooks and map shapes go. What your code started on its own (a thread, a listener) runs until Kav closes,
-  so stop your own work when your views go away.
+  screens, hooks and map shapes go. What your code started on its own (a notification, a thread, a listener) runs
+  until Kav closes, so stop it then. API 5: `kav.onStop { reason -> ... }`, set in `start`, is told once as Kav
+  stops calling you, on a thread of Kav's, with `"off"` (switched off, by the rider or by Kav), `"removed"`,
+  `"blocked"` or `"update"` (a new release replaces this one and starts at once, so it can take over what this one
+  showed). Keep it quick: Kav goes on without waiting for it. Switched off while `start` was still running, you're told
+  as you set it. Kav 5.5 and older have neither it nor `Kav.Stopped`: there the call throws `NoClassDefFoundError`, so
+  catch `LinkageError`, or your start fails.
 - **Safe mode** starts Kav with every extension off, so a crash can never leave Kav unable to start. The rider turns
   it on under Settings › Extensions › Options ("Safe mode", from the next time Kav opens), and Kav turns it on by
   itself after closing with an error 3 times within 10 minutes. Your code never loads in safe mode.
