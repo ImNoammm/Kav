@@ -241,7 +241,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
         }
         is Step.Wait -> {
             val (ride, wait) = pick(step.ride, step.wait, step.legIndex)
-            val dep = waitedDeparture(ride, wait, r, now)
+            val dep = nextWaited(ride, wait, r, now)
             val glyph = Glyph(legMode(ride, r))
             if (dep.status == 3) Say(
                 T("${lineName(ride)} is canceled", "${lineName(ride)} מבוטל"),
@@ -404,6 +404,13 @@ internal fun waitedDeparture(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.R
     val planned = deps.firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
     return deps.filter { it.timeUtc >= now - LEFT_AFTER_S && it.timeUtc <= planned.timeUtc && it.status != 3 }
         .minByOrNull { it.timeUtc } ?: planned
+}
+
+// The same for the notification: once the plan's own has gone, the line's next one, as the wait card shows by then.
+internal fun nextWaited(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long): Transit.Departure {
+    val dep = waitedDeparture(ride, wait, r, now)
+    if (dep.status == 3 || r.stillDue(ride, dep, now)) return dep
+    return r.departures(ride, wait, now).filter { r.stillDue(ride, it, now) && it.status != 3 }.minByOrNull { it.timeUtc } ?: dep
 }
 
 // Whether the alert given under this key is still about where the trip is, or its step is over and it leaves the shade:

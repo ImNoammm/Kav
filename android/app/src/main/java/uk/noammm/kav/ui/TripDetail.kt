@@ -520,7 +520,7 @@ private fun Timeline(
                                 streetView = (board?.point ?: l.shape.firstOrNull())?.let { lookAt(it, l, r, board) },
                             )
                             Spacer(Modifier.height(K.gap2))
-                            KavPart("trip.ride", l, { leg(trip, r, i) }) { BoardCard(l, wait, r, onTrack, onReport, asked) { RideSummary(l, r, fares[i]) { leg(trip, r, i) } } }
+                            KavPart("trip.ride", l, { leg(trip, r, i) }) { BoardCard(l, wait, r, onTrack, onReport, asked, left) { RideSummary(l, r, fares[i]) { leg(trip, r, i) } } }
                         }
                     }
                     val alight = r.stop(l.toStop)
@@ -546,7 +546,7 @@ private fun Timeline(
                                 ChangeBlock(it)
                             }
                             Spacer(Modifier.height(K.gap2))
-                            KavPart("trip.ride", next, { leg(trip, r, n) }) { BoardCard(next, nextWait, r, onTrack, onReport, asked) { RideSummary(next, r, fares[n]) { leg(trip, r, n) } } }
+                            KavPart("trip.ride", next, { leg(trip, r, n) }) { BoardCard(next, nextWait, r, onTrack, onReport, asked, left) { RideSummary(next, r, fares[n]) { leg(trip, r, n) } } }
                         }
                         boarded = n
                     } else {
@@ -850,13 +850,16 @@ private fun BoardCard(
     onTrack: (Transit.Leg, Int) -> Unit,
     onReport: (ReportFor) -> Unit,
     asked: Long = 0,
+    left: Boolean = false,
     summary: @Composable ColumnScope.() -> Unit = {},
 ) {
     val now = rememberNow(10_000) / 1000
     val all = Transit.boardingOptions(ride, wait)
     // Each line's next departures, which its row shows, and by which the lines are ordered (boardingOrder).
     val depsOf = all.map { (option, boarding) ->
-        androidx.compose.runtime.key(option.lineId) { boardingShown(rememberLineDepartures(option, boarding, r, now), ride, now, asked) }
+        androidx.compose.runtime.key(option.lineId) { boardingShown(rememberLineDepartures(option, boarding, r, now), ride, now, asked) {
+            left && r.stillDue(option, it, now)
+        } }
     }
     val options = boardingOrder(depsOf).map { all[it] to depsOf[it] }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(horizontal = K.gap3, vertical = K.gap1)) {
@@ -871,9 +874,12 @@ private fun BoardCard(
 }
 
 // A line's departures as its row shows them: none gone over a minute ago, and leaving at a time (asked), none before its
-// minute but the ride's own bus, as the route's card lists them (Transit.cardDepartures()).
-internal fun boardingShown(deps: List<Transit.Departure>, ride: Transit.Leg, now: Long, asked: Long): List<Transit.Departure> =
-    deps.filter { it.timeUtc >= now - 60 && (it.tripId == ride.tripId || it.timeUtc >= asked - 60) }
+// minute but the ride's own bus, as the route's card lists them (Transit.cardDepartures()). waited: one still waited for on
+// the way though its time is past, a train that may still stand at the station.
+internal fun boardingShown(
+    deps: List<Transit.Departure>, ride: Transit.Leg, now: Long, asked: Long, waited: (Transit.Departure) -> Boolean = { false },
+): List<Transit.Departure> =
+    deps.filter { (it.timeUtc >= now - 60 || waited(it)) && (it.tripId == ride.tripId || it.timeUtc >= asked - 60) }
 
 // A leg's lines in the order they're shown, all of them, as the route's card names them all: each by its next
 // departure, live where known, again as the times come, the soonest first and one with none left last. The line taken
@@ -965,7 +971,7 @@ private fun BoardOption(
             Spacer(Modifier.height(K.gap1))
             RideDetails(ride, r)
         }
-        val deps = lineDeps.filter { it.timeUtc >= now - 60 }.take(3)
+        val deps = lineDeps.take(3)
         // The departures open under the line once they're in; what's known of them fades from one note to the next.
         var depsShown by remember { mutableStateOf(deps) }
         if (deps.isNotEmpty()) depsShown = deps
@@ -980,7 +986,7 @@ private fun BoardOption(
                 Spacer(Modifier.height(K.gap2))
                 Text(T("Departures", "יציאות"), fontSize = 14.sp, color = K.dim)
                 Spacer(Modifier.height(K.gap1))
-                DepartureTimes(depsShown, now)
+                DepartureTimes(depsShown, now, waited = ride.tripId)
                 CrowdMeter(ride, r, depsShown.firstOrNull())
                 androidx.compose.animation.AnimatedContent(
                     depNote(depsShown, r.isTrain(ride)),
