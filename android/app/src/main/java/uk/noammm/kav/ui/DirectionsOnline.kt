@@ -766,19 +766,23 @@ fun DirectionsOnline(model: KavModel) {
         if (timeType != Transit.TIME_DEPARTURE || fromLL == null) null
         else nothingOnDaysOff(if (departAt > 0) departAt / 1000 else System.currentTimeMillis() / 1000, fromLL, raw)
     }
-    val shown = remember(raw, sort, filters, resolved, showHidden, hiddenRoutes) {
+    val shown = remember(raw, plan, sort, filters, resolved, showHidden, hiddenRoutes) {
         val kept = filterResults(if (showHidden) uk.noammm.kav.ext.Pipeline.showOnce(raw, hiddenRoutes) else raw, filters, resolved)
+        // By the times and lengths the cards show.
+        val now = System.currentTimeMillis() / 1000
+        val times = kept.associateWith { tripTimes(it, resolved, now, if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L) }
+        fun length(it: Transit.Itinerary) = times.getValue(it).minutes
         when (sort) {
-            Sort.RECOMMENDED -> kept
-            Sort.FASTEST -> kept.sortedBy { it.durationMin }
-            Sort.EARLIEST_DEPARTURE -> kept.sortedBy { it.dep }
-            Sort.EARLIEST_ARRIVAL -> kept.sortedBy { it.arr }
-            Sort.LEAST_TRANSFERS -> kept.sortedWith(compareBy({ it.transfers }, { it.durationMin }))
+            Sort.RECOMMENDED -> hoursLaterLast(kept, plan::heading) { times.getValue(it).hoursLater }
+            Sort.FASTEST -> kept.sortedBy(::length)
+            Sort.EARLIEST_DEPARTURE -> kept.sortedBy { times.getValue(it).start }
+            Sort.EARLIEST_ARRIVAL -> kept.sortedBy { times.getValue(it).end }
+            Sort.LEAST_TRANSFERS -> kept.sortedWith(compareBy({ it.transfers }, ::length))
             Sort.LEAST_WALKING -> kept.sortedWith(
-                compareBy({ i -> i.legs.filter { it.kind == Transit.LegKind.WALK }.sumOf { it.minutes } }, { it.durationMin }),
+                compareBy({ i -> i.legs.filter { it.kind == Transit.LegKind.WALK }.sumOf { it.minutes } }, ::length),
             )
-            Sort.CHEAPEST -> kept.sortedWith(compareBy({ if (it.fare < 0) Int.MAX_VALUE else it.fare }, { it.durationMin }))
-            Sort.LOWEST_CO2 -> kept.sortedWith(compareBy({ uk.noammm.kav.data.Emissions.grams(it, resolved).let { g -> if (g < 0) Int.MAX_VALUE else g } }, { it.durationMin }))
+            Sort.CHEAPEST -> kept.sortedWith(compareBy({ if (it.fare < 0) Int.MAX_VALUE else it.fare }, ::length))
+            Sort.LOWEST_CO2 -> kept.sortedWith(compareBy({ uk.noammm.kav.data.Emissions.grams(it, resolved).let { g -> if (g < 0) Int.MAX_VALUE else g } }, ::length))
         }
     }
     // The first route's time to leave, as its card has it, between Earlier and Later once routes show; before that, the

@@ -610,20 +610,20 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
             Spacer(Modifier.width(K.gap2))
             Text(pinned, style = K.type.headline, color = K.accentInk, modifier = Modifier.weight(1f))
         }
+        val times = tripTimes(it, r, now, asked)
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Numbers large and units small, the same for minutes and hours.
             Row(Modifier.weight(1f)) {
-                durParts(lengthMin(it, r)).forEachIndexed { i, (n, unit) ->
+                durParts(times.minutes).forEachIndexed { i, (n, unit) ->
                     Text(if (i > 0) " $n" else "$n", style = K.type.title.tabular, maxLines = 1, modifier = Modifier.alignByBaseline())
                     Text(" $unit", style = K.type.subhead, maxLines = 1, modifier = Modifier.alignByBaseline())
                 }
             }
             // Said in words, as the arrow between the times isn't. A route whose time to leave has come leaves now: its own
             // time, often the very time asked (the margin at the stop goes back to it), would read as gone.
-            val leave = leaveTime(it, r, emptyMap(), now, asked)
-            val leaving = leave?.now ?: leavesNow(it, now)
-            val dep = if (leaving) T("Now", "עכשיו") else hm.format(Date((leave?.at ?: it.dep) * 1000))
-            val arr = hm.format(Date(tripEndAt(it, r, laterThanPlanned(it, r, emptyMap(), now, asked)) * 1000))
+            val leaving = times.leave?.now ?: leavesNow(it, now)
+            val dep = if (leaving) T("Now", "עכשיו") else hm.format(Date(times.start * 1000))
+            val arr = hm.format(Date(times.end * 1000))
             Row(
                 Modifier.clearAndSetSemantics {
                     contentDescription = if (leaving) T("Leaves now, arrives $arr", "יציאה עכשיו, הגעה ב-$arr")
@@ -664,7 +664,7 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
             }
         }
         // Every ride on a vehicle marked wheelchair accessible (the timetable says nothing of stops and walks): a tag after the planner's.
-        RouteTags(it, last = if (Shown.accessibility && it.accessible) T("Wheelchair accessible", "נגיש לכיסא גלגלים") else null, few = fewLeftTags(it, r))
+        RouteTags(it, last = if (Shown.accessibility && it.accessible) T("Wheelchair accessible", "נגיש לכיסא גלגלים") else null, few = fewLeftTags(it, r), hoursLater = times.hoursLater)
         footer?.invoke()
     }
 }

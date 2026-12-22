@@ -107,3 +107,23 @@ internal fun laterThanPlanned(trip: Transit.Itinerary, r: Transit.Resolved, chos
         }
     })
 }
+
+// When a trip leaves and gets there as its card and its page show it, and its length in whole minutes from the one to the
+// other, so the three always agree.
+internal class TripTimes(val leave: LeaveTime?, val start: Long, val end: Long, later: Later?) {
+    val minutes get() = (end / 60 - start / 60).toInt()
+    // It goes by a bus an hour or more after the plan's: no longer what the planner recommended it for.
+    val hoursLater = later != null && later.end >= 3_600
+}
+
+internal fun tripTimes(trip: Transit.Itinerary, r: Transit.Resolved, now: Long, asked: Long = 0): TripTimes {
+    val leave = leaveTime(trip, r, emptyMap(), now, asked)
+    val later = laterThanPlanned(trip, r, emptyMap(), now, asked)
+    return TripTimes(leave, leave?.at ?: trip.dep, tripEndAt(trip, r, later), later)
+}
+
+// The routes with those that go by a bus an hour or more after the plan's under the rest of their section.
+internal fun hoursLaterLast(
+    routes: List<Transit.Itinerary>, section: (Transit.Itinerary) -> String, hoursLater: (Transit.Itinerary) -> Boolean,
+): List<Transit.Itinerary> = if (routes.none(hoursLater)) routes
+    else routes.groupBy(section).values.flatMap { group -> group.filterNot(hoursLater) + group.filter(hoursLater) }

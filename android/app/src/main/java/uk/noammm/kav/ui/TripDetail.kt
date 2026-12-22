@@ -307,7 +307,8 @@ private fun TripDetailBody(
 ) {
     // What the trip's parts are told (ExtParts.kt): the trip, as route rules get it.
     val about = { JSONObject().put("trip", Slots.trip(trip, r)) }
-    val later = if (left) null else laterThanPlanned(trip, r, chosen, rememberNow(10_000) / 1000, asked)
+    val now = rememberNow(10_000) / 1000
+    val later = if (left) null else laterThanPlanned(trip, r, chosen, now, asked)
     Column(Modifier.fillMaxSize()) {
         KavPart("trip.header", trip, about) {
         Row(
@@ -338,7 +339,7 @@ private fun TripDetailBody(
                 RouteMap(trip, r, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap2),
                     me = me, heading = heading, onShown = onMapShown)
             }
-            KavPart("trip.summary", trip, about) { Summary(trip, r, later) }
+            KavPart("trip.summary", trip, about) { Summary(trip, r, later, leaveAtShown(trip, now, r, asked, chosen, left)) }
             Spacer(Modifier.height(K.gap3))
             KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, asked, chosen, later, left) }
             Spacer(Modifier.height(K.gap4))
@@ -349,12 +350,12 @@ private fun TripDetailBody(
 }
 
 @Composable
-private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?) {
+private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?, start: Long) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = K.gap4)
             .glassSurface(K.rCard).padding(K.gap4),
     ) {
-        val (length, arrives) = summaryTimes(trip, r, later)
+        val (length, arrives) = summaryTimes(trip, r, later, start)
         Text(length, style = K.type.largeTitle.tabular)
         // When it arrives, what it costs and the rest of what's true of it, in one line: facts, not buttons.
         val facts = ArrayList<String>()
@@ -366,17 +367,19 @@ private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?)
         Text(facts.joinToString(" · "), style = K.type.subhead.tabular)
         Spacer(Modifier.height(K.gap3))
         RouteStrip(trip, r)
-        RouteTags(trip, Modifier.padding(top = K.gap3), few = fewLeftTags(trip, r))
+        RouteTags(trip, Modifier.padding(top = K.gap3), few = fewLeftTags(trip, r), hoursLater = later != null && later.end >= 3_600)
     }
 }
 
 // What a route is best at, as small ovals on its card and its page: a late train's in red, and a route likely missed.
-// last: one more oval of the caller's after them, as a card's wheelchair accessible.
+// last: one more oval of the caller's after them, as a card's wheelchair accessible. hoursLater: it goes by a much later
+// bus than the plan's (TripTimes), and isn't the first to arrive any more.
 @Composable
-internal fun RouteTags(trip: Transit.Itinerary, modifier: Modifier = Modifier, last: String? = null, few: List<String> = emptyList()) {
+internal fun RouteTags(trip: Transit.Itinerary, modifier: Modifier = Modifier, last: String? = null, few: List<String> = emptyList(),
+    hoursLater: Boolean = false) {
     // The lines with few departures left come after the rest: they're read from the timetable a moment after the
     // card shows, and a tag at the end moves no other.
-    val tags = trip.tags.mapNotNull { tag -> KavPlan.tagWord(tag)?.let { it to (KavPlan.isLate(tag) || tag == KavPlan.LIKELY_MISSED) } } +
+    val tags = trip.tags.filterNot { hoursLater && it == "early_arrival" }.mapNotNull { tag -> KavPlan.tagWord(tag)?.let { it to (KavPlan.isLate(tag) || tag == KavPlan.LIKELY_MISSED) } } +
         listOfNotNull(last?.let { it to false }) + few.map { it to false }
     // Tags that come with a later answer open in place, and go the same way.
     var tagged by remember { mutableStateOf(tags) }
@@ -729,14 +732,16 @@ internal fun tripEndAt(trip: Transit.Itinerary, r: Transit.Resolved, later: Late
     return planned + (r.alightAt(ride) - ride.arr)
 }
 
-// A trip's length in whole minutes, as its card and its page both say it, to the end they show (tripEndAt).
-internal fun lengthMin(trip: Transit.Itinerary, r: Transit.Resolved): Int = ((tripEndAt(trip, r) - trip.dep) / 60).toInt()
-
-// The summary's length of the trip and when it arrives, by the same end as the trip's last row (tripEndAt).
-internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved, later: Later? = null): Pair<String, String> {
+// The summary's length of the trip and when it arrives, by the same start and end as the trip's first and last rows
+// (leaveAtShown, tripEndAt), as its card says them (TripTimes).
+internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved, later: Later? = null, start: Long = trip.dep): Pair<String, String> {
     val end = tripEndAt(trip, r, later)
-    return durMinutes(lengthMin(trip, r)) to T("Arrives ${hm.format(Date(end * 1000))}", "הגעה ב-${hm.format(Date(end * 1000))}")
+    return durMinutes((end / 60 - start / 60).toInt()) to T("Arrives ${hm.format(Date(end * 1000))}", "הגעה ב-${hm.format(Date(end * 1000))}")
 }
+
+// The time to leave the trip's first row says: once the rider has set out (left), the time they had to leave at.
+internal fun leaveAtShown(trip: Transit.Itinerary, now: Long, r: Transit.Resolved, asked: Long, chosen: Map<Int, Int>, left: Boolean): Long =
+    (if (left) leavePlan(trip)?.let { leaveAtFor(boardsAt(it, r, chosen), it.walkS) } else leaveTime(trip, r, chosen, now, asked)?.at) ?: trip.dep
 
 // end: the place's tile, as a stop has its photo: a favourite's icon, a place's photo from Google Maps; none for where
 // you are or a pinned spot.
@@ -747,8 +752,7 @@ internal fun leaveEndpoint(
     left: Boolean = false,
 ): Pair<String, String> {
     if (left && r != null) {
-        val at = leavePlan(trip)?.let { leaveAtFor(boardsAt(it, r, chosen), it.walkS) } ?: trip.dep
-        return hm.format(Date(at * 1000)) to T("Leave at", "יציאה בשעה")
+        return hm.format(Date(leaveAtShown(trip, now, r, asked, chosen, true) * 1000)) to T("Leave at", "יציאה בשעה")
     }
     // A route that begins with a walk goes by the bus's live time less the walk and a margin.
     val leave = if (r != null) leaveTime(trip, r, chosen, now, asked) else null
