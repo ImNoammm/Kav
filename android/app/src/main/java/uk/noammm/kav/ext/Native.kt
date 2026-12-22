@@ -405,6 +405,11 @@ object Native {
             return KavPlans.plan(i.identity, KavPlans.query(JSONObject(query)))?.toString()
         }
 
+        override fun drives(query: String): String? {
+            offMain("drives")
+            return KavDrives.drives(JSONObject(query))?.toString()
+        }
+
         override fun switchTrip(change: String): Boolean {
             declares("switchTrip", TripAccess.FOLLOW)
             if (!TripAccess.allows(i.identity, TripAccess.FOLLOW)) return false

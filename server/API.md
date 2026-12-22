@@ -91,6 +91,7 @@ All under `/live/v1/`, all `GET` unless said, all JSON.
 | `shape/<route>` | A route's road |
 | `late/<route>,<route>,...` | How late those routes usually run against the timetable, up to 16 at once |
 | `plan/...` | Trip routes: see [Plan](#plan) |
+| `drive/...` | How long drives take, up to 50 at once: see [drive](#drive) |
 | `busy/<route>,<route>,...` | How busy those routes usually are at each hour of the week, from Rav-Kav taps, up to 16 at once |
 | `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz` | The week's timetable the app downloads |
 | `alerts/he`, `alerts/en` | Israel's line alerts with every notice, in Hebrew or English: see [alerts](#alerts) |
@@ -257,6 +258,19 @@ English isn't all in within 12 seconds of the request, the translator's name loo
 done is kept, so asking again is quicker); 502 when the translator doesn't answer; 404 on a server without a translator.
 What phones ask for is kept for later requests: at most 5,000 texts and 16 million characters of their English, the
 oldest going first, and a text longer than that is answered but not kept. The alerts' own translations are kept.
+
+### drive
+
+```
+GET /live/v1/drive/<from lat>,<from lon>,<to lat>,<to lon>[;<from lat>,<from lon>,<to lat>,<to lon>...][/road]
+```
+
+How long each drive takes on the planner's roads, as for a taxi to the station, with no traffic: up to 50 drives,
+`;` between them, and `/road` for each one's road too. `{"drives": [{"seconds": 342, "metres": 5708, "road":
+"<polyline>"}, null]}`, one for each drive asked, in order, `null` where the planner found no way; `road` only with
+`/road`. For extensions that plan with a car (Kav.drives). Asked in their own turn, two requests at once, apart from
+the trips': a request waits up to 4 seconds for its turn, then is answered 503 `busy`. 400 for a place outside the
+timetable's area, 404 on a server with no planner of its own, 502 when the planner didn't answer.
 
 ## Plan
 
