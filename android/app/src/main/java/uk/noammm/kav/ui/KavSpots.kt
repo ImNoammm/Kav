@@ -3,8 +3,10 @@ package uk.noammm.kav.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -76,6 +78,21 @@ internal fun freshnessOf(sampleUtc: Long, now: Long): Freshness = when {
     now - sampleUtc < KavLive.STALE_S -> Freshness.ESTIMATED
     else -> Freshness.OFF
 }
+
+// The second the marks of these positions are colored by: when they came, and again every AGE_MS for as long as nothing
+// newer does. Colored only as answers came, they stayed green on a map whose answers had stopped.
+@Composable
+internal fun rememberAging(positions: Any?): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var quiet by remember { mutableIntStateOf(0) }
+    LaunchedEffect(positions, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { delay(AGE_MS); quiet++ } }
+    }
+    return remember(positions, quiet) { System.currentTimeMillis() / 1000 }
+}
+
+// Longer than the answers are apart, so nothing is drawn again between them.
+private const val AGE_MS = 20_000L
 
 internal fun freshColour(f: Freshness): androidx.compose.ui.graphics.Color = when (f) {
     Freshness.LIVE -> K.realtime

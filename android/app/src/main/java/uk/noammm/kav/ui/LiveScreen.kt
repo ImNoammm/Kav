@@ -1080,10 +1080,10 @@ private fun LiveMap(
     }
     // Rebuild when positions, selection or displayed colours change; ticking ages alone need no source upload.
     val density = LocalDensity.current
-    val second = System.currentTimeMillis() / 1000
     // The one that was picked stays as it is until the rest are back around it, or it would fade in again with them.
     val kept = held ?: leaving
     val drawnVehicles = if (alone) vehicles.filter { it.tripId == kept } else vehicles
+    val second = rememberAging(drawnVehicles)
     val freshness = remember(drawnVehicles, second) {
         drawnVehicles.map { if (it.arrival.vehicleStatus == 2) Freshness.ESTIMATED else freshnessOf(it.arrival.sampleUtc, second) }
     }

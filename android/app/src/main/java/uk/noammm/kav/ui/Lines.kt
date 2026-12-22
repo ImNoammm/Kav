@@ -1131,6 +1131,7 @@ private fun LineRouteMap(
     // The open stop with the stops either side of it, so it's seen where it is on the line.
     val framed = if (selected in placed.indices) placed.subList((selected - 1).coerceAtLeast(0), (selected + 2).coerceAtMost(placed.size)) else path
     val density = LocalDensity.current
+    rememberAging(shown)
     val moving = vehicleGeometry(shown.map { it to mode }, density, track = { path },
         routeName = { if (shape.size >= 2 && !between) routeName else "" })
     val rider = remember(me, heading != null, density, MapInk.text, MapInk.icons) { riderArrowGeometry(me, heading?.let { 0f }, density) }

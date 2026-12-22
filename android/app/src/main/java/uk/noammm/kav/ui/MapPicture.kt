@@ -258,7 +258,8 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
     val coverAt = with(density) { (GROUP_MARK_R + VEHICLE_MARK_R).dp.toPx().toDouble() }
     val groupAt = with(density) { (2 * GROUP_MARK_R).dp.toPx().toDouble() }
     // No halos: their pulse would have the map drawn thirty times a second for as long as Home is open.
-    val vehicles = remember(area, density, MapInk.icons) {
+    val now = rememberAging(area)
+    val vehicles = remember(area, density, MapInk.icons, now) {
         val buses = area?.buses.orEmpty().sortedByDescending { metres(here.first, here.second, it.spot.lat, it.spot.lon) }
         val lines = area?.lines.orEmpty()
         val g = vehicleGeometry(buses.map { KavLive.busArrival(it) to modeOf(lines[it.route]?.type ?: 3) }, density)
@@ -268,7 +269,6 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
         val points = buses.map { KavLive.busArrival(it) }.map { GroupPoint(vehicleMarkId(it), it.lat, it.lon) }
         val groups = groupVehicles(points, HOME_Z.toDouble(), mergeAt, splitAt, coverPx = coverAt, groupPx = groupAt)
         val seen = buses.associate { vehicleMarkId(KavLive.busArrival(it)) to it.spot.at }
-        val now = System.currentTimeMillis() / 1000
         g.copy(markers = markers, images = images).merged(groups) { group ->
             val tint = mapFreshColour(freshnessOf(group.ids.maxOf { seen[it] ?: 0L }, now))
             val (name, image) = groupMark(group.ids.size, tint, density)
