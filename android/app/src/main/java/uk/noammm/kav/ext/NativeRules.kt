@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 // A route rule of a native extension's (Native.hook): the search the pipeline sends (Bridge) as the JSON its code gets,
 // and its answer, an array, written back in the binary form the pipeline reads and checks.
 object NativeRules {
-    private val KINDS = listOf("walk", "wait", "ride", "taxi", "bike", "other")
+    private val KINDS = listOf("walk", "wait", "ride", "taxi", "bike", "other", "car")
     private val ROLES = listOf("access", "transfer", "egress", "only")
     private val PLACES = listOf("place", "stop", "station")
 
@@ -81,6 +81,13 @@ object NativeRules {
         for (i in 0 until routes.length()) {
             val legs = routes.getJSONObject(i).getJSONArray("legs")
             for (k in 0 until legs.length()) legs.getJSONObject(k).put("insideSeconds", r.int())
+        }
+        for (i in 0 until routes.length()) {
+            val legs = routes.getJSONObject(i).getJSONArray("legs")
+            for (k in 0 until legs.length()) {
+                val by = r.str(); val name = r.str()
+                legs.getJSONObject(k).put("car", if (by == null) JSONObject.NULL else JSONObject().put("by", by).put("name", name.orEmpty()))
+            }
         }
         return JSONObject().put("query", query).put("routes", routes).put("walks", walks).put("transfers", transfers)
     }

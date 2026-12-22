@@ -295,6 +295,7 @@ internal fun stepTarget(step: Step, r: Transit.Resolved, chosen: Map<Int, Int>):
     is Step.Ride -> rideOf(step, chosen).let { r.stop(it.toStop)?.point ?: it.shape.lastOrNull() }
     is Step.Taxi -> step.leg.taxiDropoff ?: step.leg.shape.lastOrNull()
     is Step.Cycle -> step.leg.shape.lastOrNull()
+    is Step.Car -> step.leg.shape.lastOrNull()
     is Step.Arrive -> step.focus.lastOrNull()
 }
 
@@ -413,6 +414,7 @@ private fun done(
         }
         is Step.Taxi -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
         is Step.Cycle -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
+        is Step.Car -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
         is Step.Arrive -> false
     }
 }
