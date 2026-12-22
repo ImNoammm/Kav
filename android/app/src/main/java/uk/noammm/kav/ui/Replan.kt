@@ -657,7 +657,9 @@ internal fun replanned(journey: ActiveJourney, given: ReplanFrom, routeTypes: Li
         }
         val out = journey.copy(trip = journey.trip.with(legs = journey.trip.legs.mapIndexed { i, l -> if (i == car.legIndex) carEndedHere(l, from.at, now) else l }))
         val past = ReplanFrom(from.at, from.time, car.legIndex + 1, car.legIndex + 1)
+        // The trip as it was kept, not the copy with the car ride ended here, opens the journey it became.
         val next = switched(out, past, route, resolved, journey.stopovers.take(trip.legs.take(past.keep).count { it.visit != null }) + stopovers)
+            .copy(before = journey.before + journey.trip)
         return next to stepAfterSwitch(next, past, current)
     }
     // The stops on the way that the legs kept visit stay the trip's too, so its list goes on matching its legs. One passed
