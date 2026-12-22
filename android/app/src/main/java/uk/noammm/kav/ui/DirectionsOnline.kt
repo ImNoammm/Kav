@@ -48,6 +48,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uk.noammm.kav.Tab
 import uk.noammm.kav.ext.Actions
+import uk.noammm.kav.ext.ResultsButtons
+import uk.noammm.kav.ext.SafeMode
 
 // A route an extension pinned on top of its tab: its title, and the route as Kav read it.
 private class PinnedRoute(val title: String, val trip: Transit.Itinerary, val resolved: Transit.Resolved)
@@ -462,6 +464,19 @@ fun DirectionsOnline(model: KavModel) {
     val fromLL = fromPlace?.let { it.lat to it.lon } ?: hereOrigin
     val toLL = toPlace?.let { it.lat to it.lon }
     val fromIsHere = fromPlace == null || isHere(fromPlace)
+    // The search as an extension's round button is told it (ResultsButtons): its start where the rider is once Kav knows.
+    fun buttonSearch(): JSONObject {
+        fun place(p: Place) = JSONObject().put("name", p.name).put("lat", p.lat).put("lon", p.lon)
+        return JSONObject()
+            .put("from", fromPlace?.let(::place) ?: hereOrigin?.let { place(herePlace(it)) } ?: JSONObject.NULL)
+            .put("to", toPlace?.let(::place) ?: JSONObject.NULL)
+            .put("stops", JSONArray(stopovers.map(::place)))
+            .put("at", departAt / 1000).put("way", timeWay(timeType))
+    }
+    // Asked again when the search changes, the extension says its look changed, or one is switched on or off.
+    val buttonSet = ResultsButtons.set
+    val resultsButton = if (SafeMode.active) null else
+        remember(fromPlace, toPlace, stopovers, hereOrigin, departAt, timeType, buttonSet, ExtNative.ready, ExtUi.tick) { ResultsButtons.look(buttonSearch()) }
 
     var findingHere by remember { mutableStateOf(false) }
     var findHereFailed by remember { mutableStateOf(false) }
@@ -948,6 +963,8 @@ fun DirectionsOnline(model: KavModel) {
                         },
                         onSwap = { resultAction("results.endpoints.swap") { swapEnds() } },
                         onBack = { leaveResults() },
+                        button = resultsButton,
+                        onButton = { resultsButton?.let { ResultsButtons.tap(ctx, it.identity, buttonSearch()) } },
                     )
                 }
             }

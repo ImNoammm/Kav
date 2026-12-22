@@ -133,6 +133,7 @@ At most 64 KB.
 | `hooks` (API 4) | hooks on Kav's own code, each function listed under the manifest's `"hooks"` ([native.md](/en/docs/extensions/native#hooks-into-kav-itself)) |
 | `widget.provide` (API 5) | home screen widgets, each listed under the manifest's `"widgets"` ([screens.md](/en/docs/extensions/screens#home-screen-widgets)) |
 | `results.add` (API 5) | routes from Kav's own planner, first in Kav's results ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
+| `results.button` (API 5) | one round button on a search's results, under the swap button ([native.md](/en/docs/extensions/native#a-round-button-on-the-results)) |
 
 Each part of an extension has every power the manifest declares. Code you register only shows when the manifest
 declares it too ([native.md](/en/docs/extensions/native) has the table).

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
@@ -127,6 +128,7 @@ internal fun iconOf(name: String?): ImageVector? = when (name) {
     "train" -> Icons.Rounded.Train
     "walk" -> Icons.AutoMirrored.Rounded.DirectionsWalk
     "bike" -> Icons.Rounded.PedalBike
+    "car" -> Icons.Rounded.DirectionsCar
     "clock" -> Icons.Rounded.Schedule
     "map" -> Icons.Rounded.Map
     "pin" -> Icons.Rounded.Place

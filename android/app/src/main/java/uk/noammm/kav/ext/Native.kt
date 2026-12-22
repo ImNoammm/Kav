@@ -63,6 +63,8 @@ object Native {
         // API 5: told once when Kav stops calling it (retire), and why it did, once it has.
         @Volatile var onStop: Kav.Stopped? = null
         @Volatile var stopped: String? = null
+        // API 5: its round button on the results (ResultsButtons).
+        @Volatile var resultsButton: Kav.ResultsButton? = null
     }
 
     private val loaded = ConcurrentHashMap<String, Loaded>()
@@ -95,6 +97,9 @@ object Native {
 
     // The loaded extensions holding an action, and their views on a part, as Actions and Parts order them.
     fun actionsOf(name: String): List<Actions.Holder> = loaded.values.mapNotNull { l -> l.actions[name]?.let { Actions.Holder(l.identity, l.onAt, it) } }
+    // The results' round button (ResultsButtons): of those that set one, the one switched on last.
+    fun resultsButton(): Pair<String, Kav.ResultsButton>? =
+        loaded.values.mapNotNull { l -> l.resultsButton?.let { Triple(l.identity, l.onAt, it) } }.maxByOrNull { it.second }?.let { it.first to it.third }
     fun partsOf(name: String): List<Parts.Piece> = if (loaded.isEmpty()) emptyList() else loaded.values.flatMap { l ->
         Parts.WHERE.mapNotNull { w -> l.parts["$name|$w"]?.let { Parts.Piece(l.identity, l.onAt, w, it) } }
     }
@@ -417,6 +422,12 @@ object Native {
 
         // Stopped while its start() was still running: told at once.
         override fun onStop(listener: Kav.Stopped?) { l.onStop = listener; tellStopped(l) }
+
+        override fun resultsButton(button: Kav.ResultsButton?) {
+            declares("resultsButton", ResultsButtons.CAPABILITY)
+            l.resultsButton = button
+            ResultsButtons.changed()
+        }
 
         override fun pickFile(types: Array<String>?, picked: Kav.Picked) {
             uk.noammm.kav.ui.ExtPicks.file(types?.toList().orEmpty().ifEmpty { listOf("*/*") }) { uri ->

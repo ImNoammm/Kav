@@ -180,6 +180,16 @@ public interface Kav {
      *  from any thread; told on the main thread. */
     default void pickFile(String[] types, Picked picked) {}
 
+    /** API 5, newer than Kav 5.5. One round button on a search's results, under the button that swaps the start and the
+     *  destination (manifest: a contribution with capability "results.button"; without it, it throws). Of the extensions
+     *  that set one, the one the rider switched on last has the button. look and tapped are told the search on screen, as
+     *  JSON text: {"from", "to", "stops", "at", "way"}, each place {"name", "lat", "lon"} (from with no place of its own is
+     *  where the rider is, and null until Kav knows where that is; to null until the rider picks one), stops the places on
+     *  the way, at in seconds since 1970 (0 for now), way "depart", "arrive" or "last". Called again when the look should
+     *  change (a tap set something up); null takes the button away. Kav 5.5 and older don't have it, nor ResultsButton: a
+     *  call throws NoClassDefFoundError there, so catch LinkageError. */
+    default void resultsButton(ResultsButton button) {}
+
     /**
      * A card on one of Kav's screens: "home", "results" (a line under each route of a search's results), "trip" or
      * "stop" (the manifest declares it as a contribution "slot.home", "slot.results", "slot.trip" or "slot.stop"). Kav
@@ -348,6 +358,16 @@ public interface Kav {
     /** A hook's answer to its input, both JSON text. */
     interface Hook {
         String call(String input) throws Exception;
+    }
+
+    /** API 5. The results' round button (resultsButton). look: how it looks for this search, as JSON text, {"icon": one of
+     *  Kav's icon names, "label": its words for screen readers, "on": true to fill it in the accent}, or null for no button
+     *  on this search; asked on the main thread each time the search changes or resultsButton is called again, so keep it
+     *  quick. tapped: a tap on it, on the main thread with the screen's Activity. */
+    interface ResultsButton {
+        String look(String search) throws Exception;
+
+        void tapped(Context activity, String search) throws Exception;
     }
 
     /** An action taken over: true when it was handled. activity: the screen's. */

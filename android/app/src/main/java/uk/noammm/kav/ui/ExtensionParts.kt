@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material.icons.rounded.SmartButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -457,6 +458,7 @@ private fun kindIcon(cap: String): ImageVector = when (cap) {
     Capabilities.BOARD -> Icons.Rounded.DepartureBoard
     uk.noammm.kav.ext.StopPhotoHook.CAPABILITY -> Icons.Rounded.PhotoCamera
     uk.noammm.kav.ext.TripButtons.CAPABILITY -> Icons.Rounded.Notifications
+    uk.noammm.kav.ext.ResultsButtons.CAPABILITY -> Icons.Rounded.SmartButton
     uk.noammm.kav.ext.KavPlans.ADD -> Icons.Rounded.AddRoad
     uk.noammm.kav.ext.TripAccess.HISTORY -> Icons.Rounded.History
     uk.noammm.kav.ext.TripAccess.FOLLOW -> Icons.Rounded.Navigation
@@ -472,6 +474,7 @@ private fun kindWords(cap: String) = when (cap) {
     Capabilities.BOARD -> T("Provides timetables and stop boards", "מספק לוחות זמנים ולוחות תחנה")
     uk.noammm.kav.ext.StopPhotoHook.CAPABILITY -> T("Stop photos", "תמונות של תחנות")
     uk.noammm.kav.ext.TripButtons.CAPABILITY -> T("Buttons on the trip's notification", "כפתורים בהתראת הנסיעה")
+    uk.noammm.kav.ext.ResultsButtons.CAPABILITY -> T("Adds a button to trip results", "מוסיף כפתור לתוצאות החיפוש")
     uk.noammm.kav.ext.KavPlans.ADD -> T("Adds routes to your results", "מוסיף מסלולים לתוצאות")
     uk.noammm.kav.ext.TripAccess.HISTORY -> T("Trip history", "היסטוריית נסיעות")
     uk.noammm.kav.ext.TripAccess.FOLLOW -> T("Your trips", "הנסיעות שלכם")
