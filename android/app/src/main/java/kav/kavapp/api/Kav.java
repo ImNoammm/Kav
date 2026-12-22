@@ -134,8 +134,8 @@ public interface Kav {
     default String pieces() { return "[]"; }
 
     /** API 5. Kav's own trip planner, as Kav's search asks it. query, as JSON text: {"from": [lat, lon], "to": [lat, lon],
-     *  "at", "way", "settings", "modes", "stops"}: at in seconds since 1970 (0 or none for now), way "d" to leave at it or
-     *  "a" to get there by it, settings the planner settings' four letters (pace s/n/f, walking l/n/m, changes n/f, time at
+     *  "at", "way", "settings", "modes", "stops"}: at in seconds since 1970 (0 or none for now), way "d" to leave at it,
+     *  "a" to get there by it or "l" for the last way there that night (newer than Kav 5.5), settings the planner settings' four letters (pace s/n/f, walking l/n/m, changes n/f, time at
      *  the stop t/n/r; the rider's own by default), modes the route types (all by default), stops the stops on the way, at
      *  most 3, each {"name", "lat", "lon", "stay"}, stay the minutes there (0 to 60, 0 to pass by; none by default; Kav
      *  5.5 and older ignore stops). Answers {"routes": [...]}, each route as route rules get it with a "ref" Kav keeps

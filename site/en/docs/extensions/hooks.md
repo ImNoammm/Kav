@@ -583,7 +583,8 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
 ```
 
 - `from`, `to`: `[lat, lon]`, required. `at`: seconds since 1970, `0` or none for now. `way`: `"d"` to leave at `at`
-  (the default) or `"a"` to get there by it. `settings`: the planner settings' four letters, in this order: pace
+  (the default), `"a"` to get there by it, or `"l"` for the last way there that night (newer than Kav 5.5; `at` the
+  night's day, `0` for tonight). `settings`: the planner settings' four letters, in this order: pace
   (`s` slow, `n` normal, `f` fast), walking (`l` less, `n` normal, `m` more), changes (`n` normal, `f` fewer) and time
   at the stop (`t` tight, `n` normal, `r` relaxed); the rider's own by default. `modes`: the route types to take
   (all by default). `stops`: the stops on the way, at most 3, each `{"name", "lat", "lon", "stay"}`, `stay` the
@@ -597,7 +598,8 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
 **`results.add`: your routes first in Kav's results.** Once Kav's own planner has answered a search and its routes
 are on screen, Kav asks each extension that provides `results.add`, with a contribution of that capability. Its
 routes go first. Kav asks only for its own planner (not an extension's planner, a recent trip an extension planned,
-or a shared trip), and not for the last departures. The rider's route rules judge your routes too.
+or a shared trip); Kav 5.5 and older don't ask it for the last departures (`way` `"l"`) either. The rider's route rules
+judge your routes too.
 
 ```json
 "contributions": [{"id": "runs", "capability": "results.add", "stops": true}]
