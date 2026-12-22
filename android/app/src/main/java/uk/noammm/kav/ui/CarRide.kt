@@ -13,25 +13,18 @@ private const val CAR_ROAD_M = 200.0
 
 internal fun carAlong(leg: Transit.Leg, fix: Fix): Double = WalkAlong.of(leg.shape, leg.dep, fix)
 
-// Seconds until the rider gets out of the car. With a fresh fix on its road: the rest of the road at the plan's pace, made
-// slower by as much as the car has been slower than the plan so far (once it has gone CAR_PACE_FROM_M, so a slow start
-// out of a car park doesn't count for the whole drive), never faster than the plan. Without one, by the plan's time.
+// Seconds until the rider gets out of the car. With a fresh fix on its road: the rest of the road at the plan's pace, so a
+// car that set out late or stands in traffic gets there later by as much. Its pace so far isn't taken for the rest: streets
+// on the way out to a highway are slower than the drive as a whole, and a start some seconds late looked like a slow drive.
+// Without one, by the plan's time.
 internal fun carLeft(leg: Transit.Leg, fix: Fix?, now: Long): Long {
-    val planned = (leg.arr - leg.dep).coerceAtLeast(0).toDouble()
     val live = fix?.takeIf { it.isFresh(now) && onCarRoad(leg, it) } ?: return (leg.arr - now).coerceAtLeast(0)
     val length = pathLength(leg.shape)
     if (length <= 0.0) return (leg.arr - now).coerceAtLeast(0)
-    val along = carAlong(leg, live).coerceIn(0.0, length)
-    val rest = planned * (1 - along / length)
-    val gone = planned * (along / length)
-    val pace = if (along < CAR_PACE_FROM_M || gone <= 0.0) 1.0 else ((now - leg.dep) / gone).coerceIn(1.0, CAR_PACE_MOST)
-    return (rest * pace).toLong()
+    return ((leg.arr - leg.dep).coerceAtLeast(0) * (1 - carAlong(leg, live).coerceIn(0.0, length) / length)).toLong()
 }
 
 internal fun carOffAt(leg: Transit.Leg, fix: Fix?, now: Long): Long = now + carLeft(leg, fix, now)
-
-private const val CAR_PACE_FROM_M = 1_000.0
-private const val CAR_PACE_MOST = 3.0
 
 // The car ride going on to another place: the road behind the rider (from where it started to where the phone is, or
 // where it started alone when the phone isn't on the road), then the new road on, under the ride's own start and time,

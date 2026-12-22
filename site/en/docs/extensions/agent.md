@@ -2047,8 +2047,8 @@ kav.onTrip { event ->
   Kav estimates it now, in seconds since 1970: on board, by the bus the rider is on and where they are on its road
   (as Kav's warning that a change won't work counts it), not only by its live times as `leg.liveArr`. `null` for
   other steps; Kav 5.2.5 and older don't give it, nor `"alight"` events. For a ride in a car (`car`), `alightAt` is
-  when the rider gets out, by where the phone is on the car's road: the rest of it at the plan's pace, slower by as much
-  as the car has been slower so far (Kav 5.5 and older don't give it for a car). For a walk, `reachAt` is when the rider gets to
+  when the rider gets out, by where the phone is on the car's road: the rest of it at the plan's pace (Kav 5.5
+  and older don't give it for a car). For a walk, `reachAt` is when the rider gets to
   its end (the stop they walk to, or where the trip ends), as Kav estimates it now: at the plan's pace over what is
   left of the walk, by where they are, as its warning that a bus can't be made counts it. For a walk to a ride and for
   a wait, `boardAt` is when that bus leaves the stop, by its live time when Kav has one (the line the rider chose
