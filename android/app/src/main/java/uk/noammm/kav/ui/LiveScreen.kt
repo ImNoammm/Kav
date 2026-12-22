@@ -1426,7 +1426,7 @@ private fun LiveList(
                             val far = distanceLabel(metres(from.first, from.second, a.lat, a.lon))
                             T("$far from you", "$far ממך")
                         } else "${stopName(v.stop?.name)} · ${whenLabel(v.eta, now)}",
-                        style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = K.type.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap1)) {
@@ -1504,7 +1504,7 @@ private fun LiveVehicleCard(
                     Text(T("to $it", "אל $it"), fontSize = 14.sp, color = K.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 shown.line?.origin?.ifBlank { null }?.let(::shownName)?.let {
-                    Text(T("from $it", heJoin("מ", it)), fontSize = 12.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(T("from $it", heJoin("מ", it)), fontSize = 12.sp, color = K.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             report?.let { (label, form) -> KavIconButton(Icons.Rounded.OutlinedFlag, label, { onReport(form()) }, size = 36.dp) }
@@ -1764,7 +1764,7 @@ private fun LiveStopCard(
                         Text(
                             v.line?.destination?.ifBlank { null }?.let { T("to ${shownName(it)}", "אל ${shownName(it)}") }
                                 ?: if (v.pending) T("Looking up the line…", "מאתרים את הקו…") else T("Line ${v.number}", "קו ${v.number}"),
-                            fontSize = 14.sp, color = K.text, maxLines = 1,
+                            fontSize = 14.sp, color = K.text, maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (v.arrival.platform.isNotBlank()) {

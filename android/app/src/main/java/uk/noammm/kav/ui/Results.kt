@@ -317,8 +317,7 @@ private fun StopoverRow(label: String, stayMin: Int, onStay: (Int) -> Unit, onCl
         horizontalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
         Canvas(Modifier.size(10.dp)) { drawCircle(K.textSecondary, size.width * .30f) }
-        Text(label, style = K.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(vertical = K.gap3))
+        Text(label, style = K.type.body, modifier = Modifier.weight(1f).padding(vertical = K.gap3))
         StayPicker(stayMin, onStay)
     }
 }
@@ -374,16 +373,17 @@ private fun Endpoint(label: String, here: Boolean, dot: Boolean, onClick: () -> 
         }
         Text(
             label, style = K.type.body, color = if (placeholder || label.endsWith("…")) K.textTertiary else K.text,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
         )
     }
 }
 
 @Composable
 fun DepartRow(label: String, onWhen: () -> Unit, order: String, onOrder: () -> Unit) {
-    Row(
+    // The second chip under the first where large text leaves no room beside it.
+    FlowRow(
         Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap2),
-        verticalAlignment = Alignment.CenterVertically,
+        itemVerticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
         KavChip(label, selected = false, onClick = onWhen, trailing = Icons.Rounded.ExpandMore)

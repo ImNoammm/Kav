@@ -44,7 +44,8 @@ import kotlin.math.sin
 internal fun ActionStrip(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier.fillMaxWidth().panel(K.rCard).padding(4.dp).height(IntrinsicSize.Min),
-        verticalAlignment = Alignment.CenterVertically,
+        // By their tops, so the icons stay in one line where a label takes two.
+        verticalAlignment = Alignment.Top,
         content = content,
     )
 }
@@ -112,7 +113,7 @@ internal fun RowScope.ActionTile(
         Spacer(Modifier.height(6.dp))
         Text(
             label, fontSize = 12.sp, lineHeight = 14.sp, color = if (lit) K.text else K.muted,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
 }

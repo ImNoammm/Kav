@@ -387,6 +387,7 @@ internal fun RecentTripRow(trip: RecentTrip, onClick: () -> Unit) {
         leading = { Icon(Icons.Rounded.Schedule, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(24.dp)) },
         onClick = onClick,
         chevron = false,
+        subtitleMaxLines = Int.MAX_VALUE, titleMaxLines = Int.MAX_VALUE,
     )
 }
 
@@ -514,7 +515,7 @@ private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () ->
             Column(Modifier.weight(1f)) {
                 Text(T("Current trip", "הנסיעה הנוכחית"), style = K.type.caption)
                 Text(T("To ${journey.endLabel()}", "אל ${journey.endLabel()}"), style = K.type.headline,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             // Just the play mark, no circle around it; still a full 48 to the touch.
             Box(

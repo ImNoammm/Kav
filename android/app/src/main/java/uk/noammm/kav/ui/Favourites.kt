@@ -404,10 +404,9 @@ private fun PlaceLine(f: Favourite, onChange: () -> Unit) {
             Text(
                 p?.name?.takeIf { it.isNotBlank() } ?: T("Not set yet", "עדיין לא נקבע"),
                 fontSize = 14.sp, color = if (p == null) K.muted else K.text,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             p?.detail?.takeIf { it.isNotBlank() }?.let {
-                Text(it, fontSize = 12.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(it, fontSize = 12.sp, color = K.dim)
             }
         }
         Text(T("Change", "שינוי"), style = K.type.subhead, color = K.accentInk)

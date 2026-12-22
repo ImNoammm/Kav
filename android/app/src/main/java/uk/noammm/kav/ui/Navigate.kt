@@ -1495,7 +1495,6 @@ internal fun StopRail(
                         names[id]?.shown() ?: "…",
                         style = K.type.subhead,
                         color = ink,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(vertical = 3.dp),
                     )
                     val time = times.getOrNull(i)
@@ -1533,7 +1532,7 @@ private fun Headsign(ride: Transit.Leg, r: Transit.Resolved, modifier: Modifier 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.AutoMirrored.Rounded.ArrowForward, T("Towards", "לכיוון"), tint = K.textTertiary, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(K.gap1))
-        Text("\u2068$to\u2069", style = K.type.subhead, color = K.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("\u2068$to\u2069", style = K.type.subhead, color = K.textSecondary)
     }
 }
 

@@ -314,7 +314,7 @@ internal fun SuggestionRow(
     ) {
         leading()
         Column(Modifier.weight(1f).padding(bottom = K.gap1)) {
-            Text(title, style = K.type.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Box(Modifier.padding(top = 2.dp).fillMaxWidth().heightIn(min = plateHeight()), contentAlignment = Alignment.CenterStart) { line() }
         }
         value?.invoke()

@@ -637,7 +637,7 @@ private fun RideStops(l: Transit.Leg, r: Transit.Resolved, opens: Boolean = true
         ) {
             Column(Modifier.padding(start = 23.dp, top = K.gap2), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 between.forEach { id ->
-                    Text(r.stopName(id) ?: "…", fontSize = 14.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r.stopName(id) ?: "…", fontSize = 14.sp, color = K.dim)
                 }
             }
         }
@@ -939,7 +939,7 @@ private fun BoardOption(
                     fontSize = 14.sp, color = K.muted, maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(rideBy(rt, r.agencyName(agency)?.let(::operatorLabel)), fontSize = 12.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(rideBy(rt, r.agencyName(agency)?.let(::operatorLabel)), fontSize = 12.sp, color = K.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             // A platform given once the operator names it, and the report flag, slide in at the row's end.
             val platform = if (showPlatform) r.platform(ride, wait) else ""

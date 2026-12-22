@@ -1232,7 +1232,7 @@ private fun LineLiveNote(
                             Text(T("Next departures", "היציאות הבאות"), style = K.type.caption)
                             DepartureTimes(n.times.map { Transit.Departure(0, it) }, now)
                             Text(T("From \u2068${n.from}\u2069", "מ${heMark(n.from, "־")}\u2068${n.from}\u2069"), style = K.type.subhead,
-                                color = K.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = K.textSecondary)
                         }
                     }
                 }
@@ -2326,7 +2326,7 @@ private fun PageStops(
                         ChangingText(s.name) {
                             Text(
                                 it, fontSize = 16.sp, color = if (chosen || ends) K.text else K.muted,
-                                fontWeight = if (chosen) FontWeight.Medium else null, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (chosen) FontWeight.Medium else null,
                             )
                         }
                         // Its town and, where the line only takes riders on or only lets them off there, that: under the

@@ -22,7 +22,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import uk.noammm.kav.TicketStore
@@ -166,8 +165,8 @@ private fun RideRow(r: Ride, first: Boolean, last: Boolean) {
                     TicketScreens.Kind.TRAIN_EXIT -> T("Train exit", "יציאה מהרכבת")
                 }
             }
-            Text(name + if (r.riders > 1) "  ×${r.riders}" else "", style = K.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(T.ltr(time.format(Date(r.at))) + (r.from?.let { "  $it" } ?: ""), style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name + if (r.riders > 1) "  ×${r.riders}" else "", style = K.type.body)
+            Text(T.ltr(time.format(Date(r.at))) + (r.from?.let { "  $it" } ?: ""), style = K.type.subhead)
         }
         r.price?.let { Text(T.ltr(shekels(it)), style = K.type.body.tabular, color = K.text) }
     }

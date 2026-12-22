@@ -204,7 +204,7 @@ private fun StopLookScreen(shown: StopLook, onClose: () -> Unit) {
         ) {
             BackButton(onClose)
             Column(Modifier.weight(1f)) {
-                Text(shown.name, style = K.type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(shown.name, style = K.type.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // Where it is, and when Google photographed it. The line keeps its place while Google is asked, so the name
                 // above it doesn't jump when the date comes; the date fades in.
                 val taken = found?.takeIf { it.year > 0 }?.let { "${monthName(it.month)} ${it.year}".trim() }
