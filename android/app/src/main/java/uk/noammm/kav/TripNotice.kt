@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.core.graphics.ColorUtils
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.ui.Fix
 import uk.noammm.kav.ui.K
@@ -360,7 +359,7 @@ internal fun plateIcon(glyph: Glyph, tint: Int): Bitmap = icon(glyph, tint, 144,
 // In Kav's language's direction, so the walker faces the way the trip's bar fills.
 private fun icon(glyph: Glyph, tint: Int, px: Int, round: Boolean): Bitmap = icons.getOrPut(listOf(glyph, tint, px, T.rtl)) {
     val image = ImageBitmap(px, px)
-    val ink = if (ColorUtils.calculateLuminance(tint) > 0.55) Color(0xFF141414) else Color.White
+    val ink = uk.noammm.kav.ui.inkOn(Color(tint))
     CanvasDrawScope().draw(
         Density(1f), if (T.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(image), Size(px.toFloat(), px.toFloat()),
     ) {
