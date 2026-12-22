@@ -25,7 +25,6 @@ object Transit {
         val vehicleStatus: Int = 0,
         val nextStopIndex: Int = -1,
         val stopIndex: Int = -1,
-        val patternStops: Int = -1,
         val tripShapeId: Int = -1,
         val patternId: Int = -1,
         val platform: String = "",
@@ -51,7 +50,7 @@ object Transit {
         fun asEstimate(estimate: Long) = Arrival(
             stopId, lineId, tripId, staticUtc, 0, estimate, status, 0, traffic, frequency,
             rtDropped, false, vehicleStatus = vehicleStatus, nextStopIndex = nextStopIndex, stopIndex = stopIndex,
-            patternStops = patternStops, tripShapeId = tripShapeId, patternId = patternId, platform = platform,
+            tripShapeId = tripShapeId, patternId = patternId, platform = platform,
             estimatedFrom = sampleUtc,
         )
 
@@ -60,7 +59,7 @@ object Transit {
         ) = Arrival(
             stopId, lineId, tripId, staticUtc, rtUtc, statisticalUtc, status, certainty, traffic, frequency,
             rtDropped, tracked, lat, lon, vehicleId, sampleUtc, vehicleStatus, nextStopIndex, stopIndex,
-            patternStops, tripShapeId, patternId, platform, bearing, speed, firstUtc = firstUtc,
+            tripShapeId, patternId, platform, bearing, speed, firstUtc = firstUtc,
         )
     }
 

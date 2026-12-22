@@ -250,10 +250,6 @@ object KavLive {
         } finally { c.disconnect() }
     }
 
-    // Whether the server is answering with live buses, waiting only a few seconds to know.
-    fun answering(at: String = server): Boolean =
-        try { JSONObject(get("status", quick = true, at = at)).optBoolean("ok") } catch (e: Exception) { false }
-
     // What a server says about itself, for Settings' "Test connection": each part of it a rider would miss, and the
     // public half of the key its timetable is signed with, when it isn't Kav's (server/selfhost makes one). An older
     // server says nothing of its parts: null.
@@ -654,7 +650,7 @@ object KavLive {
     // Where it was seen last: an answer kept on screen can be older than one that has come since.
     fun busArrival(bus: Bus): Transit.Arrival = latest(bus.key, bus.spot).let { spot -> Transit.Arrival(
         -1, -bus.route, tripIdOf(bus.key), 0, 0, 0, 0, 0, 0, false, false, true,
-        spot.lat, spot.lon, bus.key, spot.at, 0, -1, -1, -1, -1, -1, "", spot.bearing, spot.speed,
+        spot.lat, spot.lon, bus.key, spot.at, 0, -1, -1, -1, -1, "", spot.bearing, spot.speed,
     ) }
 
     // A bus's position this many seconds old is live; to STALE_S it's an estimate; past that it may be well off.
@@ -680,7 +676,7 @@ object KavLive {
         else d.expected.takeIf { it > 0 } ?: d.aimed.takeIf { it > 0 } ?: planned,
         if (d.underWay) d.expected else 0, 0, 0, if (d.underWay) certaintyOf(d, now) else 0, 0, false, false, d.spot != null,
         d.spot?.lat ?: 0.0, d.spot?.lon ?: 0.0, d.key, d.spot?.at ?: 0, if (d.underWay) 0 else 3,
-        -1, -1, -1, -1, pattern, d.platform, d.spot?.bearing ?: -1, d.spot?.speed ?: -1, firstUtc = d.first,
+        -1, -1, -1, pattern, d.platform, d.spot?.bearing ?: -1, d.spot?.speed ?: -1, firstUtc = d.first,
     )
 
     // What a trip's live layer from the ministry holds: the arrivals, and for the line's next buses at a boarding stop

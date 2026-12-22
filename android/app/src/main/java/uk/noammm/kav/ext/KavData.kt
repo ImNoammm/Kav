@@ -1,6 +1,5 @@
 package uk.noammm.kav.ext
 
-import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import uk.noammm.kav.data.KavLive

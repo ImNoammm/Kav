@@ -269,7 +269,4 @@ object HomeBody {
         state is State.Waiting -> listOfNotNull(Part.RESUME.takeIf { journey }, Part.LABEL, Part.WAITING)
         else -> listOfNotNull(Part.RESUME.takeIf { journey }, Part.LABEL, Part.EXTENSION)
     }
-
-    // A late body still replaces Kav's Home when it comes, unless the rider has started using Kav's.
-    fun arrived(state: State, touched: Boolean): State = if (state is State.Late && touched) state else State.Ready
 }

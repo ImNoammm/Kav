@@ -81,9 +81,6 @@ data class Namespace(val publisher: String, val dataset: String) {
     }
 }
 
-// Who gave an answer, filled in by Kav from the contribution it asked, never by the extension.
-data class Provenance(val namespace: Namespace, val contribution: String, val revision: String)
-
 // What a provider answered. Empty is a valid answer with nothing in it; a malformed answer is not an empty one.
 sealed class Outcome<out T> {
     data class Ok<T>(val value: T) : Outcome<T>()
@@ -93,9 +90,6 @@ sealed class Outcome<out T> {
     data class Failed(val code: String) : Outcome<Nothing>()
     data class Malformed(val reason: String) : Outcome<Nothing>()
 }
-
-// An answer with where it came from.
-class Answer<out T>(val outcome: Outcome<T>, val provenance: Provenance)
 
 // A contract by name and version. Same major means compatible; a minor adds only optional fields.
 data class ContractVersion(val name: String, val major: Int, val minor: Int) {

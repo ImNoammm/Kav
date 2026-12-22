@@ -49,9 +49,6 @@ object Slots {
 
         fun isOn(identity: String, k: Kind) = "$identity|${k.key}" in on
 
-        // The extensions whose k slot shows, first installed first.
-        fun of(k: Kind): List<String> = on.filter { it.endsWith("|${k.key}") }.map { it.substringBeforeLast('|') }
-
         @Synchronized fun set(dir: File, identity: String, k: Kind, value: Boolean) {
             val key = "$identity|${k.key}"
             on = if (value) (if (key in on) on else on + key) else on - key

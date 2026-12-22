@@ -101,7 +101,6 @@ object KavPlan {
     // Kav's server, or an extension's planner; null while the server doesn't plan.
     fun planner(): String? = opensOn()?.let(::plannerOf)
     private fun kavPlanner(): String? = server.takeIf { offered }
-    fun wanted(): Boolean = planner() != null
 
     // A shared trip Kav planned only a Kav planner finds again, whichever plans now: the one chosen, or while it isn't
     // answering the server live locations come from, when that's Kav's or the rider's own. Never a provider for what it
@@ -121,8 +120,6 @@ object KavPlan {
     // from its own publisher (live()).
     fun refreshes(trip: Transit.Itinerary): Boolean = owns(trip) || trip.provider.isNotEmpty()
 
-    // A shared link that names Kav's own rides, which only Kav's planner can find again.
-    fun owns(rides: List<TripLink.Ride>): Boolean = rides.isNotEmpty() && rides.all { it.lineId >= BASE }
 
     // The selected trip itself, with its stop and line details and the sender's page choices.
     fun sharePayload(

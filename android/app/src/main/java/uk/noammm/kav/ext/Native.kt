@@ -88,7 +88,6 @@ object Native {
     fun screen(identity: String, page: String): Kav.Screen? = loaded[identity]?.screens?.get(page)
     fun settingsScreen(identity: String): Kav.Screen? = loaded[identity]?.settingsScreen
     fun isLoaded(identity: String) = loaded.containsKey(identity)
-    fun provides(identity: String, hook: String) = loaded[identity]?.hooks?.containsKey(hook) == true
     // The loaded extensions that provide a hook, with when each was switched on.
     fun providing(hook: String): List<Pair<String, Long>> = loaded.values.filter { it.hooks.containsKey(hook) }.map { it.identity to it.onAt }
     fun nameOf(identity: String): String? = loaded[identity]?.let { if (uk.noammm.kav.ui.T.rtl) it.nameHe.ifEmpty { it.name } else it.name }

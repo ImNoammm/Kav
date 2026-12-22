@@ -114,21 +114,20 @@ object Extensions {
     }
 
     // Asks a contribution under the grant it holds now, and keeps the answer only if the grant is still that one after.
-    private fun <T> ask(ns: Namespace, capability: String, host: List<ContractVersion>, call: (Contribution, ContractVersion, Execution) -> Outcome<T>): Answer<T>? {
+    private fun <T> ask(ns: Namespace, capability: String, host: List<ContractVersion>, call: (Contribution, ContractVersion, Execution) -> Outcome<T>): Outcome<T>? {
         val k = key(ns, capability)
         val c = contributions[k] ?: return null
         val g = grants[k] ?: return null
-        val provenance = Provenance(ns, c.id, c.revision)
         val versions = when (val s = c.source) { is PlanSource -> s.versions; is BoardSource -> s.versions; else -> emptyList() }
         val v = ContractVersion.negotiate(host, versions)
-            ?: return Answer(Outcome.Unsupported("no common version of ${host.first().name}"), provenance)
+            ?: return Outcome.Unsupported("no common version of ${host.first().name}")
         val out = try {
             call(c, v, Execution(ns, c.id, g.generation))
         } catch (e: Exception) {
             Outcome.Failed(e.javaClass.simpleName)
         }
-        if (grants[k]?.generation != g.generation) return Answer(Outcome.Unavailable, provenance)
-        return Answer(out, provenance)
+        if (grants[k]?.generation != g.generation) return Outcome.Unavailable
+        return out
     }
 
     private class MissingPlanner(val ns: Namespace) : TripPlanner {
@@ -150,9 +149,9 @@ object Extensions {
             val at = (if (r.whenMs > 0) r.whenMs else System.currentTimeMillis()) / 1000
             val way = when (r.timeType) { Transit.TIME_ARRIVAL -> 'a'; Transit.TIME_LAST -> 'l'; else -> 'd' }
             val q = PlanQuery(r.from, r.to, at, way, r.routeTypes, r.stopovers.map { Stopover(it.lat, it.lon, it.stayMin) }, r.settings.letters)
-            val answer = ask(ns, Capabilities.PLAN, HOST_PLAN) { s, v, e -> (s.source as PlanSource).plan(q, v, e) }
+            val o = ask(ns, Capabilities.PLAN, HOST_PLAN) { s, v, e -> (s.source as PlanSource).plan(q, v, e) }
                 ?: throw ProviderProblem(ns, Outcome.Unavailable, missing = true)
-            return when (val o = answer.outcome) {
+            return when (o) {
                 is Outcome.Ok -> try {
                     KavPlan.parse(o.value, r.stopovers.map { it.name }, ns)
                 } catch (e: Exception) {
@@ -192,7 +191,7 @@ object Extensions {
         ensureBoard(ns)
         val c = contributions[key(ns, Capabilities.BOARD)] ?: return null
         catalogues[ns.key]?.takeIf { it.first == c.revision }?.let { return it.second }
-        val got = ask(ns, Capabilities.BOARD, HOST_BOARD) { s, v, e -> (s.source as BoardSource).catalogue(v, e) }?.outcome
+        val got = ask(ns, Capabilities.BOARD, HOST_BOARD) { s, v, e -> (s.source as BoardSource).catalogue(v, e) }
         return (got as? Outcome.Ok)?.value?.also { catalogues[ns.key] = c.revision to it }
     }
 
@@ -247,11 +246,11 @@ object Extensions {
     // An extension's stop's departures: only the stop's own publisher is asked, never Kav's server or another
     // publisher with the same ids, wherever Kav shows departures (a board, results, a card). Null when the id isn't an
     // extension's stop.
-    fun departures(stopId: Int, fromS: Long, limit: Int = 40): Answer<List<BoardDeparture>>? {
+    fun departures(stopId: Int, fromS: Long, limit: Int = 40): Outcome<List<BoardDeparture>>? {
         val stop = RefTable.ref(stopId) ?: return null
         ensureBoard(stop.namespace)
         return ask(stop.namespace, Capabilities.BOARD, HOST_BOARD) { s, v, e -> (s.source as BoardSource).departures(stop.localId, fromS, limit, v, e) }
-            ?: Answer(Outcome.Unavailable, Provenance(stop.namespace, "", ""))
+            ?: Outcome.Unavailable
     }
 
     // A ride's own line's departures from its boarding stop, as the cards list them. Null for a ride that isn't on an
@@ -260,8 +259,7 @@ object Extensions {
         val line = RefTable.ref(ride.lineId) ?: return null
         val stop = RefTable.ref(ride.fromStop) ?: return null
         if (line.namespace != stop.namespace) return Outcome.Malformed("line and stop from different publishers")
-        val answer = departures(ride.fromStop, nowS - 60) ?: return null
-        return when (val o = answer.outcome) {
+        return when (val o = departures(ride.fromStop, nowS - 60) ?: return null) {
             is Outcome.Ok -> Outcome.Ok(o.value.filter { it.route == line.localId }.map { departure(stop.namespace, it, nowS) })
             Outcome.Empty -> Outcome.Empty
             is Outcome.Unsupported -> o
@@ -298,7 +296,7 @@ object Extensions {
             val stop = RefTable.ref(ride.fromStop) ?: continue
             val line = RefTable.ref(ride.lineId)?.takeIf { it.namespace == stop.namespace } ?: continue
             val board = boards.getOrPut(ride.fromStop) {
-                (departures(ride.fromStop, nowS - 3600, 80)?.outcome as? Outcome.Ok)?.value.orEmpty()
+                (departures(ride.fromStop, nowS - 3600, 80) as? Outcome.Ok)?.value.orEmpty()
             }
             val mine = board.filter { it.route == line.localId }
             val own = planned[Transit.ArrivalKey(ride.fromStop, ride.tripId)]
