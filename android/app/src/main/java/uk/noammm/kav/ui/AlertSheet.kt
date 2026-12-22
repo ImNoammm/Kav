@@ -452,7 +452,7 @@ private fun TimeButton(label: String, minutes: Int, open: Boolean, modifier: Mod
             .border(1.5.dp, if (open) K.accent else Color.Transparent, K.capsule)
             .semantics(mergeDescendants = true) { selected = open }
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = K.gap4),
+            .padding(horizontal = K.gap4, vertical = K.gap2),
         horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.Center,
     ) {
         Text(label, style = K.type.subhead, maxLines = 1, modifier = Modifier.align(Alignment.CenterVertically).padding(end = K.gap2))

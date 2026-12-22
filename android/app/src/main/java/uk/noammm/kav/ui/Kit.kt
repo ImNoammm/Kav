@@ -651,7 +651,7 @@ fun LinePlateBadge(
     val badgePlate = Ink.badgePlate
     val style = (if (dense) K.type.subhead else K.type.bodyStrong).tabular
     // As tall as its number at a large text size, so the number stays in its middle.
-    val tall = with(androidx.compose.ui.platform.LocalDensity.current) { style.lineHeight.toDp() } + 4.dp * strip
+    val tall = with(androidx.compose.ui.platform.LocalDensity.current) { style.fontSize.toDp() } * (style.lineHeight.value / style.fontSize.value) + 4.dp * strip
     Column(
         modifier
             .widthIn(min = 44.dp)
