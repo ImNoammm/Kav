@@ -1896,7 +1896,6 @@ fun TileMap(
     // screen around it has settled): Live's card grows as its rows load.
     refitOnResize: Boolean = true,
     status: (@Composable () -> Unit)? = null,
-    controls: (@Composable () -> Unit)? = null,
     attribution: Boolean = true,
     // Once it has drawn all it shows.
     onDrawn: (() -> Unit)? = null,
@@ -3510,7 +3509,6 @@ fun TileMap(
             verticalAlignment = Alignment.Top,
         ) {
             Box(Modifier.weight(1f)) { status?.invoke() }
-            controls?.invoke()
             val showHeadingControl = headingTarget != null && follow == null && away == null
             if (showHeadingControl) {
                 val turning = headingUp && !camera.manual

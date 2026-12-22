@@ -73,8 +73,6 @@ fun KavField(
     ime: ImeAction? = null,
     search: Boolean = false,
     floating: Boolean = false,
-    // flat: no capsule of its own, for a field that is the first row of a card.
-    flat: Boolean = false,
     // multiline: Enter makes a new line and the field grows as it fills, on a rounded card rather than a capsule.
     multiline: Boolean = false,
     // onIme: what the keyboard's action key does, in place of Compose's own (which can't leave this composition).
@@ -114,7 +112,7 @@ fun KavField(
             .heightIn(min = 52.dp)
             // A capsule with a quiet fill, a search bar a card's rounded rectangle; glass where it floats over a list; a skin's
             // field where it has one.
-            .then(if (flat) Modifier else K.skin?.get("field")?.let { Modifier.clip(shape).skin(it) }
+            .then(K.skin?.get("field")?.let { Modifier.clip(shape).skin(it) }
                 ?: if (floating) Modifier.glassSurface(if (search) K.rCard else K.pill(26.dp))
                 else Modifier.clip(shape).background(K.fill))
             .focusRequester(focus)
@@ -410,7 +408,7 @@ fun PlacePicker(
         // a shortcut's place, or words typed) it keeps a gap under the field rather than touching it.
         item(key = "map") {
             Box(Modifier.padding(top = if (q.isBlank() && setting == null) 0.dp else K.gap3).padding(horizontal = K.gap4).groupItem(first = true, last = !allowMyLocation)) {
-                SelectOnMapRow(sides = 0.dp, framed = false) { cancelLocation(); onMap = true }
+                SelectOnMapRow { cancelLocation(); onMap = true }
             }
         }
         if (allowMyLocation) item(key = "here") {
@@ -520,14 +518,12 @@ fun PlacePicker(
     )
 }
 
-// Under a search field, an action rather than a second field: no frame, its pin in the accent, its words in the
-// text colour, lined up with the field's magnifier and words.
+// Under a search field, an action rather than a second field: a row of the card it is in, lined up with the field's
+// magnifier and words.
 @Composable
-// framed: a card of its own, as under the Stops field; off where it is a row of a card already.
-internal fun SelectOnMapRow(sides: androidx.compose.ui.unit.Dp = K.gap3, framed: Boolean = true, onClick: () -> Unit) {
+internal fun SelectOnMapRow(onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = sides)
-            .then(if (framed) Modifier.padding(top = K.gap2).heightIn(min = 52.dp).panel(K.rCard) else Modifier.heightIn(min = 48.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = K.gap4, vertical = K.gap2),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),

@@ -54,7 +54,7 @@ import kotlin.math.sin
 
 // A stop, or the place a trip ends, to look at in Kav: Google's Street View facing it, or Kav's own map where Google has
 // none.
-internal class StopLook(val look: StreetLook, val name: String, val detail: String? = null)
+internal class StopLook(val look: StreetLook, val name: String)
 
 internal object StreetViewer {
     var open by mutableStateOf<StopLook?>(null)
@@ -205,10 +205,10 @@ private fun StopLookScreen(shown: StopLook, onClose: () -> Unit) {
             BackButton(onClose)
             Column(Modifier.weight(1f)) {
                 Text(shown.name, style = K.type.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                // Where it is, and when Google photographed it. The line keeps its place while Google is asked, so the name
+                // When Google photographed it. The line keeps its place while Google is asked, so the name
                 // above it doesn't jump when the date comes; the date fades in.
                 val taken = found?.takeIf { it.year > 0 }?.let { "${monthName(it.month)} ${it.year}".trim() }
-                ChangingText(listOfNotNull(shown.detail?.takeIf { it.isNotBlank() }, taken).joinToString(" · ")) {
+                ChangingText(taken.orEmpty()) {
                     Text(it.ifEmpty { " " }, style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -226,7 +226,7 @@ private fun StopLookScreen(shown: StopLook, onClose: () -> Unit) {
                     KavButton(T("Open in another app", "פתיחה באפליקציה אחרת"), { openStreetView(ctx, shown.look) }, style = ButtonStyle.Plain)
                 }
                 PanoState.None -> {
-                    StopLookMap(shown, null)
+                    StopLookMap(shown)
                     Text(
                         T("Google has no Street View here", "לGoogle אין כאן Street View"), style = K.type.subhead, color = K.text,
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = K.gap3)
@@ -490,24 +490,16 @@ private fun StreetWebView(page: String, ground: Int, onReady: () -> Unit) {
 }
 
 @Composable
-private fun StopLookMap(shown: StopLook, pano: StreetPano.Pano?) {
+private fun StopLookMap(shown: StopLook) {
     val stop = shown.look.target ?: shown.look.at
-    val geometry = remember(shown, pano, MapInk.bg, MapInk.muted, MapInk.accent) {
-        val dots = ArrayList<MapDot>()
-        val lines = ArrayList<MapLine>()
-        // Where Street View stands, and which way it looks.
-        if (pano != null) {
-            val heading = facing(pano.lat to pano.lon, shown.look)
-            if (heading != null) lines += MapLine(listOf(pano.lat to pano.lon, offsetBy(pano.lat to pano.lon, heading.toFloat(), 14.0)), MapInk.muted, 2.5f)
-            dots += MapDot(pano.lat, pano.lon, MapInk.bg, 6f)
-            dots += MapDot(pano.lat, pano.lon, MapInk.muted, 4f)
-        }
-        dots += MapDot(stop.first, stop.second, MapInk.bg, 10f)
-        dots += MapDot(stop.first, stop.second, androidx.compose.ui.graphics.Color.Transparent, 6.5f, MapInk.accent, 2.6f)
-        MapGeometry(lines = lines, dots = dots)
+    val geometry = remember(shown, MapInk.bg, MapInk.accent) {
+        MapGeometry(dots = listOf(
+            MapDot(stop.first, stop.second, MapInk.bg, 10f),
+            MapDot(stop.first, stop.second, androidx.compose.ui.graphics.Color.Transparent, 6.5f, MapInk.accent, 2.6f),
+        ))
     }
     TileMap(
-        listOfNotNull(stop, pano?.let { it.lat to it.lon }), Modifier.fillMaxSize(),
+        listOf(stop), Modifier.fillMaxSize(),
         fitMaxZoom = 18.4f, padFraction = .3f, geometry = geometry,
     )
 }

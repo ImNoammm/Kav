@@ -39,32 +39,26 @@ import androidx.compose.ui.geometry.Size
 // Something on its way: a short accent capsule gliding along a quiet track, the way a vehicle moves along its line,
 // eased at both ends, and the words saying what is loading.
 @Composable
-fun LoadingPulse(label: String, modifier: Modifier = Modifier, wide: Boolean = true, labelAbove: Boolean = false) {
+fun LoadingPulse(label: String, modifier: Modifier = Modifier) {
     Column(
         modifier.semantics { contentDescription = label },
-        horizontalAlignment = if (wide) Alignment.CenterHorizontally else Alignment.Start,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (labelAbove) {
-            Text(label, style = K.type.subhead)
-            Spacer(Modifier.height(K.gap3))
-        }
-        LoadingTrack(wide)
-        if (!labelAbove) {
-            Spacer(Modifier.height(K.gap3))
-            Text(label, style = K.type.subhead)
-        }
+        LoadingTrack()
+        Spacer(Modifier.height(K.gap3))
+        Text(label, style = K.type.subhead)
     }
 }
 
 // The capsule and its track alone, where no words fit (a map still loading).
 @Composable
-fun LoadingTrack(wide: Boolean = true, modifier: Modifier = Modifier) {
+fun LoadingTrack() {
     val travel by rememberInfiniteTransition(label = "loading").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "travel",
     )
     val track = K.fillStrong
     val ink = K.accentInk
-    Canvas(modifier.width(if (wide) 120.dp else 96.dp).height(4.dp)) {
+    Canvas(Modifier.width(120.dp).height(4.dp)) {
         val h = size.height
         val run = size.width * .32f
         val x = mirrorX(travel) * (size.width - run)
@@ -119,11 +113,11 @@ fun PullTrack(pulled: () -> Float, asking: Boolean, reach: Dp, modifier: Modifie
 }
 
 @Composable
-fun LoadingBlock(label: String, modifier: Modifier = Modifier, labelAbove: Boolean = false) {
+fun LoadingBlock(label: String, modifier: Modifier = Modifier) {
     Box(
         modifier.fillMaxSize().padding(bottom = LocalBottomBarInset.current),
         contentAlignment = Alignment.Center,
-    ) { LoadingPulse(label, labelAbove = labelAbove) }
+    ) { LoadingPulse(label) }
 }
 
 @Composable

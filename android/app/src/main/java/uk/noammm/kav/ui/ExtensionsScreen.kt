@@ -949,7 +949,7 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
     val ctx = LocalContext.current
     val m = i.manifest
     val source = hub.source(i.source)
-    val adds = addsRows(hub, i)
+    val adds = addsRows(i)
     val screens = extScreenRows(hub, i)
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
         HeaderCard({
@@ -1041,7 +1041,7 @@ private fun Description(text: String, modifier: Modifier = Modifier) {
 // and the planner and route rules the rider chooses (Selections). A rule a search leans on has a second switch under it,
 // for showing no routes when it fails rather than routes it didn't judge.
 @Composable
-private fun addsRows(hub: Hub, i: Registry.Installed): ListGroupScope.() -> Unit {
+private fun addsRows(i: Registry.Installed): ListGroupScope.() -> Unit {
     ExtUi.tick
     val ctx = LocalContext.current
     val dir = ExtApp.dir(ctx)

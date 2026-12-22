@@ -826,7 +826,7 @@ private fun StopRows(codes: List<Int>, open: (Int) -> Unit, added: (Int) -> Bool
 private fun DetourStopMark(net: uk.noammm.kav.data.Net?, stop: Int?, added: Boolean?) {
     Box {
         if (net != null && stop != null) StopGlyphOrPhoto(net, stop, null, thumb = 40.dp)
-        else StopGlyphOrPhoto(-1, null, thumb = 40.dp)
+        else StopGlyphOrPhoto(null, thumb = 40.dp)
         if (added != null) Box(
             Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(18.dp).clip(CircleShape)
                 .background(K.surface).padding(2.dp).clip(CircleShape).background(if (added) K.realtime else K.critical),
@@ -1165,14 +1165,14 @@ internal fun StopGlyphOrPhoto(
     kind: Mode = mode ?: Mode.BUS, opened: Boolean = false,
 ) {
     val seen = look ?: remember(net, stop) { StopLook(lookAt(net, stop), net.stopName(stop)) }
-    StopGlyphOrPhoto(-1, mode, thumb, mark, look = look, kind = kind, opened = opened, photo = seen)
+    StopGlyphOrPhoto(mode, thumb, mark, look = look, kind = kind, opened = opened, photo = seen)
 }
 
 // A station by its mode's mark; a stop by its photo from Street View (photo, where there's a place to look at), else
 // a tile that opens Street View (look), else by its mode (kind).
 @Composable
 internal fun StopGlyphOrPhoto(
-    stopId: Int, mode: Mode?, thumb: Dp = 40.dp, mark: Dp = 17.dp, resolving: Boolean = false, look: StopLook? = null,
+    mode: Mode?, thumb: Dp = 40.dp, mark: Dp = 17.dp, look: StopLook? = null,
     kind: Mode = mode ?: Mode.BUS, opened: Boolean = false, photo: StopLook? = look,
 ) {
     val asked = photo?.takeIf { mode == null && StopPhotos.enabled }

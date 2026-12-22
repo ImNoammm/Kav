@@ -37,19 +37,18 @@ fun whenLabel(t: Long, now: Long = System.currentTimeMillis() / 1000): String {
     }
 }
 
-// compact: the small size, for a card that's already inside another.
 @Composable
-fun LiveLocationButton(live: Boolean, tint: Color = K.realtime, compact: Boolean = false, onClick: () -> Unit) {
+fun LiveLocationButton(live: Boolean, tint: Color = K.realtime, onClick: () -> Unit) {
     Row(
-        Modifier.minimumInteractiveComponentSize().heightIn(min = if (compact) 40.dp else 48.dp).clip(K.capsule).background(K.fill)
+        Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp).clip(K.capsule).background(K.fill)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (compact) K.gap4 else K.gap5),
+            .padding(horizontal = K.gap4),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
-        LiveGlyph(if (live) tint else K.textTertiary, if (compact) 16.dp else 18.dp)
+        LiveGlyph(if (live) tint else K.textTertiary, 16.dp)
         Text(
-            T("Live location", "מיקום בזמן אמת"), style = if (compact) K.type.subhead else K.type.bodyStrong,
+            T("Live location", "מיקום בזמן אמת"), style = K.type.subhead,
             fontWeight = FontWeight.Medium, color = if (live) K.text else K.textSecondary, maxLines = 1,
         )
     }
@@ -74,7 +73,7 @@ fun LiveLocationScreen(
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(bottom = LocalBottomBarInset.current)) {
-        ScreenHeader(T("Live", "מיקום בזמן אמת"), "", back = onBack)
+        ScreenHeader(T("Live", "מיקום בזמן אמת"), back = onBack)
 
         Row(
             Modifier.fillMaxWidth().padding(horizontal = K.gap3, vertical = K.gap3),

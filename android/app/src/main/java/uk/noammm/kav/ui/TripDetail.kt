@@ -831,7 +831,7 @@ private fun StopRowDetail(
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         if (mode == Mode.BUS && streetView != null) {
-            StopGlyphOrPhoto(stopId, null, photo = StopLook(streetView, name))
+            StopGlyphOrPhoto(null, photo = StopLook(streetView, name))
             Spacer(Modifier.width(K.gap3))
         }
         Column(Modifier.weight(1f)) {
@@ -1032,7 +1032,7 @@ private fun BoardOption(
         }
         Spacer(Modifier.height(K.gap2))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
-            LiveLocationButton(bus != null, bus?.let { freshColour(freshnessOf(it.sampleUtc, now)) } ?: K.realtime, compact = true) {
+            LiveLocationButton(bus != null, bus?.let { freshColour(freshnessOf(it.sampleUtc, now)) } ?: K.realtime) {
                 onTrack((bus ?: timed)?.let { a ->
                     // Another train is another number: each run is a route of its own.
                     val number = a.vehicleId.substringAfterLast('_', "")

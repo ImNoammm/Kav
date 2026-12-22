@@ -1411,7 +1411,7 @@ private fun MarkedLines(
         val size = minOf(text.height, most)
         val mark = subcompose("mark") {
             StopGlyphOrPhoto(
-                stopId, mode?.takeUnless { it == Mode.BUS }, thumb = size.toDp(), mark = size.toDp(),
+                mode?.takeUnless { it == Mode.BUS }, thumb = size.toDp(), mark = size.toDp(),
                 opened = !uk.noammm.kav.data.KavPlan.isKav(stopId), photo = photo,
             )
         }.map { it.measure(Constraints.fixed(size, size)) }

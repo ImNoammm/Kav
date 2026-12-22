@@ -122,7 +122,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
 
     // What a plan may show, and what a trip does by itself. A trip's voice is on the navigation screen (Navigate.kt), its
     // link's choices in the Share sheet (ShareSheet.kt).
-    val offered = filtersOf(KavPlan.source)
+    val offered = ResultFilter.entries
     val ways = offered.count { it in model.filters }
     part(
         "trips",
@@ -245,7 +245,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         UpdateSection(model)
         Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
             AutomaticUpdates()
-            BackupSection(model)
+            BackupSection()
             HelpSection()
         }
         // With the page's other sections: its header on their line, its list on a card as theirs are.
@@ -278,7 +278,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         Column(Modifier.fillMaxSize().background(K.bg).verticalScroll(scroll)
             .padding(bottom = LocalBottomBarInset.current + K.gap8)) {
             if (open == null) {
-                ScreenHeader(T("Settings", "הגדרות"), "", back = onClose)
+                ScreenHeader(T("Settings", "הגדרות"), back = onClose)
                 // A new version waiting comes before everything else.
                 AnimatedVisibility(
                     waiting,
@@ -310,7 +310,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
                         headAdd?.let { KavIconButton(Icons.Rounded.Add, T("Add a source", "הוספת מקור"), it, floating = true, tint = K.text) }
                     } else if (open.id == "experimental") ScreenHeader(headTitle, back = headBack) {
                         KavIconButton(Icons.Rounded.Info, T("About experimental settings", "על ההגדרות הניסיוניות"), { experimentalInfo = true }, floating = true, tint = K.text)
-                    } else ScreenHeader(headTitle, "", back = headBack)
+                    } else ScreenHeader(headTitle, back = headBack)
                 }
                 Column(Modifier.padding(horizontal = K.gap1)) {
                     KavPart("settings.page.${open.id}", open.id to headTitle, about, inset = K.gap3) { Column(content = open.content) }
@@ -812,7 +812,7 @@ private fun MapTypeChoice(title: String, detail: String, selected: Boolean, onSe
 @Composable
 internal fun PlanChoices(model: KavModel) {
     val ctx = LocalContext.current
-    val offered = filtersOf(KavPlan.source)
+    val offered = ResultFilter.entries
     var startNow by remember { mutableStateOf(Prefs.beginTripsImmediately(ctx)) }
     var suggestBus by remember { mutableStateOf(OnBus.suggest(ctx)) }
     var walkTurns by remember { mutableStateOf(Prefs.walkTurnsOnCards(ctx)) }
@@ -2218,7 +2218,7 @@ internal fun MapLabelsRow(ctx: android.content.Context) {
 }
 
 @Composable
-private fun BackupSection(model: KavModel) {
+private fun BackupSection() {
     val ctx = LocalContext.current
     fun toast(s: String) = android.widget.Toast.makeText(ctx, s, android.widget.Toast.LENGTH_SHORT).show()
 

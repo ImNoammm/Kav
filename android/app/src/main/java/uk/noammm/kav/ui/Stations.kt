@@ -256,7 +256,7 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                 KavPart("stops.search", q, { org.json.JSONObject().put("query", q) }) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
                         KavField(q, { q = it }, T("Search stops", "חיפוש תחנות"), Modifier.fillMaxWidth(), search = true, floating = true)
-                        Box(Modifier.fillMaxWidth().panel(K.rCard)) { SelectOnMapRow(0.dp, framed = false) { onMap = true } }
+                        Box(Modifier.fillMaxWidth().panel(K.rCard)) { SelectOnMapRow { onMap = true } }
                     }
                 }
             }
@@ -641,7 +641,7 @@ private fun ExtStopBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Uni
         ScreenHeader(T("Departures", "יציאות"), back = onBack)
         Column(Modifier.padding(horizontal = K.gap4)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StopGlyphOrPhoto(-1, null, thumb = 56.dp, kind = modeOf(e?.mode ?: 3), opened = true, photo = null)
+                StopGlyphOrPhoto(null, thumb = 56.dp, kind = modeOf(e?.mode ?: 3), opened = true, photo = null)
                 Spacer(Modifier.width(K.gap3))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(e?.name ?: T("Stop", "תחנה"), style = K.type.headline)
@@ -1235,7 +1235,7 @@ private fun ExtStopListRow(stop: Int, distance: String?, first: Boolean, last: B
         entry?.second?.name ?: T("Stop", "תחנה"), Modifier.groupItem(first, last, inset = RowInset),
         subtitle = entry?.second?.code?.ifEmpty { null }?.let { T.ltr(it) },
         value = distance,
-        leading = { StopGlyphOrPhoto(-1, null, kind = modeOf(entry?.second?.mode ?: 3), photo = null) }, onClick = onClick,
+        leading = { StopGlyphOrPhoto(null, kind = modeOf(entry?.second?.mode ?: 3), photo = null) }, onClick = onClick,
         titleMaxLines = Int.MAX_VALUE,
     )
 }

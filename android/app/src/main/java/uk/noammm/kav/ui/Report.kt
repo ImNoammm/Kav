@@ -702,7 +702,7 @@ internal fun ReportScreen(report: ReportFor, onClose: () -> Unit) {
     BackHandler { if (!d.back()) onClose() }
     Box(Modifier.fillMaxSize().background(K.bg)) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader(T("Report", "דיווח"), T("to the ministry", "למשרד התחבורה"), back = { if (!d.back()) onClose() })
+            ScreenHeader(T("Report to the ministry", "דיווח למשרד התחבורה"), back = { if (!d.back()) onClose() })
             StepBar(d.step)
             AnimatedContent(
                 d.step, transitionSpec = { if (targetState > initialState) forward() else backward() },

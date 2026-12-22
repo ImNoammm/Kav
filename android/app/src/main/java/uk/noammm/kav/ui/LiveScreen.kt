@@ -752,7 +752,6 @@ private fun LiveScreenForSource(model: KavModel) {
                             if (KavLive.source.liveProvider.nearbyOnly) Text(T("Vehicles serving nearby stops", "כלי רכב המשרתים תחנות סמוכות"), style = K.type.caption, color = K.textSecondary)
                         }
                     },
-                    controls = {},
                 )
                 androidx.compose.animation.AnimatedVisibility(
                     visible = open != null,
@@ -962,7 +961,6 @@ private fun LiveMap(
     // A stop's reference, for a native extension's stop look (ext/NativeMap.kt).
     stopRef: (Transit.Stop) -> String?,
     status: @Composable () -> Unit,
-    controls: @Composable () -> Unit,
 ) {
     val reach = with(LocalDensity.current) { 22.dp.toPx() }
     // Marks closer than this on screen merge, and part again past the farther (LiveGroups).
@@ -1251,7 +1249,6 @@ private fun LiveMap(
         refitOnResize = false,
         extOn = "live", name = "Live",
         status = status,
-        controls = controls,
     )
 }
 
@@ -1717,7 +1714,7 @@ private fun LiveStopCard(
             val look = inNet?.let { (net, at) -> StopLook(lookAt(net, at), stopName(name)) }
                 ?: stop?.let { StopLook(StreetLook(it.lat to it.lon), stopName(name)) }
             inNet?.let { (net, at) -> StopGlyphOrPhoto(net, at, null, thumb = 44.dp, look = look, opened = true) }
-                ?: StopGlyphOrPhoto(stopId, null, thumb = 44.dp, look = look, opened = true)
+                ?: StopGlyphOrPhoto(null, thumb = 44.dp, look = look, opened = true)
             Column(Modifier.weight(1f)) {
                 Text(
                     stopName(name), style = K.type.headline,

@@ -300,8 +300,6 @@ fun KavChip(
 @Composable
 fun KavSegmented(
     options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier,
-    // A segment that can't be chosen right now: greyed and not tappable, with the reason said beside the control.
-    enabled: (Int) -> Boolean = { true },
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -332,14 +330,13 @@ fun KavSegmented(
                 Box(
                     Modifier.width(widths.getOrElse(i) { 0.dp }).fillMaxHeight().clip(K.capsule)
                         .semantics { this.selected = i == selected }
-                        .clickable(enabled = enabled(i), role = Role.Tab) { onSelect(i) },
+                        .clickable(role = Role.Tab) { onSelect(i) },
                     contentAlignment = Alignment.Center,
                 ) {
                     val ink by animateColorAsState(
                         when {
                             i == selected -> if (thumb != null) thumb.ink ?: K.text else K.onAccent
-                            enabled(i) -> K.textSecondary
-                            else -> K.textTertiary
+                            else -> K.textSecondary
                         },
                         tween(150), label = "segmentInk",
                     )
@@ -372,25 +369,19 @@ class ListGroupScope {
 }
 
 // Rows that belong together, on one card: the card's own shade, a hairline round it and between its rows, inset to
-// where their text starts. The header and the footer sit outside it.
+// where their text starts.
 @Composable
 fun ListGroup(
     modifier: Modifier = Modifier,
-    header: String? = null,
-    footer: String? = null,
     inset: Dp = K.gap4,
     content: ListGroupScope.() -> Unit,
 ) {
     val rows = ListGroupScope().apply(content).rows
-    Column(modifier.fillMaxWidth()) {
-        header?.let { SectionHeader(it) }
-        Column(Modifier.fillMaxWidth().panel(K.rCard)) {
-            rows.forEachIndexed { i, row ->
-                if (i > 0) Separator(inset)
-                row()
-            }
+    Column(modifier.fillMaxWidth().panel(K.rCard)) {
+        rows.forEachIndexed { i, row ->
+            if (i > 0) Separator(inset)
+            row()
         }
-        footer?.let { NoteCard(it, Modifier.padding(top = K.gap2)) }
     }
 }
 

@@ -45,9 +45,6 @@ object MapFile {
         else -> openFreeMap.getValue(t)
     }
 
-    // The map types drawn from a pack.
-    fun typesOf(pack: MapPack) = Type.entries.filter { provider(it).let { p -> p.usesPack && p.pack === pack } }
-
     fun credit(t: Type = type) = provider(t).credit
 
     fun init(ctx: Context) {

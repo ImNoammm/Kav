@@ -293,10 +293,10 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
         carryStill = true)
 }
 
-// One still picture of a map, w x h dp at scale pixels to a dp, drawn off screen (MapSnapshotter), with where the points
-// given fall on it in dp. With its places' names where it can be drawn with them, else without (ShareSheet's labelled).
+// One still picture of a map, w x h dp at scale pixels to a dp, drawn off screen (MapSnapshotter), with its places'
+// names where it can be drawn with them, else without (ShareSheet's labelled).
 internal suspend fun snapshot(ctx: Context, style: (named: Boolean) -> String, camera: CameraPosition, w: Int, h: Int,
-    scale: Float, points: List<Pair<Double, Double>> = emptyList(), wait: Long = 10_000): Pair<ImageBitmap, List<Offset>>? {
+    scale: Float, wait: Long): ImageBitmap? {
     for (named in listOf(true, false)) {
         val options = MapSnapshotter.Options(w, h)
             .withPixelRatio(scale)
@@ -305,14 +305,11 @@ internal suspend fun snapshot(ctx: Context, style: (named: Boolean) -> String, c
             .withLogo(false)
             .withAttribution(false)
         return withTimeoutOrNull(wait) {
-            suspendCancellableCoroutine<Pair<ImageBitmap, List<Offset>>?> { done ->
+            suspendCancellableCoroutine<ImageBitmap?> { done ->
                 val snapshotter = MapSnapshotter(ctx, options)
                 // A timeout cancels from its own thread, and MapSnapshotter is only to be touched on the main thread.
                 done.invokeOnCancellation { android.os.Handler(android.os.Looper.getMainLooper()).post { snapshotter.cancel() } }
-                snapshotter.start({ s ->
-                    val at = points.map { p -> s.pixelForLatLng(LatLng(p.first, p.second)).let { Offset(it.x / scale, it.y / scale) } }
-                    done.resume(s.bitmap.asImageBitmap() to at)
-                }, { done.resume(null) })
+                snapshotter.start({ s -> done.resume(s.bitmap.asImageBitmap()) }, { done.resume(null) })
             }
         } ?: continue
     }
@@ -339,7 +336,7 @@ internal object MapPreviews {
         uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
         val map = MapFile.styleJson(ctx, type, look, MapFile.labels)
         val camera = CameraPosition.Builder().target(LatLng(32.0756, 34.7752)).zoom(15.3).build()
-        val image = snapshot(ctx, { named -> RouteShots.labelled(map, rtl, named) }, camera, w, h, scale, wait = 20_000)?.first ?: return null
+        val image = snapshot(ctx, { named -> RouteShots.labelled(map, rtl, named) }, camera, w, h, scale, wait = 20_000) ?: return null
         withContext(Dispatchers.IO) {
             runCatching { file(ctx, key).outputStream().use { image.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
         }

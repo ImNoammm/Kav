@@ -45,15 +45,3 @@ fun Chip(text: String, lit: Boolean, modifier: Modifier = Modifier, onClick: () 
 fun Note(text: String, modifier: Modifier = Modifier, color: Color = K.textSecondary) {
     Text(text, style = K.type.subhead, color = color, modifier = modifier)
 }
-
-// A screen's header with its title in two parts, read as one: a tab's big and at the start, a pushed screen's beside
-// Back. onSettings: the settings button, at the end.
-@Composable
-fun ScreenHeader(
-    plain: String, accent: String, onSettings: (() -> Unit)? = null, back: (() -> Unit)? = null,
-    badge: Boolean = false,
-) {
-    ScreenHeader("$plain $accent".trim(), back = back) {
-        if (onSettings != null) SettingsButton(badge, onSettings)
-    }
-}

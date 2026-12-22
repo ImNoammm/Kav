@@ -294,7 +294,7 @@ private fun PageDots(count: Int, pager: androidx.compose.foundation.pager.PagerS
 }
 
 // A row of the card, the same on both pages: a 40 dp tile, a title over one line (the route's steps on a shared
-// baseline, or how far the station is), a value and a chevron. The line keeps gap1 under it as the title keeps room over
+// baseline, or how far the station is) and a chevron. The line keeps gap1 under it as the title keeps room over
 // its capitals, so both sit evenly between the hairlines, and the row is as tall as a list row with a subtitle.
 @Composable
 internal fun SuggestionRow(
@@ -302,7 +302,6 @@ internal fun SuggestionRow(
     clickLabel: String,
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
-    value: (@Composable () -> Unit)? = null,
     line: @Composable () -> Unit,
 ) {
     Row(
@@ -317,7 +316,6 @@ internal fun SuggestionRow(
             Text(title, style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Box(Modifier.padding(top = 2.dp).fillMaxWidth().heightIn(min = plateHeight()), contentAlignment = Alignment.CenterStart) { line() }
         }
-        value?.invoke()
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(20.dp))
     }
 }

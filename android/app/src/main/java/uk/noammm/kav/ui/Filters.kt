@@ -4,8 +4,6 @@ import uk.noammm.kav.data.Source
 import uk.noammm.kav.data.Transit
 
 // What a planner can bring: every planner Kav has today plans every kind of route.
-fun filtersOf(planner: Source): List<ResultFilter> = ResultFilter.entries
-
 enum class ResultFilter {
     BUS, TRAIN, LIGHT_RAIL, CARMELIT_RAKAVLIT, SHUTTLE, TAXI, BIKE, WALK;
 
