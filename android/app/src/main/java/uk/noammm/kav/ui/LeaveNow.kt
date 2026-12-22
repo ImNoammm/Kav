@@ -8,8 +8,11 @@ import uk.noammm.kav.data.Transit
 internal const val LEAVE_MARGIN_S = 60
 internal const val LEAVE_MARGIN_MOST_S = 240
 
-// When to leave: a route that begins with a walk to its first ride. The walk, the ride it goes to and the margin.
-internal class LeavePlan(val ride: Transit.Leg, val wait: Transit.Leg?, val legIndex: Int, val walkS: Int, val marginS: Int)
+// When to leave: a route that begins with a walk to its first ride. The walk, the ride it goes to, the margin and when the
+// plan has the rider at the stop (reach).
+internal class LeavePlan(
+    val ride: Transit.Leg, val wait: Transit.Leg?, val legIndex: Int, val walkS: Int, val marginS: Int, val reach: Long,
+)
 
 // Null when the route doesn't begin with a walk of a minute or more to a ride. The walk is its legs' seconds, those
 // inside a station (pathway) too.
@@ -20,8 +23,9 @@ internal fun leavePlan(trip: Transit.Itinerary): LeavePlan? {
     if (before.any { it.kind != Transit.LegKind.WALK && it.kind != Transit.LegKind.WAIT }) return null
     val walkS = before.filter { it.kind == Transit.LegKind.WALK }.sumOf { (it.arr - it.dep).toInt() }
     if (walkS < 60) return null
-    val margin = (trip.legs[i].dep - before.first().dep - walkS).coerceIn(LEAVE_MARGIN_S.toLong(), LEAVE_MARGIN_MOST_S.toLong()).toInt()
-    return LeavePlan(trip.legs[i], before.last().takeIf { it.kind == Transit.LegKind.WAIT }, i, walkS, margin)
+    val reach = before.first().dep + walkS
+    val margin = (trip.legs[i].dep - reach).coerceIn(LEAVE_MARGIN_S.toLong(), LEAVE_MARGIN_MOST_S.toLong()).toInt()
+    return LeavePlan(trip.legs[i], before.last().takeIf { it.kind == Transit.LegKind.WAIT }, i, walkS, margin, reach)
 }
 
 // When the bus leaves the first stop: its live time where the planner has one, else the plan's.
@@ -32,9 +36,11 @@ internal fun boardsAt(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>):
 
 // The bus to set off for and when it leaves the stop: of the lines the route's card names, the soonest one the walk still
 // makes, live where known, as a 12 coming before the plan's own line was left out (Noam, 14 Dec 2026); of the line the
-// rider picked, once they have. A route leaving over an hour from now, whose card lists the buses around its own, goes by
-// its own, as does one with none left to make. asked: the time a search leaving at a time was for, no bus before it
-// (cardDepartures).
+// rider picked, once they have. Never one the card leaves out (cardDepartures), gone by the time the plan has the rider
+// at the stop: a card said to leave now for a stop two minutes away and listed buses in 9 and 11 minutes, and leaving
+// for the bus before them mostly only made the trip longer. A route leaving over an hour from now, whose card lists the
+// buses around its own, goes by its own, as does one with none left to make. asked: the time a search leaving at a time
+// was for, no bus before it (cardDepartures).
 internal fun boarding(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, asked: Long = 0): Pair<Transit.Leg, Long> {
     val pick = chosen[p.legIndex]
     val own = boardingChoice(p.ride, p.wait, pick ?: 0).first
@@ -43,7 +49,7 @@ internal fun boarding(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>, 
     val options = if (pick != null) listOf(boardingChoice(p.ride, p.wait, pick)) else Transit.boardingOptions(p.ride, p.wait)
     val times = options.map { (ride, wait) ->
         r.departures(ride, wait, now)
-            .filter { it.state != Transit.TimeState.CANCELED && (it.tripId == ride.tripId || it.timeUtc >= asked - 60) }
+            .filter { it.state != Transit.TimeState.CANCELED && (it.tripId == ride.tripId || it.timeUtc >= maxOf(asked - 60, p.reach - 30)) }
             .map { it.timeUtc }
     }
     val (i, at) = soonestMade(times, p.walkS, now) ?: return own to ownAt
