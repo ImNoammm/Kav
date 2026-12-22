@@ -100,6 +100,8 @@ internal object NextBuses {
     // When the first of them goes, to be drawn again without it; null with none.
     fun nextRedraw(deps: List<Dep>, now: Long): Long? = due(deps, now).firstOrNull()?.let { it.at + 60 }
 
+    private val HALF = Regex(" [AP]M")
+
     // What the widget shows: the stop's name, its departures with their clock times, and when they were fetched, or that
     // they are the timetable's because the server couldn't be reached. got null: nothing fetched (saved: a stop to show).
     fun content(got: Got?, saved: Boolean, now: Long, clock: (Long) -> String): Pair<Widgets.Content, List<Boolean>> {
@@ -110,7 +112,8 @@ internal object NextBuses {
         }
         val shown = due(got.deps, now)
         val rows = shown.map { d ->
-            Widgets.Row(d.to, null, clock(d.at), if (d.line.isBlank()) "train" else null, d.line.ifBlank { null }, null)
+            // Within the next two hours, so no AM or PM: where to needs its room.
+            Widgets.Row(d.to, null, clock(d.at).replace(HALF, ""), if (d.line.isBlank()) "train" else null, d.line.ifBlank { null }, null)
         }
         val note = if (got.reached) T("Updated ${clock(got.at)}", "עודכן ב-${clock(got.at)}")
             else T("No connection · timetable", "אין חיבור · לוח זמנים")
