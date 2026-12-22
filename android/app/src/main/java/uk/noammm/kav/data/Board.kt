@@ -65,19 +65,9 @@ fun Net.cutShort(st: Int, ends: (String) -> Boolean): String? {
     return (st + 1 until tripStart[t + 1]).firstOrNull { ends(name[stStop[it]]) }?.let { name[stStop[it]] }
 }
 
-// What a live source says of a station's trains today: the timetable's trains it has running, where those end early,
-// and which it has cancelled, until when (seconds from the board's midnight) it would list any other,
-// -1 when it can't say, and around when it lists trains that fit no row, where nothing is said. named: from Kav's
-// server, the number and platform of each train not yet out, which the timetable keeps without either.
-class TrainsToday(
-    val running: Set<Int> = emptySet(), val cancelled: Set<Int> = emptySet(), val until: Int = -1,
-    val unsure: List<IntRange> = emptyList(), val ends: Map<Int, String> = emptyMap(),
-    val named: Map<Int, TrainName> = emptyMap(),
-) {
-    // A train row it has cancelled, or would list but doesn't: not running today, as works or a holiday can have it.
-    fun missing(net: Net, trip: Int, dep: Int) = net.rType[net.tripRoute[trip]] == 2 && trip !in running &&
-        (trip in cancelled || dep <= until && unsure.none { dep in it })
-}
+// What the live times say of a station's trains today: where those of the timetable's that end early end, and the number
+// and platform of each train not yet out (named), which the timetable keeps without either.
+class TrainsToday(val ends: Map<Int, String> = emptyMap(), val named: Map<Int, TrainName> = emptyMap())
 
 // A train's number and the platform it leaves a station from. Blank where the live
 // source hasn't given one.

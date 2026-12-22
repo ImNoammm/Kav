@@ -853,8 +853,7 @@ object KavLive {
         { name -> dest.isNotEmpty() && (name.startsWith(dest) || dest.startsWith(name)) }
 
     // The ministry's trains at a station not yet out that end early, and their numbers and platforms, on the board's
-    // rows (boardTimes places those under way). Only what it lists counts: its answers can leave out a train that runs,
-    // so none is said not to.
+    // rows (boardTimes places those under way). Only what it lists counts: its answers can leave out a train that runs.
     fun trainsToday(net: Net, stop: Int, board: Board, now: Long): TrainsToday {
         val midnight = now - secondOfDay(now)
         val ends = HashMap<Int, String>()

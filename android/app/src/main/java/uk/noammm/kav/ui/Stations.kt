@@ -685,7 +685,7 @@ private fun ExtStopBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Uni
                     -1, line?.number?.ifEmpty { null } ?: d.route.take(6), line?.mode ?: e?.mode ?: 3, -1,
                     d.headsign.ifEmpty { line?.name.orEmpty() }, d.platform, soon ?: hhmm(shown),
                     if (d.estimatedS > 0) uk.noammm.kav.data.Transit.Departure(-1, d.scheduledS, rtUtc = d.estimatedS, givenUtc = System.currentTimeMillis() / 1000) else null,
-                    null, false, tomorrow = soon == null && shown >= 86_400, opens = false, key = "x:${d.route}:${d.trip}:${d.scheduledS}",
+                    tomorrow = soon == null && shown >= 86_400, opens = false, key = "x:${d.route}:${d.trip}:${d.scheduledS}",
                 )
             }
         }
@@ -742,10 +742,10 @@ private fun BoardSkeletonRow(modifier: Modifier) {
 
 // A board row as it's shown, worked out before it's drawn so every row can share one width per column. opens: whether a
 // tap opens its line, which one of a live bus or train the timetable has no trip for does only when the stop has a line
-// of its number (ownRoute). note: why a train isn't coming. line: the provider's line a provider's departure opens.
+// of its number (ownRoute). line: the provider's line a provider's departure opens.
 private class BoardLine(
     val route: Int, val label: String?, val type: Int, val agency: Int, val to: String, val platform: String,
-    val time: String, val live: Transit.Departure?, val note: String?, val cancelled: Boolean, val tomorrow: Boolean,
+    val time: String, val live: Transit.Departure?, val tomorrow: Boolean,
     val opens: Boolean, val key: String, val line: Schedules.Line? = null, val bus: LiveAt? = null,
 )
 
@@ -781,7 +781,7 @@ private fun boardLine(net: Net, stop: Int, row: BoardRow, live: List<LiveAt>, tr
         val at = row.liveAt
         return BoardLine(
             -1, d.number, d.line.type, -1, net.shown(at?.to ?: d.to), at?.platform?.ifEmpty { null } ?: d.platform, time,
-            at?.dep, null, false, tomorrow, opens = true, key = "dep:${d.number}:${row.dep}", line = d.line, bus = at,
+            at?.dep, tomorrow, opens = true, key = "dep:${d.number}:${row.dep}", line = d.line, bus = at,
         )
     }
     // Beside a provider's departures, also a live bus on the week's trip that none of them is. It opens its line, the
@@ -790,7 +790,7 @@ private fun boardLine(net: Net, stop: Int, row: BoardRow, live: List<LiveAt>, tr
         val route = if (row.line == null) ownRoute(net, stop, own) else -1
         return BoardLine(
             route, own.number, own.type, own.agency, net.shown(own.to ?: own.trip.takeIf { it >= 0 }?.let { net.name[net.tripLast(it)] }.orEmpty()),
-            own.platform, time, own.dep, null, false, tomorrow, opens = route >= 0 || row.line != null,
+            own.platform, time, own.dep, tomorrow, opens = route >= 0 || row.line != null,
             key = "own:${own.number}:${own.dep.tripId}:${own.static}", line = row.line, bus = own,
         )
     }
@@ -798,15 +798,10 @@ private fun boardLine(net: Net, stop: Int, row: BoardRow, live: List<LiveAt>, tr
     val route = net.tripRoute[t]
     val at = live.at(net, t, dep)
     val train = if (net.rType[route] == 2) at?.let { TrainName.of(it.number, it.platform) } ?: trains.named[t] else null
-    // A train the live source would list but doesn't, or has cancelled: the week's timetable has it, today hasn't.
-    val gone = at == null && trains.missing(net, t, dep)
-    val cancelled = gone && t in trains.cancelled
     return BoardLine(
         route, train?.number, net.rType.getOrElse(route) { 3 }, -1,
-        net.shown(at?.to ?: trains.ends[t] ?: net.name[net.tripLast(t)]), if (gone) "" else train?.platform.orEmpty(),
-        time, at?.dep,
-        if (!gone) null else if (cancelled) T("Canceled", "בוטלה") else T("Not running today", "לא פועלת היום"),
-        cancelled, tomorrow, opens = true, key = if (shared) "dep:${net.rShort.getOrElse(route) { "" }}:$dep" else "$c:$dep", bus = at,
+        net.shown(at?.to ?: trains.ends[t] ?: net.name[net.tripLast(t)]), train?.platform.orEmpty(),
+        time, at?.dep, tomorrow, opens = true, key = if (shared) "dep:${net.rShort.getOrElse(route) { "" }}:$dep" else "$c:$dep", bus = at,
     )
 }
 
@@ -868,12 +863,7 @@ private fun BoardLineRow(net: Net, l: BoardLine, columns: BoardColumns, modifier
         horizontalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
         LineBadge(net, l.route, Modifier.widthIn(min = columns.plate), label = l.label, type = l.type, agency = l.agency, operator = l.line?.operator)
-        Column(Modifier.weight(1f)) {
-            Text(
-                l.to, style = K.type.body, color = if (l.note != null) K.textTertiary else K.text,
-            )
-            l.note?.let { Text(it, style = K.type.subhead, color = if (l.cancelled) K.critical else K.textSecondary) }
-        }
+        Text(l.to, style = K.type.body, color = K.text, modifier = Modifier.weight(1f))
         // Platforms share one width, so they line up; a row without one gives its destination the room.
         if (l.platform.isNotEmpty()) Text(
             platformLabel(l.platform), style = K.type.caption, color = K.text, maxLines = 1, textAlign = TextAlign.Center,
@@ -891,8 +881,7 @@ private fun BoardLineRow(net: Net, l: BoardLine, columns: BoardColumns, modifier
             Spacer(Modifier.width(4.dp))
             LiveText(
                 l.time, style = K.type.bodyStrong.tabular, maxLines = 1,
-                color = when { l.note != null -> K.textTertiary; l.live != null -> depColour(l.live); else -> K.scheduled },
-                textDecoration = if (l.note != null) TextDecoration.LineThrough else null,
+                color = if (l.live != null) depColour(l.live) else K.scheduled,
             )
         }
     }
@@ -1058,12 +1047,12 @@ internal suspend fun boardJson(
 }
 
 // A departure as an extension is told it: its line, where it goes, its mode and platform, its timetable time and live
-// time (null with none) in seconds since 1970, whether it's canceled, and the live bus it is (null with none): its key,
+// time (null with none) in seconds since 1970, "cancelled" (always false: no source of Kav's says it), and the live bus it is (null with none): its key,
 // as Kav.vehicles gives it, and where it last said it was (lat, lon, bearing, speed, at), when it did.
 private fun departureJson(net: Net, l: BoardLine, row: BoardRow, base: Long): org.json.JSONObject = org.json.JSONObject()
     .put("line", l.label?.ifBlank { null } ?: net.rShort.getOrElse(l.route) { "" }).put("to", l.to)
     .put("mode", l.type).put("platform", l.platform).put("at", base + row.dep)
-    .put("live", if (l.live?.live == true) base + row.shown else org.json.JSONObject.NULL).put("cancelled", l.cancelled)
+    .put("live", if (l.live?.live == true) base + row.shown else org.json.JSONObject.NULL).put("cancelled", false)
     .put("vehicle", l.bus?.takeIf { it.key.isNotEmpty() }?.let { b ->
         org.json.JSONObject().put("key", b.key).apply {
             b.spot?.let { put("lat", it.lat).put("lon", it.lon).put("bearing", it.bearing).put("speed", it.speed).put("at", it.at) }

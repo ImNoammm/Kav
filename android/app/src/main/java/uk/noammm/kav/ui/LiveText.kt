@@ -36,7 +36,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -87,12 +86,11 @@ fun LiveText(
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified,
     fontWeight: FontWeight? = null,
-    textDecoration: TextDecoration? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
 ) = LiveText(
     // The colour is part of the text, so a new one eases in with the rest of a change.
-    AnnotatedString(text, SpanStyle(color = color, fontWeight = fontWeight, textDecoration = textDecoration)),
+    AnnotatedString(text, SpanStyle(color = color, fontWeight = fontWeight)),
     modifier, style, maxLines, overflow,
 )
 
