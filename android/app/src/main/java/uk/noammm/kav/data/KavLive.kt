@@ -1183,8 +1183,10 @@ object KavLive {
     // The plan's own bus among those due at its stop, by when the timetable has it there: Kav's timetable, else the
     // ministry's own time from before it set out. Failing that (a trip Kav's timetable lacks, trains mostly, or a plan
     // whose time is the planner's predicted one, read before Kav's timetable had loaded) it goes by its live time against
-    // the plan's, which counts the delay expected.
-    internal fun chooseBus(same: List<Due>, planned: Int, slack: Int, dep: Long, scheduled: (Due) -> Int?): Due? {
+    // the plan's, which counts the delay expected. Times of day alone took last night's 00:09 for tonight's, which the stop
+    // lists too: a bus due half a day or more from the plan's time is another day's.
+    internal fun chooseBus(all: List<Due>, planned: Int, slack: Int, dep: Long, scheduled: (Due) -> Int?): Due? {
+        val same = all.filter { it.expected <= 0 || abs(it.expected - dep) < 43_200 }
         fun gap(d: Due) = (scheduled(d) ?: d.aimed.takeIf { it > 0 }?.let(::secondOfDay))
             ?.let { abs(Math.floorMod(it - planned + 43_200, 86_400) - 43_200) }
         val timed = same.mapNotNull { d -> gap(d)?.let { d to it } }
