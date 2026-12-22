@@ -576,16 +576,10 @@ internal object PayOffAsk {
 internal fun PayOffAskHost() {
     if (!PayOffAsk.open) return
     val ctx = LocalContext.current
-    BottomSheet({ PayOffAsk.open = false }) { close ->
-        Text(T("Turn off paying?", "לכבות את התשלום?"), style = K.type.title, color = K.text)
-        Spacer(Modifier.height(K.gap2))
-        Text(T("Your tickets and ride history on this phone are deleted.", "הכרטיסים והיסטוריית הנסיעות בטלפון הזה נמחקים."),
-            style = K.type.body, color = K.textSecondary)
-        Spacer(Modifier.height(K.gap4))
-        KavButton(T("Turn off", "כיבוי"), onClick = { close { PayOffAsk.open = false; PayMode.turnOff(ctx) } }, style = ButtonStyle.Destructive, wide = true)
-        Spacer(Modifier.height(K.gap2))
-        KavButton(T("Cancel", "ביטול"), onClick = { close { PayOffAsk.open = false } }, style = ButtonStyle.Secondary, wide = true)
-    }
+    AskPopup(T("Turn off paying?", "לכבות את התשלום?"),
+        T("Your tickets and ride history on this phone are deleted.", "הכרטיסים והיסטוריית הנסיעות בטלפון הזה נמחקים."),
+        T("Turn off", "כיבוי"), { PayOffAsk.open = false; PayMode.turnOff(ctx) },
+        T("Cancel", "ביטול"), { PayOffAsk.open = false }, ends = true)
 }
 
 // Setup's paying step: the same switch, with the same popup.
@@ -659,14 +653,8 @@ internal fun PayingSettings() {
         }
     }
     RavPassUpdatedLine(home = false)
-    if (clearing) PageSheet({ clearing = false }) { close ->
-        Text(T("Clear the ride history?", "למחוק את היסטוריית הנסיעות?"), style = K.type.title, color = K.text)
-        Spacer(Modifier.height(K.gap4))
-        KavButton(T("Clear", "מחיקה"), onClick = { close { clearing = false; TicketStore.clearHistory(ctx) } },
-            style = ButtonStyle.Destructive, wide = true)
-        Spacer(Modifier.height(K.gap2))
-        KavButton(T("Cancel", "ביטול"), onClick = { close { clearing = false } }, style = ButtonStyle.Secondary, wide = true)
-    }
+    if (clearing) AskPopup(T("Clear the ride history?", "למחוק את היסטוריית הנסיעות?"), null,
+        T("Clear", "מחיקה"), { clearing = false; TicketStore.clearHistory(ctx) }, T("Cancel", "ביטול"), { clearing = false }, ends = true)
 }
 
 // A sheet from inside a scrolling Settings page: over the whole screen, as FareProfileChoice's.

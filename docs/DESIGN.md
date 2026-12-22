@@ -468,7 +468,7 @@ Each job has one component. Use it; don't build a second.
 | An explanation | `InfoHeader`, `ListRow(info = ...)` |
 | A note that must be seen | `NoteCard` |
 | A text field | `KavField` |
-| A sheet, a popup | `BottomSheet`, `Popup` |
+| A sheet, a popup, a question | `BottomSheet`, `Popup`, `AskPopup` |
 | A line's number | `LineBadge` / `LinePlateBadge` |
 | A stop's or a place's picture | `StopGlyphOrPhoto`, `PlaceGlyphOrPhoto` |
 | Loading | `LoadingPulse`, `LoadingBlock`, `LoadingScreen`, `Spinner`, `DownloadBar` |
@@ -586,8 +586,12 @@ everything and never left to stutter.
 
 ## 13. Sheets, popups and messages
 
-- A choice or a detail from the screen the rider is on: `BottomSheet` with a `SheetHeader`. A question that needs an
-  answer: `Popup`. A whole flow: a screen that slides over the tabs (`modalIn()`).
+- A choice or a detail from the screen the rider is on: `BottomSheet` with a `SheetHeader`. A whole flow: a screen that
+  slides over the tabs (`modalIn()`).
+- A question Kav must have answered before it goes on (end the trip, delete the history, pay without a location) is a
+  popup in the middle, never a sheet: `AskPopup`. Its title is the question, one line under it says what the answer
+  does, and it has two answers: the way out at the start, the one that does it at the end, `Destructive` where that ends
+  or deletes something. Answers too long to stand side by side are one above the other, the main one on top.
 - A sheet or a popup is never taller than the screen and never under the status bar. Its buttons stay in view while
   the rest scrolls.
 - Text follows 2.2: a title and at most three one-sentence lines. Details are a link.

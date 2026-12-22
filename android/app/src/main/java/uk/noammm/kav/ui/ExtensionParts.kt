@@ -411,6 +411,29 @@ internal fun Popup(onDismiss: () -> Unit, buttons: @Composable () -> Unit, conte
     }
 }
 
+// A question (docs/DESIGN.md, 13): what it asks, a line of what the answer does, and two answers side by side, the way
+// out at the start. Two whose words don't fit so are one above the other, the main one on top (stacked). ends: the
+// answer ends or deletes something.
+@Composable
+internal fun AskPopup(
+    title: String, body: String?, yes: String, onYes: () -> Unit, no: String, onNo: () -> Unit,
+    onDismiss: () -> Unit = onNo, ends: Boolean = false, stacked: Boolean = false,
+) {
+    val style = if (ends) ButtonStyle.Destructive else ButtonStyle.Primary
+    Popup(onDismiss, {
+        if (stacked) Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+            KavButton(yes, onYes, style = style, wide = true)
+            KavButton(no, onNo, style = ButtonStyle.Secondary, wide = true)
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+            KavButton(no, onNo, Modifier.weight(1f), style = ButtonStyle.Secondary)
+            KavButton(yes, onYes, Modifier.weight(1f), style = style)
+        }
+    }) {
+        Text(title, style = K.type.title)
+        body?.let { Text(it, style = K.type.subhead) }
+    }
+}
+
 // The mark of what an extension mostly is, for its tile in a source's list: from the capabilities its listing names and
 // what its manifest says it adds.
 internal fun listingIcon(capabilities: List<String>): ImageVector = when {

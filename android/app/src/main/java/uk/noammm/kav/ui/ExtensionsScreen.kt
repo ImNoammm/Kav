@@ -1124,23 +1124,6 @@ private fun addsRows(hub: Hub, i: Registry.Installed): ListGroupScope.() -> Unit
     }
 }
 
-@Composable
-private fun Confirm(title: String, body: String, yes: String, dismiss: () -> Unit, onYes: () -> Unit) {
-    Dialog(onDismissRequest = dismiss) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.surface1).padding(K.gap5),
-            verticalArrangement = Arrangement.spacedBy(K.gap4),
-        ) {
-            Text(title, style = K.type.title)
-            Text(body, style = K.type.subhead)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
-                KavButton(T("Cancel", "ביטול"), dismiss, Modifier.weight(1f), style = ButtonStyle.Secondary)
-                KavButton(yes, { dismiss(); onYes() }, Modifier.weight(1f), style = ButtonStyle.Destructive)
-            }
-        }
-    }
-}
-
 // Its log, a row that opens: when, and the line its code wrote or which part of it failed.
 @Composable
 private fun LogPart(log: List<org.json.JSONObject>) {
@@ -1172,17 +1155,15 @@ private fun TokenLine() = Text(
 @Composable
 private fun TokenDialog(dismiss: () -> Unit, onSave: (String) -> Unit) {
     var token by remember { mutableStateOf("") }
-    Dialog(onDismissRequest = dismiss) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.surface1).padding(K.gap5),
-            verticalArrangement = Arrangement.spacedBy(K.gap3),
-        ) {
-            Text(T("New GitHub token", "טוקן חדש של GitHub"), style = K.type.title)
-            KavField(token, { token = it }, T("GitHub token", "טוקן של GitHub"), Modifier.fillMaxWidth(), autoFocus = true, secret = true)
-            TokenLine()
-            KavButton(T("Save", "שמירה"), { onSave(token) }, Modifier.fillMaxWidth(), enabled = token.isNotBlank())
-            KavButton(T("Cancel", "ביטול"), dismiss, Modifier.fillMaxWidth(), style = ButtonStyle.Plain)
+    Popup(dismiss, {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+            KavButton(T("Cancel", "ביטול"), dismiss, Modifier.weight(1f), style = ButtonStyle.Secondary)
+            KavButton(T("Save", "שמירה"), { onSave(token) }, Modifier.weight(1f), enabled = token.isNotBlank())
         }
+    }) {
+        Text(T("New GitHub token", "טוקן חדש של GitHub"), style = K.type.title)
+        KavField(token, { token = it }, T("GitHub token", "טוקן של GitHub"), Modifier.fillMaxWidth(), autoFocus = true, secret = true)
+        TokenLine()
     }
 }
 
@@ -1190,18 +1171,10 @@ private fun TokenDialog(dismiss: () -> Unit, onSave: (String) -> Unit) {
 @Composable
 private fun RemoveSourceDialog(hub: Hub, s: Hub.Source, dismiss: () -> Unit, onRemove: () -> Unit) {
     val from = hub.extensions(s).size
-    Dialog(onDismissRequest = dismiss) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.surface1).padding(K.gap5),
-            verticalArrangement = Arrangement.spacedBy(K.gap3),
-        ) {
-            Text(T("Remove ${named(s.name)}?", "להסיר את ${named(s.name)}?"), style = K.type.title)
-            if (from > 0) Text(if (from == 1) T("The extension from this source goes too, settings included.", "גם התוסף מהמקור הזה יוסר, כולל ההגדרות.")
-                else T("The $from extensions from this source go too, settings included.", "גם $from התוספים מהמקור הזה יוסרו, כולל ההגדרות."), style = K.type.subhead)
-            KavButton(T("Remove", "הסרה"), { dismiss(); onRemove() }, Modifier.fillMaxWidth(), style = ButtonStyle.Destructive)
-            KavButton(T("Cancel", "ביטול"), dismiss, Modifier.fillMaxWidth(), style = ButtonStyle.Plain)
-        }
-    }
+    AskPopup(T("Remove ${named(s.name)}?", "להסיר את ${named(s.name)}?"),
+        if (from == 0) null else if (from == 1) T("The extension from this source goes too, settings included.", "גם התוסף מהמקור הזה יוסר, כולל ההגדרות.")
+            else T("The $from extensions from this source go too, settings included.", "גם $from התוספים מהמקור הזה יוסרו, כולל ההגדרות."),
+        T("Remove", "הסרה"), { dismiss(); onRemove() }, T("Cancel", "ביטול"), dismiss, ends = true)
 }
 
 // Kav's bottom sheet in a window of its own: the sheets here open from inside Settings' scrolling page, where a sheet

@@ -768,10 +768,18 @@ fun NavigateScreen(
                 }
                 }
             }
-            if (confirmEnd) StartDialog(onDismissRequest = { confirmEnd = false }) { Column(Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5), verticalArrangement = Arrangement.spacedBy(K.gap4)) { Text(T("End the trip?", "לסיים את הנסיעה?"), style = K.type.title); Text(T("The route won't be kept.", "המסלול לא יישמר."), style = K.type.subhead); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) { KavButton(T("Keep going", "להמשיך"), { confirmEnd = false }, Modifier.weight(1f).heightIn(min = 52.dp), style = ButtonStyle.Secondary); KavButton(T("End trip", "סיום נסיעה"), { confirmEnd = false; stopNow() }, Modifier.weight(1f).heightIn(min = 52.dp)) } } }
+            if (confirmEnd) AskPopup(T("End the trip?", "לסיים את הנסיעה?"), T("The route won't be kept.", "המסלול לא יישמר."),
+                T("End trip", "סיום נסיעה"), { confirmEnd = false; stopNow() }, T("Keep going", "להמשיך"), { confirmEnd = false }, ends = true)
             // "Change destination to here" (the ride's stop list): confirming ends the trip at the stop picked; keeping
             // the route (dismiss, Cancel) leaves the trip exactly as it was.
-            cutAsk?.let { asked -> StartDialog(onDismissRequest = { cutAsk = null }) { Column(Modifier.fillMaxWidth().panel(K.rCard, solid = true).padding(K.gap5), verticalArrangement = Arrangement.spacedBy(K.gap4)) { val stop = r.stop(asked.stop)?.shown().orEmpty(); Text(T("End the trip at $stop?", "לסיים את הנסיעה ב$stop?"), style = K.type.title); Text(T("The rest of the route won't be kept.", "שאר המסלול לא יישמר."), style = K.type.subhead); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) { KavButton(T("Cancel", "ביטול"), { cutAsk = null }, Modifier.weight(1f).heightIn(min = 52.dp), style = ButtonStyle.Secondary); KavButton(T("End there", "לסיים שם"), { cutAsk = null; model.activeJourney?.takeIf { it.trip === trip }?.let { model.activeJourney = it.copy(cut = asked) } }, Modifier.weight(1f).heightIn(min = 52.dp)) } } } }
+            cutAsk?.let { asked ->
+                val stop = r.stop(asked.stop)?.shown().orEmpty()
+                AskPopup(T("End the trip at $stop?", "לסיים את הנסיעה ב$stop?"), T("The rest of the route won't be kept.", "שאר המסלול לא יישמר."),
+                    T("End there", "לסיים שם"), {
+                        cutAsk = null
+                        model.activeJourney?.takeIf { it.trip === trip }?.let { model.activeJourney = it.copy(cut = asked) }
+                    }, T("Cancel", "ביטול"), { cutAsk = null }, ends = true)
+            }
             if (tripSettings) BottomSheet({ tripSettings = false }, scrolls = true) { close ->
                 SheetHeader(T("Voice", "הקראה"), { close { tripSettings = false } })
                 OnTheWayChoices { voiceChanged++ }

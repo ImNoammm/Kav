@@ -1,12 +1,9 @@
 package uk.noammm.kav.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,16 +42,10 @@ internal fun askBeforeStart(model: KavModel): (trip: Transit.Itinerary?, start: 
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var asked by remember { mutableStateOf<(() -> Unit)?>(null) }
     asked?.let { start ->
-        // One above the other: side by side their words don't fit a phone's width.
-        Popup({ asked = null }, {
-            Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
-                KavButton(T("Start new trip", "התחלת נסיעה חדשה"), { asked = null; start() }, wide = true)
-                KavButton(T("Keep current trip", "להמשיך בנסיעה הנוכחית"), { asked = null }, style = ButtonStyle.Secondary, wide = true)
-            }
-        }) {
-            Text(T("Start a new trip?", "להתחיל נסיעה חדשה?"), style = K.type.title)
-            Text(T("The trip you're on will end, and its route won't be kept.", "הנסיעה הנוכחית תסתיים, והמסלול שלה לא יישמר."), style = K.type.subhead)
-        }
+        AskPopup(T("Start a new trip?", "להתחיל נסיעה חדשה?"),
+            T("The trip you're on will end, and its route won't be kept.", "הנסיעה הנוכחית תסתיים, והמסלול שלה לא יישמר."),
+            T("Start new trip", "התחלת נסיעה חדשה"), { asked = null; start() },
+            T("Keep current trip", "להמשיך בנסיעה הנוכחית"), { asked = null }, stacked = true)
     }
     return { trip, start ->
         if (Prefs.confirmEndTrip(ctx) && startEndsAnother(model.activeJourney, model.journeyStep, trip)) asked = start else start()

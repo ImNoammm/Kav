@@ -58,19 +58,11 @@ internal object EntranceAsk {
 internal fun EntranceAskHost() {
     val ctx = LocalContext.current
     val (section, ride) = EntranceAsk.pending ?: return
-    BottomSheet(onDismiss = { EntranceAsk.pending = null }) { close ->
-        Text(T("Your train entrance is still open", "הכניסה שלכם לרכבת עדיין פתוחה"), style = K.type.title, color = K.text)
-        Spacer(Modifier.height(K.gap2))
-        Text(T("Make the exit ticket in ${PayApp.current.label()} first?", "ליצור קודם את כרטיס היציאה ${PayApp.current.heIn}?"), style = K.type.body, color = K.textSecondary)
-        Spacer(Modifier.height(K.gap4))
-        KavButton(T("Exit ticket", "כרטיס יציאה"), onClick = {
-            close { EntranceAsk.pending = null; RavPass.own(ctx, RavPass.Section.TRAIN) }
-        }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(K.gap2))
-        KavButton(T("Pay for the bus", "תשלום על האוטובוס"), onClick = {
-            close { EntranceAsk.pending = null; EntranceAsk.bus(ctx, section, ride) }
-        }, modifier = Modifier.fillMaxWidth(), style = ButtonStyle.Secondary)
-    }
+    AskPopup(T("Your train entrance is still open", "הכניסה שלכם לרכבת עדיין פתוחה"),
+        T("Make the exit ticket in ${PayApp.current.label()} first?", "ליצור קודם את כרטיס היציאה ${PayApp.current.heIn}?"),
+        T("Exit ticket", "כרטיס יציאה"), { EntranceAsk.pending = null; RavPass.own(ctx, RavPass.Section.TRAIN) },
+        T("Pay for the bus", "תשלום על האוטובוס"), { EntranceAsk.pending = null; EntranceAsk.bus(ctx, section, ride) },
+        onDismiss = { EntranceAsk.pending = null }, stacked = true)
 }
 
 // A Pay from the shortcut, tile or notification held for the extension that pays, which is still starting (PayEntry): said
@@ -141,20 +133,11 @@ internal fun LocationAskHost() {
             }
         }
     }
-    BottomSheet(onDismiss = { LocationAsk.pending = null }) { close ->
-        Text(T("Kav can't get your location", "אין לKav גישה למיקום"), style = K.type.title, color = K.text)
-        Spacer(Modifier.height(K.gap2))
-        Text(T("After you pay, Kav uses it to tell which bus you're on.", "אחרי התשלום Kav צריכה אותו כדי לדעת באיזה אוטובוס אתם."),
-            style = K.type.body, color = K.textSecondary)
-        Spacer(Modifier.height(K.gap4))
-        KavButton(T("Turn on location", "הפעלת מיקום"), onClick = {
-            if (uk.noammm.kav.hasLocationPermission(ctx)) waiting = true else allow()
-        }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(K.gap2))
-        KavButton(T("Pay anyway", "תשלום בכל זאת"), onClick = {
-            close { LocationAsk.payAnyway(next) }
-        }, modifier = Modifier.fillMaxWidth(), style = ButtonStyle.Secondary)
-    }
+    AskPopup(T("Kav can't get your location", "אין לKav גישה למיקום"),
+        T("After you pay, Kav uses it to tell which bus you're on.", "אחרי התשלום Kav צריכה אותו כדי לדעת באיזה אוטובוס אתם."),
+        T("Turn on location", "הפעלת מיקום"), { if (uk.noammm.kav.hasLocationPermission(ctx)) waiting = true else allow() },
+        T("Pay anyway", "תשלום בכל זאת"), { LocationAsk.payAnyway(next) },
+        onDismiss = { LocationAsk.pending = null }, stacked = true)
 }
 
 // Rav-Pass updated past the versions the reader was checked against (TicketScreens.VERSIONS): read from Android's package
