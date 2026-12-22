@@ -91,7 +91,12 @@ internal class BusRoad(val path: List<Pair<Double, Double>>, calls: List<BusCall
         val start = timeAt(m)
         val rate = if (moved == null) 1.0 else ((start - timeAt(m - moved)) / dt).coerceIn(.5, 2.0).pow(.2)
         val share = busState(fix.speed, stood)?.let { p.share(it, (m / p.cell).toInt()) } ?: 1.0
-        return LearnedEstimate(m, start, rate * share, t, tau, p.cell, at.last(), fix.at, fresh)
+        // A bus that hasn't set out yet (its report made before the trip's first departure) or has stood at one spot
+        // HELD_AFTER_S or more is held at its report: on live and Open Bus buses most of them were still there a minute
+        // on, where the estimate drew them 200 to 600 m away. Speed 0 alone says little: 85 to 95% of such buses had
+        // moved on within 30 s, and holding them put them 100 to 300 m behind at 30 to 60 s, so they go on as before.
+        val held = first > 0 && fix.at < first || stood >= HELD_AFTER_S
+        return LearnedEstimate(m, start, if (held) 0.0 else rate * share, t, tau, p.cell, at.last(), fix.at, fresh)
     }
 
     // Discard an ambiguous fix where the route passes the same place twice.
@@ -159,6 +164,9 @@ internal class BusRoad(val path: List<Pair<Double, Double>>, calls: List<BusCall
 
 internal interface BusGuess {
     fun distance(now: Long): Double?
+
+    // Kept at its report: not set out yet, or standing (BusRoad.learnedEstimate).
+    val held: Boolean get() = false
 }
 
 // How far behind where a bus is drawn a new report's estimate may start for the bus to wait there instead of going back.
@@ -168,9 +176,9 @@ internal interface BusGuess {
 internal const val WAIT_BACK_M = 150.0
 
 // The new estimate, or, when it starts up to WAIT_BACK_M behind `drawn` (where the bus is drawn at `now`), the bus
-// waiting there until the estimate passes it.
+// waiting there until the estimate passes it. A held bus doesn't wait ahead of where it stands: it goes back there.
 internal fun waitingFor(guess: BusGuess?, drawn: Double?, now: Long): BusGuess? {
-    if (guess == null || drawn == null) return guess
+    if (guess == null || drawn == null || guess.held) return guess
     val m = guess.distance(now) ?: return guess
     return if (m < drawn && drawn - m <= WAIT_BACK_M) WaitingGuess(guess, drawn) else guess
 }
@@ -230,6 +238,9 @@ internal fun busState(speed: Int, stood: Long): Int? = when {
     else -> 3
 }
 
+// Seconds at one spot after which a bus is held at its report: from here 72 to 88% were still there a minute on.
+internal const val HELD_AFTER_S = 120L
+
 // The hours each band starts at, Israel time.
 internal val PROFILE_BANDS = intArrayOf(0, 6, 10, 15, 19)
 
@@ -237,6 +248,8 @@ internal class LearnedEstimate(
     private val from: Double, private val start: Double, private val rate: Double, private val t: DoubleArray,
     private val tau: DoubleArray, private val cell: Double, private val terminal: Double, val at: Long, private val fresh: Int,
 ) : BusGuess {
+    override val held get() = rate == 0.0
+
     override fun distance(now: Long): Double? {
         val age = (now - at * 1000) / 1000.0
         if (age < 0 || age >= fresh) return null
