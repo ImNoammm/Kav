@@ -106,6 +106,15 @@ internal fun liveStopsOn(zoomedOut: Boolean, linePicked: Boolean): Boolean = !zo
 private const val BOARD_STOPS = 120
 // The vehicles' list under the map, which folds away to the bar's room while a card is open.
 private val LIVE_LIST = 260.dp
+
+// Its height on this screen: a third of a short phone's, so the map keeps room over it. A phone on its side has room for
+// the map alone, whose vehicles are the list's.
+@Composable
+private fun liveListHeight(): androidx.compose.ui.unit.Dp {
+    val tall = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    return if (tall < 480.dp) K.gap2 else minOf(LIVE_LIST, tall * .33f)
+}
+
 // A vehicle's or a stop's card opening or closing is one motion: the card, the map's new frame, the stops' fade and the
 // list folding away all take this long, with one easing.
 private const val LIVE_MOTION_MS = 450
@@ -563,9 +572,10 @@ private fun LiveScreenForSource(model: KavModel) {
     // The map's frame for where the motion ends, with the list folded away or back, so the camera makes one move.
     var settle by remember { mutableStateOf<MapSettle?>(null) }
     var wasOpen by remember { mutableStateOf(open != null) }
+    val listHeight = liveListHeight()
     if ((open != null) != wasOpen) {
         wasOpen = open != null
-        settle = MapSettle((settle?.id ?: 0) + 1, if (open != null) LIVE_LIST - K.gap2 else K.gap2 - LIVE_LIST)
+        settle = MapSettle((settle?.id ?: 0) + 1, if (open != null) listHeight - K.gap2 else K.gap2 - listHeight)
     }
     LaunchedEffect(settle) { if (settle != null) { delay(LIVE_MOTION_MS + 100L); settle = null } }
     // The card is its solid shade while it comes or goes, and its glass fades back once it has settled: blurring the
@@ -832,10 +842,10 @@ private fun LiveScreenForSource(model: KavModel) {
         var kept by remember { mutableIntStateOf(if (below == 0) 3 else below) }
         if (below != 0) kept = below
         val inset = LocalBottomBarInset.current
-        val folded = below == 0
+        val folded = below == 0 || listHeight <= K.gap2
         // Its height is read as it's laid out: read here, it made this whole screen again at each frame of the fold.
         val tall = androidx.compose.animation.core.animateDpAsState(
-            if (folded) inset + K.gap2 else LIVE_LIST + inset, tween(LIVE_MOTION_MS, easing = FastOutSlowInEasing), label = "live-below-height",
+            if (folded) inset + K.gap2 else listHeight + inset, tween(LIVE_MOTION_MS, easing = FastOutSlowInEasing), label = "live-below-height",
         )
         val shown by animateFloatAsState(if (folded) 0f else 1f, if (folded) tween(140) else tween(200, delayMillis = 90), label = "live-below-fade")
         Box(
@@ -861,13 +871,13 @@ private fun LiveScreenForSource(model: KavModel) {
             when (state) {
                 // One height whatever is below, so the map above never resizes with the list.
                 1 -> Box(
-                    Modifier.fillMaxWidth().height(LIVE_LIST + LocalBottomBarInset.current)
+                    Modifier.fillMaxWidth().height(listHeight + LocalBottomBarInset.current)
                         .padding(bottom = LocalBottomBarInset.current),
                     contentAlignment = Alignment.Center,
                 ) { LoadingPulse(T("Finding vehicles", "מאתרים כלי רכב")) }
-                else -> KavPart("live.list", state, { org.json.JSONObject().put("vehicles", if (state == 2) 0 else listed.size) }, inset = K.gap2) {
+                else -> KavPart("live.list", state, { org.json.JSONObject().put("vehicles", if (state == 2) 0 else listed.size) }, inset = K.gap4) {
                     LiveList(model, if (state == 2) emptyList() else listed, now, stopsAt, unreached, Modifier.fillMaxWidth()
-                        .height(LIVE_LIST + LocalBottomBarInset.current).padding(K.gap2)) { openVehicle(it) }
+                        .height(listHeight + LocalBottomBarInset.current).padding(horizontal = K.gap4, vertical = K.gap2)) { openVehicle(it) }
                 }
             }
         }
@@ -1175,7 +1185,7 @@ private fun LiveMap(
         contentPadding = PaddingValues(bottom = bottomPadding()),
         settle = settle,
         // The list the card collapses, room the map grows into without being resized.
-        reserve = if (focus == null) LIVE_LIST - K.gap2 else 0.dp,
+        reserve = if (focus == null) liveListHeight() - K.gap2 else 0.dp,
         moveMs = LIVE_MOTION_MS,
         geometry = geometry,
         focus = { lineShown.value },
