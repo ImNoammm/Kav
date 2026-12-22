@@ -98,7 +98,7 @@ class Hub(
     @Volatile var sources: List<Source> = load()
         private set
 
-    // The rider's switch, on by default (PLAN.md 9.1).
+    // The rider's switch, on by default.
     var useBlockList: Boolean = settings().optBoolean("blockList", true)
         set(v) { field = v; saveSettings() }
 
@@ -280,7 +280,7 @@ class Hub(
     }
 
     // Every GitHub source, each in a thread of its own so a slow one delays no other (Http's deadline ends it). Only in
-    // the background check and on Check now (PLAN.md section 4).
+    // the background check and on Check now.
     fun check(tripUnderWay: Boolean): Report {
         val updated = java.util.Collections.synchronizedList(ArrayList<String>())
         val failed = java.util.Collections.synchronizedList(ArrayList<String>())

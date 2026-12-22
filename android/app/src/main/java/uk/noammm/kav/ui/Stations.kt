@@ -605,7 +605,7 @@ private fun DepartureBoard(model: KavModel, net: Net, stop: Int, onBack: () -> U
     }
 }
 
-// An extension's stop (PLAN.md section 5, "a timetable or board for a service Kav lacks"): its own provider's times, and
+// An extension's stop: its own provider's times, and
 // only its provider's, in Kav's own board rows, every 30 seconds while it's open, with whose they are said at the top.
 // Its provider is the only one asked; nothing about it goes to Kav's server, Google or anyone else.
 @Composable
@@ -1046,8 +1046,9 @@ internal suspend fun boardJson(
 }
 
 // A departure as an extension is told it: its line, where it goes, its mode and platform, its timetable time and live
-// time (null with none) in seconds since 1970, "cancelled" (always false: no source of Kav's says it), and the live bus it is (null with none): its key,
-// as Kav.vehicles gives it, and where it last said it was (lat, lon, bearing, speed, at), when it did.
+// time (null with none) in seconds since 1970, "cancelled" (always false: no source of Kav's says it), and the live bus it is
+// (null with none): its key, as Kav.vehicles gives it, and where it last said it was (lat, lon, bearing, speed, at), when
+// it did.
 private fun departureJson(net: Net, l: BoardLine, row: BoardRow, base: Long): org.json.JSONObject = org.json.JSONObject()
     .put("line", l.label?.ifBlank { null } ?: net.rShort.getOrElse(l.route) { "" }).put("to", l.to)
     .put("mode", l.type).put("platform", l.platform).put("at", base + row.dep)

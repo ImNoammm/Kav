@@ -134,7 +134,7 @@
                 <data android:pathPrefix="/l/" />
                 <data android:pathPrefix="/s/" />
             </intent-filter>
-            <!-- An extension source shared as a link (PLAN.md 9.6): kav://add-source?github=owner/repo, and the same on
+            <!-- An extension source shared as a link: kav://add-source?github=owner/repo, and the same on
                  kavapp.link (/add-source, and /en/add-source from the English pages). Each opens Kav's confirm sheet;
                  nothing is added without the rider. The https one is not autoVerify yet: kavapp.link doesn't list Kav in
                  an assetlinks.json, and before Android 12 one host failing verification un-verifies all of them,

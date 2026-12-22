@@ -577,7 +577,7 @@ fun DirectionsOnline(model: KavModel) {
                 settings = settings.letters, locale = T.lang.code, stays = stopovers.map { it.stayMin * 60L },
             )
             // The rider's route rules judge the routes once Kav's are on screen, so a slow extension never holds them
-            // up; their changes come within the pipeline's deadline (PLAN.md section 4).
+            // up; their changes come within the pipeline's deadline.
             if (uk.noammm.kav.ext.Hooks.hasRules() && planned.isNotEmpty()) {
                 if (!refresh) { planning = false; plannedFor = planKey; checking = true }
                 val kavRoutes = planned
@@ -1469,7 +1469,7 @@ private fun ruleName(f: uk.noammm.kav.ext.Pipeline.Failure): String = when (f.sl
     else -> T("Your route filter", "מסנן המסלולים שלכם")
 }
 
-// A required rule that failed (PLAN.md 3.6): the search says so, and never shows routes judged without it by itself.
+// A required rule that failed: the search says so, and never shows routes judged without it by itself.
 private fun ruleFailed(f: uk.noammm.kav.ext.Pipeline.Failure): String =
     if (f.why == "missing") T("Can't use ${ruleName(f).replaceFirstChar { it.lowercase() }} (\u2068${f.pinned.label}\u2069): the extension isn't installed or is off, so no routes are shown.",
         "אי אפשר להשתמש ב${ruleName(f)} (\u2068${f.pinned.label}\u2069): התוסף לא מותקן או כבוי, ולכן לא מוצגים מסלולים.")

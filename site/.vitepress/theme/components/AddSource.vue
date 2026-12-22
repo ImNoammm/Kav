@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// kavapp.link/add-source: the page a shared source link lands on when Kav doesn't open it itself (PLAN.md 9.6), one card
+// kavapp.link/add-source: the page a shared source link lands on when Kav doesn't open it itself, one card
 // like an app store's install page. It reads the link the way Kav does (sources.js) and sends it nowhere; the only
 // request it makes is the source's picture, its owner's GitHub avatar (SourceImages.githubAvatar), or Kav's icon for
 // Kav's own source.

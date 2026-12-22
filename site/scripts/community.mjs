@@ -1,4 +1,4 @@
-// Writes the community list of extension sources (kavapp.link/community, PLAN.md 9.3): fully automatic, with nobody at
+// Writes the community list of extension sources (kavapp.link/community): fully automatic, with nobody at
 // Kav looking at what goes in. A source is a GitHub repository, and a candidate when it is
 //   - public, with the kav-extension topic (or kav-extensions, as some are tagged),
 //   - a line in extensions/submissions.txt, or
@@ -39,7 +39,7 @@ const IMAGES = o.images || join(site, 'public', 'community')
 const REPO = 'ImNoammm/kav'
 const TOPICS = ['kav-extension', 'kav-extensions']
 const ACCEPT = /^\s*[-*]\s*\[[xX]\]\s*I accept the developer terms/m
-// The security block list (PLAN.md 9.1), as Kav reads it (BlockList.kt), checked with the key Kav has (BlockList.KEY).
+// The security block list, as Kav reads it (BlockList.kt), checked with the key Kav has (BlockList.KEY).
 // KAV_BLOCK_KEY (base64 SubjectPublicKeyInfo) and KAV_BLOCK_LIST (a file) override them, for tests.
 const BLOCK_KEY = process.env.KAV_BLOCK_KEY ?? 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOEx5RfetEpOsTXCocAwyynzC1FqPyoJhEjT2Whp//iefb5nO8JnwDjsp22BeMmD1v7ADztvuzq0p6hiEGKjjHg=='
 const BLOCK_FILE = process.env.KAV_BLOCK_LIST || join(site, 'public', 'extensions', 'block-list.json')

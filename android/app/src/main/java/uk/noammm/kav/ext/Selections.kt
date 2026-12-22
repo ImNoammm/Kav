@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
-// What the rider picked an extension for, in its own versioned file (PLAN.md section 2, "Selections store"). A pick
+// What the rider picked an extension for, in its own versioned file. A pick
 // whose extension isn't there (uninstalled, blocked, safe mode) stays a pick and shows why it doesn't work; it never
 // turns into Kav's own planner or another extension's by itself (Sources.stored does that for Kav's own choices). A
 // planner whose extension the rider switched off themselves rests meanwhile (rest).
@@ -54,7 +54,7 @@ object Selections {
     }
 
     // A route rule the rider chose (ext/Pipeline.kt): whose, which of its contributions, and whether a search without it
-    // fails (PLAN.md 3.6). A ranker and annotators are never required.
+    // fails. A ranker and annotators are never required.
     class Rule(val namespace: Namespace, val contribution: String, val required: Boolean) {
         fun json(): JSONObject = JSONObject().put("namespace", namespace.key).put("contribution", contribution).put("required", required)
 
@@ -153,7 +153,7 @@ object Selections {
     }
 }
 
-// Starting Kav with no extensions (PLAN.md section 2, Recovery): by the rider's switch, or by Kav itself after it closed
+// Starting Kav with no extensions: by the rider's switch, or by Kav itself after it closed
 // with an error three times in ten minutes while extensions were installed. Managing them (checking for updates, removing a source)
 // still works; nothing is registered and no extension's planner is asked.
 object SafeMode {

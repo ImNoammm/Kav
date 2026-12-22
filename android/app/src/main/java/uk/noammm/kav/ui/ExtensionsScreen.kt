@@ -67,7 +67,7 @@ import uk.noammm.kav.ext.Screens
 import uk.noammm.kav.ext.Bundle
 import uk.noammm.kav.ext.TrustError
 
-// Settings › Extensions: the sources the rider added, Morphe's way (PLAN.md section 7), what's installed from them or
+// Settings › Extensions: the sources the rider added, Morphe's way, what's installed from them or
 // from files, and the switches for automatic updates, the security block list and safe mode. Each screen is a picture,
 // a name, a short line and the action; keys, addresses and explanations are a tap away. Wherever a source is added or
 // an extension installed, its header says whose it is (CentredHeader).

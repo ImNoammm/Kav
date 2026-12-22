@@ -24,7 +24,7 @@ import uk.noammm.kav.ext.SourceImages
 
 // What Kav's own screens read of the rider's extension choices (ext/Screens.kt): the theme and font pack in force, the
 // pinned tab and the Home body. Only ExtApp.start fills them, and only when the extensions folder exists, so with nothing installed
-// every screen reads null and does exactly what it did before (PLAN.md section 4: zero added work). In safe mode none
+// every screen reads null and does exactly what it did before. In safe mode none
 // is filled: Kav's look, Kav's Home, four tabs.
 object ExtShown {
     // icon: its own picture, drawn in the tab bar's colors; null for Kav's four squares.
@@ -127,7 +127,7 @@ internal fun iconSample(side: Int): Int {
 }
 
 // The theme in force, resolved once to one value (Looks.Theme), and Kav's protected surfaces: while one is on the screen
-// (the start popups and notices, the report form) every colour is Kav's own (PLAN.md section 2).
+// (the start popups and notices, the report form) every colour is Kav's own.
 // K reads its palette here (Theme.kt, applyTheme).
 object ExtLook {
     @Volatile private var theme: Looks.Theme? = null

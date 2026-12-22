@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The "Add to Kav" badge for a source's README, with its link, made here in the browser (PLAN.md 9.6). Arriving from
+// The "Add to Kav" badge for a source's README, with its link, made here in the browser. Arriving from
 // an add-source page (?github=owner/repo...), the source is filled in.
 import { computed, onMounted, ref } from 'vue'
 import { useData, withBase } from 'vitepress'

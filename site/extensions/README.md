@@ -1,6 +1,6 @@
 # Extensions on kavapp.link
 
-What the site does for Kav's extensions (PLAN.md sections 7 and 9).
+What the site does for Kav's extensions.
 
 | Page | File |
 |---|---|
@@ -17,7 +17,7 @@ Each has an English twin under `site/en/`. Links are read with `site/.vitepress/
 
 ## The community list
 
-Fully automatic: nobody at Kav reviews, features, ranks or pins anything (PLAN.md 9.3). `site/scripts/community.mjs`
+Fully automatic: nobody at Kav reviews, features, ranks or pins anything. `site/scripts/community.mjs`
 gathers candidates from
 
 - public GitHub repositories with the `kav-extension` topic,

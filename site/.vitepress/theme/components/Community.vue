@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The community list (PLAN.md 9.3), as scripts/community.mjs wrote it: in its one order, by name. The Add button is a
+// The community list, as scripts/community.mjs wrote it: in its one order, by name. The Add button is a
 // plain link to the add-source page and Report goes to the source's own tracker; neither tells this site anything.
 import { computed, ref } from 'vue'
 import { useData, withBase } from 'vitepress'

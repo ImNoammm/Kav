@@ -3,7 +3,7 @@ package uk.noammm.kav.ext
 import java.io.File
 import java.io.FileOutputStream
 
-// The security block list (PLAN.md 9.1): Morphe's shape, with three differences. It's a file signed with Kav's own
+// The security block list: Morphe's shape, with three differences. It's a file signed with Kav's own
 // key, read in Kav's background check, never an API that sees who asks; entries name a GitHub source or one bundle's
 // digest; and the rider can turn it off. A failed refresh keeps the last list, which applies offline. An older list never
 // replaces a newer one, so a replay can't unblock anything.

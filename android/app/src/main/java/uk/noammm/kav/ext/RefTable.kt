@@ -6,7 +6,7 @@ import org.json.JSONObject
 // Extension references as the Int and Long ids Transit and the screens already key by. A handle means something only
 // in this run of Kav: anything saved keeps the references themselves (refs(), Remap) and gets new handles when read.
 //
-// The ranges are free of every other producer of ids (audited for phase 1, phase1-results.md):
+// The ranges are free of every other producer of ids:
 //   KavPlan's ministry stops, lines and operators   2,000,000,000 and up
 //   RailTrip's stops and lines                       2,100,000,000 and 2,110,000,000 and up
 //   timetable (Net) indexes and LiveScreen's stops   small, or negative

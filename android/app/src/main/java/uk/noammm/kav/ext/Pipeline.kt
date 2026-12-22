@@ -5,7 +5,7 @@ import org.json.JSONObject
 import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.Transit
 
-// The private pipeline (PLAN.md sections 3.5, 3.6, 4, 5): extensions' walking models, transfer policies, filters, a
+// The private pipeline: extensions' walking models, transfer policies, filters, a
 // ranker and annotators judge a search's routes after its planner answered, and Kav checks every route again itself.
 //
 // Kav decides what can be caught (3.5). A walking model's times are taken as they are: never cut back to the planner's
@@ -309,7 +309,7 @@ object Pipeline {
 
     internal fun mode(l: Transit.Leg, r: Transit.Resolved) = r.line(l.lineId)?.agencyId?.let(r::routeType) ?: -1
 
-    // Its route on the same time line again, at the new walking times, or null when it can't be caught (PLAN.md 3.5).
+    // Its route on the same time line again, at the new walking times, or null when it can't be caught.
     private fun retime(t: Transit.Itinerary, i: Int, q: Query, secs: Map<Pair<Int, Int>, Int>, rules: Map<Pair<Int, Int>, IntArray>): Transit.Itinerary? {
         val legs = t.legs.toMutableList()
         val anchors = legs.indices.filter { anchor(legs[it]) }
@@ -563,8 +563,7 @@ object Pipeline {
     }
 }
 
-// The contributions a search is judged by, pinned to the package releases they came from (A2 3.1, PLAN.md section 2
-// "Journey pinning"): kept on every route as JSON, so a journey started from one, and planned again on the way, is
+// The contributions a search is judged by, pinned to the package releases they came from: kept on every route as JSON, so a journey started from one, and planned again on the way, is
 // judged by the same ones, not by whatever the rider has picked since.
 class Pinned(
     val namespace: Namespace, val contribution: String, val sha256: String, val release: Long, val required: Boolean,

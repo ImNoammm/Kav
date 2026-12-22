@@ -241,12 +241,12 @@ class PageHost(
     }
 }
 
-// What Home shows when the rider chose an extension's Home body (PLAN.md 3.3). Kav's own search bar and Settings stay
+// What Home shows when the rider chose an extension's Home body. Kav's own search bar and Settings stay
 // above every body; the resume card of a trip under way and the way back to Kav's Home stay above the
 // extension's body, which can never cover or reorder them. Kav's own Home (with its own resume card) shows whenever the
 // extension's isn't there: not chosen, in safe mode, off or missing, failed, or not ready within the budget.
 object HomeBody {
-    // PLAN.md section 4: Home shows the extension's body within this, or Kav's own body first.
+    // Home shows the extension's body within this, or Kav's own body first.
     const val BUDGET_MS = 100L
 
     enum class Part { RESUME, LABEL, EXTENSION, WAITING, KAV, STRIP_UNAVAILABLE, STRIP_FAILED, STRIP_KAV_CHOSEN }

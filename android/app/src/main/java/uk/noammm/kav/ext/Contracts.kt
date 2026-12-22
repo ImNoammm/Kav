@@ -1,6 +1,6 @@
 package uk.noammm.kav.ext
 
-// What Kav and an extension agree on, whoever's code is on the other side (PLAN.md section 2, phase 1).
+// What Kav and an extension agree on, whoever's code is on the other side.
 // Nothing here runs an extension; Extensions.kt holds what is registered and asks it.
 
 enum class Kind(val key: String) {

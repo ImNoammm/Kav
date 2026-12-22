@@ -12,14 +12,13 @@ import java.util.TimeZone
 // THE matching rules: Rav-Pass's ticket screens by their view ids, nothing else. When Rav-Pass updates, check this file
 // against its layouts. Verified against Rav-Pass 10.2.16 and 10.2.30 (layouts ipsdk_fragment_done_ticket,
 // ipsdk_fragment_train_entrance, ipsdk_fragment_train_exit, ipsdk_fragment_other_trains_entrance and the boarding pass
-// list items; kav-payment-research/RAVPASS-TICKET.md). A screen that doesn't match exactly is not a ticket screen.
+// list items). A screen that doesn't match exactly is not a ticket screen.
 internal object TicketScreens {
     // The app whose ticket screens are read: the rider's chosen payment app (PayTarget). Rav-Pass and egg are the same
     // HopOn platform, so the screens are the same and only the package (the view ids' prefix), the signer and the
     // checked versions differ.
     val PACKAGE: String get() = PayTarget.current().pkg
-    const val VERIFIED = "Rav-Pass 10.2.16, 10.2.30; egg assumed the same HopOn build"
-    // The same versions as the app names them (its versionName): another one says Kav may not read its tickets.
+    // The checked versions as the app names them (its versionName): another one says Kav may not read its tickets.
     val VERSIONS: Set<String> get() = PayTarget.current().versions
     // The chosen app's signing certificate (SHA-256, from its links host's assetlinks.json): only that app is read.
     val SIGNER: String get() = PayTarget.current().signer

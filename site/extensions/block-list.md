@@ -1,6 +1,6 @@
 # The security block list
 
-Kav's list of extension sources (GitHub repositories) and bundles that are dangerous (PLAN.md 9.1): on by default, the rider can
+Kav's list of extension sources (GitHub repositories) and bundles that are dangerous: on by default, the rider can
 turn it off in Settings, and for security only. Kav reads it in its background check and refuses to add anything on it,
 marks anything already added as Blocked and stops using it. The community list's script leaves out anything on it.
 

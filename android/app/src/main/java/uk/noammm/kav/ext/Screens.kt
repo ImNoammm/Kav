@@ -3,8 +3,8 @@ package uk.noammm.kav.ext
 import org.json.JSONObject
 import java.io.File
 
-// What the rider chose an extension for on Kav's own screens, in its own versioned file beside the selections
-// (PLAN.md section 2, Selections store): the Home body, the one pinned tab, the theme and the font pack. Each is the rider's explicit
+// What the rider chose an extension for on Kav's own screens, in its own versioned file beside the selections:
+// the Home body, the one pinned tab, the theme and the font pack. Each is the rider's explicit
 // choice; an extension can't make it. A choice whose extension isn't there (off, uninstalled, blocked, safe mode) stays
 // a choice and shows as unavailable: Home shows Kav's own with a line saying why, the tab steps out of the bar, and Kav
 // draws in its own look. None of them ever turns into another extension's.
