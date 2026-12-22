@@ -2066,6 +2066,7 @@ def trains_on_board(rows, now, places=None):
 
 
 def take_snapshot():
+    """The ministry's snapshot, given to everything that follows the buses; in state for riders once the recorder has it."""
     errors = []
     for url, source in ((URL, "main"), (BACKUP, "backup")):
         if not url:
@@ -2081,11 +2082,13 @@ def take_snapshot():
             errors.append(f"{source}: {int(time.time() - at)} s old")
             continue
         recorder.feed(doc)
+        # Riders have it from here on: the rest takes seconds more, half a minute when the stations' lists are slow.
+        state["snapshot"] = snapshot = Snapshot(at, rows, source)
         paced.feed(doc)
         live_feed.feed(doc, train_lists(time.time()))
         tram_lists(time.time())
         railway_due(time.time())
-        return Snapshot(at, rows, source)
+        return snapshot
     raise IOError("; ".join(errors) or "no MOT_URL")
 
 
@@ -3983,7 +3986,6 @@ def poll():
         start = time.time()
         try:
             snapshot = take_snapshot()
-            state["snapshot"] = snapshot
             hand_over(snapshot)
             if state["failing"]:
                 log("snapshot back from", snapshot.source)
