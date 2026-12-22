@@ -23,7 +23,9 @@ When you pick Kav for live buses, planning or timetables, the app asks Kav's ser
   while Kav is closed;
 - the walk from where you are to an alert's stop, once, when you choose When to leave or Also when to leave for
   that alert: your location and the stop are sent as for a trip you plan;
-- trips between the start and end you plan, and the time;
+- trips between the start and end you plan: the time, the stops on the way, the kinds of transport and your trip settings
+  (your walking pace, say, or only lines marked wheelchair accessible);
+- how late the lines you look at usually run, and the roads they take;
 - the English of a line alert your phone got in Hebrew;
 - the server's status.
 
@@ -93,7 +95,7 @@ instead of yours, and the proxy sees which services Kav connects to. Its address
 ## GitHub
 
 Kav downloads its offline map if you keep it on your phone (in setup or Settings), the OpenFreeMap maps if you ask for them, the timetable and its own updates from GitHub,
-and checks GitHub for a new version each time it opens, unless both "New version alerts" and "Automatic updates" are off in Settings; daily timetable updates can be turned off there too. Once a day it also reads the
+and checks GitHub for a new version each time it opens, and at most once a day in the background, unless both "New version alerts" and "Automatic updates" are off in Settings; daily timetable updates can be turned off there too. Once a day it also reads the
 signed search recipe Vela Maps publishes on GitHub. GitHub sees your IP address for these downloads, not where you look.
 Until the offline map is on your phone, or if you don't keep it there, Kav's map is read from GitHub a piece at a time as
 you look at it, so GitHub sees roughly the area you view. The preview in Settings uses the same map for
