@@ -368,13 +368,15 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
 ## From several places
 
 ```
-GET /live/v1/from/<lat>,<lon>,<unix seconds>[;<lat>,<lon>,<unix seconds>...]/<to lat>,<to lon>/<unix seconds><way>[/<modes>][/as/<settings>]
+GET /live/v1/from/<lat>,<lon>,<unix seconds>[;<lat>,<lon>,<unix seconds>...]/<to lat>,<to lon>/<unix seconds><way>[/<modes>][/via/<lat>,<lon>[,<minutes>][;...]][/as/<settings>]
 ```
 
 For an extension that plans with a car (a ride from a friend, park and ride; Kav.plan's `starts`): up to 8 places,
 each with the soonest the rider can set out from it, and one destination. `<way>`: `d` leave from each place at its
 own time (the path's time isn't used), `a` arrive by the time, `l` the last way there that night. `<modes>` and `as`
-as for [Plan](#plan). Planned in one trip's turn, a planner question for each place, at most four at once.
+and `via` (up to 3 places on the way, each with the minutes to stay there) as for [Plan](#plan). Planned in one trip's
+turn, a planner question for each place, at most four at once; with places on the way, only the way to the first of
+them is asked for each place, and the rest of the way once for all of them.
 
 `{"from": [<answer>, null, ...]}`, one for each place in order: a [Plan](#plan) answer with that place's best route,
 the cheapest as Kav's list weighs routes (a sixth of the wait for its first line's next bus added), leaving the place no

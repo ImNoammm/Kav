@@ -143,7 +143,7 @@ public interface Kav {
      *  be reached. It asks the network: never on the main thread,
      *  where it throws. A query that isn't right throws. Newer than Kav 5.5, "starts" in place of "from" plans from
      *  several places at once: 1 to 8, each {"from": [lat, lon], "at"} (the soonest the rider can set out from it), way
-     *  "d", "a" or "l" (the last way there that night), no stops; the answer has each place's best route, with "start"
+     *  "d", "a" or "l" (the last way there that night), stops as with from; the answer has each place's best route, with "start"
      *  its index in starts. */
     default String plan(String query) { return null; }
 

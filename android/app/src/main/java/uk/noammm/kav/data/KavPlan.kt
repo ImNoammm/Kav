@@ -255,19 +255,23 @@ object KavPlan {
 
     // A trip from several places at once (Kav.plan's "starts"), each the soonest the rider can set out from it: the best
     // route on from each, or null where there's none, in order (the server's /live/v1/from, API.md). way: 'd', 'a' or
-    // 'l'; atS the time to get there by ('a', 'l'). A server from before it answers 404, an IOException.
+    // 'l'; atS the time to get there by ('a', 'l'); stopovers the stops on the way, as a plan's. A server from before it
+    // answers 404, an IOException.
     fun planFrom(
         starts: List<Triple<Double, Double, Long>>, to: Pair<Double, Double>, atS: Long, way: Char, routeTypes: List<Int>,
-        at: String, settings: PlanSettings = this.settings,
+        at: String, settings: PlanSettings = this.settings, stopovers: List<Transit.Place> = emptyList(),
     ): List<Planned?> {
         val types = routeTypes.distinct().sorted().filter { it in 0..7 }
         val only = if (types.isEmpty() || types.size == 8) "" else "/" + types.joinToString(",")
         val places = starts.joinToString(";") { (lat, lon, s) -> String.format(Locale.US, "%.6f,%.6f,%d", lat, lon, s) }
-        val path = String.format(Locale.US, "from/%s/%.6f,%.6f/%d%c", places, to.first, to.second, atS, way) + only + settings.path()
+        val via = if (stopovers.isEmpty()) "" else "/via/" + stopovers.take(3).joinToString(";") {
+            String.format(Locale.US, "%.6f,%.6f", it.lat, it.lon) + (it.stayMin.takeIf { m -> m > 0 }?.let { m -> ",$m" } ?: "")
+        }
+        val path = String.format(Locale.US, "from/%s/%.6f,%.6f/%d%c", places, to.first, to.second, atS, way) + only + via + settings.path()
         val answers = JSONObject(asked(path, at)).getJSONArray("from")
         require(answers.length() == starts.size)
         val out = (0 until answers.length()).map { i ->
-            answers.optJSONObject(i)?.let { o -> parse(o.toString()).let { p -> Planned(p.plan, live(p.plan.itineraries, p.resolved)) } }
+            answers.optJSONObject(i)?.let { o -> parse(o.toString(), stopovers.map { it.name }).let { p -> Planned(p.plan, live(p.plan.itineraries, p.resolved)) } }
         }
         saveOperators()
         return out

@@ -4340,7 +4340,8 @@ FROM_MOST, FROM_PARTS = 8, 4
 # then where to, and the time and way as a plan's path has them (way d, a or l).
 FROM_PLACE = r"\d\d\.\d{1,6},\d\d\.\d{1,6},\d{10}"
 PLAN_FROM = re.compile(r"^/live/v1/from/(%s(?:;%s){0,%d})/(\d\d\.\d{1,6}),(\d\d\.\d{1,6})/(\d{10})([dal])"
-                       r"(?:/([0-7](?:,[0-7]){0,7}))?(?:/as/([0-9A-Za-z]{1,8}))?$" % (FROM_PLACE, FROM_PLACE, FROM_MOST - 1))
+                       r"(?:/([0-7](?:,[0-7]){0,7}))?(?:/via/(\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?(?:;\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?){0,2}))?"
+                       r"(?:/as/([0-9A-Za-z]{1,8}))?$" % (FROM_PLACE, FROM_PLACE, FROM_MOST - 1))
 MODES = {0: "TRAM", 1: "SUBWAY", 2: "RAIL", 3: "BUS", 4: "FERRY", 5: "CABLE_CAR", 6: "GONDOLA", 7: "FUNICULAR"}
 BIKES_ON = (0, 2)  # light rail and trains, which take a bike along
 # The answer's sections by the app's ids: the routes list, the timetable card, walking or cycling all the way, transit
@@ -7444,7 +7445,7 @@ def on_kavs_times(found, when, lines, ask, stops=None):
     return out
 
 
-def planned_from(starts, to, when, way, modes, until, ask=None):
+def planned_from(starts, to, when, way, modes, until, ask=None, via=()):
     """The best route on from each of several places to one destination, as an extension that plans with a car asks
     (a ride from a friend, park and ride): {"from": [a plan's answer (API.md) with that place's one route, or None
     where there is none, ...]}, one for each place in order. Leaving at a time (way d), each is looked for from the
@@ -7452,7 +7453,7 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
     the latest that gets there in time and leaves its place no sooner than the rider can set out from it. Of a place's
     routes, the one Kav's list would put first (route_cost()), with a sixth of the wait for its first line's next bus
     added, so a bus every ten minutes goes before one an hour that fits too. A place the planner didn't answer for in time
-    is None too; an OSError when it answered for none."""
+    is None too; an OSError when it answered for none. via: places on the way, as a plan's (from_parts())."""
     ask = ask or ask_planner
     arrive = way in "al"
     by = last_way(when) if way == "l" else when
@@ -7469,16 +7470,19 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
             c += min(gap, 7200) / 60 / 6
         return c
 
-    def one(start):
+    def one(start, doc=None):
         lat, lon, ready = start
         left = until - time.time()
         if left < 1:
             return None
         stops, lines, agencies = {}, {}, {}
         try:
-            doc = ask(plan_variables((lat, lon), to, by if arrive else ready, arrive, modes, "main", (), window, at=ends), left)
+            if not via:
+                doc = ask(plan_variables((lat, lon), to, by if arrive else ready, arrive, modes, "main", (), window, at=ends), left)
         except Exception as e:
             log("planner failed from a place:", repr(e))
+            return None
+        if doc is None:
             return None
         answered.append(start)
         found = [i for i in itineraries(doc, stops, lines, agencies) if i["rides"] and i["dep"] >= ready - 60
@@ -7497,11 +7501,67 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
                 "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines}, "errors": [],
                 **({"marked": True} if marked_only() else {})}
 
+    if via:
+        try:
+            docs = as_rider(me, from_parts, starts, to, via, by, arrive, modes, window, ends, ask, until)
+        except Exception as e:
+            log("planner failed from places by places on the way:", repr(e))
+            docs = [None] * len(starts)
+        return {"from": [as_rider(me, one, s, d) for s, d in zip(starts, docs)]}
     with ThreadPoolExecutor(FROM_PARTS) as asking:
         found = list(asking.map(lambda s: as_rider(me, one, s), starts))
     if not answered:
         raise OSError("no answer from any place")
     return {"from": found}
+
+
+def from_parts(starts, to, via, when, arrive, modes, window, ends, ask, until):
+    """planned_from()'s planner answers by places on the way, as through() plans a trip by them: from each place to the
+    first place on the way, on its own, and the rest of the way (the places after it, through()) once for all of them,
+    over the times the riders are at the first place, and VIA_WINDOW more. Each place's routes go on with those of the
+    rest that set out after the rider arrives (joined()), and those no other beats are kept (pareto()). One answer for
+    each place in order, None where there's no route; leaving at a time, each from the soonest the rider can set out
+    from its place."""
+    me = rider()
+    first, stay = via[0][:2], (via[0][2] if len(via[0]) > 2 else 0)
+    before = lambda there, on: (walk_only(on) or arrive and walk_only(there)
+                                or epoch(there["end"]) + stay <= epoch(on["start"]) - FIRST_LEAN)
+
+    def routes(variables):
+        plan = (ask(variables, max(1, until - time.time())).get("data") or {}).get("planConnection") or {}
+        got = [e["node"] for e in plan.get("edges") or []
+               if not {n.get("tag") for n in e["node"].get("systemNotices") or []} - {WALK_FILTER}]
+        return got or [dict(e["node"], systemNotices=[]) for e in plan.get("edges") or [] if walk_only(e["node"])][:1]
+
+    def head(start, t, win):
+        try:
+            return as_rider(me, routes, plan_variables(start[:2], first, t, arrive, modes, "main", (), win))
+        except Exception as e:
+            log("planner failed from a place to the first place on the way:", repr(e))
+            return []
+
+    def rest(t, win):
+        return routes(plan_variables(first, to, t, arrive, modes, "main", tuple(via[1:]), win, at=(None, ends[1])))
+
+    def spread(times):
+        return "PT%dM" % -(-(times[-1] - times[0] + VIA_WINDOW) // 60)
+
+    with ThreadPoolExecutor(FROM_PARTS) as asking:
+        if arrive:
+            tail = rest(when, window)
+            at = sorted(epoch(r["start"]) - FIRST_LEAN - stay for r in tail)
+            heads = list(asking.map(lambda s: head(s, at[-1], spread(at)), starts)) if at else [[] for _ in starts]
+        else:
+            heads = list(asking.map(lambda s: head(s, s[2], None), starts))
+            at = sorted(epoch(r["end"]) + FIRST_LEAN + stay for h in heads for r in h)
+            tail = rest(at[0], spread(at)) if at else []
+    # The rest's places on the way count from the first place on the way, as the trip's from where it starts.
+    tail = [dict(r, legs=[dict(l, via=l["via"] + 1) if l.get("via") else l for l in r["legs"]]) for r in tail]
+    out = []
+    for h in heads:
+        found = pareto([joined(a, b, stay, 1) for a in h for b in tail if before(a, b)])
+        out.append({"data": {"planConnection": {"routingErrors": [], "edges": [{"node": r} for r in found]}}} if found else None)
+    return out
 
 
 def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again=None, last=None, morning=None,
@@ -9585,14 +9645,17 @@ class Handler(BaseHTTPRequestHandler):
         """planned_from() for the rider's settings."""
         if not OTP_URL:
             return self.answer(404, {"error": "no planner here"})
-        places, tlat, tlon, when, way, modes, letters = asked.groups()
+        places, tlat, tlon, when, way, modes, via, letters = asked.groups()
         starts = [(float(a), float(b), int(c)) for a, b, c in (p.split(",") for p in places.split(";"))]
         to = (float(tlat), float(tlon))
-        if not all(inside(*p) for p in [s[:2] for s in starts] + [to]):
+        # Each place on the way, as a plan's: where, and the seconds to stay there when its minutes are given.
+        via = [(float(lat), float(lon)) + tuple(int(m) * 60 for m in stay if int(m))
+               for lat, lon, *stay in (p.split(",") for p in via.split(";"))] if via else []
+        if not all(inside(*p[:2]) for p in [s[:2] for s in starts] + [to] + via):
             return self.answer(400, {"error": "outside the timetable's area"})
         allowed = [int(m) for m in modes.split(",")] if modes else []
         try:
-            found = as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY)
+            found = as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY, via=via)
         except OSError:
             return self.answer(503, {"error": "the planner didn't answer"})
         self.answer(200, found)
