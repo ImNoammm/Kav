@@ -4280,7 +4280,8 @@ def board(codes):
     now = time.time()
     with stops_lock:
         held = {c: stops_seen.get(c) for c in codes}
-    missing = [c for c, hit in held.items() if hit is None or now - hit[0] >= FOLLOW_TTL]
+    # A stop only the weekend lines have (Naim's 7000013) isn't the ministry's: its own codes have six digits at most.
+    missing = [c for c, hit in held.items() if len(c) <= 6 and (hit is None or now - hit[0] >= FOLLOW_TTL)]
     if missing:
         query = f"MonitoringRef={','.join(missing)}&StopVisitDetailLevel=normal&PreviewInterval=PT90M"
         try:
@@ -7683,7 +7684,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
 
 
 AREA = re.compile(r"^/live/v1/area/(\d{1,2}\.\d{1,4}),(\d{1,2}\.\d{1,4}),(\d{1,2}\.\d{1,4}),(\d{1,2}\.\d{1,4})$")
-STOPS = re.compile(r"^/live/v1/stops/([0-9]{1,6}(?:,[0-9]{1,6}){0,%d})$" % (MAX_STOPS - 1))
+STOPS = re.compile(r"^/live/v1/stops/([0-9]{1,9}(?:,[0-9]{1,9}){0,%d})$" % (MAX_STOPS - 1))
 # A Hebrew letter takes six characters in a URL. Sababus line names also include a space.
 LINE = re.compile(r"^/live/v1/line/([^/]{1,96})$")
 LATE_MOST = 16  # routes asked about at once: a line's page asks for the few with its number and name
