@@ -2822,7 +2822,8 @@ def starting_at(codes, now, ask=None):
                       "omitNonPickups: false) { scheduledDeparture realtimeDeparture serviceDay stopPosition pickupType "
                       "trip { route { gtfsId } tripShortName departureStoptime { scheduledDeparture } } } } }" % (
                           json.dumps(asked), now - LATE_START, LATE_START + BOARD_AHEAD + STARTING_TTL, TIMETABLE_MOST))
-            for s in doc.get("stops") or []:
+            # One the timetable no longer has is null.
+            for s in filter(None, doc.get("stops") or []):
                 for t in s.get("stoptimesWithoutPatterns") or []:
                     try:
                         route = int(t["trip"]["route"]["gtfsId"].split(":", 1)[1])
@@ -2969,7 +2970,7 @@ def later_at(codes, now, ask=None):
                       "omitNonPickups: true) { pattern { route { gtfsId } } stoptimes { scheduledDeparture serviceDay "
                       "stopPosition trip { departureStoptime { scheduledDeparture } } } } } }" % (
                           json.dumps(asked), now + BOARD_AHEAD, LATER_AHEAD, LATER))
-            for s in doc.get("stops") or []:
+            for s in filter(None, doc.get("stops") or []):
                 for p in s.get("stoptimesForPatterns") or []:
                     for t in p.get("stoptimes") or []:
                         try:
