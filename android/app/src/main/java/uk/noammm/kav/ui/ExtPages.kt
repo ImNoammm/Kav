@@ -195,23 +195,6 @@ internal fun isolated(b: Blocks.Block): Blocks.Block {
     }
 }
 
-// A switch whose label is the extension's (up to 60 characters): it wraps instead of being cut to one line.
-@Composable
-private fun WrappingToggle(label: String, on: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
-    Row(
-        // One node with the switch's role, its state and its words, so TalkBack says "on" or "off" with the label.
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(horizontal = K.gap4, vertical = K.gap3),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = K.type.body)
-            subtitle?.let { Text(it, style = K.type.subhead) }
-        }
-        KavSwitch(on)
-    }
-}
-
 @Composable
 private fun BlockRow(b: Blocks.Row, act: (Blocks.Action) -> Unit) = ListRow(
     b.title, subtitle = b.subtitle, value = b.value, subtitleMaxLines = Int.MAX_VALUE,
@@ -222,7 +205,7 @@ private fun BlockRow(b: Blocks.Row, act: (Blocks.Action) -> Unit) = ListRow(
 // A native extension's block tree (KavUi.blocks, ExtNative.kt), with what its actions do: open its settings, plan to a
 // place, or a link.
 @Composable
-internal fun SlotBlocks(blocks: List<Blocks.Block>, model: KavModel, identity: String, name: String) {
+internal fun SlotBlocks(blocks: List<Blocks.Block>, model: KavModel, identity: String) {
     var link by remember { mutableStateOf<String?>(null) }
     val act: (Blocks.Action) -> Unit = { a ->
         when (a) {
@@ -483,7 +466,7 @@ class ExtHome internal constructor(val identity: String, val name: String) {
 }
 
 @Composable
-internal fun rememberExtHome(model: KavModel): ExtHome? {
+internal fun rememberExtHome(): ExtHome? {
     val chosen = ExtShown.home ?: return null
     val app = LocalContext.current.applicationContext
     val h = remember(chosen.identity) { ExtHome(chosen.identity, chosen.name) }

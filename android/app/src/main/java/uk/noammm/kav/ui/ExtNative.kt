@@ -212,7 +212,7 @@ object ExtNative {
                     if (p.title.isNotEmpty()) Text(p.title, style = K.type.title)
                     for (s in p.sections) {
                         s.title?.let { SectionHeader(it) }
-                        SlotBlocks(s.blocks, m, identity, "")
+                        SlotBlocks(s.blocks, m, identity)
                     }
                 }
             }

@@ -133,7 +133,7 @@ internal fun HomeScreen(
     }
     fun save(list: List<Favourite>) = model.saveFavourites(ctx, list)
     // The rider's chosen extension Home body (ExtPages.kt), null when none is chosen.
-    val ext = rememberExtHome(model)
+    val ext = rememberExtHome()
     val recentNames = remember(recentTrips) {
         recentTrips.map { it.to.name.substringBefore("/").trim() }.filter { it.isNotBlank() }.distinct().take(2)
     }

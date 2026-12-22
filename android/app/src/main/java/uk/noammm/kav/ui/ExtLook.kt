@@ -139,8 +139,6 @@ object ExtLook {
     // The extensions folder, where a theme's font and skin are read from (ExtShown.start, ExtApp.hub).
     @Volatile internal var root: java.io.File? = null
     private var holds by mutableIntStateOf(0)
-    // A protected surface is on the screen: extension pages under it pause.
-    val protectedNow get() = holds > 0
 
     // The theme's accent for a look, its line badges and its corners, or null for the rider's own (Kav's own corners),
     // as for the colours.

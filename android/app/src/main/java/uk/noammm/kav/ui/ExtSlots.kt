@@ -106,29 +106,3 @@ internal fun resultFooter(model: KavModel, own: (@Composable () -> Unit)?, route
         }
     }
 }
-
-// -- Switches ---------------------------------------------------------------------------------------------------------
-
-// The slot a line of what an extension can do stands for, when it is one.
-internal fun slotOf(what: ExtUses.What): Slots.Kind? = when (what) {
-    ExtUses.What.SLOT_HOME -> Slots.Kind.HOME
-    ExtUses.What.SLOT_RESULTS -> Slots.Kind.RESULTS
-    ExtUses.What.SLOT_TRIP -> Slots.Kind.TRIP
-    ExtUses.What.SLOT_STOP -> Slots.Kind.STOP
-    else -> null
-}
-
-// On its page in Settings, at the end of a part's row in "It can": that part's switch, for the rider who wants one of
-// them off. Installing it was the yes to what the part is told, so switching one on asks nothing more.
-@Composable
-internal fun SlotSwitch(i: Registry.Installed, k: Slots.Kind, label: String) {
-    ExtUi.tick
-    val dir = ExtApp.dir(LocalContext.current)
-    val on = Slots.Picks.isOn(i.identity, k)
-    Box(
-        Modifier.clip(K.capsule).toggleable(on, role = Role.Switch) { v ->
-            Slots.Picks.set(dir, i.identity, k, v)
-            ExtShown.publish(); ExtUi.changed()
-        }.semantics { contentDescription = label },
-    ) { KavSwitch(on) }
-}

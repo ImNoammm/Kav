@@ -127,16 +127,16 @@ object Extensions {
         } catch (e: Exception) {
             Outcome.Failed(e.javaClass.simpleName)
         }
-        if (grants[k]?.generation != g.generation) return Answer(Outcome.Unavailable(), provenance)
+        if (grants[k]?.generation != g.generation) return Answer(Outcome.Unavailable, provenance)
         return Answer(out, provenance)
     }
 
     private class MissingPlanner(val ns: Namespace) : TripPlanner {
-        override fun plan(r: PlanRequest): KavPlan.Planned = throw ProviderProblem(ns, Outcome.Unavailable(), missing = true)
+        override fun plan(r: PlanRequest): KavPlan.Planned = throw ProviderProblem(ns, Outcome.Unavailable, missing = true)
     }
 
     private class OffPlanner(val ns: Namespace) : TripPlanner {
-        override fun plan(r: PlanRequest): KavPlan.Planned = throw ProviderProblem(ns, Outcome.Unavailable(), off = true)
+        override fun plan(r: PlanRequest): KavPlan.Planned = throw ProviderProblem(ns, Outcome.Unavailable, off = true)
     }
 
     // An extension's planner as Kav's other planners are asked (TripPlanner): its plan through KavPlan's own parser,
@@ -144,14 +144,14 @@ object Extensions {
     private class ExtensionPlanner(val ns: Namespace) : TripPlanner {
         override fun plan(r: PlanRequest): KavPlan.Planned {
             val c = contributions[key(ns, Capabilities.PLAN)]?.source as? PlanSource
-                ?: throw ProviderProblem(ns, Outcome.Unavailable(), missing = true)
+                ?: throw ProviderProblem(ns, Outcome.Unavailable, missing = true)
             // LegByLeg asks each part without stops on the way, so it doesn't come back here.
             if (r.stopovers.isNotEmpty() && !c.stopovers) return LegByLeg(this).plan(r)
             val at = (if (r.whenMs > 0) r.whenMs else System.currentTimeMillis()) / 1000
             val way = when (r.timeType) { Transit.TIME_ARRIVAL -> 'a'; Transit.TIME_LAST -> 'l'; else -> 'd' }
             val q = PlanQuery(r.from, r.to, at, way, r.routeTypes, r.stopovers.map { Stopover(it.lat, it.lon, it.stayMin) }, r.settings.letters)
             val answer = ask(ns, Capabilities.PLAN, HOST_PLAN) { s, v, e -> (s.source as PlanSource).plan(q, v, e) }
-                ?: throw ProviderProblem(ns, Outcome.Unavailable(), missing = true)
+                ?: throw ProviderProblem(ns, Outcome.Unavailable, missing = true)
             return when (val o = answer.outcome) {
                 is Outcome.Ok -> try {
                     KavPlan.parse(o.value, r.stopovers.map { it.name }, ns)
@@ -251,7 +251,7 @@ object Extensions {
         val stop = RefTable.ref(stopId) ?: return null
         ensureBoard(stop.namespace)
         return ask(stop.namespace, Capabilities.BOARD, HOST_BOARD) { s, v, e -> (s.source as BoardSource).departures(stop.localId, fromS, limit, v, e) }
-            ?: Answer(Outcome.Unavailable(), Provenance(stop.namespace, "", ""))
+            ?: Answer(Outcome.Unavailable, Provenance(stop.namespace, "", ""))
     }
 
     // A ride's own line's departures from its boarding stop, as the cards list them. Null for a ride that isn't on an

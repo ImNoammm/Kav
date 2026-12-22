@@ -720,7 +720,7 @@ internal fun KeepMapRow(on: Boolean, onChange: (Boolean) -> Unit) {
                     is MapPack.State.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                         Text(T("Couldn't download. ${now.why.text()}", "ההורדה לא הצליחה. ${now.why.text()}").trim(),
                             style = K.type.subhead, color = K.critical, modifier = Modifier.weight(1f))
-                        SmallButton(T("Try again", "נסו שוב"), false) { pack.download(ctx.applicationContext.filesDir) }
+                        SmallButton(T("Try again", "נסו שוב")) { pack.download(ctx.applicationContext.filesDir) }
                     }
                     else -> DownloadBar((now as? MapPack.State.Downloading)?.progress ?: 1f, T("Saving to your phone…", "שומרים בטלפון…"))
                 }
@@ -778,7 +778,7 @@ private fun MapDownload() {
                                 style = K.type.subhead, color = if (failed != null) K.critical else K.textSecondary,
                             )
                         }
-                        if (!ready) SmallButton(if (now is MapPack.State.Failed) T("Try again", "נסו שוב") else T("Download", "הורדה"), false) {
+                        if (!ready) SmallButton(if (now is MapPack.State.Failed) T("Try again", "נסו שוב") else T("Download", "הורדה")) {
                             pack.download(ctx.applicationContext.filesDir)
                         }
                     }

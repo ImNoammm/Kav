@@ -629,7 +629,7 @@ private fun ExtStopBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Uni
         val got = withContext(Dispatchers.IO) {
             val e = Extensions.stopOf(stop)?.second
             val cat = ns?.let { Extensions.catalogue(it) }
-            Triple(e, cat?.lines.orEmpty(), Extensions.departures(stop, nowMs / 1000 - 60, 60)?.outcome ?: Outcome.Unavailable())
+            Triple(e, cat?.lines.orEmpty(), Extensions.departures(stop, nowMs / 1000 - 60, 60)?.outcome ?: Outcome.Unavailable)
         }
         got.first?.let { entry = it }
         lines = got.second; answer = got.third

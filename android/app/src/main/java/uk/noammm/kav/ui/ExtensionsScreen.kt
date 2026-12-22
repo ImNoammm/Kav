@@ -491,7 +491,7 @@ private fun ThemeRow(hub: Hub, i: Registry.Installed, line: String?, onOpen: () 
     val ctx = LocalContext.current
     val pack = Themes.isFontPack(i)
     val applied = hub.active(i) && (if (pack) Themes.appliedFont(hub.registry.installed) else Themes.applied(hub.registry.installed))?.identity == i.identity
-    ThemeChoiceRow(i.displayName, line, { ExtTile(hub.registry.iconFile(i.identity), null, listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
+    ThemeChoiceRow(i.displayName, line, { ExtTile(hub.registry.iconFile(i.identity), listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
         applied, hub.blocked(i) == null && i.problem.isEmpty(), { applyLook(ctx, hub, if (applied) null else i.identity, fonts = pack) }, onOpen)
 }
 
@@ -504,11 +504,11 @@ private fun ThemeChoiceRow(name: String, line: String?, tile: @Composable () -> 
                     .using(androidx.compose.animation.SizeTransform { _, _ -> androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f) })
             },
             label = "applied") { on ->
-            if (on && onOpen != null) SmallButton(T("Turn off", "כיבוי"), false, onApply)
+            if (on && onOpen != null) SmallButton(T("Turn off", "כיבוי"), onApply)
             else if (on) Box(Modifier.heightIn(min = 36.dp), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Check, T("Applied", "בשימוש"), tint = K.accentInk, modifier = Modifier.padding(horizontal = K.gap3).size(20.dp))
             }
-            else if (can) SmallButton(T("Apply", "החלה"), false, onApply)
+            else if (can) SmallButton(T("Apply", "החלה"), onApply)
         }
     })
 }
@@ -554,7 +554,7 @@ internal fun FontList(hub: Hub, onOpen: (String) -> Unit) {
         ?.takeIf { hub.active(it) && runCatching { uk.noammm.kav.ext.Looks.of(it.manifest, it.identity)?.font }.getOrNull() != null }
     LooksBySource(hub, hub.registry.installed.filter(Themes::isFontPack), {
         if (theme != null) ThemeChoiceRow(T("The theme's font", "הגופן של ערכת הנושא"), iso(theme.displayName),
-            { ExtTile(hub.registry.iconFile(theme.identity), null, listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
+            { ExtTile(hub.registry.iconFile(theme.identity), listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
             kavOwn, true, { applyLook(ctx, hub, null, fonts = true) }, null)
         else ThemeChoiceRow("Open Sans", T("Kav's own font", "הגופן של Kav"), { SourceAvatar(null, "Kav", 40.dp, kav = true) },
             kavOwn, true, { applyLook(ctx, hub, null, fonts = true) }, null)
@@ -694,8 +694,8 @@ private fun ExtSwitches(hub: Hub, s: Hub.Source, onExtension: (String) -> Unit, 
         key(i.identity) {
             val trouble = troubleOf(hub, i)
             ExtSwitchRow(i.displayName, trouble ?: rowWords(i.manifest, if (hasSettings(i)) ROW_ROOM_WITH_SETTINGS else ROW_ROOM), trouble != null,
-                { ExtTile(hub.registry.iconFile(i.identity), null, i.manifest.contributions.map { it.capability } + i.manifest.adds, 40.dp) },
-                hub.active(i), false, { onExtension(i.identity) }, hasSettings(i)) { switchOn(ctx, hub, i.identity, it) }
+                { ExtTile(hub.registry.iconFile(i.identity), i.manifest.contributions.map { it.capability } + i.manifest.adds, 40.dp) },
+                hub.active(i), { onExtension(i.identity) }, hasSettings(i)) { switchOn(ctx, hub, i.identity, it) }
         }
     }
     // Under the source page's own Themes header (no extensions beside them) a theme's row needn't say it's one.
@@ -756,10 +756,10 @@ private fun hasSettings(i: Registry.Installed): Boolean {
 
 // A row of the cards: an extension's mark, name and what it adds (wrapped, so a description or a problem is never cut),
 // a settings button while it's on and has settings (it opens the
-// extension's page, as the row does), and its switch (a spinner while it's being put on).
+// extension's page, as the row does), and its switch.
 @Composable
 private fun ExtSwitchRow(
-    name: String, line: String, problem: Boolean, tile: @Composable () -> Unit, on: Boolean, busy: Boolean,
+    name: String, line: String, problem: Boolean, tile: @Composable () -> Unit, on: Boolean,
     onOpen: (() -> Unit)?, settings: Boolean, onSwitch: (Boolean) -> Unit,
 ) {
     ListRow(name, subtitle = line, subtitleMaxLines = Int.MAX_VALUE, subtitleColor = if (problem) K.problem else null, leading = tile, onClick = onOpen ?: { onSwitch(!on) }, chevron = false,
@@ -770,13 +770,8 @@ private fun ExtSwitchRow(
                 Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onOpen?.invoke() },
                     contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Settings, T("Settings", "הגדרות"), tint = K.dim) }
             }
-            androidx.compose.animation.AnimatedContent(busy,
-                transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 60)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) },
-                label = "switchBusy") { b ->
-                if (b) Box(Modifier.size(52.dp, 32.dp), contentAlignment = Alignment.Center) { Spinner(20.dp, track = K.fill, arc = K.accent) }
-                else KavSwitch(on, Modifier.clip(K.capsule).clickable(role = androidx.compose.ui.semantics.Role.Switch,
-                    onClickLabel = if (on) T("Turn off", "כיבוי") else T("Turn on", "הפעלה")) { onSwitch(!on) })
-            }
+            KavSwitch(on, Modifier.clip(K.capsule).clickable(role = androidx.compose.ui.semantics.Role.Switch,
+                onClickLabel = if (on) T("Turn off", "כיבוי") else T("Turn on", "הפעלה")) { onSwitch(!on) })
         })
 }
 
@@ -932,19 +927,18 @@ private fun Notice(icon: androidx.compose.ui.graphics.vector.ImageVector, title:
             Text(title, style = K.type.body)
             Text(line, style = K.type.subhead)
         }
-        SmallButton(action, false, onAction)
+        SmallButton(action, onAction)
     }
 }
 
 // A row's own small action (Install, Update): quiet, so a list of them doesn't shout, and still a button.
 @Composable
-internal fun SmallButton(label: String, busy: Boolean, onClick: () -> Unit) {
+internal fun SmallButton(label: String, onClick: () -> Unit) {
     Row(
-        Modifier.heightIn(min = 36.dp).clip(K.capsule).background(K.fill).clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+        Modifier.heightIn(min = 36.dp).clip(K.capsule).background(K.fill).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .padding(horizontal = K.gap4),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (busy) Spinner(14.dp, track = K.fill, arc = K.accentInk)
         Text(label, style = K.type.subhead, color = K.accentInk, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
     }
 }
@@ -959,7 +953,7 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
     val screens = extScreenRows(hub, i)
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
         HeaderCard({
-            CentredHeader({ ExtTile(hub.registry.iconFile(i.identity), null, if (m.isTheme) listOf(uk.noammm.kav.ext.Looks.CAPABILITY) else m.contributions.map { it.capability } + m.adds, 72.dp) }, i.displayName, fromWords(hub, i).ifEmpty { null },
+            CentredHeader({ ExtTile(hub.registry.iconFile(i.identity), if (m.isTheme) listOf(uk.noammm.kav.ext.Looks.CAPABILITY) else m.contributions.map { it.capability } + m.adds, 72.dp) }, i.displayName, fromWords(hub, i).ifEmpty { null },
                 kav = ExtApp.kavMade(i.source), version = m.version)
             // Its publisher's own words for what it is, a clear gap under the name; a long one opens in full on a tap.
             if (m.description.isNotEmpty()) Description(iso(m.description.take(2000)), Modifier.padding(top = K.gap4))

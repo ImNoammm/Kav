@@ -89,7 +89,7 @@ sealed class Outcome<out T> {
     data class Ok<T>(val value: T) : Outcome<T>()
     object Empty : Outcome<Nothing>()
     data class Unsupported(val reason: String) : Outcome<Nothing>()
-    data class Unavailable(val retryAfterS: Int? = null) : Outcome<Nothing>()
+    object Unavailable : Outcome<Nothing>()
     data class Failed(val code: String) : Outcome<Nothing>()
     data class Malformed(val reason: String) : Outcome<Nothing>()
 }

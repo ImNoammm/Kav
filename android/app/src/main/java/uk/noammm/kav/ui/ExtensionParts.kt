@@ -193,17 +193,15 @@ internal fun SourceAvatar(file: File?, name: String, size: Dp, modifier: Modifie
     }
 }
 
-// An extension's own picture (Manifest.icon) on a rounded square, as an app's is, from the installed package (file) or
-// from the package being offered (bytes); without one, the mark of what it adds on a quiet tile.
+// An extension's own picture (Manifest.icon) on a rounded square, as an app's is, from the installed package (file);
+// without one, the mark of what it adds on a quiet tile.
 @Composable
-internal fun ExtTile(file: File?, bytes: ByteArray?, capabilities: List<String>, size: Dp, modifier: Modifier = Modifier) {
+internal fun ExtTile(file: File?, capabilities: List<String>, size: Dp, modifier: Modifier = Modifier) {
     ExtUi.tick
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val stamp = file?.takeIf { it.isFile }?.let { "${it.path}:${it.lastModified()}:$px" } ?: bytes?.let { "bytes:${it.size}:${it.contentHashCode()}:$px" }
+    val stamp = file?.takeIf { it.isFile }?.let { "${it.path}:${it.lastModified()}:$px" }
     val image by produceState(Avatars.cached(stamp), stamp) {
-        if (stamp != null && value == null) value = withContext(Dispatchers.IO) {
-            if (file != null && file.isFile) Avatars.decodeAny(file, stamp, px) else bytes?.let { Avatars.decode(it, stamp, px) }
-        }
+        if (file != null && stamp != null && value == null) value = withContext(Dispatchers.IO) { Avatars.decodeAny(file, stamp, px) }
         if (stamp == null) value = null
     }
     Box(modifier.size(size).clip(RoundedCornerShape(size * .28f)).background(K.fill), contentAlignment = Alignment.Center) {
@@ -285,27 +283,12 @@ internal fun Arriving(already: Boolean, content: @Composable () -> Unit) {
 // end, which the whole row flips. info: its explanation, behind the row's (i).
 @Composable
 internal fun SwitchRow(
-    title: String, on: Boolean, subtitle: String? = null, info: String? = null, titleMaxLines: Int = 1, onChange: (Boolean) -> Unit,
+    title: String, on: Boolean, info: String? = null, titleMaxLines: Int = 1, onChange: (Boolean) -> Unit,
 ) = ListRow(
-    title, subtitle = subtitle, subtitleMaxLines = 2, titleMaxLines = titleMaxLines,
+    title, titleMaxLines = titleMaxLines,
     modifier = Modifier.semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off },
     trailing = { KavSwitch(on) }, onClick = { onChange(!on) }, chevron = false, info = info,
 )
-
-// A switch inside Details: its label, a line under it, and the switch, which the whole line flips.
-@Composable
-internal fun DetailSwitch(label: String, subtitle: String?, on: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).clickable(role = Role.Switch) { onChange(!on) },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = K.type.body)
-            subtitle?.let { Text(it, style = K.type.subhead) }
-        }
-        KavSwitch(on)
-    }
-}
 
 // One fact in Details: a small label and its value.
 @Composable
@@ -779,22 +762,17 @@ internal fun lineLabel(l: ExtUses.Line): String {
     }
 }
 
-// What tells a rider little about this one: kept out of the list, and said in one line under Details (alsoWords).
+// What tells a rider little about this one: kept out of the list.
 private val ALWAYS = setOf(ExtUses.What.KEEPS_DATA)
-
-internal fun alsoWords(lines: List<ExtUses.Line>): String? =
-    lines.filter { it.what in ALWAYS }.takeIf { it.isNotEmpty() }?.joinToString(" · ") { T.iso(lineLabel(it)) }
-
 
 // What an extension can do, a short row each: its mark and Kav's label. A row with more to it has a small arrow and
 // opens in place: the publisher's own note, labelled as theirs,
 // in quotes and isolated, so it reads as quoted and can't reorder Kav's words. Past eight rows the first seven show and
-// the rest are a tap away. Android code of its own is the strong row, first. trailing: something at a row's end (its
-// switch, on the extension's own page). every: for an update's new lines, where even what every extension does is news.
+// the rest are a tap away. Android code of its own is the strong row, first.
 @Composable
-internal fun CanDo(lines: List<ExtUses.Line>, every: Boolean = false, trailing: (@Composable (ExtUses.Line) -> Unit)? = null) {
+internal fun CanDo(lines: List<ExtUses.Line>) {
     val opened = remember { mutableStateMapOf<String, Boolean>() }
-    val all = (if (every) lines else lines.filter { it.what !in ALWAYS }).filter { it.what != ExtUses.What.NATIVE }
+    val all = lines.filter { it.what !in ALWAYS && it.what != ExtUses.What.NATIVE }
     var everything by rememberSaveable { mutableStateOf(false) }
     val shown = if (everything || all.size <= 8) all else all.take(7)
     Column {
@@ -815,7 +793,6 @@ internal fun CanDo(lines: List<ExtUses.Line>, every: Boolean = false, trailing: 
                     Icon(lineIcon(l), null, tint = K.textSecondary, modifier = Modifier.size(20.dp))
                     Text(lineLabel(l), style = K.type.body, modifier = Modifier.weight(1f))
                     if (opens) Icon(Icons.Rounded.ExpandMore, null, tint = K.textTertiary, modifier = Modifier.size(20.dp).rotate(turn))
-                    trailing?.invoke(l)
                 }
                 AnimatedVisibility(open, enter = unfold, exit = fold) {
                     Column(Modifier.fillMaxWidth().padding(start = 32.dp, bottom = K.gap2), verticalArrangement = Arrangement.spacedBy(2.dp)) {
