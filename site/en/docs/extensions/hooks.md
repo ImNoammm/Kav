@@ -594,6 +594,23 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
   unknown to you. No routes when the planner found none, `null` when it can't be reached. A query that isn't right
   throws.
 
+**`kav.drives(query)`: how long drives take** (newer than Kav 5.5), from the same server, on its roads as for a taxi
+and with no traffic, for an extension that plans with a car: a ride from a friend, park and ride. Off the main thread.
+No contribution needed.
+
+```kotlin
+val answer = kav.drives("""{"drives": [{"from": [32.0845, 34.7985], "to": [32.1, 34.85]}], "road": true}""")
+// {"drives": [{"seconds": 342, "metres": 5708, "road": "<polyline>"}]}
+```
+
+- 1 to 50 drives a call; `road: true` gives each one's road too, as an encoded polyline (five decimals). Ask for the
+  road only when you need it: a long one is a few kilobytes.
+- One answer for each drive asked, in order, `null` where the planner found no way. The times are for empty roads:
+  add your own spare time.
+- `null` as a whole when the server can't be reached, has no planner, or is from before drives (a rider's own server
+  not yet updated). Kav asks a busy server again, as for its trips. A query that isn't right throws.
+- **Kav 5.5 and older don't have it** (it throws `NoSuchMethodError` or `AbstractMethodError`): catch `LinkageError`.
+
 **`results.add`: your routes first in Kav's results.** Once Kav's own planner has answered a search and its routes
 are on screen, Kav asks each extension that provides `results.add`, with a contribution of that capability. Its
 routes go first. Kav asks only for its own planner (not an extension's planner, a recent trip an extension planned,

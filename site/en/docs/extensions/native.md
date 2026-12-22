@@ -179,6 +179,7 @@ class Hello : KavExtension {
 | `departures(query)` | API 5: a stop's next departures, as its board in Kav shows them (the same) |
 | `addRides(rides)` | API 5: rides already over, into Kav's ride history (the same) |
 | `plan(query)` | API 5: Kav's own planner, its routes each with a `ref` ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
+| `drives(query)` | API 5, newer than Kav 5.5: how long drives take, on empty roads, from Kav's server ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
 | `switchTrip(change)` | API 5: the trip under way goes on with a route `plan` gave (the same) |
 | `alarm(id, atMillis)` | API 5: wakes Kav at a time, with Kav closed too, and tells `onAlarm` ([below](#alarms-and-files)) |
 | `onAlarm(listener)` | API 5: told each of your alarms by its id (the same) |

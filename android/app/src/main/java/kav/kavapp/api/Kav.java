@@ -12,7 +12,7 @@ public interface Kav {
      *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
      *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface, KavMap's marker beside its
      *  place, allows, onStop, setSettings, plan's stops, switchTrip's off, and a trip event's stops, step.reachAt,
-     *  step.boardAt and "reach". */
+     *  step.boardAt and "reach", drives. */
     int API = 5;
 
     int apiVersion();
@@ -143,6 +143,15 @@ public interface Kav {
      *  be reached. It asks the network: never on the main thread,
      *  where it throws. A query that isn't right throws. */
     default String plan(String query) { return null; }
+
+    /** API 5, newer than Kav 5.5. How long drives take, from the server that plans Kav's trips: its roads as for a taxi,
+     *  on empty roads (no traffic). query, as JSON text: {"drives": [{"from": [lat, lon], "to": [lat, lon]}, ...],
+     *  "road"}: 1 to 50 drives; road true for each one's road too. Answers {"drives": [...]}, one for each drive asked, in
+     *  order: {"seconds", "metres", "road"} (road an encoded polyline, five decimals, only when asked), or null where the
+     *  planner found no way; null as a whole when the server can't be reached or doesn't give drives. It asks the
+     *  network: never on the main thread, where it throws. A query that isn't right throws. Kav 5.5 and older don't
+     *  have it (NoSuchMethodError or AbstractMethodError). */
+    default String drives(String query) { return null; }
 
     /** API 5. The trip under way goes on with a route plan() gave, from where one of its rides ends, as Kav's own New
      *  route from here does: change, as JSON text, {"ref", "after", "dep", "arr", "start", "walks", "off"}, after the

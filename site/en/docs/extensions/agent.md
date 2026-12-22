@@ -207,6 +207,7 @@ class Hello : KavExtension {
 | `departures(query)` | API 5: a stop's next departures, as its board in Kav shows them (the same) |
 | `addRides(rides)` | API 5: rides already over, into Kav's ride history (the same) |
 | `plan(query)` | API 5: Kav's own planner, its routes each with a `ref` ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
+| `drives(query)` | API 5, newer than Kav 5.5: how long drives take, on empty roads, from Kav's server ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
 | `switchTrip(change)` | API 5: the trip under way goes on with a route `plan` gave (the same) |
 | `alarm(id, atMillis)` | API 5: wakes Kav at a time, with Kav closed too, and tells `onAlarm` ([below](#alarms-and-files)) |
 | `onAlarm(listener)` | API 5: told each of your alarms by its id (the same) |
@@ -940,7 +941,7 @@ public interface Kav {
      *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
      *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface, KavMap's marker beside its
      *  place, allows, onStop, setSettings, plan's stops, switchTrip's off, and a trip event's stops, step.reachAt,
-     *  step.boardAt and "reach". */
+     *  step.boardAt and "reach", drives. */
     int API = 5;
 
     int apiVersion();
@@ -1071,6 +1072,15 @@ public interface Kav {
      *  be reached. It asks the network: never on the main thread,
      *  where it throws. A query that isn't right throws. */
     default String plan(String query) { return null; }
+
+    /** API 5, newer than Kav 5.5. How long drives take, from the server that plans Kav's trips: its roads as for a taxi,
+     *  on empty roads (no traffic). query, as JSON text: {"drives": [{"from": [lat, lon], "to": [lat, lon]}, ...],
+     *  "road"}: 1 to 50 drives; road true for each one's road too. Answers {"drives": [...]}, one for each drive asked, in
+     *  order: {"seconds", "metres", "road"} (road an encoded polyline, five decimals, only when asked), or null where the
+     *  planner found no way; null as a whole when the server can't be reached or doesn't give drives. It asks the
+     *  network: never on the main thread, where it throws. A query that isn't right throws. Kav 5.5 and older don't
+     *  have it (NoSuchMethodError or AbstractMethodError). */
+    default String drives(String query) { return null; }
 
     /** API 5. The trip under way goes on with a route plan() gave, from where one of its rides ends, as Kav's own New
      *  route from here does: change, as JSON text, {"ref", "after", "dep", "arr", "start", "walks", "off"}, after the
@@ -2078,6 +2088,23 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
   `ref` for 15 minutes (the last 60 of yours), for `results.add` and `kav.switchTrip`; another extension's `ref` is
   unknown to you. No routes when the planner found none, `null` when it can't be reached. A query that isn't right
   throws.
+
+**`kav.drives(query)`: how long drives take** (newer than Kav 5.5), from the same server, on its roads as for a taxi
+and with no traffic, for an extension that plans with a car: a ride from a friend, park and ride. Off the main thread.
+No contribution needed.
+
+```kotlin
+val answer = kav.drives("""{"drives": [{"from": [32.0845, 34.7985], "to": [32.1, 34.85]}], "road": true}""")
+// {"drives": [{"seconds": 342, "metres": 5708, "road": "<polyline>"}]}
+```
+
+- 1 to 50 drives a call; `road: true` gives each one's road too, as an encoded polyline (five decimals). Ask for the
+  road only when you need it: a long one is a few kilobytes.
+- One answer for each drive asked, in order, `null` where the planner found no way. The times are for empty roads:
+  add your own spare time.
+- `null` as a whole when the server can't be reached, has no planner, or is from before drives (a rider's own server
+  not yet updated). Kav asks a busy server again, as for its trips. A query that isn't right throws.
+- **Kav 5.5 and older don't have it** (it throws `NoSuchMethodError` or `AbstractMethodError`): catch `LinkageError`.
 
 **`results.add`: your routes first in Kav's results.** Once Kav's own planner has answered a search and its routes
 are on screen, Kav asks each extension that provides `results.add`, with a contribution of that capability. Its

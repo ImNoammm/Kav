@@ -124,6 +124,10 @@ OTP_URL = "" if NO_PLANNER or PLAN_URL else os.environ.get("OTP_URL", "http://ka
 # of them slower. The next ones wait their turn, up to PLAN_QUEUE seconds, and only then are turned away as busy:
 # the app waits fifteen seconds for an answer, and asks a busy server twice more.
 MAX_PLANNING, PLAN_QUEUE = 2, 6
+# Drive times for extensions (drive()): up to DRIVES_MOST drives in one request, at most MAX_DRIVING requests at once
+# and the next ones waiting up to DRIVE_QUEUE seconds, apart from the trips' turns so they never hold up a trip. Fifty
+# short drives take the planner about half a second.
+MAX_DRIVING, DRIVE_QUEUE, DRIVES_MOST = 2, 4, 50
 MORE_WAIT = 5  # seconds a trip's other sections may take after its routes list
 # Seconds from a trip's request coming in (before its turn) by which the other lines' questions are given up, so the
 # answer still leaves inside the app's fifteen (KavLive.get's readTimeout), a second spare for the way to the phone.
@@ -4477,6 +4481,36 @@ query($o: PlanLabeledLocationInput!, $d: PlanLabeledLocationInput!, $t: PlanDate
   }
 }"""
 planning = threading.BoundedSemaphore(MAX_PLANNING)
+driving = threading.BoundedSemaphore(MAX_DRIVING)
+DRIVE_PARTS = 2  # questions a request's drives are asked in at once
+
+DRIVE_QUERY = """d%d: plan(from: {lat: %.6f, lon: %.6f}, to: {lat: %.6f, lon: %.6f}, transportModes: [{mode: CAR}], numItineraries: 1)
+  { itineraries { legs { duration distance%s } } }"""
+
+
+def drives(asked, road=False, ask=None):
+    """The planner's drive for each (from, to): {"seconds", "metres"} and with road its road as an encoded polyline, or
+    None where it finds none. On empty roads: the planner knows no traffic."""
+    parts = [DRIVE_QUERY % ((i,) + tuple(a) + tuple(b) + (" legGeometry { points }" if road else "",))
+             for i, (a, b) in enumerate(asked)]
+    ask = ask or ask_graphql
+    groups = [parts[i::DRIVE_PARTS] for i in range(min(DRIVE_PARTS, len(parts)))]
+    found = {}
+    with ThreadPoolExecutor(len(groups) or 1) as asking:
+        for got in asking.map(lambda group: ask("{" + " ".join(group) + "}"), groups):
+            found.update(got or {})
+    out = []
+    for i in range(len(asked)):
+        its = (found.get("d%d" % i) or {}).get("itineraries") or []
+        legs = its[0].get("legs") or [] if its else []
+        if not legs:
+            out.append(None)
+            continue
+        one = {"seconds": round(sum(l.get("duration") or 0 for l in legs)), "metres": round(sum(l.get("distance") or 0 for l in legs))}
+        if road:
+            one["road"] = encode([p for l in legs for p in decode((l.get("legGeometry") or {}).get("points") or "")])
+        out.append(one)
+    return out
 
 
 def local_id(gtfs_id):
@@ -7714,6 +7748,9 @@ LATE_MOST = 16  # routes asked about at once: a line's page asks for the few wit
 LATE = re.compile(r"^/live/v1/late/([0-9]{1,9}(?:,[0-9]{1,9}){0,%d})$" % (LATE_MOST - 1))
 BUSY_PATH = re.compile(r"^/live/v1/busy/([0-9]{1,9}(?:,[0-9]{1,9}){0,%d})$" % (LATE_MOST - 1))
 SHAPE = re.compile(r"^/live/v1/shape/([0-9]{1,9})$")
+# Drives: "<from lat>,<from lon>,<to lat>,<to lon>" each, ";" between them, and "/road" for each one's road too.
+DRIVE_PAIR = r"-?\d{1,2}\.\d{1,6},-?\d{1,3}\.\d{1,6},-?\d{1,2}\.\d{1,6},-?\d{1,3}\.\d{1,6}"
+DRIVE = re.compile(r"^/live/v1/drive/(%s(?:;%s){0,%d})(/road)?$" % (DRIVE_PAIR, DRIVE_PAIR, DRIVES_MOST - 1))
 ALERTS = re.compile(r"^/live/v1/alerts/(he|en)$")
 # The app's own timetable for the seven days from today (rebuild.sh builds it each night, tools/export_web_bundle.py
 # KAV_FROM), what it is (manifest.json: its first day, its sha256 and size) and the manifest's signature with the key
@@ -9302,6 +9339,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.busy(busy.group(1).split(","))
         if (trip := PLAN.match(path)) is not None:
             return self.in_turn(trip)
+        if (drive := DRIVE.match(path)) is not None:
+            return self.drive(drive)
         if (bundle := BUNDLE_FILE.match(path)) is not None:
             if not downloading.acquire(blocking=False):
                 return self.answer(503, {"error": "busy"})
@@ -9411,6 +9450,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         with open(os.path.join(folder, name), "rb") as f:
             shutil.copyfileobj(f, self.wfile, 1 << 16)
+
+    def drive(self, asked):
+        """Drive times for an extension (drives()), in their own turn (MAX_DRIVING, DRIVE_QUEUE), or the busy answer."""
+        if not OTP_URL:
+            return self.answer(404, {"error": "no drives here"})
+        pairs = [tuple(map(float, p.split(","))) for p in asked.group(1).split(";")]
+        asked_drives = [((a, b), (c, d)) for a, b, c, d in pairs]
+        if not all(inside(*end) for drive in asked_drives for end in drive):
+            return self.answer(400, {"error": "outside the timetable's area"})
+        if not driving.acquire(timeout=DRIVE_QUEUE):
+            return self.answer(503, {"error": "busy"})
+        try:
+            found = drives(asked_drives, road=asked.group(2) is not None)
+        except (OSError, ValueError) as e:
+            log("drives failed:", repr(e))
+            return self.answer(502, {"error": "the planner didn't answer"})
+        finally:
+            driving.release()
+        self.answer(200, {"drives": found})
 
     def in_turn(self, asked):
         """plan() when it is the trip's turn (MAX_PLANNING, PLAN_QUEUE), or the busy answer."""
