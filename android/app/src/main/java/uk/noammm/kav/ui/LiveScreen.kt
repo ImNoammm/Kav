@@ -1613,6 +1613,7 @@ internal fun ageShown(s: Long): String =
 private fun ageSaid(s: Long): String = when {
     s < 10 -> T("Updated just now", "עודכן הרגע")
     s < 60 -> T("Updated about ${s / 10 * 10} seconds ago", "עודכן לפני כ-${s / 10 * 10} שניות")
+    s < 120 -> T("Updated about a minute ago", "עודכן לפני כדקה")
     else -> T("Updated about ${s / 60} minutes ago", "עודכן לפני כ-${s / 60} דקות")
 }
 

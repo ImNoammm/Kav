@@ -4280,7 +4280,8 @@ def board(codes):
     now = time.time()
     with stops_lock:
         held = {c: stops_seen.get(c) for c in codes}
-    missing = [c for c, hit in held.items() if hit is None or now - hit[0] >= FOLLOW_TTL]
+    # A stop only the weekend lines have (Naim's 7000013) isn't the ministry's: its own codes have six digits at most.
+    missing = [c for c, hit in held.items() if len(c) <= 6 and (hit is None or now - hit[0] >= FOLLOW_TTL)]
     if missing:
         query = f"MonitoringRef={','.join(missing)}&StopVisitDetailLevel=normal&PreviewInterval=PT90M"
         try:
@@ -5390,7 +5391,7 @@ def alternatives(routes, stops, lines, agencies, ask=ask_graphql, since=None, un
         leg["next"] = [departure(t, st) for t, st in own[:4]]
         # Whether a later train goes there on any line, between any platforms: then this one isn't the last (facts()).
         leg["more"] = (lines.get(leg["line"]) or [None] * 7)[6] == 2 and any(
-            when(st) > leg["dep"] and boarded(st, order) is not None
+            when(st) > leg["dep"] and trip_of(st) != leg.get("trip") and boarded(st, order) is not None
             for choices in ways.values() for p, order in choices for st in timed.get(p["pattern"]["id"], []))
 
         def before(choices, until, own_trip=None):
@@ -7683,7 +7684,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
 
 
 AREA = re.compile(r"^/live/v1/area/(\d{1,2}\.\d{1,4}),(\d{1,2}\.\d{1,4}),(\d{1,2}\.\d{1,4}),(\d{1,2}\.\d{1,4})$")
-STOPS = re.compile(r"^/live/v1/stops/([0-9]{1,6}(?:,[0-9]{1,6}){0,%d})$" % (MAX_STOPS - 1))
+STOPS = re.compile(r"^/live/v1/stops/([0-9]{1,9}(?:,[0-9]{1,9}){0,%d})$" % (MAX_STOPS - 1))
 # A Hebrew letter takes six characters in a URL. Sababus line names also include a space.
 LINE = re.compile(r"^/live/v1/line/([^/]{1,96})$")
 LATE_MOST = 16  # routes asked about at once: a line's page asks for the few with its number and name
@@ -9333,8 +9334,9 @@ class Handler(BaseHTTPRequestHandler):
             rows = standing(gone_by(running(timetabled(rows, codes, now)), now, buses=buses), now)
             rows = one_run_a_bus(trains_on_board(with_later(named_trains(quiet(rows, now)), codes, now, buses=buses), now))
             rows = sababus_board(rows, now)
-        except Exception:
-            return self.answer(503, {"error": "the ministry didn't answer"})
+        except Exception as e:
+            # Kav's own share of requests spent (board()) isn't the ministry going quiet: the app asks again, and says nothing.
+            return self.answer(503, {"error": "busy" if str(e) == "busy" else "the ministry didn't answer"})
         self.answer(200, {
             "at": int(now), "next": int(now + FOLLOW_TTL), "a": rows, "lines": lines_of(r[1] for r in rows),
         })
