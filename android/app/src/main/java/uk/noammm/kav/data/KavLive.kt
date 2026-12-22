@@ -1215,7 +1215,9 @@ object KavLive {
                 for (d in due.filter { it.stop == at && it.route in routes && (it.route > 0 || it.number == number) }) {
                     val mine = sameTrip(d, ridden)
                     val trip = if (mine) ride.tripId else tripIdOf(d.key)
-                    out[Transit.ArrivalKey(id, trip)] = dueArrival(d, id, ride.lineId, trip, if (mine && id == ride.toStop) ride.arr else 0)
+                    // Its timetable time there: the plan's own time, less the delay the plan already counts.
+                    val aimed = if (mine && id == ride.toStop) ride.arr + (timetabled ?: ride.dep) - ride.dep else 0
+                    out[Transit.ArrivalKey(id, trip)] = dueArrival(d, id, ride.lineId, trip, aimed)
                 }
             }
             if (bus == null) continue
