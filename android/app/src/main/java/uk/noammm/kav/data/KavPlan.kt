@@ -257,6 +257,26 @@ object KavPlan {
             r.delays + Transit.delaysOf(list, rides.live))
     }
 
+    // A trip from several places at once (Kav.plan's "starts"), each the soonest the rider can set out from it: the best
+    // route on from each, or null where there's none, in order (the server's /live/v1/from, API.md). way: 'd', 'a' or
+    // 'l'; atS the time to get there by ('a', 'l'). A server from before it answers 404, an IOException.
+    fun planFrom(
+        starts: List<Triple<Double, Double, Long>>, to: Pair<Double, Double>, atS: Long, way: Char, routeTypes: List<Int>,
+        at: String, settings: PlanSettings = this.settings,
+    ): List<Planned?> {
+        val types = routeTypes.distinct().sorted().filter { it in 0..7 }
+        val only = if (types.isEmpty() || types.size == 8) "" else "/" + types.joinToString(",")
+        val places = starts.joinToString(";") { (lat, lon, s) -> String.format(Locale.US, "%.6f,%.6f,%d", lat, lon, s) }
+        val path = String.format(Locale.US, "from/%s/%.6f,%.6f/%d%c", places, to.first, to.second, atS, way) + only + settings.path()
+        val answers = JSONObject(asked(path, at)).getJSONArray("from")
+        require(answers.length() == starts.size)
+        val out = (0 until answers.length()).map { i ->
+            answers.optJSONObject(i)?.let { o -> parse(o.toString()).let { p -> Planned(p.plan, live(p.plan.itineraries, p.resolved)) } }
+        }
+        saveOperators()
+        return out
+    }
+
     private fun saveOperators() {
         val o = JSONObject()
         for ((k, v) in operators) o.put(k.toString(), v)

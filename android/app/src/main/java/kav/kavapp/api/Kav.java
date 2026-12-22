@@ -141,7 +141,10 @@ public interface Kav {
      *  5.5 and older ignore stops). Answers {"routes": [...]}, each route as route rules get it with a "ref" Kav keeps
      *  it by for 15 minutes (for "results.add" and switchTrip); no routes when it found none; null when the planner can't
      *  be reached. It asks the network: never on the main thread,
-     *  where it throws. A query that isn't right throws. */
+     *  where it throws. A query that isn't right throws. Newer than Kav 5.5, "starts" in place of "from" plans from
+     *  several places at once: 1 to 8, each {"from": [lat, lon], "at"} (the soonest the rider can set out from it), way
+     *  "d", "a" or "l" (the last way there that night), no stops; the answer has each place's best route, with "start"
+     *  its index in starts. */
     default String plan(String query) { return null; }
 
     /** API 5, newer than Kav 5.5. How long drives take, from the server that plans Kav's trips: its roads as for a taxi,
