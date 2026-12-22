@@ -83,8 +83,8 @@ private val FILTERS = listOf(
 private fun filterLabel(label: String): String = when (label) {
     "Bus" -> T("Bus", "אוטובוס")
     "Light rail" -> T("Light rail", "רכבת קלה")
-    "Israel Railways" -> T("Israel Railways", "רכבת ישראל")
-    "Carmelit / Rakavlit" -> T("Carmelit / Rakavlit", "כרמלית / רכבלית")
+    "Israel Railways" -> T("Train", "רכבת")
+    "Carmelit / Rakavlit" -> T("Carmelit & Rakavlit", "כרמלית ורכבלית")
     "Shuttle" -> T("Shuttle", "שאטל")
     else -> T("All", "הכול")
 }
