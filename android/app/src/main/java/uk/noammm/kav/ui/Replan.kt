@@ -663,5 +663,5 @@ internal fun firedAfterSwitch(fired: Set<String>, was: List<Transit.Leg>, now: L
         k.startsWith("replan-") || LEG_ALERT.matchEntire(k)?.groupValues?.get(1)?.toIntOrNull()?.let { was.getOrNull(it) != now.getOrNull(it) } == true
     }.toSet()
 
-// A ride's alerts by its leg (tripAlert): arriving, delayed, get off.
-private val LEG_ALERT = Regex("(?:wait|traffic|ride)-(\\d+)")
+// A ride's alerts by its leg (tripAlert): arriving (the next bus's with that bus after the leg), delayed, get off.
+private val LEG_ALERT = Regex("(?:wait|traffic|ride)-(\\d+)(?:-.+)?")

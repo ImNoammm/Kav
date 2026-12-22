@@ -252,9 +252,7 @@ class TripService : Service() {
         val now = System.currentTimeMillis() / 1000
         return when (val s = journey.steps().getOrNull(step)) {
             is Step.Wait -> {
-                val (ride, wait) = boardingChoice(s.ride, s.wait, journey.chosen[s.legIndex] ?: 0)
-                val due = journey.resolved.departures(ride, wait, now).map { it.timeUtc }.filter { it >= now - 60 }.minOrNull() ?: ride.dep
-                left = due - now
+                left = nextWaited(s, journey, now, gone).timeUtc - now
                 if (left > 180) Need.WAITING else Need.CLOSE
             }
             is Step.Ride -> {
@@ -321,7 +319,7 @@ class TripService : Service() {
             cutLostAlert(journey),
             replanAlert(journey, step, latest, now, gone),
             leaveAlert(journey, step, latest, now, fired),
-            tripAlert(journey, step, latest, now),
+            tripAlert(journey, step, latest, now, gone),
             transferAlert(journey, step, TicketStore.kept, now * 1000),
         ).firstOrNull { it.key !in fired } ?: return
         fired.add(due.key)

@@ -250,9 +250,7 @@ internal fun tripNotice(
             val own = pick(step.ride, step.wait, step.legIndex)
             val lines = Transit.boardingOptions(step.ride, step.wait)
             val dep = nextWaited(own.first, own.second, r, now, gone, lines)
-            val (ride, wait) = (listOf(own) + lines).firstOrNull { (o, w) ->
-                o.tripId == dep.tripId || r.departures(o, w, now).any { it.tripId == dep.tripId }
-            } ?: own
+            val (ride, wait) = lineOf(dep, listOf(own) + lines, r, now) ?: own
             val glyph = Glyph(legMode(ride, r))
             if (dep.status == 3) Say(
                 T("${lineName(ride)} is canceled", if (feminine(legMode(ride, r))) "${lineName(ride)} מבוטלת" else "${lineName(ride)} מבוטל"),
@@ -439,18 +437,33 @@ internal fun nextWaited(
     }.minByOrNull { it.timeUtc } ?: dep
 }
 
+// Which of a wait's lines a departure is of.
+private fun lineOf(dep: Transit.Departure, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long) =
+    lines.firstOrNull { (o, w) -> o.tripId == dep.tripId || r.departures(o, w, now).any { it.tripId == dep.tripId } }
+
+// The bus a wait step's notification counts to (nextWaited).
+internal fun nextWaited(step: Step.Wait, journey: ActiveJourney, now: Long, gone: Long): Transit.Departure {
+    val (ride, wait) = boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)
+    return nextWaited(ride, wait, journey.resolved, now, gone, Transit.boardingOptions(step.ride, step.wait))
+}
+
 // Whether the alert given under this key is still about where the trip is, or its step is over and it leaves the shade:
 // "is arriving" and a wait's traffic while the rider waits for that ride and it hasn't left, "get off" and a ride's
 // traffic while on that ride, a turn while walking, a missed bus until the trip sees the rider on that ride after all. A
 // plan that stopped working otherwise and a transfer running out aren't about one step, and stay.
 internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, now: Long, until: Long = 0): Boolean {
-    val leg = key.substringAfter('-').toIntOrNull()
+    val leg = key.substringAfter('-').substringBefore('-').toIntOrNull()
     val steps = journey.steps()
     val step = steps.getOrNull(current.coerceIn(0, maxOf(steps.lastIndex, 0)))
     fun waiting() = step is Step.Wait && step.legIndex == leg && run {
-        val (ride, wait) = boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)
-        val at = waitedDeparture(ride, wait, journey.resolved, now).timeUtc
-        now - at <= LEFT_AFTER_S && !(key.startsWith("wait-") && journey.resolved.offBoard(ride, wait, now))
+        // "Is arriving" is about the plan's own line, whichever is picked by then, unless its key has a bus in it.
+        val (ride, wait) = if (key == "wait-$leg") step.ride to step.wait else boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)
+        val next = key.substringAfter("wait-$leg-", "").toLongOrNull()
+        val at = if (next == null) waitedDeparture(ride, wait, journey.resolved, now).timeUtc
+            else Transit.boardingOptions(step.ride, step.wait).firstNotNullOfOrNull { (o, w) ->
+                journey.resolved.departures(o, w, now).firstOrNull { it.tripId == next }
+            }?.timeUtc ?: 0L
+        now - at <= LEFT_AFTER_S && !(key == "wait-$leg" && journey.resolved.offBoard(ride, wait, now))
     }
     fun riding() = step is Step.Ride && step.legIndex == leg
     return when {
@@ -478,7 +491,23 @@ private const val LAST_STRETCH_BUS_M = 400.0
 private const val LAST_STRETCH_S = 90.0
 private const val TRAFFIC_AHEAD_S = 30 * 60L
 
-internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long): TripAlert? {
+// How near the bus after the one that left may be and still be told as arriving: nearer, it is at the stop already.
+private const val AT_STOP_S = 30L
+
+// "Is arriving" for the bus a wait goes on to once its own has left without the rider.
+private fun nextAlert(step: Step.Wait, dep: Transit.Departure, r: Transit.Resolved, now: Long, gone: Long): TripAlert? {
+    if (dep.tripId == gone || dep.timeUtc - now !in AT_STOP_S..90) return null
+    val ride = lineOf(dep, Transit.boardingOptions(step.ride, step.wait), r, now)?.first ?: return null
+    return arriving("wait-${step.legIndex}-${dep.tripId}", ride, dep.timeUtc, r, now)
+}
+
+private fun arriving(key: String, ride: Transit.Leg, at: Long, r: Transit.Resolved, now: Long): TripAlert? {
+    val line = ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }.ifBlank { return null }
+    return TripAlert(key, T("$line is arriving", "$line מגיע"),
+        listOfNotNull(r.stopName(ride.fromStop), whenLabel(at, now)).joinToString(" · "), T("Line $line is arriving", "קו $line מגיע"))
+}
+
+internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long, gone: Long = 0): TripAlert? {
     val steps = journey.steps()
     if (steps.isEmpty()) return null
     val r = journey.resolved
@@ -494,16 +523,17 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
         is Step.Wait -> {
             val (ride, wait) = boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)
             val dep = waitedDeparture(ride, wait, r, now)
+            // Gone without the rider: the next one is told as it comes too, each once.
+            val next = nextWaited(step, journey, now, gone)
+            if (next.tripId != dep.tripId || gone != 0L && next.tripId == gone || r.offBoard(ride, wait, now)) return nextAlert(step, next, r, now, gone)
             val at = dep.timeUtc
             val line = ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }
             val where = listOfNotNull(r.stopName(ride.fromStop), whenLabel(at, now)).joinToString(" · ")
             val late = dep.delayed
             when {
                 line.isBlank() -> null
-                at - now in 0..90 -> TripAlert(
-                    "wait-${step.legIndex}", T("$line is arriving", "$line מגיע"), where,
-                    T("Line $line is arriving", "קו $line מגיע"),
-                )
+                // A line picked after the plan's own was told is told too.
+                at - now in 0..90 -> arriving("wait-${step.legIndex}" + if (ride.tripId == step.ride.tripId) "" else "-${dep.tripId}", ride, at, r, now)
                 // Once per ride, while there is still time to change plans.
                 late && at - now in 91..TRAFFIC_AHEAD_S -> TripAlert(
                     "traffic-${step.legIndex}", T("$line is delayed by traffic", "$line מתעכב בגלל עומסי תנועה"), where,
