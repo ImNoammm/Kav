@@ -649,7 +649,7 @@ internal fun rideLabel(l: Transit.Leg): String {
     val most = counts.maxOrNull() ?: 0
     val stops = when {
         fewest != most -> T("$fewest-$most stops", "$fewest-$most תחנות")
-        most == 1 -> T("1 stop", "תחנה 1")
+        most == 1 -> T("1 stop", "תחנה אחת")
         else -> T("$most stops", "$most תחנות")
     }
     val minutes = l.options.filter { it.arr > it.dep }.map { it.minutes }.ifEmpty { listOf(l.minutes) }
