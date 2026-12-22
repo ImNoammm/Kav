@@ -28,9 +28,10 @@ object GoogleMaps {
         val pb = recipe.suggestPb.replace("{SPAN}", "20000").replace("{LNG}", "$lon").replace("{LAT}", "$lat")
             .replace("{W}", "1920").replace("{H}", "945")
         val body = get(recipe, recipe.suggestUrl(language(query)) +
-            "&pb=$pb&q=${enc(query)}&tch=1&ech=${sequence.getAndIncrement()}") ?: return NONE
+            "&pb=$pb&q=${enc(query)}&tch=1&ech=${sequence.getAndIncrement()}")
         // {"c":0,"d":")]}'\n[[query, [rows...]]]"} and a comment after it.
-        val d = (JSONTokener(body).nextValue() as? JSONObject)?.optString("d") ?: return NONE
+        // Anything else, a refusal or a page, isn't an answer that found nothing.
+        val d = (body?.let { JSONTokener(it).nextValue() } as? JSONObject)?.optString("d") ?: throw java.io.IOException("Google Maps didn't answer")
         val rows = at(JSONArray(d.substringAfter('\n')), recipe.suggest("rows")) as? JSONArray ?: return NONE
         val places = ArrayList<Transit.Place>()
         val queries = ArrayList<String>()
