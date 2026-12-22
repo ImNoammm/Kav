@@ -90,7 +90,8 @@ object KavPlans {
             }
         }.orEmpty()
         return Query(place("from"), place("to"), o.optLong("at", 0).coerceAtLeast(0), way[0],
-            letters?.let(PlanSettings::of) ?: KavPlan.settings, modes, stops)
+            // Only lines marked wheelchair accessible is the rider's to change, not an extension's.
+            letters?.let(PlanSettings::of)?.copy(marked = KavPlan.settings.marked) ?: KavPlan.settings, modes, stops)
     }
 
     // A query's stops on the way as JSON, as Kav.plan takes them.

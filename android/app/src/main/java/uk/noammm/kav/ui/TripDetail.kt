@@ -364,7 +364,7 @@ private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?,
         facts.add(arrives)
         val amount = Shown.fareProfile.price(trip)
         if (amount >= 0) facts.add("%s%.2f".format(Locale.US, trip.currency, amount / 100.0))
-        if (Shown.accessibility && trip.accessible) facts.add(T("Wheelchair accessible", "נגיש לכיסא גלגלים"))
+        accessWord(trip, r)?.let(facts::add)
         if (Shown.co2) uk.noammm.kav.data.Emissions.grams(trip, r).takeIf { it >= 0 }?.let { facts.add(co2(it)) }
         Text(facts.joinToString(" · "), style = K.type.subhead.tabular)
         Spacer(Modifier.height(K.gap3))

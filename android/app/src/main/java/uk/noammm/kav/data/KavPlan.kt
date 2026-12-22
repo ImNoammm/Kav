@@ -23,7 +23,10 @@ object KavPlan {
     private const val BASE = 2_000_000_000
     private const val PREFS = "kav-plan"
 
-    class Planned(val plan: Transit.Plan, val resolved: Transit.Resolved, val errors: List<String> = emptyList())
+    // marked: planned on lines marked wheelchair accessible only, as asked (PlanSettings.marked).
+    class Planned(val plan: Transit.Plan, val resolved: Transit.Resolved, val errors: List<String> = emptyList(), val marked: Boolean = false) {
+        fun onlyMarked() = Planned(Transit.Plan(plan.itineraries.filter { it.accessible || it.rides.isEmpty() }, plan.sections), resolved, errors, true)
+    }
 
     // Operators by the ids given here, kept so a trip reopened later still names them.
     private val operators = java.util.concurrent.ConcurrentHashMap<Int, String>()
@@ -375,7 +378,7 @@ object KavPlan {
             )
         }
         val errors = (o.optJSONArray("errors") ?: JSONArray()).let { e -> (0 until e.length()).map { e.optString(it) } }
-        return Planned(Transit.Plan(routes, sections()), Transit.Resolved(lines, stops, types), errors)
+        return Planned(Transit.Plan(routes, sections()), Transit.Resolved(lines, stops, types), errors, o.optBoolean("marked"))
     }
 
     private const val SECTION_MAIN = 1
