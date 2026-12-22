@@ -368,7 +368,10 @@ private fun done(
     val target = stepTarget(step, r, chosen)
     val slack = live?.slack ?: 0.0
     return when (step) {
-        is Step.Start -> startNow || now >= (step.leave?.let { lastLeave(it, r, chosen) } ?: step.time) || live != null && target != null &&
+        // At the stop itself there is no walk to time: on to the wait at its own time, or the bus's where that comes sooner.
+        is Step.Start -> startNow || now >= (step.leave?.let {
+            if (it.atStop) minOf(step.time, leaveAtFor(boardsAt(it, r, chosen), it.walkS, it.marginS)) else lastLeave(it, r, chosen)
+        } ?: step.time) || live != null && target != null &&
             live.distanceTo(target) > 60 + 3 * slack &&
             (fromHere || distanceToPath(live.lat, live.lon, firstWalk) < ON_WALK_M + slack)
         is Step.Walk -> {

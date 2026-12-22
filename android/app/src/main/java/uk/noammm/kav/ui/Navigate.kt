@@ -104,7 +104,7 @@ internal sealed class Step {
         // The first ride, when the trip starts at its stop with no walk to it, with its wait and leg: the card then names
         // that stop, its number and platform, as a walk's card does.
         val board: Transit.Leg? = null, val boardWait: Transit.Leg? = null, val boardLeg: Int = -1,
-        // The walk to the first ride, when the route begins with one, for the time to leave.
+        // The walk to the first ride and the ride, for the time to leave.
         val leave: LeavePlan? = null,
     ) : Step()
     class Walk(

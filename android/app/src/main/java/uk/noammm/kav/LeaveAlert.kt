@@ -20,7 +20,7 @@ internal fun leaveDue(slackS: Long, marginS: Int): Boolean = slackS in 0..margin
 
 // The trip's alert to set off for the first stop, from the walk's length and the bus's live time (key leave-<leg>).
 internal fun leaveAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long, fired: Set<String>): TripAlert? {
-    val p = leavePlan(journey.trip) ?: return null
+    val p = leavePlan(journey.trip)?.takeUnless { it.atStop } ?: return null
     val key = "leave-${p.legIndex}"
     if (key in fired) return null
     val steps = journey.steps()
