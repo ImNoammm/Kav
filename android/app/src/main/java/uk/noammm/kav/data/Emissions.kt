@@ -13,8 +13,10 @@ object Emissions {
     // A ride without its road follows it about this much further than straight.
     private const val DETOUR = 1.25
 
-    // The planner's own figure, else Kav's; -1 where a ride's distance can't be told.
+    // The planner's own figure, else Kav's; -1 where a ride's distance can't be told, and with a ride in someone's car, as
+    // Kav doesn't know whether the car would have gone without the rider.
     fun grams(it: Transit.Itinerary, r: Transit.Resolved): Int {
+        if (it.legs.any { l -> l.kind == Transit.LegKind.CAR }) return -1
         if (it.co2g >= 0) return it.co2g
         var g = 0.0
         for (leg in it.legs) {
