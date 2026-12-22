@@ -230,7 +230,8 @@ def from_feed(alerts, route_name, stop_code, now):
 # street, junction or way to go, and a town before a title's dash.
 NAME_WORD = r"[א-ת\"'׳״\-]+"
 NAME_MARK = re.compile(r"(?:^|(?<=\s))(?:ו?[בל]?(?:רח'|רח׳|רחוב|שד'|שד׳|שדרות|צומת|כיכר|ככר|מחלף|גשר|סמטת)|[למב]כיוון|פינת|ימינה|שמאלה)\s+")
-NAME_CORNER = re.compile(r"((?:%s\s+){0,3}%s)\s*/\s*(%s(?:\s+%s){0,3})" % (NAME_WORD, NAME_WORD, NAME_WORD, NAME_WORD))
+# From a word's first letter only: tried from each letter of a long one, 4,000 letters took most of a second.
+NAME_CORNER = re.compile(r"(?<![א-ת\"'׳״\-])((?:%s\s+){0,3}%s)\s*/\s*(%s(?:\s+%s){0,3})" % (NAME_WORD, NAME_WORD, NAME_WORD, NAME_WORD))
 NOT_NAMES = {"צפון", "דרום", "מזרח", "מערב"}  # streets too, but "לכיוון צפון" is northwards
 
 
