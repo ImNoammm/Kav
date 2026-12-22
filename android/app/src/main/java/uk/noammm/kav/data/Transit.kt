@@ -129,7 +129,11 @@ object Transit {
 
     const val PLACE_TOWN = 4
 
-    enum class LegKind { WALK, WAIT, RIDE, TAXI, BIKE, OTHER }
+    enum class LegKind { WALK, WAIT, RIDE, TAXI, BIKE, OTHER, CAR }
+
+    // A ride in someone's car a route starts with (an extension's, results.add): who added it, by its identity, and the name
+    // it gives the place the car lets the rider out, blank for none.
+    data class Car(val by: String, val place: String = "")
 
     enum class TimeState { STATIC, STATISTICAL, REAL_TIME, REAL_TIME_HIGH, REAL_TIME_MEDIUM, REAL_TIME_LOW, REAL_TIME_DROPPED, CANCELED, OUT_OF_SHAPE, FREQUENCY }
 
@@ -210,6 +214,8 @@ object Transit {
         // boarded and where it is left. Live times, once they have a platform, say it after the plan.
         val platform: String = "",
         val toPlatform: String = "",
+        // On a ride in a car (LegKind.CAR).
+        val car: Car? = null,
     ) {
         val options get() = alternatives.ifEmpty { listOf(this) }
         // Every line that can take the ride by when it leaves, as a route card lists them: the card's own first of those

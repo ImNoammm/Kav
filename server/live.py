@@ -8612,6 +8612,11 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
         } else if (leg.kind === "BIKE") {
           step(t("Bike", "אופניים"), color, false, t("Bike ", "אופניים ") + span, []);
           shown++;
+        } else if (leg.kind === "CAR") {
+          var place = ((leg.car || {}).place || "").slice(0, 80);
+          step(t("Car", "רכב"), color, false, t("Ride in a car ", "נסיעה ברכב ") + span,
+            [clock(leg.arr) + "  " + t("Get out", "ירידה") + (place ? t(" at ", " ב") + place : "")]);
+          shown++;
         }
       });
       if (shown && trip.dep > 0 && trip.arr > trip.dep) {

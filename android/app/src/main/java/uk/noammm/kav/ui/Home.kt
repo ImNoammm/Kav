@@ -430,6 +430,7 @@ private fun ridesSaid(journey: ActiveJourney): String {
     return rides.joinToString(" · ") { ride ->
         if (ride.kind == Transit.LegKind.TAXI) return@joinToString T("Taxi", "מונית")
         if (ride.kind == Transit.LegKind.BIKE) return@joinToString T("Cycle", "רכיבה")
+        if (ride.kind == Transit.LegKind.CAR) return@joinToString T("Car", "רכב")
         val type = rideType(ride, r)
         val all = rideNumbers(ride, r).map { T.iso(it) }
         val numbers = when {
@@ -447,7 +448,7 @@ private fun ridesSaid(journey: ActiveJourney): String {
     }
 }
 
-private val RIDDEN = setOf(Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE)
+private val RIDDEN = setOf(Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.CAR)
 
 // A kept trip's reminder, and whether it is on: set, allowed and still to ring.
 @Composable

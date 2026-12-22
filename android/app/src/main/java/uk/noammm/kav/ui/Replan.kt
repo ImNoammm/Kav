@@ -228,6 +228,7 @@ private fun legsDone(step: Step, trip: Transit.Itinerary): Int = when (step) {
     is Step.Ride -> step.legIndex + 1
     is Step.Taxi -> trip.legs.indexOfFirst { it === step.leg } + 1
     is Step.Cycle -> trip.legs.indexOfFirst { it === step.leg } + 1
+    is Step.Car -> step.legIndex + 1
     is Step.Start -> 0
     is Step.Arrive -> trip.legs.size
 }
@@ -242,6 +243,7 @@ private fun legsKept(step: Step, trip: Transit.Itinerary): Int {
         is Step.Ride -> step.legIndex + 1
         is Step.Taxi -> legs.indexOfFirst { it === step.leg } + 1
         is Step.Cycle -> legs.indexOfFirst { it === step.leg } + 1
+        is Step.Car -> step.legIndex + 1
         is Step.Start -> 0
         is Step.Arrive -> legs.size
     }.coerceIn(0, legs.size)
@@ -447,6 +449,7 @@ internal fun planFailure(
                 is Step.Ride -> listOf(boardingChoice(s.ride, s.wait, chosen[s.legIndex] ?: 0).first.shape)
                 is Step.Taxi -> listOf(s.leg.shape)
                 is Step.Cycle -> listOf(s.leg.shape)
+                is Step.Car -> listOf(s.leg.shape)
                 is Step.Arrive -> listOf(s.focus.takeLast(1))
                 is Step.Start -> emptyList()
             }

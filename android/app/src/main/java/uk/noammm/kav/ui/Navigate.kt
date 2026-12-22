@@ -131,6 +131,8 @@ internal sealed class Step {
     ) : Step()
     class Taxi(val leg: Transit.Leg, override val focus: List<Pair<Double, Double>>) : Step()
     class Cycle(val leg: Transit.Leg, override val focus: List<Pair<Double, Double>>) : Step()
+    // A ride in someone's car (Transit.LegKind.CAR).
+    class Car(val leg: Transit.Leg, val legIndex: Int, override val focus: List<Pair<Double, Double>>) : Step()
     class Arrive(
         val label: String, val time: Long, override val focus: List<Pair<Double, Double>>,
         // The walk the trip ends with, when it does: the way the place is seen in Street View.
@@ -187,6 +189,7 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
                 listOfNotNull(l.taxiPickup, l.taxiDropoff)
             }))
             Transit.LegKind.BIKE -> out.add(Step.Cycle(l, l.shape.ifEmpty { whole }))
+            Transit.LegKind.CAR -> out.add(Step.Car(l, i, l.shape.ifEmpty { whole }))
             else -> {}
         }
     }
@@ -1136,6 +1139,11 @@ internal fun StepCard(
             GettButton(step.leg)
         }
 
+        is Step.Car -> Card(T("Ride in a car", "נסיעה ברכב"), active, trailing = durMinutes(step.leg.minutes)) {
+            Text(carOffWords(step.leg), style = K.type.body)
+            LiveText(hm.format(Date(step.leg.arr * 1000)), style = K.type.subhead.tabular)
+        }
+
         is Step.Cycle -> Card(cycleLabel(step.leg), active) {
             Text(T("Follow the route to your next stop", "המשיכו במסלול אל התחנה הבאה"), style = K.type.body)
         }
@@ -1807,6 +1815,7 @@ internal fun NavigateMap(
         is Step.Walk -> picked.getOrNull(step.toLeg)
         is Step.Taxi -> step.leg
         is Step.Cycle -> step.leg
+        is Step.Car -> step.leg
         is Step.Arrive -> rideLegsShapes.lastOrNull()
         else -> chosenRide
     }

@@ -188,6 +188,7 @@ object TripEvents {
             is Step.Walk -> r.stop(s.toStop)?.shown() ?: s.toName
             is Step.Wait -> leg?.let { r.stop(it.fromStop)?.shown() }
             is Step.Ride, is Step.Taxi, is Step.Cycle -> leg?.let { r.stop(it.toStop)?.shown() }
+            is Step.Car -> s.leg.car?.place?.ifBlank { null }
             is Step.Arrive -> s.label
         }
         JSONObject().put("kind", kind(s)).put("legIndex", legIndex(s, j.trip))
@@ -200,6 +201,7 @@ object TripEvents {
         is Step.Ride -> s.legIndex
         is Step.Taxi -> trip.legs.indexOf(s.leg)
         is Step.Cycle -> trip.legs.indexOf(s.leg)
+        is Step.Car -> s.legIndex
         else -> -1
     }
 
@@ -210,6 +212,7 @@ object TripEvents {
         is Step.Walk -> s.leg
         is Step.Taxi -> s.leg
         is Step.Cycle -> s.leg
+        is Step.Car -> s.leg
         else -> null
     }
 
@@ -220,6 +223,7 @@ object TripEvents {
         is Step.Ride -> "ride"
         is Step.Taxi -> "taxi"
         is Step.Cycle -> "cycle"
+        is Step.Car -> "car"
         is Step.Arrive -> "arrive"
         null -> "none"
     }

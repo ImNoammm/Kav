@@ -706,7 +706,7 @@ private fun stripItems(it: Transit.Itinerary): List<StripItem> {
                     out[out.size - 1] = StripItem(Transit.LegKind.WALK, last.minutes + l.minutes, meters = last.meters + l.meters)
                 } else out.add(StripItem(Transit.LegKind.WALK, l.minutes, meters = l.meters))
             }
-            Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE -> {
+            Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.CAR -> {
                 val alert = it.legs.getOrNull(it.legs.indexOf(l) - 1)
                     ?.takeIf { w -> w.kind == Transit.LegKind.WAIT }?.alertCategory ?: 0
                 out.add(StripItem(l.kind, l.minutes, alert, l, l.meters))
@@ -806,6 +806,18 @@ internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
                         Text(said, fontSize = 14.sp, color = Ink.text)
                     }
                 }
+                Transit.LegKind.CAR -> Row(
+                    Modifier.height(28.dp).clearAndSetSemantics {
+                        contentDescription = if (showMinutes(leg)) T("Car ${leg.minutes} min", "רכב ${leg.minutes} דק׳") else T("Car", "רכב")
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CarGlyph()
+                    if (showMinutes(leg)) {
+                        Spacer(Modifier.width(4.dp))
+                        Text("${leg.minutes}", fontSize = 14.sp, color = Ink.text)
+                    }
+                }
                 else -> StripWalk(leg.minutes, distance)
             }
             }
@@ -890,6 +902,15 @@ internal fun CycleGlyph(leg: Transit.Leg?, tint: Color = Ink.muted, size: androi
     if (icon == null) BikeGlyph(tint, size)
     else Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size).graphicsLayer { if (turned) scaleX = -1f })
 }
+
+// A ride in someone's car (Transit.LegKind.CAR), seen from the front.
+@Composable
+internal fun CarGlyph(tint: Color = Ink.muted, size: androidx.compose.ui.unit.Dp = 18.dp) =
+    Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = tint, modifier = Modifier.size(size))
+
+// Where a ride in a car lets the rider out, as its extension names it, else "Get out of the car".
+internal fun carOffWords(leg: Transit.Leg): String =
+    leg.car?.place?.ifBlank { null }?.let { T("Get out at $it", "ירידה ב$it") } ?: T("Get out of the car", "ירידה מהרכב")
 
 // The same leg in words, with who runs a shared vehicle and how long it takes, unless that is said beside it.
 internal fun cycleLabel(leg: Transit.Leg, minutes: Boolean = true): String {

@@ -205,6 +205,7 @@ object JourneyFile {
         l.visit?.let { o.put("visit", JSONObject().put("place", it.place).put("from", it.from).put("until", it.until).put("stay", it.stay)) }
         l.taxiPickup?.let { o.put("pickup", coords(listOf(it))) }
         l.taxiDropoff?.let { o.put("dropoff", coords(listOf(it))) }
+        l.car?.let { o.put("car", JSONObject().put("by", it.by).put("place", it.place)) }
         return o
     }
 
@@ -231,6 +232,7 @@ object JourneyFile {
         visit = o.optJSONObject("visit")?.let {
             Transit.Visit(it.optString("place"), it.optLong("from"), it.optLong("until"), it.optBoolean("stay"))
         },
+        car = o.optJSONObject("car")?.let { Transit.Car(it.optString("by"), it.optString("place")) },
     )
 
     private fun json(d: Transit.Departure): JSONObject = JSONObject()
