@@ -86,7 +86,7 @@ object KavPlans {
             return p
         }
         val way = o.optString("way", "d").ifEmpty { "d" }
-        require(way == "d" || way == "a") { "way is \"d\" or \"a\"" }
+        require(way == "d" || way == "a" || way == "l") { "way is \"d\", \"a\" or \"l\"" }
         val modes = o.optJSONArray("modes")?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: ALL_MODES
         val letters = o.optString("settings").takeIf { it.isNotEmpty() }
         val stops = stops(o)
@@ -182,7 +182,7 @@ object KavPlans {
         val at = KavPlan.plannerOf(KavPlan.source) ?: return null
         if (q.starts.isNotEmpty()) return planFrom(identity, q, at)
         val planned = try {
-            KavPlan.plan(q.from, q.to, q.atS * 1000, if (q.way == 'a') Transit.TIME_ARRIVAL else Transit.TIME_DEPARTURE, q.modes, false,
+            KavPlan.plan(q.from, q.to, q.atS * 1000, when (q.way) { 'a' -> Transit.TIME_ARRIVAL; 'l' -> Transit.TIME_LAST; else -> Transit.TIME_DEPARTURE }, q.modes, false,
                 q.stops, at, q.settings)
         } catch (e: Transit.PlannerRefusal) {
             return JSONObject().put("routes", JSONArray())
