@@ -19,7 +19,7 @@ private fun keyOf(ride: Transit.Leg) = "${ride.fromStop}:${ride.toStop}:${ride.l
 @Composable
 internal fun rememberLineDepartures(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long): List<Transit.Departure> {
     val planned = r.departures(ride, wait, now)
-    val upcoming = planned.any { it.timeUtc >= now - 60 && it.state != Transit.TimeState.CANCELED }
+    val upcoming = planned.any { r.stillDue(ride, it, now) && it.state != Transit.TimeState.CANCELED }
     val ctx = LocalContext.current.applicationContext
     var found by remember(ride) { mutableStateOf(synchronized(lastFound) { lastFound[keyOf(ride)] }) }
     LaunchedEffect(ride, upcoming, now / 20, KavLive.origin) {

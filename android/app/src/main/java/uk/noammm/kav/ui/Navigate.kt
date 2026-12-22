@@ -369,7 +369,7 @@ private fun waitedOn(
     val own = r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]?.departure()
         ?: r.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
     // A train may still stand at the station after its time.
-    if (own.timeUtc >= now - 60 || r.isTrain(ride) && now <= r.trainLeaves(ride) + Transit.TRAIN_LEFT_S) return 0L
+    if (own.timeUtc >= now - 60 || r.trainMayStand(ride, now)) return 0L
     val (line, next) = lines.flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
         .filter { (_, d) -> d.timeUtc >= now - 60 && d.state != Transit.TimeState.CANCELED }
         .minByOrNull { it.second.timeUtc } ?: return now - ride.dep
@@ -1094,7 +1094,7 @@ internal fun StepCard(
             // Each line's next departures, in boardingOrder: the soonest first, again as live times come. The line taken
             // stays the plan's, or the rider's pick.
             val depsOf = options.map { (o, b) ->
-                androidx.compose.runtime.key(o.lineId) { rememberLineDepartures(o, b, r, now).filter { it.timeUtc >= now - 60 } }
+                androidx.compose.runtime.key(o.lineId) { rememberLineDepartures(o, b, r, now).filter { r.stillDue(o, it, now) } }
             }
             val pick = boardingIndex(chosen[step.legIndex] ?: 0, options.size)
             val order = boardingOrder(depsOf)
@@ -1173,7 +1173,7 @@ internal fun StepCard(
                             Spacer(Modifier.height(K.gap2))
                         }
                         val lineDeps = depsOf[index]
-                        DepartureTimes(lineDeps, now)
+                        DepartureTimes(lineDeps, now, waited = ride.tripId)
                         CrowdMeter(ride, r, lineDeps.firstOrNull())
                         if (tripArgs != null && navParts) KavPart("nav.wait.details", Triple(step.legIndex, index, ride.tripId), {
                             tripArgs().put("leg", uk.noammm.kav.ext.Pipeline.legJson(ride, r)).put("index", step.legIndex).put("option", index)

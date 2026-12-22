@@ -433,6 +433,12 @@ object Transit {
         fun trainLeaves(ride: Leg): Long = maxOf(ride.dep,
             live[ArrivalKey(ride.fromStop, ride.tripId)]?.rtUtc?.takeIf { it > 0 } ?: (ride.dep + (delays[ride.tripId] ?: 0L)))
 
+        // Whether the ride is a train that hasn't surely left the rider's station yet.
+        fun trainMayStand(ride: Leg, now: Long): Boolean = isTrain(ride) && now <= trainLeaves(ride) + TRAIN_LEFT_S
+
+        // Whether a departure of the ride's line can still be waited for at the stop.
+        fun stillDue(ride: Leg, d: Departure, now: Long): Boolean = d.timeUtc >= now - 60 || d.tripId == ride.tripId && trainMayStand(ride, now)
+
         // A route card's departures: every way of taking its first ride (its line and the others from the same stop to
         // the same stop), each line's from where the ride's own start. asked: the time a search leaving at a time was
         // for, and no bus before its minute is listed, another line's first one neither (the plan's lists start there
@@ -485,7 +491,7 @@ object Transit {
             if (isTrain(ride) && current.isNotEmpty()) {
                 val known = current.map { it.tripId }.toSet()
                 return out((current + planned.filter {
-                    it.tripId !in known && (it.timeUtc >= from || standing && mine(it) && now <= trainLeaves(ride) + TRAIN_LEFT_S)
+                    it.tripId !in known && (it.timeUtc >= from || standing && mine(it) && trainMayStand(ride, now))
                 }).sortedBy { it.timeUtc })
             }
             if (current.any { mine(it) || it.timeUtc >= selected.timeUtc }) {
