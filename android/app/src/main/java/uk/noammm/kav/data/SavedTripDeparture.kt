@@ -6,6 +6,7 @@ import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.Loaded
 import uk.noammm.kav.data.SavedTripReminderTimes as Times
 import uk.noammm.kav.ext.Extensions
+import uk.noammm.kav.ext.with
 import uk.noammm.kav.loadNet
 import uk.noammm.kav.ui.CHANGE_LATE_S
 import java.time.LocalDate
@@ -24,9 +25,11 @@ internal object SavedTripDeparture {
         ?.let(Extensions::address) ?: KavPlan.replanAt(journey.trip).orEmpty()
 
     private fun endpoints(journey: ActiveJourney): Pair<Pair<Double, Double>, Pair<Double, Double>>? {
-        // A ride in someone's car is that day's: the planner has none to find on another.
-        if (journey.trip.legs.any { it.kind == Transit.LegKind.CAR }) return null
-        val start = journey.trip.legs.firstNotNullOfOrNull { it.shape.firstOrNull() ?: journey.resolved.stop(it.fromStop)?.point }
+        // A ride in someone's car the trip doesn't set out in is that day's: the planner has none to find on another.
+        val car = carStart(journey.trip)
+        if (car == null && journey.trip.legs.any { it.kind == Transit.LegKind.CAR }) return null
+        val start = car?.at
+            ?: journey.trip.legs.firstNotNullOfOrNull { it.shape.firstOrNull() ?: journey.resolved.stop(it.fromStop)?.point }
         val end = journey.trip.legs.asReversed().firstNotNullOfOrNull { it.shape.lastOrNull() ?: journey.resolved.stop(it.toStop)?.point }
         return if (start != null && end != null && start != end) start to end else null
     }
@@ -183,15 +186,35 @@ internal object SavedTripDeparture {
     private fun planned(ride: Transit.Leg): Long = departure(ride)?.takeIf { it.rtUtc > 0 }
         ?.let { d -> d.statisticalUtc.takeIf { it > 0 } ?: minOf(d.rtUtc, ministryTime(ride)) } ?: ride.dep
 
+    // A kept trip that sets out in someone's car (LegKind.CAR, added by an extension): the car ride is kept as it was, to
+    // the same place and as long on the road, and only the way on from where it lets the rider out is planned again, so
+    // a reminder works with Kav closed and whether or not that extension is on. legs: the trip's legs up to the car's
+    // end; at: where it lets the rider out; seconds: from setting out to there.
+    internal class CarStart(val legs: List<Transit.Leg>, val at: Pair<Double, Double>, val seconds: Long)
+
+    internal fun carStart(trip: Transit.Itinerary): CarStart? {
+        val i = trip.legs.indexOfFirst { it.kind == Transit.LegKind.CAR }
+        if (i < 0 || trip.legs.take(i).any { it.kind == Transit.LegKind.RIDE }) return null
+        val at = trip.legs[i].shape.lastOrNull() ?: return null
+        return CarStart(trip.legs.take(i + 1), at, trip.legs[i].arr - trip.dep)
+    }
+
+    // A route on from where the car lets the rider out, with the kept car ride before it, moved to end as it sets out.
+    internal fun withCar(car: CarStart, on: Transit.Itinerary): Transit.Itinerary {
+        val by = on.dep - car.legs.last().arr
+        return on.with(legs = car.legs.map { it.copy(dep = it.dep + by, arr = it.arr + by) } + on.legs, dep = on.dep - car.seconds)
+    }
+
     fun search(journey: ActiveJourney, from: Long, server: String = ""): Result {
         val (start, end) = endpoints(journey) ?: return Result.Unavailable
+        val car = carStart(journey.trip)
         val provider = journey.trip.provider
         val planner = if (provider.isEmpty()) KavPlan.replanAt(journey.trip)?.takeIf { server.isEmpty() || it == server }?.let(::ServerPlanner)
             else Extensions.plannerAt(Extensions.address(provider))
         if (planner == null) return Result.Unavailable
         val planned = try {
             // Do not call KavPlan.plan: that would also fetch live times, which do not drive these reminders.
-            planner.plan(PlanRequest(start, end, from * 1000, Transit.TIME_DEPARTURE, emptyList(), false,
+            planner.plan(PlanRequest(start, end, (from + (car?.seconds ?: 0)) * 1000, Transit.TIME_DEPARTURE, emptyList(), false,
                 journey.stopovers, KavPlan.settings))
         } catch (e: Transit.PlannerRefusal) {
             return if (e.code == Transit.PLAN_NO_ROUTES) Result.None else Result.Unavailable
@@ -200,8 +223,8 @@ internal object SavedTripDeparture {
         }
         if (planned.errors.isNotEmpty()) return if (planned.errors.all { it == "NO_TRANSIT_CONNECTION" }) Result.None else Result.Unavailable
         val schedule = planned.plan.schedule()
-        val options = planned.plan.itineraries.filter {
-            it !== schedule && it.dep >= from && sameRoute(journey.trip, it)
+        val options = planned.plan.itineraries.filter { it !== schedule }.map { if (car != null) withCar(car, it) else it }.filter {
+            it.dep >= from && sameRoute(journey.trip, it)
         }.sortedBy { it.dep }.distinctBy { it.dep / 60 }
         return if (options.isEmpty()) Result.None else Result.Found(options.map {
             journey.copy(trip = it, resolved = planned.resolved, chosen = emptyMap(), cut = null, before = emptyList())
