@@ -207,7 +207,15 @@ def newest(rows):
 
 
 class Snapshot:
+    """rows as visits() gives them. The ministry now and then lists a bus twice on one trip, the second time where it was
+    minutes ago: each is kept once, at its latest report."""
+
     def __init__(self, at, rows, source):
+        latest = {}
+        for row in rows:
+            if row[1] not in latest or row[4] > latest[row[1]][4]:
+                latest[row[1]] = row
+        rows = list(latest.values())
         self.at = at
         self.source = source
         self.count = len(rows)
