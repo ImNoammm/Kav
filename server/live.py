@@ -4334,7 +4334,8 @@ FROM_MOST, FROM_PARTS = 8, 4
 # then where to, and the time and way as a plan's path has them (way d, a or l).
 FROM_PLACE = r"\d\d\.\d{1,6},\d\d\.\d{1,6},\d{10}"
 PLAN_FROM = re.compile(r"^/live/v1/from/(%s(?:;%s){0,%d})/(\d\d\.\d{1,6}),(\d\d\.\d{1,6})/(\d{10})([dal])"
-                       r"(?:/([0-7](?:,[0-7]){0,7}))?(?:/as/([0-9A-Za-z]{1,8}))?$" % (FROM_PLACE, FROM_PLACE, FROM_MOST - 1))
+                       r"(?:/([0-7](?:,[0-7]){0,7}))?(?:/via/(\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?(?:;\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?){0,2}))?"
+                       r"(?:/as/([0-9A-Za-z]{1,8}))?$" % (FROM_PLACE, FROM_PLACE, FROM_MOST - 1))
 MODES = {0: "TRAM", 1: "SUBWAY", 2: "RAIL", 3: "BUS", 4: "FERRY", 5: "CABLE_CAR", 6: "GONDOLA", 7: "FUNICULAR"}
 BIKES_ON = (0, 2)  # light rail and trains, which take a bike along
 # The answer's sections by the app's ids: the routes list, the timetable card, walking or cycling all the way, transit
@@ -4365,9 +4366,10 @@ TRAIN_CHANGE = 180
 # for the two runs (railway_platform()) are one island at the station (RAILWAY_ISLANDS).
 ISLAND_CHANGE = 120
 # The rider's planner settings, the plan path's /as/<letters>: one letter each for the walking pace (s slow, f fast),
-# walking (l less, m "I don't mind walking"), changes (f fewer) and the time at the stop (t tight, r relaxed). Any other
-# letter, one left out, or none at all is the usual (n), and a trip with only the usual is planned as without them.
-RIDER_LETTERS, USUAL = ("sf", "lm", "f", "tr"), "nnnn"
+# walking (l less, m "I don't mind walking"), changes (f fewer), the time at the stop (t tight, r relaxed) and the
+# vehicles (a only those marked wheelchair accessible, marked_only()). Any other letter, one left out, or none at all is
+# the usual (n), and a trip with only the usual is planned as without them.
+RIDER_LETTERS, USUAL = ("sf", "lm", "f", "tr", "a"), "nnnnn"
 # Walking pace, m/s. Slow is about the 15th percentile of older pedestrians at crossings (0.97, Knoblauch and others
 # 1996), fast a brisk adult's (comfortable pace 1.27 to 1.46 by age and sex, Bohannon 1997). Both are on
 # OpenTripPlanner's 0.05 m/s steps, so it walks them as asked and walk_at_pace() has nothing to retime.
@@ -4405,8 +4407,19 @@ def asked_as(letters):
 
 
 def rider():
-    """The settings of the trip being planned: pace, walking, changes, time at the stop."""
+    """The settings of the trip being planned: pace, walking, changes, time at the stop, vehicles."""
     return getattr(riders, "now", USUAL)
+
+
+def marked_only():
+    """Whether the rider takes only vehicles the timetable marks wheelchair accessible. Trains, which it marks neither way,
+    stay: otp/prepare.py has the planner take them, and no answer calls one marked (accessible())."""
+    return rider()[4:5] == "a"
+
+
+def marked(trip):
+    """Whether the planner may take a trip for marked_only()."""
+    return (trip or {}).get("wheelchairAccessible") == "POSSIBLE"
 
 
 def as_rider(settings, work, *args, **kwargs):
@@ -4482,12 +4495,12 @@ def local_id(gtfs_id):
 
 def plan_kinds(frm, to, modes, via=()):
     """The questions a trip needs: the routes list, walking and cycling all the way, transit with a bike when trains or
-    light rail may be taken, and every operator's routes ("all") where East Jerusalem's run. Going by other places on
-    the way, only the routes list."""
+    light rail may be taken, and every operator's routes ("all") where East Jerusalem's run. No bikes for a rider who takes
+    only vehicles marked wheelchair accessible. Going by other places on the way, only the routes list."""
     if via:
         return ["main"]
-    kinds = ["main", "walk", "cycle"]
-    if not modes or any(m in BIKES_ON for m in modes):
+    kinds = ["main", "walk"] if marked_only() else ["main", "walk", "cycle"]
+    if not marked_only() and (not modes or any(m in BIKES_ON for m in modes)):
         kinds.append("bike")
     if (not modes or 3 in modes) and any(JERUSALEM[0] < p[0] < JERUSALEM[1] and JERUSALEM[2] < p[1] < JERUSALEM[3] for p in (frm, to)):
         kinds.append("all")
@@ -4712,6 +4725,8 @@ def plan_variables(frm, to, when, arrive, modes, kind="main", via=(), window=Non
         out["modes"] = {"directOnly": True, "direct": ["WALK" if kind == "walk" else "BICYCLE"]}
         if kind == "walk" and me[0] != "n":
             out["prefs"] = {"street": {"walk": {"speed": PACE[me[0]]}}}
+        if marked_only():
+            out.setdefault("prefs", {})["accessibility"] = {"wheelchair": {"enabled": True}}
         return out
     out["modes"] = {"transitOnly": True}
     allowed = sorted(set(modes)) if modes else []
@@ -4746,6 +4761,9 @@ def plan_variables(frm, to, when, arrive, modes, kind="main", via=(), window=Non
         # Every mode the planner may take must be named once any is given a cost of its own.
         named = out["modes"].setdefault("transit", {}).get("transit") or [{"mode": m} for m in ALL_MODES]
         out["modes"]["transit"]["transit"] = [dict(m, cost={"reluctance": rail}) if m["mode"] in RAIL_MODES else m for m in named]
+    if marked_only():
+        # Only trips marked wheelchair accessible, and walks round stairs where there's a way (router-config.json).
+        out.setdefault("prefs", {})["accessibility"] = {"wheelchair": {"enabled": True}}
     return out
 
 
@@ -5101,7 +5119,7 @@ def itineraries(doc, stops, lines, agencies, alike=False):
                          "sdep": sdep, "sarr": sarr, "live": live, "first": first,
                          "stops": stops_once(calls), "shape": shape, "next": nxt, "head": leg.get("headsign") or "",
                          # A trip the timetable marks wheelchair accessible (trains are marked neither way).
-                         "acc": (leg.get("trip") or {}).get("wheelchairAccessible") == "POSSIBLE"})
+                         "acc": marked(leg.get("trip")) and route["type"] != 2})
             legs[-1].update({k: leg[k] for k in ("via", "stay") if leg.get(k)})
         metres = {i: l["m"] for i, l in enumerate(legs) if l["k"] == "w"}
         from_the_door(legs, ends)
@@ -5109,6 +5127,8 @@ def itineraries(doc, stops, lines, agencies, alike=False):
         walk_at_pace(legs, inside)
         lean_first(legs)
         if not legs or not changes_kept(legs, lines, stops):
+            continue
+        if marked_only() and not all(l["acc"] or lines[l["line"]][6] == 2 for l in legs if l["k"] == "r"):
             continue
         found.append({"dep": legs[0]["dep"], "arr": legs[-1]["arr"], "cost": node["generalizedCost"], "rides": rides,
                       "walk": sum(l["arr"] - l["dep"] for l in legs if l["k"] == "w"), "legs": legs})
@@ -5427,6 +5447,8 @@ def alternatives(routes, stops, lines, agencies, ask=ask_graphql, since=None, un
             # The road it takes there, its stops placed from the start of its run so one it passes twice is placed right.
             run = [(x["lat"], x["lon"]) for x in p["pattern"]["stops"][:at + len(calls)]]
             r = p["pattern"]["route"]
+            if marked_only() and not marked(first["trip"]) and r["type"] != 2:
+                continue  # a whole line is marked or not, so the ride's own line needs no such look
             route = local_id(r["gtfsId"])
             path = own_road(route, (p["pattern"].get("patternGeometry") or {}).get("points"), run, at)
             if len(path) < 2:
@@ -5446,7 +5468,7 @@ def alternatives(routes, stops, lines, agencies, ask=ask_graphql, since=None, un
                    "sdep": first["serviceDay"] + first["scheduledDeparture"], "live": bool(first["realtime"]), "arr": None,
                    "first": set_out(first), "head": first.get("headsign") or "",
                    "stops": stops_once(calls), "shape": encode(path), "next": [departure(t, st) for t, st in later[:5]],
-                   "acc": first["trip"].get("wheelchairAccessible") == "POSSIBLE"}
+                   "acc": marked(first["trip"]) and r["type"] != 2}
             if k in earlier:
                 alt["before"] = before(choices, when(first), trip.split("~")[0])
             leg["alts"].append(alt)
@@ -7384,14 +7406,15 @@ def on_kavs_times(found, when, lines, ask, stops=None):
     return out
 
 
-def planned_from(starts, to, when, way, modes, until, ask=None):
+def planned_from(starts, to, when, way, modes, until, ask=None, via=()):
     """The best route on from each of several places to one destination, as an extension that plans with a car asks
     (a ride from a friend, park and ride): {"from": [a plan's answer (API.md) with that place's one route, or None
     where there is none, ...]}, one for each place in order. Leaving at a time (way d), each is looked for from the
     soonest the rider can set out from its place; arriving by when (a, or l for the last way there that night), each is
     the latest that gets there in time and leaves its place no sooner than the rider can set out from it. Of a place's
     routes, the one Kav's list would put first (route_cost()), with a sixth of the wait for its first line's next bus
-    added, so a bus every ten minutes goes before one an hour that fits too."""
+    added, so a bus every ten minutes goes before one an hour that fits too. via: places on the way, as a plan's
+    (from_parts())."""
     ask = ask or ask_planner
     arrive = way in "al"
     by = last_way(when) if way == "l" else when
@@ -7408,16 +7431,19 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
             c += min(gap, 7200) / 60 / 6
         return c
 
-    def one(start):
+    def one(start, doc=None):
         lat, lon, ready = start
         left = until - time.time()
         if left < 1:
             return None
         stops, lines, agencies = {}, {}, {}
         try:
-            doc = ask(plan_variables((lat, lon), to, by if arrive else ready, arrive, modes, "main", (), window, at=ends), left)
+            if not via:
+                doc = ask(plan_variables((lat, lon), to, by if arrive else ready, arrive, modes, "main", (), window, at=ends), left)
         except Exception as e:
             log("planner failed from a place:", repr(e))
+            return None
+        if doc is None:
             return None
         found = [i for i in itineraries(doc, stops, lines, agencies) if i["rides"] and i["dep"] >= ready - 60
                  and (not arrive or i["arr"] <= by)]
@@ -7434,8 +7460,64 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
                 "lines": {k: v for k, v in lines.items() if k in used_lines},
                 "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines}, "errors": []}
 
+    if via:
+        try:
+            docs = as_rider(me, from_parts, starts, to, via, by, arrive, modes, window, ends, ask, until)
+        except Exception as e:
+            log("planner failed from places by places on the way:", repr(e))
+            docs = [None] * len(starts)
+        return {"from": [as_rider(me, one, s, d) for s, d in zip(starts, docs)]}
     with ThreadPoolExecutor(FROM_PARTS) as asking:
         return {"from": list(asking.map(lambda s: as_rider(me, one, s), starts))}
+
+
+def from_parts(starts, to, via, when, arrive, modes, window, ends, ask, until):
+    """planned_from()'s planner answers by places on the way, as through() plans a trip by them: from each place to the
+    first place on the way, on its own, and the rest of the way (the places after it, through()) once for all of them,
+    over the times the riders are at the first place, and VIA_WINDOW more. Each place's routes go on with those of the
+    rest that set out after the rider arrives (joined()), and those no other beats are kept (pareto()). One answer for
+    each place in order, None where there's no route; leaving at a time, each from the soonest the rider can set out
+    from its place."""
+    me = rider()
+    first, stay = via[0][:2], (via[0][2] if len(via[0]) > 2 else 0)
+    before = lambda there, on: (walk_only(on) or arrive and walk_only(there)
+                                or epoch(there["end"]) + stay <= epoch(on["start"]) - FIRST_LEAN)
+
+    def routes(variables):
+        plan = (ask(variables, max(1, until - time.time())).get("data") or {}).get("planConnection") or {}
+        got = [e["node"] for e in plan.get("edges") or []
+               if not {n.get("tag") for n in e["node"].get("systemNotices") or []} - {WALK_FILTER}]
+        return got or [dict(e["node"], systemNotices=[]) for e in plan.get("edges") or [] if walk_only(e["node"])][:1]
+
+    def head(start, t, win):
+        try:
+            return as_rider(me, routes, plan_variables(start[:2], first, t, arrive, modes, "main", (), win))
+        except Exception as e:
+            log("planner failed from a place to the first place on the way:", repr(e))
+            return []
+
+    def rest(t, win):
+        return routes(plan_variables(first, to, t, arrive, modes, "main", tuple(via[1:]), win, at=(None, ends[1])))
+
+    def spread(times):
+        return "PT%dM" % -(-(times[-1] - times[0] + VIA_WINDOW) // 60)
+
+    with ThreadPoolExecutor(FROM_PARTS) as asking:
+        if arrive:
+            tail = rest(when, window)
+            at = sorted(epoch(r["start"]) - FIRST_LEAN - stay for r in tail)
+            heads = list(asking.map(lambda s: head(s, at[-1], spread(at)), starts)) if at else [[] for _ in starts]
+        else:
+            heads = list(asking.map(lambda s: head(s, s[2], None), starts))
+            at = sorted(epoch(r["end"]) + FIRST_LEAN + stay for h in heads for r in h)
+            tail = rest(at[0], spread(at)) if at else []
+    # The rest's places on the way count from the first place on the way, as the trip's from where it starts.
+    tail = [dict(r, legs=[dict(l, via=l["via"] + 1) if l.get("via") else l for l in r["legs"]]) for r in tail]
+    out = []
+    for h in heads:
+        found = pareto([joined(a, b, stay, 1) for a in h for b in tail if before(a, b)])
+        out.append({"data": {"planConnection": {"routingErrors": [], "edges": [{"node": r} for r in found]}}} if found else None)
+    return out
 
 
 def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again=None, last=None, morning=None,
@@ -7457,7 +7539,7 @@ def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again
     further() asks the routes list's question over the whole time from now to then, up to LAST_DAY_WINDOW, asked first.
     A rider's walking and changes are weighed last (answer_for()): the list is built as the usual's, from the same answers."""
     own = rider()
-    return as_rider(own[0] + "nn" + own[3], answer_for, own, doc, when, arrive, ask, more, frm, to, again, last, morning,
+    return as_rider(own[0] + "nn" + own[3:], answer_for, own, doc, when, arrive, ask, more, frm, to, again, last, morning,
                     earlier, reluctant, wider, official, direct, weighed, rested, off, now, until, soonest, further)
 
 
@@ -7742,6 +7824,8 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
         "lines": {k: v for k, v in lines.items() if k in used_lines},
         "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines},
         "errors": errors,
+        # The app checks the routes itself where the answer doesn't say so (a server from before marked_only()).
+        **({"marked": True} if marked_only() else {}),
     }
 
 
@@ -9454,13 +9538,17 @@ class Handler(BaseHTTPRequestHandler):
         """planned_from() for the rider's settings."""
         if not OTP_URL:
             return self.answer(404, {"error": "no planner here"})
-        places, tlat, tlon, when, way, modes, letters = asked.groups()
+        places, tlat, tlon, when, way, modes, via, letters = asked.groups()
         starts = [(float(a), float(b), int(c)) for a, b, c in (p.split(",") for p in places.split(";"))]
         to = (float(tlat), float(tlon))
-        if not all(inside(*p) for p in [s[:2] for s in starts] + [to]):
+        # Each place on the way, as a plan's: where, and the seconds to stay there when its minutes are given.
+        via = [(float(lat), float(lon)) + tuple(int(m) * 60 for m in stay if int(m))
+               for lat, lon, *stay in (p.split(",") for p in via.split(";"))] if via else []
+        if not all(inside(*p[:2]) for p in [s[:2] for s in starts] + [to] + via):
             return self.answer(400, {"error": "outside the timetable's area"})
         allowed = [int(m) for m in modes.split(",")] if modes else []
-        self.answer(200, as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY))
+        self.answer(200, as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY,
+                                  via=via))
 
     def planned(self, asked):
         """Routes from one place to another, planned here on the ministry's timetable."""
@@ -9519,7 +9607,7 @@ class Handler(BaseHTTPRequestHandler):
         if WEIGHED and way in "nd" and not via:
             asking = ThreadPoolExecutor(1)
             # half a second inside the wait below, so the answers that came in time are taken when one hasn't
-            like = asking.submit(as_rider, rider()[0] + "nn" + rider()[3], weighed_answers, frm, to, when, allowed, at, by=WEIGHED_BY - 0.5,
+            like = asking.submit(as_rider, rider()[0] + "nn" + rider()[3:], weighed_answers, frm, to, when, allowed, at, by=WEIGHED_BY - 0.5,
                                  main=lambda wait: main_answer.result(timeout=wait))
             asking.shutdown(wait=False)
         sparing = None

@@ -596,7 +596,8 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
 - **From several places at once** (newer than Kav 5.5), for an extension that plans with a car (a ride from a
   friend, park and ride): `starts` in place of `from`, 1 to 8 places, each `{"from": [lat, lon], "at"}`, `at` the
   soonest the rider can set out from it, in seconds since 1970. `way` is `"d"`, `"a"` or `"l"` (the last way there that
-  night); with `"a"` and `"l"`, the query's own `at` is the time to get there by. No `stops`. Kav's server plans from
+  night); with `"a"` and `"l"`, the query's own `at` is the time to get there by. `stops` as with `from`: the way to
+  the first stop is planned from each place, and the rest of the way once for all of them. Kav's server plans from
   every place in one turn, as one trip, and the answer has the best route on from each, as Kav's list would put first,
   leaving its place no sooner than its `at`, with `"start"` its place's index in `starts`; a place with none has no
   route. Much lighter on Kav's server than a `kav.plan` for each place, which would soon be answered busy. `null` when

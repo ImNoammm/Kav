@@ -71,7 +71,8 @@ object KavPlans {
     // way, each {"name", "lat", "lon", "stay"}: stay the minutes there, 0 to 60, 0 to pass by. A query that isn't right
     // throws.
     // Or, with "starts" in place of "from", several places at once: each {"from": [lat, lon], "at"}, at the soonest the
-    // rider can set out from it, 1 to STARTS_MOST of them; way "d", "a" or "l" (the last way there that night); no stops.
+    // rider can set out from it, 1 to STARTS_MOST of them; way "d", "a" or "l" (the last way there that night); stops as
+    // with from.
     internal fun query(o: JSONObject): Query {
         if (o.has("starts")) return startsQuery(o)
         fun place(name: String): Pair<Double, Double> {
@@ -84,7 +85,15 @@ object KavPlans {
         require(way == "d" || way == "a") { "way is \"d\" or \"a\"" }
         val modes = o.optJSONArray("modes")?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: ALL_MODES
         val letters = o.optString("settings").takeIf { it.isNotEmpty() }
-        val stops = (if (o.isNull("stops")) null else o.optJSONArray("stops") ?: throw IllegalArgumentException("stops is a list"))?.let { a ->
+        val stops = stops(o)
+        return Query(place("from"), place("to"), o.optLong("at", 0).coerceAtLeast(0), way[0],
+            // Only lines marked wheelchair accessible is the rider's to change, not an extension's.
+            letters?.let(PlanSettings::of)?.copy(marked = KavPlan.settings.marked) ?: KavPlan.settings, modes, stops)
+    }
+
+    // A query's stops on the way, each {"name", "lat", "lon", "stay"}.
+    private fun stops(o: JSONObject): List<Transit.Place> {
+        return (if (o.isNull("stops")) null else o.optJSONArray("stops") ?: throw IllegalArgumentException("stops is a list"))?.let { a ->
             require(a.length() <= uk.noammm.kav.data.LegByLeg.MAX_STOPS) { "stops has at most ${uk.noammm.kav.data.LegByLeg.MAX_STOPS}" }
             (0 until a.length()).map { i ->
                 val s = a.optJSONObject(i) ?: throw IllegalArgumentException("each stop is {\"name\", \"lat\", \"lon\", \"stay\"}")
@@ -96,8 +105,6 @@ object KavPlans {
                 Transit.Place(s.optString("name"), "", lat, lon, stayMin = stay)
             }
         }.orEmpty()
-        return Query(place("from"), place("to"), o.optLong("at", 0).coerceAtLeast(0), way[0],
-            letters?.let(PlanSettings::of) ?: KavPlan.settings, modes, stops)
     }
 
     private fun startsQuery(o: JSONObject): Query {
@@ -109,7 +116,6 @@ object KavPlans {
         val a = o.optJSONArray("starts") ?: throw IllegalArgumentException("starts is a list")
         require(a.length() in 1..STARTS_MOST) { "starts has 1 to $STARTS_MOST" }
         require(!o.has("from")) { "starts or from, not both" }
-        require(o.isNull("stops") || (o.optJSONArray("stops")?.length() ?: 0) == 0) { "starts has no stops on the way" }
         val starts = (0 until a.length()).map { i ->
             val s = a.optJSONObject(i) ?: throw IllegalArgumentException("each start is {\"from\": [lat, lon], \"at\"}")
             val p = point(s.optJSONArray("from"), "a start's from")
@@ -127,7 +133,7 @@ object KavPlans {
             if (way == "d") starts.minOf { it.third } else atS, way[0],
             // Only lines marked wheelchair accessible is the rider's to change, not an extension's.
             letters?.let(PlanSettings::of)?.copy(marked = KavPlan.settings.marked) ?: KavPlan.settings, modes,
-            starts = starts)
+            stops(o), starts)
     }
 
     // A query's stops on the way as JSON, as Kav.plan takes them.
@@ -190,7 +196,7 @@ object KavPlans {
     // has no route. null when the server can't be reached, or is from before it.
     private fun planFrom(identity: String, q: Query, at: String): JSONObject? {
         val planned = try {
-            KavPlan.planFrom(q.starts, q.to, q.atS, q.way, q.modes, at, q.settings)
+            KavPlan.planFrom(q.starts, q.to, q.atS, q.way, q.modes, at, q.settings, q.stops)
         } catch (e: java.io.IOException) {
             return null
         } catch (e: org.json.JSONException) {
@@ -201,7 +207,7 @@ object KavPlans {
         val now = System.currentTimeMillis() / 1000
         return JSONObject().put("routes", JSONArray(planned.flatMapIndexed { i, p ->
             p?.plan?.laidOut()?.filterNot(p.plan::isTaxiCard).orEmpty().take(1).map { route ->
-                Pipeline.routeJson(route, p!!.resolved).put("ref", keep(identity, route, p.resolved, now)).put("start", i)
+                Pipeline.routeJson(route, p!!.resolved).put("ref", keep(identity, route, p.resolved, now, q.stops)).put("start", i)
             }
         }))
     }

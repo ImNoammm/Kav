@@ -274,7 +274,10 @@ GET /live/v1/plan/<from lat>,<from lon>,<to lat>,<to lon>/<unix seconds><way>[/<
   2. walking: `l` less (a minute on foot counts twice), `m` "I don't mind walking" (counts half);
   3. changes: `f` fewer (each change counts twice);
   4. time at the stop: `t` tight (no spare time before the bus, half a minute at a change), `r` relaxed (a minute and a
-     half before the bus, three at a change).
+     half before the bus, three at a change);
+  5. vehicles: `a` only those the ministry's timetable marks wheelchair accessible. Trains have no mark and stay. No routes
+     with a bike, and walks go round stairs where there's a way. The answer then has `"marked": true`: one without it is
+     from a server that doesn't know the letter, and its routes aren't chosen for it (see `access`).
 
   Pace and time at the stop go to the planner. Walking and changes are weighed in Kav's list only (the planner is asked
   as for the usual): the usual's list in the rider's order, and at most one more route, the one the rider's weights find
@@ -319,6 +322,8 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
   - `sec` (optional): the section a route belongs to, by the app's ids: 3 the timetable card, 521 walking or cycling all
     the way, 522 transit with a bike, 1461 East Jerusalem's operators, 1561 the taxi card, 1581 a taxi to transit. Left
     out for the main list.
+  - `access`: whether every line of the route, the other lines offered included, is marked wheelchair accessible in the
+    ministry's timetable. `false` for a route with a train, which has no mark. It says nothing of stops and walks.
   - `fare` (optional): the route's regular fare in agorot paying in an app, the ministry's fares added up as the price
     control order has it (changes within 90 minutes on the fare up to 15 km included, and a day pass where that is
     less). Left out where any of it is unsure. `singles` beside it: the single fares added up, where a day pass made
@@ -349,13 +354,15 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
 ## From several places
 
 ```
-GET /live/v1/from/<lat>,<lon>,<unix seconds>[;<lat>,<lon>,<unix seconds>...]/<to lat>,<to lon>/<unix seconds><way>[/<modes>][/as/<settings>]
+GET /live/v1/from/<lat>,<lon>,<unix seconds>[;<lat>,<lon>,<unix seconds>...]/<to lat>,<to lon>/<unix seconds><way>[/<modes>][/via/<lat>,<lon>[,<minutes>][;...]][/as/<settings>]
 ```
 
 For an extension that plans with a car (a ride from a friend, park and ride; Kav.plan's `starts`): up to 8 places,
 each with the soonest the rider can set out from it, and one destination. `<way>`: `d` leave from each place at its
 own time (the path's time isn't used), `a` arrive by the time, `l` the last way there that night. `<modes>` and `as`
-as for [Plan](#plan). Planned in one trip's turn, a planner question for each place, at most four at once.
+and `via` (up to 3 places on the way, each with the minutes to stay there) as for [Plan](#plan). Planned in one trip's
+turn, a planner question for each place, at most four at once; with places on the way, only the way to the first of
+them is asked for each place, and the rest of the way once for all of them.
 
 `{"from": [<answer>, null, ...]}`, one for each place in order: a [Plan](#plan) answer with that place's best route,
 the one Kav's list would put first (a sixth of the wait for its first line's next bus added), leaving the place no
