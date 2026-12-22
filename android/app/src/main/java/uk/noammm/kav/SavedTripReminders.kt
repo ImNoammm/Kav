@@ -241,7 +241,9 @@ internal object SavedTripReminders {
             val at = target(r, t)
             if (Times.at(at, r.minutes) - LOOK_AHEAD > t) continue
             val entry = SavedTrips.read(SavedTrips.dir(ctx), id) ?: continue
-            val day = SavedTripDeparture.onDay(entry.journey, at) { SavedTripDeparture.search(entry.journey, it, r.server) }
+            val day = SavedTripDeparture.onDay(entry.journey, at, { SavedTripDeparture.byTimetable(ctx, entry.journey, it) }) {
+                SavedTripDeparture.search(entry.journey, it, r.server)
+            }
             if (Thread.currentThread().isInterrupted) return
             synchronized(this) {
                 if (rule(ctx, id) != r) return@synchronized

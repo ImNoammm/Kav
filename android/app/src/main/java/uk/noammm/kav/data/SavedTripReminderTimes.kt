@@ -13,6 +13,8 @@ internal object SavedTripReminderTimes {
     // The days a reminder repeats on, as Line alerts keep theirs: bit 0 is Sunday, bit 6 Saturday. Sunday to Thursday
     // is the default, and what a reminder saved before the days could be chosen repeats on.
     const val WEEKDAYS = 0b0011111
+    // Sunday to Thursday, Friday and Saturday have timetables of their own, the night's rides the day before's.
+    fun dayKind(epoch: Long): Int = maxOf(date(epoch - 4 * 3600).dayOfWeek.value % 7, 4)
     fun repeatsOn(date: LocalDate, days: Int): Boolean = days and (1 shl (date.dayOfWeek.value % 7)) != 0
     // The next of the chosen days, at the kept departure's time of day, whose reminder is still to come. Days must hold
     // at least one day.

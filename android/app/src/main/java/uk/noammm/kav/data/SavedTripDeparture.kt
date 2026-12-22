@@ -1,8 +1,14 @@
 package uk.noammm.kav.data
 
+import android.content.Context
+import kotlinx.coroutines.runBlocking
 import uk.noammm.kav.ActiveJourney
+import uk.noammm.kav.Loaded
 import uk.noammm.kav.data.SavedTripReminderTimes as Times
 import uk.noammm.kav.ext.Extensions
+import uk.noammm.kav.loadNet
+import uk.noammm.kav.ui.CHANGE_LATE_S
+import java.time.LocalDate
 
 // Use the kept geometry and stopovers: selecting or repeating a reminder never looks up the rider's current location.
 internal object SavedTripDeparture {
@@ -83,6 +89,12 @@ internal object SavedTripDeparture {
         return whole.firstOrNull { Times.matches(it.dep, moved) }?.let(::day) ?: Day(null)
     }
 
+    // timetable: the kept time looked up in the phone's timetable (byTimetable) once the planner's answers lack the trip.
+    fun onDay(journey: ActiveJourney, at: Long, timetable: (Long) -> Day?, ask: (Long) -> Result): Day {
+        val day = onDay(journey, at, ask)
+        return if (day.departure == null && !day.unavailable) timetable(at) ?: day else day
+    }
+
     // The time to spare the server sets a route out with, at most: asked this long after a bus's, it gives the next one.
     private const val SPARE_MOST = 180L
 
@@ -94,6 +106,80 @@ internal object SavedTripDeparture {
         val (own, boarding) = Transit.boardingOptions(ride, wait).firstOrNull { it.first.lineId == kept.rides.first().lineId } ?: return emptyList()
         return (boarding?.nextDeps.orEmpty() + Transit.Departure(own.tripId, own.dep)).filter { it.tripId != 0L }.map { it.timeUtc }.distinct()
     }
+
+    // The times in a kept trip hold for the hours around it: later in the day its rides take longer or shorter.
+    private const val SAME_HOURS = 45
+
+    // The kept trip on another day by the phone's timetable (covers: the dates it was made for), as the planner lists a few
+    // best ways and can leave out one that runs. Its first bus is known by the ministry's own time for it at the stop, the
+    // same from day to day, or as moved from it (Times.sameDeparture). Every ride after it needs one of its lines
+    // leaving once the rider is there, with CHANGE_LATE_S to spare even where the kept trip had less, and within MOVED_MOST
+    // minutes of the kept one. Null when one of them has none, or the timetable can't tell: the planner's times are worked out for
+    // each kind of day (server/otp/predict.py), so a workday's say nothing of a Friday.
+    fun byTimetable(ctx: Context, journey: ActiveJourney, at: Long): Day? {
+        val net = Loaded.net ?: runBlocking { runCatching { loadNet(ctx) }.getOrNull() } ?: return null
+        return byTimetable(journey, at, net) { Timetable.covers(ctx, net, it) }
+    }
+
+    fun byTimetable(journey: ActiveJourney, at: Long, net: Net, covers: (LocalDate) -> Boolean): Day? {
+        val trip = journey.trip
+        val r = journey.resolved
+        val date = Times.date(at)
+        val first = trip.rides.firstOrNull() ?: return null
+        // The kept bus's start, as it was then or by the plan, whichever the time asked for is; another bus of its line is
+        // told by how many minutes from it.
+        val start = listOf(trip.dep, trip.dep + planned(first) - first.dep).minBy { hours(it, at) }
+        val other = hours(start, at)
+        if (!covers(date) || Times.dayKind(at) != Times.dayKind(start) || other > SAME_HOURS || journey.stopovers.isNotEmpty()) return null
+        val days = listOf(date.minusDays(1), date, date.plusDays(1)).filter(covers)
+        val on = at - start / 60 * 60
+        // When a departure at the ministry's time leaves the stop, as the planner has the kept one leave there.
+        fun boards(ride: Transit.Leg, time: Long) = time + planned(ride) - ministryTime(ride)
+        var departure: Long? = null
+        // How much later than the kept trip the ride before gets there.
+        var late = 0L
+        for ((i, leg) in trip.legs.withIndex()) {
+            if (leg.kind == Transit.LegKind.TAXI || leg.kind == Transit.LegKind.BIKE) return null
+            if (leg.kind != Transit.LegKind.RIDE) continue
+            val before = trip.legs.subList(0, i).indexOfLast { it.kind == Transit.LegKind.RIDE }
+            val (ride, board) = if (before < 0) {
+                val times = net.departuresOn(leg, r, days)
+                leg to boards(leg, Times.sameDeparture(ministryTime(leg) + on, times)?.takeIf { known(leg, times) } ?: return null)
+            } else {
+                val there = trip.legs[before].arr + trip.legs.subList(before + 1, i)
+                    .filter { it.kind == Transit.LegKind.WALK }.sumOf { it.arr - it.dep }
+                val from = there + on + late + CHANGE_LATE_S
+                leg.options.flatMap { o -> net.departuresOn(o, r, days).takeIf { known(o, it) }.orEmpty().map { o to boards(o, it) } }
+                    .filter { (_, board) -> board >= from }.minByOrNull { it.second }
+                    ?.takeIf { it.second <= leg.dep + on + Times.MOVED_MOST * 60 } ?: return null
+            }
+            if (before < 0) {
+                departure = board - leg.dep + trip.dep / 60 * 60
+                // Another departure of the line than the one kept has no time of its own here to tell a moved one by.
+                if (other != 0 && Times.apart(departure, at) > Times.RETIMED_MOST) return null
+            }
+            late = board + (ride.arr - ride.dep) - leg.arr - on
+        }
+        return departure?.let { Day(it, lead = uk.noammm.kav.ui.plannedLeave(trip) - trip.dep) }
+    }
+
+    // How many minutes apart two times are by the clock, whatever their days.
+    private fun hours(a: Long, b: Long): Int = Math.floorMod(Times.minuteOfDay(a) - Times.minuteOfDay(b), 24 * 60).let { minOf(it, 24 * 60 - it) }
+
+    private fun departure(ride: Transit.Leg) = ride.nextDeps.firstOrNull { it.tripId == ride.tripId }
+
+    // The ministry's own time for a kept ride at its stop.
+    private fun ministryTime(ride: Transit.Leg): Long = departure(ride)?.staticUtc?.takeIf { it > 0 } ?: ride.dep
+
+    // Whether that is the ministry's own: a trip the timetable couldn't place then, as any train, has the planner's in its
+    // stead, minutes from it, unless the timetable has a departure at that minute.
+    private fun known(ride: Transit.Leg, times: List<Long>): Boolean =
+        departure(ride)?.let { it.statisticalUtc > 0 && it.statisticalUtc != it.staticUtc } == true ||
+            times.any { Times.minuteOfDay(it) == Times.minuteOfDay(ministryTime(ride)) }
+
+    // The planner's, without what was live then: a trip kept before that was kept beside it has the earlier of the two.
+    private fun planned(ride: Transit.Leg): Long = departure(ride)?.takeIf { it.rtUtc > 0 }
+        ?.let { d -> d.statisticalUtc.takeIf { it > 0 } ?: minOf(d.rtUtc, ministryTime(ride)) } ?: ride.dep
 
     fun search(journey: ActiveJourney, from: Long, server: String = ""): Result {
         val (start, end) = endpoints(journey) ?: return Result.Unavailable

@@ -9,6 +9,14 @@ internal class LineDepartures(val route: Int, val departures: List<Transit.Depar
 // line: by the line's number, and by the time nearest its own among those that also reach where it gets off. A train,
 // which the timetable gives no number, by its two stations and its time alone. null for a ride the timetable doesn't have.
 internal fun Net.departureOf(ride: Transit.Leg, r: Transit.Resolved): Int? {
+    val (runs, there) = runsOf(ride, r) ?: return null
+    val at = KavLive.secondOfDay(ride.dep)
+    return there.ifEmpty { if (r.isTrain(ride)) emptyList() else runs }
+        .minByOrNull { val gap = kotlin.math.abs(stDep[it] % 86_400 - at); minOf(gap, 86_400 - gap) }
+}
+
+// The stop times of the ride's line where it boards, and those of them that also reach where it gets off.
+private fun Net.runsOf(ride: Transit.Leg, r: Transit.Resolved): Pair<List<Int>, List<Int>>? {
     val from = r.stop(ride.fromStop)?.ministryCode()?.takeIf { it > 0 } ?: return null
     val to = r.stop(ride.toStop)?.ministryCode()
     val train = r.isTrain(ride)
@@ -16,10 +24,20 @@ internal fun Net.departureOf(ride: Transit.Leg, r: Transit.Resolved): Int? {
     val runs = code.indices.filter { code[it] == from }
         .flatMap { s -> (dStart[s] until dStart[s + 1]).map { dConn[it] } }
         .filter { st -> tripRoute[tripOf(st)].let { if (train) rType[it] == 2 else rShort[it] == number } }
-    val there = runs.filter { st -> (st + 1 until tripStart[tripOf(st) + 1]).any { code[stStop[it]] == to } }
-    val at = KavLive.secondOfDay(ride.dep)
-    return there.ifEmpty { if (train) emptyList() else runs }
-        .minByOrNull { val gap = kotlin.math.abs(stDep[it] % 86_400 - at); minOf(gap, 86_400 - gap) }
+    return runs to runs.filter { st -> (st + 1 until tripStart[tripOf(st) + 1]).any { code[stStop[it]] == to } }
+}
+
+// When the timetable has the ride's line take riders from where it boards to where it gets off, in the service of these
+// days, in epoch seconds.
+internal fun Net.departuresOn(ride: Transit.Leg, r: Transit.Resolved, days: List<java.time.LocalDate>): List<Long> {
+    val to = r.stop(ride.toStop)?.ministryCode()
+    val runs = runsOf(ride, r)?.second.orEmpty().filter { st ->
+        takesOn(st) && (st + 1 until tripStart[tripOf(st) + 1]).any { code[stStop[it]] == to && letsOff(it) }
+    }
+    return days.flatMap { day ->
+        val base = Schedules.base(day)
+        runs.filter { runsOn(tripOf(it), day.dayOfWeek.value % 7) }.map { base + stDep[it] }
+    }.distinct().sorted()
 }
 
 // Catchable alternatives for an old ride, still boarding and alighting at the same public stops.

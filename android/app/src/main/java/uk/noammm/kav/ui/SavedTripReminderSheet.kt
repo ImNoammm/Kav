@@ -91,10 +91,12 @@ internal fun SavedTripReminderSheet(entry: SavedTrips.Entry, onDismiss: () -> Un
     var days by remember(entry.id) { mutableIntStateOf(saved?.days ?: Times.WEEKDAYS) }
     var picking by remember(entry.id) { mutableStateOf(false) }
     // The day the picker looks at, today being 0, and the search asked for it (the day and its attempt, so Try again
-    // asks again); found holds the last answer with the search it answers.
+    // asks again); found holds the last answer with the search it answers, and timetabled the kept trip's own departure
+    // that day where the planner's answer has none.
     var day by remember(entry.id) { mutableIntStateOf(0) }
     var attempt by remember(entry.id) { mutableIntStateOf(0) }
     var found by remember(entry.id) { mutableStateOf<Pair<Pair<Int, Int>, SavedTripDeparture.Result>?>(null) }
+    var timetabled by remember(entry.id) { mutableStateOf<SavedTripDeparture.Day?>(null) }
     var savingError by remember(entry.id) { mutableStateOf(false) }
     var allowed by remember { mutableStateOf(SavedTripReminders.allowed(ctx)) }
     var exact by remember { mutableStateOf(LineAlerts.exactAllowed(ctx)) }
@@ -128,15 +130,18 @@ internal fun SavedTripReminderSheet(entry: SavedTrips.Entry, onDismiss: () -> Un
     LaunchedEffect(picking, asked) {
         if (!picking || found?.first == asked) return@LaunchedEffect
         val from = if (day == 0) seconds + 60 else Times.searchFrom(Times.date(seconds).plusDays(day.toLong()), entry.journey.trip.dep, seconds)
-        val result = withContext(Dispatchers.IO) { SavedTripDeparture.search(entry.journey, from, server) }
-        found = asked to result
+        withContext(Dispatchers.IO) {
+            val result = SavedTripDeparture.search(entry.journey, from, server)
+            result to if (day > 0 && result == SavedTripDeparture.Result.None) SavedTripDeparture.byTimetable(ctx, entry.journey, from) else null
+        }.let { (result, own) -> timetabled = own; found = asked to result }
     }
     val date = Times.date(seconds).plusDays(day.toLong())
     val result = found?.takeIf { it.first == asked }?.second
     val original = (own to ownLead).takeIf { entry.journey.trip.rides.isNotEmpty() && own > seconds && Times.date(own) == date }
     // Each departure's time to leave, with its lead.
     val leads = (listOfNotNull(original) + (result as? SavedTripDeparture.Result.Found)?.routes.orEmpty()
-        .map { plannedLeave(it.trip).let { at -> at to at - it.trip.dep } })
+        .map { plannedLeave(it.trip).let { at -> at to at - it.trip.dep } } +
+        listOfNotNull(timetabled?.takeIf { !loading }?.let { d -> d.departure?.let { it + (d.lead ?: 0L) to (d.lead ?: 0L) } }))
         .distinctBy { it.first / 60 }.filter { (at, l) -> at > seconds && (!repeat || days == 0 || Times.repeatsOn(Times.date(at - l), days)) }
         .sortedBy { it.first }.toMap()
     val choices = leads.keys.toList()

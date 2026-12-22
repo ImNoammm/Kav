@@ -438,9 +438,10 @@ object KavPlan {
         val timetabled = (if (first > 0 && id.ns.ministry) timetabled(stops[ids.firstOrNull() ?: -1]?.code, number, first, names[line].orEmpty()) else null)
             ?: l.optLong("sdep", dep)
         val live = l.optBoolean("live")
+        // Beside a live time, the planner's own for the bus stays known: a kept trip is looked up on another day by it.
         val mine = Transit.Departure(
             trip, timetabled, rtUtc = if (live) dep else 0L,
-            statisticalUtc = if (!live && dep != timetabled) dep else 0L, givenUtc = if (live) clock() / 1000 else 0L,
+            statisticalUtc = if (live) l.optLong("sdep") else if (dep != timetabled) dep else 0L, givenUtc = if (live) clock() / 1000 else 0L,
         )
         // The line's departures there after this one, and for a route's first ride those from the time asked about
         // before it: the card lists them from then, catchable or not.
