@@ -33,14 +33,25 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.RecentTrip
+import uk.noammm.kav.data.RecentRoutes
 import uk.noammm.kav.data.RoutePredictor
 import uk.noammm.kav.data.SearchLog
 import uk.noammm.kav.data.Transit
 
 // Long enough for a first fix of where the rider is.
 private const val OPENING_MS = 3_000L
+
+// Whether the latest route already takes the rider there from where they are: opened, it is planned again once it has left
+// (departed), so it does what the suggestion would.
+internal fun goesThere(latest: ActiveJourney?, place: Transit.Place, here: Pair<Double, Double>): Boolean {
+    fun at(p: Pair<Double, Double>) = Transit.Place("", "", p.first, p.second)
+    val start = latest?.trip?.legs?.firstOrNull()?.shape?.firstOrNull() ?: return false
+    val end = latest.trip.legs.lastOrNull()?.shape?.lastOrNull() ?: return false
+    return RoutePredictor.samePlace(at(end), place) && RoutePredictor.samePlace(at(start), at(here))
+}
 
 // Where the rider is likely going now, from their past searches (RoutePredictor), planned from where they are with a
 // tap. Nothing at all until the searches say something, nor until Kav knows where the rider is: without that it would
@@ -57,10 +68,11 @@ internal fun PredictedTrip(model: KavModel, onTrip: (RecentTrip) -> Unit, modifi
     val here = model.here?.let { Math.round(it.first * 1000) / 1000.0 to Math.round(it.second * 1000) / 1000.0 }
     val prediction by produceState<Transit.Place?>(null, log, now / 300_000, here, favourites) {
         val searched = log
-        // Not a favorite: its own button is right above.
+        // Not a favorite: its own button is right above. Nor where the latest route takes them from here: its card
+        // is right below.
         value = if (searched == null || here == null) null else withContext(Dispatchers.Default) {
             RoutePredictor.predict(searched, now, here)?.takeUnless { p ->
-                favourites.any { f -> f.place?.let { RoutePredictor.samePlace(it, p) } == true }
+                favourites.any { f -> f.place?.let { RoutePredictor.samePlace(it, p) } == true } || goesThere(RecentRoutes.latest(ctx), p, here)
             }
         }
     }
