@@ -205,7 +205,7 @@ public interface Kav {
      *     null for no routes.
      *   "board.stops": {} answered with {"stops", "lines"}; "board.departures": {"stop", "from", "limit"} answered with
      *     an array of departures.
-     *   API 5, "results.add": once Kav's own planner's routes are on screen, {"query", "routes", "trip"} (query has
+     *   API 5, "results.add": once Kav's own planner's routes are on screen, or it found none, {"query", "routes", "trip"} (query has
      *     "reason": "search", or "replan" for New route from here with the trip under way, and "stops", the stops on the
      *     way still ahead: asked with any only for a contribution that says "stops": true); answered with
      *     [{"ref", "start", "walks"}]: routes from plan() put first, their walks before the first ride from start (in
