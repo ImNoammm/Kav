@@ -176,8 +176,9 @@ internal object MapReveal {
 internal fun MapLoading(visible: Boolean, failing: Boolean, modifier: Modifier = Modifier, label: String? = null,
     revealed: () -> Float = { 0f }) {
     AnimatedVisibility(visible, modifier, enter = fadeIn(tween(200)), exit = ExitTransition.None) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = MapReveal.loading(revealed()) }, contentAlignment = Alignment.Center) {
-            Crossfade(failing, animationSpec = tween(200), label = "mapFailing") {
+        Crossfade(failing, Modifier.fillMaxSize().graphicsLayer { alpha = MapReveal.loading(revealed()) }, animationSpec = tween(200), label = "mapFailing") {
+            // Each in the middle by itself, so the track stays where it was while the wider card comes in.
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (it) MapNotLoading() else if (label != null) LoadingPulse(label) else LoadingTrack()
             }
         }
