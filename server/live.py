@@ -9066,12 +9066,28 @@ class Handler(BaseHTTPRequestHandler):
         self.reading.until = None  # the next request's own REQUEST_BY, from its first byte
         super().handle_one_request()
 
+    def parse_request(self):
+        """A body no answer here reads (a GET's, a chunked one) would be taken for the connection's next request, whose
+        answer a proxy that keeps its connections could give to someone else: such a connection ends with its answer."""
+        if not super().parse_request():
+            return False
+        if "Transfer-Encoding" in self.headers or (self.command != "POST" and self.headers.get("Content-Length", "0") != "0"):
+            self.close_connection = True
+        return True
+
+    def body(self, most):
+        """A POST's body of up to `most` bytes; b"" for any other, unread, and the connection ends with its answer."""
+        length = self.headers.get("Content-Length", "0")
+        if re.fullmatch("[0-9]{1,9}", length) and int(length) <= most:
+            return self.rfile.read(int(length))
+        self.close_connection = True
+        return b""
+
     def auth(self, path):
         """Signing a phone in (a username and password, or an invite) and out, on a server with accounts."""
         import accounts
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            doc = json.loads(self.rfile.read(length)) if 0 < length <= 4096 else {}
+            doc = json.loads(self.body(4096) or b"{}")
         except ValueError:
             doc = {}
         if path.endswith("/logout"):
@@ -9108,10 +9124,7 @@ class Handler(BaseHTTPRequestHandler):
         texts are public alerts, and nothing of the trip comes with them."""
         by = time.monotonic() + self.TRANSLATE_BY
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 200_000:
-                raise ValueError()
-            texts = json.loads(self.rfile.read(length))["texts"]
+            texts = json.loads(self.body(200_000))["texts"]
             if not isinstance(texts, list) or not 0 < len(texts) <= self.TRANSLATE_MOST or \
                     not all(isinstance(t, str) and len(t) <= self.TRANSLATE_LONGEST for t in texts):
                 raise ValueError()
