@@ -1992,7 +1992,7 @@ def train_places(now, doc=None, feed=None):
             when = [max(due, now) + c - clocks[k - 1] for c in clocks]
             # The station before has dropped it, so it has come in there: it stands there until its time to leave,
             # TRAIN_DWELL after that station's list last had it at the earliest, and its times run on from then.
-            came = max(listed.get((c, route, first), 0) for c in same_station(codes[k - 2])) if k >= 3 else 0
+            came = max(listed.get((c, *journey), 0) for c in same_station(codes[k - 2])) if k >= 3 else 0
             if came and when[k - 2] < came + TRAIN_DWELL:
                 late = came + TRAIN_DWELL - when[k - 2]
                 when = when[:k - 2] + [w + late for w in when[k - 2:]]
