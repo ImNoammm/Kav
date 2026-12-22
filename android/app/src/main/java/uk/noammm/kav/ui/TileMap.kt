@@ -2727,7 +2727,7 @@ fun TileMap(
             if (kotlin.math.hypot(c.worldX - nearBox[0], c.worldY - nearBox[1]) + seen > nearBox[2]) { nearBox[2] = 0.0; nearEpoch.intValue++ }
         }
     }
-    if (mapStarted && MapFile.ghostBuses && live != null) {
+    if (mapStarted && !hidden && MapFile.ghostBuses && live != null) {
         val net = uk.noammm.kav.Loaded.net
         LaunchedEffect(style, net, uk.noammm.kav.data.KavLive.origin) {
             val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
