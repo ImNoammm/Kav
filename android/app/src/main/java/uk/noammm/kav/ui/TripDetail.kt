@@ -200,7 +200,8 @@ fun TripDetailScreen(
     val savedEntry = model.savedTrip(trip, fromLabel, toLabel)
     CompositionLocalProvider(LocalLineOpener provides openLine) {
     Box(Modifier.fillMaxSize()) {
-    val plan: @Composable () -> Unit = {
+    // underWay: shown over the trip's navigation, which Back returns to, so with no Start.
+    val plan: @Composable (underWay: Boolean) -> Unit = { underWay ->
         TripDetailBody(trip, r, fromLabel, toLabel, onBack = ::leavePlan,
             // Extensions' parts at the end of the page (ExtSlots.kt), only those the rider switched on.
             extra = { TripSlots(model, trip, r) },
@@ -211,7 +212,7 @@ fun TripDetailScreen(
                 val i = trip.legs.indexOfFirst { it.kind == Transit.LegKind.RIDE && it.fromStop == leg.fromStop && it.toStop == leg.toStop }
                 if (!Actions.take(ctx, "trip.track") { navArgs().put("leg", i).put("tripId", leg.tripId).put("line", leg.shortName) }) tracking = leg to stopId
             },
-            onStart = { if (!Actions.take(ctx, "trip.start") { JSONObject().put("trip", Slots.trip(trip, r)) }) start() },
+            onStart = if (underWay) null else ({ if (!Actions.take(ctx, "trip.start") { JSONObject().put("trip", Slots.trip(trip, r)) }) start() }),
             onReport = { model.openReport(it) },
             saved = savedEntry != null,
             onSave = {
@@ -259,10 +260,10 @@ fun TripDetailScreen(
                     VeilMaps()
                     val still = transition.currentState == transition.targetState
                     DisposableEffect(still) { covered = still; onDispose { covered = false } }
-                    Box(Modifier.fillMaxSize().background(K.bg)) { plan() }
+                    Box(Modifier.fillMaxSize().background(K.bg)) { plan(true) }
                 }
             }
-            else -> plan()
+            else -> plan(false)
         }
     }
     // The trip's sharing is made ready while its page shows, so the sheet opens on it done; the Link customization is
@@ -293,7 +294,8 @@ private fun TripDetailBody(
     heading: Float?,
     onMapShown: (Boolean) -> Unit,
     onTrack: (Transit.Leg, Int) -> Unit,
-    onStart: () -> Unit,
+    // Null while the page is shown over the trip's own navigation.
+    onStart: (() -> Unit)?,
     onReport: (ReportFor) -> Unit,
     onShare: () -> Unit,
     saved: Boolean,
@@ -327,7 +329,7 @@ private fun TripDetailBody(
             SaveTripButton(saved, onSave)
             val taxiOnly = trip.legs.any { it.kind == Transit.LegKind.TAXI } &&
                 trip.legs.none { it.kind == Transit.LegKind.RIDE }
-            if (!taxiOnly) StartButton(onStart)
+            if (!taxiOnly && onStart != null) StartButton(onStart)
         }
         }
 
