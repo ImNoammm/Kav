@@ -44,6 +44,8 @@ services:
     user: "1000:1000"
     read_only: true
     mem_limit: 2g
+    # First to get processor time when the machine is short of it, with kav-otp and kav-eta (the default is 1024).
+    cpu_shares: 8192
     logging:
       options:
         max-size: 1m
@@ -114,6 +116,7 @@ services:
     user: "1000:1000"
     mem_limit: 6g
     cpus: 4
+    cpu_shares: 8192
     logging:
       options:
         max-size: 1m
@@ -192,6 +195,7 @@ services:
     tmpfs: [/tmp]
     mem_limit: 8g
     cpus: 4
+    cpu_shares: 8192
     logging:
       options:
         max-size: 1m
