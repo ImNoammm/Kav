@@ -536,7 +536,7 @@ object KavLive {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONArray(i) ?: continue
             val key = row.optString(0).takeIf { it.isNotEmpty() } ?: continue
-            out[key] = spotOf(row, 1) ?: continue
+            out[key] = spotOf(row, 1)?.also { noteStand(key, it) } ?: continue
         }
         return Answer(out, o.optLong("next"))
     }
@@ -550,6 +550,27 @@ object KavLive {
         val speed = row.optInt(i + 4, -1).takeIf { it in 0..199 } ?: -1
         return Spot(lat, lon, at, bearing, speed)
     }
+
+    // Since when each bus has reported speed 0 from within STAND_M of its report before, report after report: the time of
+    // the first report from there. Speed 0 by itself is a stop or a light, over before the report comes. The last ones seen.
+    private class Stand(val spot: Spot, val since: Long)
+
+    private val stands = object : LinkedHashMap<String, Stand>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Stand>) = size > 4000
+    }
+
+    private const val STAND_M = 10.0
+
+    internal fun noteStand(key: String, s: Spot) = synchronized(stands) {
+        val last = stands[key]
+        if (last != null && s.at <= last.spot.at) return@synchronized
+        val there = last != null && s.speed == 0 && uk.noammm.kav.ui.metres(last.spot.lat, last.spot.lon, s.lat, s.lon) < STAND_M
+        stands[key] = Stand(s, if (there) last!!.since else s.at)
+    }
+
+    // How long a bus had stood at one spot at its report of that time, in seconds; 0 when it hadn't, or isn't known to have.
+    internal fun stoodAt(vehicleId: String, at: Long): Long =
+        synchronized(stands) { stands[vehicleId] }?.let { (at - it.since).coerceAtLeast(0) } ?: 0
 
     private fun parseLines(o: JSONObject?): Map<Int, Line> {
         val out = HashMap<Int, Line>()
@@ -572,7 +593,7 @@ object KavLive {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONArray(i) ?: continue
             val key = row.optString(0).takeIf { it.isNotEmpty() } ?: continue
-            buses += Bus(key, routeOf(key) ?: continue, spotOf(row, 1) ?: continue)
+            buses += Bus(key, routeOf(key) ?: continue, spotOf(row, 1)?.also { noteStand(key, it) } ?: continue)
         }
         return Area(buses, parseLines(o.optJSONObject("lines")), o.optLong("next"))
     }
@@ -586,7 +607,7 @@ object KavLive {
             val key = r.optString(2).takeIf { it.isNotEmpty() } ?: continue
             due += Due(
                 r.optInt(0), r.optInt(1), key, r.optString(3), r.optLong(4), r.optLong(5), r.optLong(6),
-                spotOf(r, 7), r.optInt(12, -1), r.optString(13, ""),
+                spotOf(r, 7)?.also { noteStand(key, it) }, r.optInt(12, -1), r.optString(13, ""),
             )
         }
         return Board(due, parseLines(o.optJSONObject("lines")), o.optLong("next"))

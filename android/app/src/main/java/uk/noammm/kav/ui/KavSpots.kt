@@ -104,12 +104,20 @@ internal fun updatedAgo(seconds: Long): String {
     else T("Location updated ${s / 60} min ago", "המיקום עודכן לפני ${s / 60} דק׳")
 }
 
+// Whether a bus really stands, as the map holds it (BusRoad.learnedEstimate): it reported speed 0 before its trip's first
+// departure, or HELD_AFTER_S or more at one spot. Of all the buses at speed 0, most have moved on 30 s later.
+internal fun standsStill(a: Transit.Arrival): Boolean {
+    if (a.speed != 0) return false
+    val first = a.firstUtc.takeIf { it > 0 } ?: KavLive.firstOf(a.vehicleId) ?: 0
+    return a.sampleUtc < first || KavLive.stoodAt(a.vehicleId, a.sampleUtc) >= HELD_AFTER_S
+}
+
 // When the bus last reported where it was, and how fast it went then when Kav's server says.
 internal fun updatedLabel(a: Transit.Arrival): String {
     val at = clockFormat().format(java.util.Date(a.sampleUtc * 1000))
     val speed = when {
         !a.hasLocation || a.speed < 0 -> ""
-        a.speed == 0 -> T(" · standing still", " · עומד במקום")
+        standsStill(a) -> T(" · standing still", " · עומד במקום")
         else -> T(" · ${a.speed} km/h", " · ${a.speed} קמ״ש")
     }
     return T("Location updated: $at", "המיקום עודכן: $at") + speed
@@ -121,7 +129,7 @@ internal fun updatedLine(a: Transit.Arrival, headline: String, now: Long): Strin
     if (headline != updatedAgo(now - a.sampleUtc)) return updatedLabel(a)
     return when {
         !a.hasLocation || a.speed < 0 -> null
-        a.speed == 0 -> T("Standing still", "עומד במקום")
+        standsStill(a) -> T("Standing still", "עומד במקום")
         else -> T("${a.speed} km/h", "${a.speed} קמ״ש")
     }
 }
