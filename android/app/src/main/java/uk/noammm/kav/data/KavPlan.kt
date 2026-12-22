@@ -88,22 +88,24 @@ object KavPlan {
     // The server chosen to plan: Kav's, or the rider's own once it's set up (Kav's until then).
     val server: String get() = KavLive.serverOf(source)
 
-    // Whether that server is answering, and whether it plans trips at all: Kav's always does, a self-hosted one only when
-    // its status lists a planner (server/selfhost with PLANNER=off leaves it out). While either isn't so, no trip is
-    // planned and the rider is told.
+    // Whether that server answered when last asked, and whether it plans trips at all: Kav's always does, a self-hosted one
+    // only when its status lists a planner (server/selfhost with PLANNER=off leaves it out), and no trip is planned while
+    // it doesn't. One missed answer, as on a weak connection, never stops a search: the server is asked, and the rider is
+    // told when it doesn't answer that.
     var up by mutableStateOf(true)
     var offered by mutableStateOf(true)
 
     // The planner results open on (opensOn), through any stops the rider added and for the last way there tonight too:
-    // Kav's server, or an extension's planner; null while the server isn't answering, or doesn't plan.
+    // Kav's server, or an extension's planner; null while the server doesn't plan.
     fun planner(): String? = opensOn()?.let(::plannerOf)
-    private fun kavPlanner(): String? = server.takeIf { up && offered }
+    private fun kavPlanner(): String? = server.takeIf { offered }
     fun wanted(): Boolean = planner() != null
 
-    // A shared trip Kav planned only a Kav planner finds again, whichever plans now: the one chosen, else the server live
-    // locations come from when that's Kav's or the rider's own. Never a provider for what it wasn't chosen for, nor an
-    // extension.
-    fun linkPlanner(): String? = kavPlanner() ?: KavLive.server.takeIf { KavLive.enabled && !KavLive.source.provider }
+    // A shared trip Kav planned only a Kav planner finds again, whichever plans now: the one chosen, or while it isn't
+    // answering the server live locations come from, when that's Kav's or the rider's own. Never a provider for what it
+    // wasn't chosen for, nor an extension.
+    fun linkPlanner(): String? = kavPlanner().takeIf { up }
+        ?: KavLive.server.takeIf { KavLive.enabled && !KavLive.source.provider } ?: kavPlanner()
 
     // The planner a trip is planned again on: the one that planned it. An extension's trip goes to no one else, even when
     // that extension is gone (it then says so); Kav's trip stays with Kav's server.

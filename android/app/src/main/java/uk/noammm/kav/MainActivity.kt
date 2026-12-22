@@ -1118,7 +1118,7 @@ private fun Root() {
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
                     KavPlan.up = c != null
-                    KavPlan.offered = plans == KavLive.KAV_SERVER || c?.planner != null
+                    if (plans == KavLive.KAV_SERVER || c != null) KavPlan.offered = plans == KavLive.KAV_SERVER || c?.planner != null
                     opening = false
                 }
                 kotlinx.coroutines.withTimeoutOrNull(if (KavLive.up && KavPlan.up) 30_000L else 15_000L) { KavLive.recheck.receive() }

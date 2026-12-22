@@ -1276,7 +1276,8 @@ internal fun PlanningSource() {
         fields = KavLive.source != Source.OWN,
         checked = { at, c ->
             KavPlan.up = c is KavLive.Check.Answers
-            KavPlan.offered = at == KavLive.KAV_SERVER || (c as? KavLive.Check.Answers)?.planner != null
+            if (at == KavLive.KAV_SERVER || c is KavLive.Check.Answers)
+                KavPlan.offered = at == KavLive.KAV_SERVER || (c as? KavLive.Check.Answers)?.planner != null
         },
         note = when {
             KavPlan.source.key !in KavPlan.plannerTabs() ->
