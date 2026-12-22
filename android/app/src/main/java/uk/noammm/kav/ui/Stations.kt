@@ -183,7 +183,7 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
             }
         }
     }
-    val yoursLive = remember(net, KavLive.origin) { mutableStateMapOf<Int, List<LiveAt>>() }
+    val yoursLive = remember(net, KavLive.origin) { mutableStateMapOf<Int, StopSaid>() }
     // A provider's day at each, asked once a day while it's the timetable picked.
     val today = Schedules.today()
     val yoursDays = remember(net, Schedules.source, today) { mutableStateMapOf<Int, ScheduleDay>() }
@@ -192,17 +192,18 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
     // Shown only while nothing is searched for.
     val listing = q.isBlank()
     LaunchedEffect(yours, t0, listing, KavLive.origin) {
-        if (!listing) return@LaunchedEffect
-        // From Kav's server, one question for them all.
-        val board = runCatching {
-            withContext(Dispatchers.IO) {
-                KavLive.stops(yours.map { net.code.getOrElse(it) { 0 } }.filter { it > 0 }.distinct().take(KavLive.STOPS_MAX))
+        if (!listing || yours.isEmpty()) return@LaunchedEffect
+        movingOn({ shownAt = t0 }) {
+            // From Kav's server, one question for them all.
+            val board = runCatching {
+                withContext(Dispatchers.IO) {
+                    KavLive.stops(yours.map { net.code.getOrElse(it) { 0 } }.filter { it > 0 }.distinct().take(KavLive.STOPS_MAX))
+                }
+            }.getOrNull()
+            if (board != null) for (s in yours) {
+                stopLive(net, s, board)?.let { yoursLive[s] = StopSaid(it.first, at = upSec()) }
             }
-        }.getOrNull()
-        if (board != null) for (s in yours) {
-            stopLive(net, s, board)?.let { yoursLive[s] = it.first }
         }
-        shownAt = t0
     }
     LaunchedEffect(yours, listing, Schedules.source, today) {
         if (!listing || !Schedules.boards) return@LaunchedEffect
@@ -310,7 +311,7 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                     else itemsIndexed(yours, key = { _, s -> "saved-$s" }) { i, s ->
                         Box(listMotion(quick = true)) { KavPart("stops.row", s, { stopArgs(net, s).put("list", "saved") }) {
                             SavedStopRow(
-                                net, s, model.stopNames[net.stopKey(s)], yoursLive[s].orEmpty(), shownAt, model.lineAlerts.filter { it.stop == net.stopKey(s) },
+                                net, s, model.stopNames[net.stopKey(s)], remember(yoursLive[s], shownAt) { yoursLive[s]?.aged()?.live.orEmpty() }, shownAt, model.lineAlerts.filter { it.stop == net.stopKey(s) },
                                 first = i == 0, last = i == yours.lastIndex, day = yoursDays[s],
                                 asking = Schedules.boards && net.code.getOrElse(s) { 0 } > 0,
                             ) { if (!stopTaken(model, s)) model.stationStop = s }
@@ -415,17 +416,18 @@ private fun DepartureBoard(model: KavModel, net: Net, stop: Int, onBack: () -> U
             }
         }
     }
-    var live by remember(stop, KavLive.origin) { mutableStateOf<List<LiveAt>>(emptyList()) }
-    // At a train station, what the live source says of the timetable's trains today: where some end early. The
-    // ministry's answers can leave out a train that runs, so Kav's own server never says one doesn't.
-    var trains by remember(stop, KavLive.origin) { mutableStateOf(TrainsToday()) }
+    var said by remember(stop, KavLive.origin) { mutableStateOf(StopSaid()) }
     // The clock the rows are drawn at moves on with the live times asked for it, so each refresh lands at once: ahead of
     // them, a bus due now would leave the board and come back with them.
     var shownAt by remember(stop) { mutableIntStateOf(t0) }
     LaunchedEffect(stop, t0, KavLive.origin) {
-        stopLive(net, stop)?.let { (l, t) -> live = l; trains = t }
-        shownAt = t0
+        movingOn({ shownAt = t0 }) { stopLive(net, stop)?.let { (l, t) -> said = StopSaid(l, t, upSec()) } }
     }
+    val kept = remember(said, shownAt) { said.aged() }
+    val live = kept.live
+    // At a train station, what the live source says of the timetable's trains today: where some end early. The
+    // ministry's answers can leave out a train that runs, so Kav's own server never says one doesn't.
+    val trains = kept.trains
     // A provider's timetable: its day at this stop, today's and tomorrow's, in place of the week's; the week's rows,
     // and why, when it can't be asked.
     val ctx = LocalContext.current
@@ -907,7 +909,37 @@ internal class LiveAt(
     val platform: String = "", val own: Boolean = false, val type: Int = 3, val agency: Int = -1,
     // The live source's key for the bus (as Kav.vehicles gives it), and where it last said it was, when it did.
     val key: String = "", val spot: KavLive.Spot? = null,
-)
+) {
+    // The same time once its source hasn't answered for a while: likely still, but not live (StopSaid.aged).
+    fun asEstimate() = LiveAt(number, static, rt, if (dep.rtUtc > 0) dep.copy(rtUtc = 0, statisticalUtc = dep.rtUtc) else dep,
+        trip, to, platform, own, type, agency, key, spot)
+}
+
+// What a stop's live source last said (stopLive), kept for when it can't be asked again: at, when it answered (upSec).
+internal class StopSaid(val live: List<LiveAt> = emptyList(), val trains: TrainsToday = TrainsToday(), val at: Long = 0) {
+    // As a trip's live times age (Transit.Resolved.aged): live for two minutes, then for a while an estimate, not shown as
+    // live, and then the timetable's times are all there is.
+    fun aged(now: Long = upSec()): StopSaid = when {
+        now - at <= Transit.STALE_LIVE_S -> this
+        now - at <= Transit.ESTIMATE_S -> StopSaid(live.map { it.asEstimate() }, trains, at)
+        else -> StopSaid()
+    }
+}
+
+// The seconds the phone has been on, which a change of its clock doesn't move.
+internal fun upSec(): Long = android.os.SystemClock.elapsedRealtime() / 1000
+
+// The clock a stop's times are drawn at moves on (move) with the live times asked for it, so a bus due now doesn't leave the
+// board and come back with them; on a connection that brings none it doesn't wait for them long, and a bus that has
+// left goes.
+internal suspend fun movingOn(move: () -> Unit, wait: Long = CLOCK_WAIT_MS, ask: suspend () -> Unit) = kotlinx.coroutines.coroutineScope {
+    val late = launch { delay(wait); move() }
+    ask()
+    late.cancel()
+    move()
+}
+
+private const val CLOCK_WAIT_MS = 5_000L
 
 // What the live source says at a stop: its live times and, at a station, what it says of the timetable's trains today:
 // from Kav's server, the ministry's buses due there that are under way, each on the timetable trip it is. Null when it
@@ -1033,7 +1065,7 @@ internal suspend fun boardJson(
 private fun departureJson(net: Net, l: BoardLine, row: BoardRow, base: Long): org.json.JSONObject = org.json.JSONObject()
     .put("line", l.label?.ifBlank { null } ?: net.rShort.getOrElse(l.route) { "" }).put("to", l.to)
     .put("mode", l.type).put("platform", l.platform).put("at", base + row.dep)
-    .put("live", if (l.live != null) base + row.shown else org.json.JSONObject.NULL).put("cancelled", l.cancelled)
+    .put("live", if (l.live?.live == true) base + row.shown else org.json.JSONObject.NULL).put("cancelled", l.cancelled)
     .put("vehicle", l.bus?.takeIf { it.key.isNotEmpty() }?.let { b ->
         org.json.JSONObject().put("key", b.key).apply {
             b.spot?.let { put("lat", it.lat).put("lon", it.lon).put("bearing", it.bearing).put("speed", it.speed).put("at", it.at) }

@@ -905,13 +905,12 @@ private fun rememberStopLive(net: Net, stop: Int): Pair<List<LiveAt>, Int> {
             }
         }
     }
-    var live by remember(stop, KavLive.origin) { mutableStateOf<List<LiveAt>>(emptyList()) }
+    var said by remember(stop, KavLive.origin) { mutableStateOf(StopSaid()) }
     var shownAt by remember(stop) { mutableIntStateOf(t0) }
     LaunchedEffect(stop, t0, KavLive.origin) {
-        if (stop >= 0) stopLive(net, stop)?.let { live = it.first }
-        shownAt = t0
+        movingOn({ shownAt = t0 }) { if (stop >= 0) stopLive(net, stop)?.let { said = StopSaid(it.first, at = upSec()) } }
     }
-    return live to shownAt
+    return remember(said, shownAt) { said.aged().live } to shownAt
 }
 
 // Which of a stop card's next times the usual lateness goes after: once, after the last timetable time (none on the

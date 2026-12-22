@@ -129,6 +129,14 @@ private object NearLines {
     var stops: List<Int> = emptyList()
     var lines: List<StationLine>? = null
     fun of(stops: List<Int>) = lines.takeIf { stops == this.stops }
+
+    // The live times last given for these stops' codes and when (upSec), so one question that got no answer doesn't
+    // throw the card back to the timetable's times: live for as long as a stop's board keeps them so (StopSaid.aged).
+    private var board: Triple<List<Int>, KavLive.Board, Long>? = null
+    @Synchronized fun board(codes: List<Int>, got: KavLive.Board?): KavLive.Board? {
+        if (got != null) board = Triple(codes, got, upSec())
+        return got ?: board?.takeIf { (c, _, at) -> c == codes && upSec() - at <= Transit.STALE_LIVE_S }?.second
+    }
 }
 
 @Composable
@@ -500,7 +508,7 @@ private fun stationLines(net: Net, stops: List<Int>, live: Boolean = true): List
     val second = time.toLocalTime().toSecondOfDay()
     val day = time.dayOfWeek.value % 7
     val codes = stops.map { net.code[it] }.filter { it > 0 }
-    val board = if (!live || codes.isEmpty()) null else runCatching { KavLive.stops(codes) }.getOrNull()
+    val board = if (!live || codes.isEmpty()) null else NearLines.board(codes, runCatching { KavLive.stops(codes) }.getOrNull())
     val all = stops.flatMap { stop ->
         val live = board?.let { b -> runCatching { KavLive.boardTimes(net, stop, b, now) }.getOrNull() }.orEmpty()
         val used = HashSet<KavLive.BoardTime>()
