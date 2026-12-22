@@ -129,8 +129,8 @@ object KavPlans {
         val modes = o.optJSONArray("modes")?.let { m -> (0 until m.length()).map { m.getInt(it) } } ?: ALL_MODES
         val letters = o.optString("settings").takeIf { it.isNotEmpty() }
         return Query(starts[0].first to starts[0].second, point(o.optJSONArray("to"), "to"),
-            if (way == "d") starts.minOf { it.third } else atS, way[0], letters?.let(PlanSettings::of) ?: KavPlan.settings, modes,
-            starts = starts)
+            if (way == "d") starts.minOf { it.third } else atS, way[0],
+            letters?.let(PlanSettings::of)?.copy(marked = KavPlan.settings.marked) ?: KavPlan.settings, modes, starts = starts)
     }
 
     // A query's stops on the way as JSON, as Kav.plan takes them.
