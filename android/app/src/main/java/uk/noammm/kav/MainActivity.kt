@@ -1434,7 +1434,7 @@ private fun Shell(model: KavModel) {
             // There: the trip shows it's arrived, and ends a little later, as its End trip would.
             if (arrivedAtEnd(steps, next, current.resolved, current.chosen, now, model.stepFix, current.cutTrip().arr)) {
                 model.journeyStep = steps.lastIndex
-                if (arrivedAt == 0L) arrivedAt = now
+                if (arrivedAt == 0L) { arrivedAt = now; LiveShare.arriving(current.cutTrip().arr) }
                 else if (now - arrivedAt >= ARRIVED_END_S) { model.activeJourney = null; break }
             } else {
                 arrivedAt = 0L
@@ -1442,7 +1442,11 @@ private fun Shell(model: KavModel) {
             }
             // The trip service tells extensions the arrival (TripEvents.arrival); with notifications off it doesn't run.
             if (!TripService.showing) model.activeJourney?.let { j -> val step = model.journeyStep; val fix = model.fix
-                withContext(Dispatchers.Default) { uk.noammm.kav.ext.TripEvents.arrival(j, step, fix) } }
+                withContext(Dispatchers.Default) {
+                    uk.noammm.kav.ext.TripEvents.arrival(j, step, fix)
+                    // A live link of the trip, told what's new with the fix the trip already has (LiveShare).
+                    runCatching { LiveShare.tick(ctx, j, step, fix) }
+                } }
             delay(2000)
         }
     }
@@ -1460,6 +1464,13 @@ private fun Shell(model: KavModel) {
             withTimeoutOrNull(30_000) {
                 snapshotFlow { model.activeJourney to model.journeyStep }.drop(1).first()
             }
+        }
+    }
+    // No trip under way, ended here or never brought back: a live link of one says it arrived, or goes (LiveShare).
+    LaunchedEffect(model.restored) {
+        if (!model.restored) return@LaunchedEffect
+        snapshotFlow { model.activeJourney == null }.collect { none ->
+            if (none) withContext(Dispatchers.IO) { LiveShare.tripGone(ctx) }
         }
     }
     DisposableEffect(model.restored) {
