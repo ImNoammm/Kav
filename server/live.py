@@ -5390,7 +5390,7 @@ def alternatives(routes, stops, lines, agencies, ask=ask_graphql, since=None, un
         leg["next"] = [departure(t, st) for t, st in own[:4]]
         # Whether a later train goes there on any line, between any platforms: then this one isn't the last (facts()).
         leg["more"] = (lines.get(leg["line"]) or [None] * 7)[6] == 2 and any(
-            when(st) > leg["dep"] and boarded(st, order) is not None
+            when(st) > leg["dep"] and trip_of(st) != leg.get("trip") and boarded(st, order) is not None
             for choices in ways.values() for p, order in choices for st in timed.get(p["pattern"]["id"], []))
 
         def before(choices, until, own_trip=None):
