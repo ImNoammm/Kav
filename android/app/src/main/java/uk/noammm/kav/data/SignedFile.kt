@@ -32,7 +32,7 @@ internal class SignedFile(private val name: String, private val url: String, pri
         val keptSignature = File(dir, "recipe.json.sig")
         val checked = File(dir, "checked")
         load(ctx, take)
-        if (checked.exists() && System.currentTimeMillis() - checked.lastModified() < DAY_MS) return
+        if (!due(checked.lastModified(), System.currentTimeMillis())) return
         val body = get(url) ?: return
         val signature = get("$url.sig")?.toString(Charsets.UTF_8) ?: return
         checked.writeText("")
@@ -71,6 +71,9 @@ internal class SignedFile(private val name: String, private val url: String, pri
         // background work held back), so the copy is asked for as Kav opens, the one request an opening can make.
         // Counted from Kav's own install or update when that's later, its built-in values being new then.
         private const val STALE_MS = 3 * DAY_MS
+
+        // A clock set back counts as due too, rather than waiting for it to catch up.
+        internal fun due(checkedAt: Long, now: Long): Boolean = now - checkedAt !in 0 until DAY_MS
 
         fun stale(checkedAt: Long, installedAt: Long, now: Long): Boolean = now - maxOf(checkedAt, installedAt) > STALE_MS
     }

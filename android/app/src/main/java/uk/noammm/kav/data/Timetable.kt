@@ -256,8 +256,9 @@ internal object Timetable {
         Unit
     }
 
+    // A clock set back counts as due too, rather than waiting for it to catch up.
     internal fun due(have: TimetableStore.Manifest?, daily: Boolean, metered: Boolean, checked: Long, now: Long, today: LocalDate): Boolean =
-        daily && (have == null || (now - checked >= DAY_MS && (!metered || ChronoUnit.DAYS.between(have.from, today) >= STALE_DAYS)))
+        daily && (have == null || (now - checked !in 0 until DAY_MS && (!metered || ChronoUnit.DAYS.between(have.from, today) >= STALE_DAYS)))
 
     // The signed manifest, then the file itself (6 MB) only when its hash, which is its ETag, isn't that of the copy in use
     // or waiting (have). False when nothing new checked out.

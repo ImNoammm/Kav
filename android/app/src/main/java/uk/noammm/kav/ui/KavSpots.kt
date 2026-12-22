@@ -50,7 +50,7 @@ internal fun rememberKavSpots(routes: List<Int>): Map<String, KavLive.Spot> {
         value = emptyMap()
         if (asked.isEmpty()) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            delay((last[0] + 10_000 - System.currentTimeMillis()).coerceAtLeast(0))
+            delay((last[0] + 10_000 - System.currentTimeMillis()).coerceIn(0, 10_000))
             while (true) {
                 last[0] = System.currentTimeMillis()
                 val wait = try {
