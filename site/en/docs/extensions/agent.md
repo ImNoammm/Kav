@@ -1149,7 +1149,7 @@ public interface Kav {
      *     null for no routes.
      *   "board.stops": {} answered with {"stops", "lines"}; "board.departures": {"stop", "from", "limit"} answered with
      *     an array of departures.
-     *   API 5, "results.add": once Kav's own planner's routes are on screen, {"query", "routes", "trip"} (query has
+     *   API 5, "results.add": once Kav's own planner's routes are on screen, or it found none, {"query", "routes", "trip"} (query has
      *     "reason": "search", or "replan" for New route from here with the trip under way, and "stops", the stops on the
      *     way still ahead: asked with any only for a contribution that says "stops": true); answered with
      *     [{"ref", "start", "walks", "car"}]: routes from plan() put first, their walks before the first ride from start (in
@@ -2132,7 +2132,9 @@ val answer = kav.drives("""{"drives": [{"from": [32.0845, 34.7985], "to": [32.1,
 
 **`results.add`: your routes first in Kav's results.** Once Kav's own planner has answered a search and its routes
 are on screen, Kav asks each extension that provides `results.add`, with a contribution of that capability. Its
-routes go first. Kav asks only for its own planner (not an extension's planner, a recent trip an extension planned,
+routes go first. When Kav's planner found no route, it asks all the same, with no routes of its own, and shows its
+searching until you answer; with none from you either, the rider is told there's no route (Kav 5.5 and older don't
+ask then). Kav asks only for its own planner (not an extension's planner, a recent trip an extension planned,
 or a shared trip); Kav 5.5 and older don't ask it for the last departures (`way` `"l"`) either. The rider's route rules
 judge your routes too.
 

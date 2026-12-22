@@ -629,7 +629,9 @@ val answer = kav.drives("""{"drives": [{"from": [32.0845, 34.7985], "to": [32.1,
 
 **`results.add`: your routes first in Kav's results.** Once Kav's own planner has answered a search and its routes
 are on screen, Kav asks each extension that provides `results.add`, with a contribution of that capability. Its
-routes go first. Kav asks only for its own planner (not an extension's planner, a recent trip an extension planned,
+routes go first. When Kav's planner found no route, it asks all the same, with no routes of its own, and shows its
+searching until you answer; with none from you either, the rider is told there's no route (Kav 5.5 and older don't
+ask then). Kav asks only for its own planner (not an extension's planner, a recent trip an extension planned,
 or a shared trip); Kav 5.5 and older don't ask it for the last departures (`way` `"l"`) either. The rider's route rules
 judge your routes too.
 
