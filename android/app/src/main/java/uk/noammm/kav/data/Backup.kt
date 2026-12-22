@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uk.noammm.kav.Prefs
+import uk.noammm.kav.SavedTripReminders
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,6 +42,7 @@ object Backup {
                 .put("saved", System.currentTimeMillis())
                 .put("app", Updates.installedVersion(ctx))
                 .put("savedTrips", SavedTrips.backup(SavedTrips.dir(ctx)))
+                .put("savedTripReminders", SavedTripReminders.backup(ctx, SavedTrips.list(SavedTrips.dir(ctx)).map { it.id }))
             val out = ctx.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("no stream")
             out.use { it.write(doc.toString(2).toByteArray(Charsets.UTF_8)) }
         }
@@ -54,7 +56,11 @@ object Backup {
             if (o.optInt("kav", -1) !in 1..VERSION) throw NotABackup()
             Prefs.restoreBackup(ctx, o)
             // Only what the file holds is restored: a backup from before trips were kept leaves the phone's as they are.
-            o.optJSONArray("savedTrips")?.let { SavedTrips.restore(SavedTrips.dir(ctx), it) }
+            o.optJSONArray("savedTrips")?.let {
+                val now = System.currentTimeMillis()
+                SavedTrips.restore(SavedTrips.dir(ctx), it, now)
+                SavedTripReminders.restore(ctx, o.optJSONArray("savedTripReminders"), now)
+            }
             Restored(
                 o.optJSONArray("favourites")?.length() ?: 0,
                 o.optJSONArray("trips")?.length() ?: 0,

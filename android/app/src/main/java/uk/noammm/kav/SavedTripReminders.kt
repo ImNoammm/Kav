@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import uk.noammm.kav.data.SavedTripDeparture
 import uk.noammm.kav.data.SavedTripReminderTimes as Times
@@ -132,6 +133,26 @@ internal object SavedTripReminders {
         scheduleAlarm(ctx)
         planNext(ctx)
         changed()
+    }
+
+    // The kept trips' reminders for a backup, one a trip in the same order, null for a trip without one.
+    fun backup(ctx: Context, ids: List<Long>): JSONArray =
+        JSONArray().apply { ids.forEach { id -> put(rule(ctx, id)?.let(::text) ?: JSONObject.NULL) } }
+
+    // A backup's reminders in place of the phone's, on the trips SavedTrips.restore() kept at now; none in an older backup.
+    @Synchronized fun restore(ctx: Context, reminders: JSONArray?, now: Long) {
+        for (id in rules(ctx).keys) { write(ctx, id, null); NotificationManagerCompat.from(ctx).cancel(id.toString(), JOB) }
+        for (i in 0 until (reminders?.length() ?: 0))
+            reminders!!.optString(i).let(::read)?.let { restored(it, now / 1000) }?.let { write(ctx, now - i, it) }
+        refresh(ctx)
+    }
+
+    // A reminder as it goes on from a backup: null for one whose time has passed; a repeating one looks for its next
+    // departure again unless the one it had is still to come.
+    internal fun restored(r: Rule, now: Long): Rule? {
+        val ahead = r.next > 0 && Times.canSet(r.next, r.minutes, now)
+        if (!ahead && !r.repeat) return null
+        return r.copy(next = if (ahead) r.next else 0, retry = 0, unverified = ahead && r.unverified, noRoute = ahead && r.noRoute)
     }
 
     fun allowed(ctx: Context): Boolean = NotificationManagerCompat.from(ctx).let {

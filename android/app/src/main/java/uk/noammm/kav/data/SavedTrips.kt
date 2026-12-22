@@ -87,7 +87,8 @@ object SavedTrips {
     fun backup(dir: File): JSONArray =
         JSONArray().apply { list(dir).forEach { put(JourneyFile.json(it.journey, 0).toString()) } }
 
-    // A backup's kept trips in place of the phone's, in the backup's order; one that can't be read is left out.
+    // A backup's kept trips in place of the phone's, in the backup's order; one that can't be read is left out. The trip at
+    // place i gets the id now - i, by which its reminder finds it (SavedTripReminders.restore).
     fun restore(dir: File, trips: JSONArray, now: Long = System.currentTimeMillis()) {
         dir.listFiles()?.forEach { it.delete() }
         val ids = ArrayList<Long>()
