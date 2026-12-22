@@ -1,6 +1,7 @@
 package uk.noammm.kav.data
 
 import uk.noammm.kav.ActiveJourney
+import uk.noammm.kav.data.SavedTripReminderTimes as Times
 import uk.noammm.kav.ext.Extensions
 
 // Use the kept geometry and stopovers: selecting or repeating a reminder never looks up the rider's current location.
@@ -33,6 +34,59 @@ internal object SavedTripDeparture {
                 a[i].fromStop == b[i].fromStop && a[i].toStop == b[i].toStop &&
                 a[i].options.any { o -> o.lineId != -1 && b[i].options.any { it.lineId == o.lineId } }
         }
+    }
+
+    // The kept trip on another day, at its kept time there: when it leaves, null when it doesn't, and whether the planner
+    // couldn't be asked. lead: how long after it the time to leave is, of the route found (SavedTripReminders.Rule).
+    data class Day(val departure: Long?, val unavailable: Boolean = false, val lead: Long? = null)
+
+    private fun day(trip: Transit.Itinerary) = Day(trip.dep, lead = uk.noammm.kav.ui.plannedLeave(trip) - trip.dep)
+
+    private const val SEARCHES = 4
+
+    // The departure of the kept minute; without one, the same bus moved (Times.sameDeparture), told by its line's
+    // departures from before the kept time until those after it can't change the answer. A search lists a route once, by
+    // its first departure, with its line's next few, so a frequent line takes more than one. They are told apart by when
+    // they leave the stop: the server sets a route out with time to spare, less of it when asked just before.
+    fun onDay(journey: ActiveJourney, at: Long, ask: (Long) -> Result): Day {
+        fun routes(from: Long): List<Transit.Itinerary>? = when (val answer = ask(from)) {
+            is Result.Found -> answer.routes.map { it.trip }
+            Result.None -> emptyList()
+            Result.Unavailable -> null
+        }
+        fun ahead(found: List<Transit.Itinerary>) = found.maxOfOrNull { it.rides.first().dep - it.dep } ?: 0L
+        val same = routes(at) ?: return Day(null, true)
+        same.firstOrNull { Times.matches(it.dep, at) }?.let { return day(it) }
+        val boards = sortedSetOf<Long>()
+        var before = ahead(same)
+        var from = at - 2 * Times.MOVED_MOST * 60
+        for (n in 1..SEARCHES) {
+            val found = routes(from) ?: return Day(null, true)
+            before = maxOf(before, ahead(found))
+            val more = found.flatMap { lineDepartures(journey.trip, it) }.filter { boards.isEmpty() || it > boards.last() }
+            boards += more
+            val off = boards.minOfOrNull { Times.apart(it - before, at) } ?: return Day(null)
+            val last = boards.last() - before
+            if (more.isEmpty() || last >= at && Times.apart(last, at) >= 2 * minOf(off, Times.MOVED_MOST)) break
+            if (n == SEARCHES) return Day(null)
+            from = last + SPARE_MOST
+        }
+        val moved = Times.sameDeparture(at, boards.map { it - before }) ?: return Day(null)
+        // Its first bus runs: the route is the kept one only when the rest of it is still made from that bus.
+        val whole = routes(moved) ?: return Day(null, true)
+        return whole.firstOrNull { Times.matches(it.dep, moved) }?.let(::day) ?: Day(null)
+    }
+
+    // The time to spare the server sets a route out with, at most: asked this long after a bus's, it gives the next one.
+    private const val SPARE_MOST = 180L
+
+    // When each departure a found route lists of the line the kept trip sets out on leaves the stop.
+    internal fun lineDepartures(kept: Transit.Itinerary, found: Transit.Itinerary): List<Long> {
+        val i = found.legs.indexOfFirst { it.kind == Transit.LegKind.RIDE }
+        val ride = found.legs.getOrNull(i) ?: return emptyList()
+        val wait = found.legs.getOrNull(i - 1)?.takeIf { it.kind == Transit.LegKind.WAIT }
+        val (own, boarding) = Transit.boardingOptions(ride, wait).firstOrNull { it.first.lineId == kept.rides.first().lineId } ?: return emptyList()
+        return (boarding?.nextDeps.orEmpty() + Transit.Departure(own.tripId, own.dep)).filter { it.tripId != 0L }.map { it.timeUtc }.distinct()
     }
 
     fun search(journey: ActiveJourney, from: Long, server: String = ""): Result {

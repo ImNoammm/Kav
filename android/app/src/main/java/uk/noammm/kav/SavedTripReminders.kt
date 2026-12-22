@@ -21,7 +21,6 @@ import uk.noammm.kav.data.SavedTrips
 import uk.noammm.kav.ui.Shown
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.clockFormat
-import uk.noammm.kav.ui.plannedLeave
 import java.util.Date
 
 class SavedTripReminderReceiver : BroadcastReceiver() {
@@ -68,16 +67,19 @@ internal object SavedTripReminders {
     private const val RETRY = 30L * 60
     val revision = mutableIntStateOf(0)
 
+    // moved: the kept time of a next departure moved from it, while the rider is still to hear so; 0 for none. told: the
+    // times of day, in minutes, the trip is known to leave at besides its anchor's, which are not said again. retry: no look
+    // ahead before it, and no reminder due before it is still to ring.
     data class Rule(val anchor: Long, val minutes: Int, val repeat: Boolean, val next: Long = anchor,
         val after: Long = 0, val retry: Long = 0, val unverified: Boolean = false, val server: String = "",
-        val noRoute: Boolean = false, val days: Int = Times.WEEKDAYS,
-        // How long after the planner's start the trip's time to leave is (plannedLeave): departures are found by the
-        // planner's start, while the rider is told, and reminded by, the time to leave.
+        val noRoute: Boolean = false, val days: Int = Times.WEEKDAYS, val moved: Long = 0, val told: List<Int> = emptyList(),
+        // How long after the planner's start the trip's time to leave is (plannedLeave): departures are found, and kept here,
+        // by the planner's start, while the rider is told, and reminded by, the time to leave.
         val lead: Long = 0) {
         val leaves: Long get() = next + lead
     }
 
-    enum class Notice { DEPARTURE, NO_ROUTE }
+    enum class Notice { DEPARTURE, MOVED, NO_ROUTE, UNCHECKED }
 
     private fun store(ctx: Context) = ctx.getSharedPreferences("saved-trip-reminders", Context.MODE_PRIVATE)
     private fun now() = System.currentTimeMillis() / 1000
@@ -90,13 +92,14 @@ internal object SavedTripReminders {
         val o = JSONObject(text)
         Rule(o.getLong("anchor"), o.getInt("minutes"), o.getBoolean("repeat"), o.getLong("next"),
             o.optLong("after"), o.optLong("retry"), o.optBoolean("unverified"), o.optString("server"), o.optBoolean("noRoute"),
-            (o.optInt("days", Times.WEEKDAYS) and 0x7F).takeIf { it != 0 } ?: Times.WEEKDAYS, o.optLong("lead"))
+            (o.optInt("days", Times.WEEKDAYS) and 0x7F).takeIf { it != 0 } ?: Times.WEEKDAYS, o.optLong("moved"),
+            o.optJSONArray("told")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty(), o.optLong("lead"))
     }.getOrNull()
 
     internal fun text(rule: Rule): String = JSONObject()
         .put("anchor", rule.anchor).put("minutes", rule.minutes).put("repeat", rule.repeat).put("next", rule.next)
         .put("after", rule.after).put("retry", rule.retry).put("unverified", rule.unverified).put("server", rule.server)
-        .put("noRoute", rule.noRoute).put("days", rule.days).put("lead", rule.lead).toString()
+        .put("noRoute", rule.noRoute).put("days", rule.days).put("moved", rule.moved).put("told", JSONArray(rule.told)).put("lead", rule.lead).toString()
 
     private fun rules(ctx: Context): Map<Long, Rule> = store(ctx).all.keys.mapNotNull { key ->
         key.toLongOrNull()?.let { id -> rule(ctx, id)?.let { id to it } }
@@ -126,7 +129,8 @@ internal object SavedTripReminders {
         val oldNext = current.next
         // A departure already found stays only while it is still on one of the days.
         val next = if (Times.canSet(current.leaves, minutes, now()) && Times.repeatsOn(Times.date(oldNext), days)) oldNext else 0L
-        write(ctx, id, current.copy(minutes = minutes, days = days, next = next, retry = 0, unverified = false, noRoute = next > 0 && current.noRoute))
+        write(ctx, id, current.copy(minutes = minutes, days = days, next = next, retry = if (next > 0) 0 else now(), unverified = false,
+            noRoute = next > 0 && current.noRoute, moved = if (next > 0) current.moved else 0))
         scheduleAlarm(ctx)
         planNext(ctx)
         changed()
@@ -158,7 +162,8 @@ internal object SavedTripReminders {
     internal fun restored(r: Rule, now: Long): Rule? {
         val ahead = r.next > 0 && Times.canSet(r.leaves, r.minutes, now)
         if (!ahead && !r.repeat) return null
-        return r.copy(next = if (ahead) r.next else 0, retry = 0, unverified = ahead && r.unverified, noRoute = ahead && r.noRoute)
+        return r.copy(next = if (ahead) r.next else 0, retry = if (ahead) 0 else now, unverified = ahead && r.unverified, noRoute = ahead && r.noRoute,
+            moved = if (ahead) r.moved else 0)
     }
 
     fun allowed(ctx: Context): Boolean = NotificationManagerCompat.from(ctx).let {
@@ -173,7 +178,8 @@ internal object SavedTripReminders {
     @Synchronized internal fun refresh(ctx: Context) {
         val t = now()
         val saved = SavedTrips.dir(ctx)
-        for ((id, r) in rules(ctx)) {
+        for ((id, kept) in rules(ctx)) {
+            val r = waiting(kept, t)
             val entry = SavedTrips.read(saved, id)
             if (entry == null) {
                 write(ctx, id, null)
@@ -182,8 +188,9 @@ internal object SavedTripReminders {
             }
             if (r.next > 0 && Times.at(r.leaves, r.minutes) <= t) {
                 // Consume even if Android woke after departure or blocked posting. Do not catch up with stale reminders.
-                notice(r, allowed(ctx), t)?.let { post(ctx, entry, r.leaves, t, it) }
-                write(ctx, id, if (r.repeat) r.copy(next = 0, after = r.next, retry = 0, unverified = false, noRoute = false) else null)
+                val said = notice(r, allowed(ctx), t)
+                if (said != null) post(ctx, entry, r, t, said)
+                write(ctx, id, if (r.repeat) consumed(r, said) else null)
             }
         }
         scheduleAlarm(ctx)
@@ -193,7 +200,7 @@ internal object SavedTripReminders {
 
     private fun scheduleAlarm(ctx: Context) {
         val t = now()
-        val at = if (allowed(ctx)) rules(ctx).values.filter { it.next > 0 && it.leaves > t }.minOfOrNull {
+        val at = if (allowed(ctx)) rules(ctx).values.map { waiting(it, t) }.filter { it.next > 0 && it.leaves > t }.minOfOrNull {
             Times.at(it.leaves, it.minutes).coerceAtLeast(t + 1)
         } else null
         LineAlerts.wake(ctx, at, PendingIntent.getBroadcast(ctx, 0,
@@ -201,7 +208,12 @@ internal object SavedTripReminders {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
     }
 
-    private fun target(r: Rule, t: Long) = Times.nextWeekday(r.anchor, r.after, r.minutes, t, r.days)
+    // A reminder as its alarm sees it: a repeating one whose day hasn't been looked at yet, the phone or Kav's server having
+    // had no connection, rings at the kept time all the same, as not checked.
+    internal fun waiting(r: Rule, now: Long): Rule = if (!r.repeat || r.next > 0) r else
+        r.copy(next = Times.nextWeekday(r.anchor, r.after, r.minutes, maxOf(now - r.minutes * 60L, r.retry - 1) - r.lead, r.days), unverified = true)
+
+    private fun target(r: Rule, t: Long) = Times.nextWeekday(r.anchor, r.after, r.minutes, t - r.lead, r.days)
 
     @Synchronized internal fun planNext(ctx: Context) {
         val jobs = ctx.getSystemService(JobScheduler::class.java) ?: return
@@ -229,12 +241,11 @@ internal object SavedTripReminders {
             val at = target(r, t)
             if (Times.at(at, r.minutes) - LOOK_AHEAD > t) continue
             val entry = SavedTrips.read(SavedTrips.dir(ctx), id) ?: continue
-            val answer = SavedTripDeparture.search(entry.journey, at, r.server)
+            val day = SavedTripDeparture.onDay(entry.journey, at) { SavedTripDeparture.search(entry.journey, it, r.server) }
             if (Thread.currentThread().isInterrupted) return
-            val d = (answer as? SavedTripDeparture.Result.Found)?.routes?.firstOrNull { Times.matches(it.trip.dep, at) }
             synchronized(this) {
                 if (rule(ctx, id) != r) return@synchronized
-                write(ctx, id, planned(r, d?.trip?.dep, answer == SavedTripDeparture.Result.Unavailable, at, now(), d?.let { plannedLeave(it.trip) - it.trip.dep } ?: r.lead))
+                write(ctx, id, planned(r, day.departure, day.unavailable, at, now(), day.lead ?: r.lead))
                 scheduleAlarm(ctx)
                 changed()
             }
@@ -242,34 +253,57 @@ internal object SavedTripReminders {
     }
 
     // What the look ahead makes of a repeating reminder's day (at: the kept time on it): the departure found then; a try
-    // again later while the planner can't be asked; the kept time with a notice that the trip has no route then; or,
-    // once its reminder time has passed, nothing that day.
+    // again later while the planner can't be asked; or the kept time with a notice that the trip has no route then. One
+    // whose reminder time passed meanwhile rings at once. Nothing that day for a departure already gone.
     // lead: the found departure's own (Rule.lead).
     internal fun planned(r: Rule, departure: Long?, unavailable: Boolean, at: Long, now: Long, lead: Long = r.lead): Rule = when {
-        departure != null && Times.canSet(departure + lead, r.minutes, now) ->
-            r.copy(next = departure, retry = 0, unverified = false, noRoute = false, lead = lead)
-        unavailable && Times.canSet(at + r.lead, r.minutes, now) ->
-            r.copy(retry = minOf(now + RETRY, Times.at(at + r.lead, r.minutes)), unverified = true, noRoute = false)
-        departure == null && !unavailable && Times.canSet(at + r.lead, r.minutes, now) -> r.copy(next = at, retry = 0, unverified = false, noRoute = true)
+        departure != null && departure + lead > now -> found(r.copy(lead = lead), departure, at)
+        unavailable -> r.copy(retry = minOf(now + RETRY, Times.at(at + r.lead, r.minutes)), unverified = true, noRoute = false)
+        departure == null && at + r.lead > now -> r.copy(next = at, retry = 0, unverified = false, noRoute = true)
         else -> r.copy(after = at, retry = 0, unverified = false, noRoute = false)
     }
+
+    // The day's departure, moved from the kept time or not. A new time is said once; met again, it is the kept time from
+    // then on, and the one before it stays known, for a week whose days differ.
+    private fun found(r: Rule, departure: Long, at: Long): Rule {
+        val day = r.copy(next = departure, retry = 0, unverified = false, noRoute = false, moved = 0)
+        if (Times.apart(departure, at) <= Times.RETIMED_MOST) return day
+        val known = r.told.filter { kotlin.math.abs(it - Times.minuteOfDay(departure)) <= Times.RETIMED_MOST }
+        return if (known.isEmpty()) day.copy(moved = at) else day.copy(anchor = departure, told = r.told - known.toSet() + Times.minuteOfDay(at))
+    }
+
+    // A repeating reminder after its time (said: what it posted): waiting for its next day, a new time it said now known.
+    internal fun consumed(r: Rule, said: Notice?): Rule = r.copy(next = 0, after = r.next, retry = 0, unverified = false, noRoute = false,
+        moved = 0, told = if (said == Notice.MOVED) r.told + Times.minuteOfDay(r.next) else r.told)
 
     // What a reminder posts now: nothing once it is removed, while notifications are blocked or outside its time.
     internal fun notice(r: Rule?, allowed: Boolean, now: Long): Notice? = when {
         r == null || !allowed || r.next <= 0 || !Times.due(r.leaves, r.minutes, now) -> null
         r.noRoute -> Notice.NO_ROUTE
+        r.unverified -> Notice.UNCHECKED
+        r.moved > 0 -> Notice.MOVED
         else -> Notice.DEPARTURE
     }
 
-    private fun post(ctx: Context, entry: SavedTrips.Entry, departure: Long, now: Long, notice: Notice) {
+    // What a reminder says: the day's departure, one moved from its kept time, none at it, or the kept time unchecked.
+    internal fun words(r: Rule, notice: Notice): String {
+        fun clock(at: Long) = clockFormat().format(Date((at + r.lead) * 1000))
+        val time = clock(r.next)
+        return when (notice) {
+            Notice.NO_ROUTE -> T("No route at $time today", "היום אין מסלול בשעה $time")
+            Notice.MOVED -> T("Your ${clock(r.moved)} leaves at $time today", "היום היציאה בשעה $time במקום ${clock(r.moved)}")
+            Notice.UNCHECKED -> T("Usual departure at $time, not checked today", "היציאה הרגילה בשעה $time, לא נבדקה היום")
+            Notice.DEPARTURE -> T("Planned departure at $time", "יציאה מתוכננת בשעה $time")
+        }
+    }
+
+    private fun post(ctx: Context, entry: SavedTrips.Entry, r: Rule, now: Long, notice: Notice) {
         val nm = NotificationManagerCompat.from(ctx)
         T.lang = Prefs.lang(ctx)
         Shown.twelveHour = Prefs.twelveHour(ctx)
         nm.createNotificationChannel(NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
             .setName(T("Saved trip reminders", "תזכורות לנסיעות שמורות")).build())
-        val time = clockFormat().format(Date(departure * 1000))
-        val text = entry.journey.toLabel + " · " + if (notice == Notice.NO_ROUTE) T("No route at $time today", "היום אין מסלול בשעה $time")
-            else T("Planned departure at $time", "יציאה מתוכננת בשעה $time")
+        val text = entry.journey.toLabel + " · " + words(r, notice)
         val tap = Intent(ctx, MainActivity::class.java).setAction(ACTION_OPEN)
             .setData(android.net.Uri.fromParts("kav-saved-trip", entry.id.toString(), null))
             .putExtra(EXTRA_SAVED_TRIP, entry.id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -278,7 +312,7 @@ internal object SavedTripReminders {
             .setContentTitle(T("Trip reminder", "תזכורת לנסיעה")).setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(open)
-            .setTimeoutAfter((departure - now) * 1000).build()
+            .setTimeoutAfter((r.leaves - now) * 1000).build()
         try { nm.notify(entry.id.toString(), JOB, n) } catch (_: SecurityException) {}
     }
 

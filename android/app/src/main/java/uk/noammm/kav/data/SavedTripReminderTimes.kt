@@ -23,6 +23,22 @@ internal object SavedTripReminderTimes {
         }.first { canSet(it, minutes, now) }
     }
     fun matches(planned: Long, anchor: Long): Boolean = planned > 0 && planned / 60 == anchor / 60
+    // How far a kept departure can move and still be the rider's: past this it is rarely told from the bus beside it.
+    const val MOVED_MOST = 10
+    // The planned times at the stops along a line are worked out again every night from its past trips, so a bus nobody
+    // moved is a minute or two off from day to day: that is the kept departure, not a moved one.
+    const val RETIMED_MOST = 2
+    fun apart(a: Long, b: Long): Int = kotlin.math.abs(a / 60 - b / 60).toInt()
+    // The kept departure among all its line's that day around its time: the nearest, when every other is at least twice
+    // as far. On a line every 5 minutes with no 7:42, the 7:40 and the 7:45 are as likely buses of their own; every half
+    // hour, the 7:45 is the 7:42 moved.
+    fun sameDeparture(kept: Long, departures: Collection<Long>): Long? {
+        val near = departures.distinctBy { it / 60 }.sortedBy { apart(it, kept) }
+        val first = near.firstOrNull() ?: return null
+        val off = apart(first, kept)
+        return first.takeIf { off <= MOVED_MOST && date(it) == date(kept) && (near.size < 2 || apart(near[1], kept) >= 2 * off) }
+    }
+    fun minuteOfDay(epoch: Long): Int = time(epoch).toSecondOfDay() / 60
     // Where a search of another date starts: the kept trip's own time of day on that date, as a repeating reminder looks
     // for its next departure (nextWeekday), and never in the past. From midnight the planner answers the night's first
     // rides, which a daytime trip is never among.

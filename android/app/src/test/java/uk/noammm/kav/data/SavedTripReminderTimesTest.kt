@@ -100,4 +100,27 @@ class SavedTripReminderTimesTest {
         assertEquals(at("2026-12-19", "23:25"), t.at(sunday, 45))
         assertEquals(at("2026-12-21", "00:10"), t.nextWeekday(sunday, 0, 45, saturday, t.WEEKDAYS))
     }
+
+    private fun same(kept: String, vararg day: String) =
+        t.sameDeparture(at("2026-12-22", kept), day.map { at("2026-12-22", it) })?.let { t.time(it).toString() }
+
+    @Test fun aDepartureMovedAFewMinutesOnAHalfHourlyLineIsTheSameOne() {
+        assertEquals("07:45", same("07:42", "07:15", "07:45", "08:15"))
+        assertEquals("07:36", same("07:42", "07:12", "07:36", "08:12"))
+        assertEquals("07:52", same("07:42", "07:12", "07:52", "08:12"))
+        assertNull(same("07:42", "07:12", "07:53", "08:12"))
+        assertNull(same("07:42"))
+    }
+
+    @Test fun onAFrequentLineTheNearestIsAsLikelyAnotherBus() {
+        assertNull(same("07:42", "07:35", "07:40", "07:45", "07:50"))
+        assertNull(same("07:42", "07:36", "07:46", "07:56"))
+        // A minute off, with the others at least four away.
+        assertEquals("07:41", same("07:42", "07:36", "07:41", "07:46"))
+        assertEquals("07:42", same("07:42", "07:40", "07:42", "07:44"))
+    }
+
+    @Test fun aBusMovedOverMidnightIsAnotherDays() {
+        assertNull(t.sameDeparture(at("2026-12-22", "00:02"), listOf(at("2026-12-21", "23:57"), at("2026-12-22", "00:32"))))
+    }
 }
