@@ -1127,10 +1127,12 @@ public interface Kav {
      *   API 5, "results.add": once Kav's own planner's routes are on screen, {"query", "routes", "trip"} (query has
      *     "reason": "search", or "replan" for New route from here with the trip under way, and "stops", the stops on the
      *     way still ahead: asked with any only for a contribution that says "stops": true); answered with
-     *     [{"ref", "start", "walks"}]: routes from plan() put first, their walks before the first ride from start (in
-     *     seconds since 1970) taking the seconds walks gives each. Within 20 seconds.
+     *     [{"ref", "start", "walks", "car"}]: routes from plan() put first, their walks before the first ride from start (in
+     *     seconds since 1970) taking the seconds walks gives each; car (optional) a ride in a car before the route,
+     *     {"shape", "dep", "arr", "name"}, from where the search starts to where the route does. Within 20 seconds.
      * A route's legs have, from API 5, "liveDep" and "liveArr" (a ride's live times at the stops it's boarded and left
-     * at, null without them) and "turns" (a walk's turns: {"way", "street", "metres", "lat", "lon"}).
+     * at, null without them), "turns" (a walk's turns: {"way", "street", "metres", "lat", "lon"}) and "car" (a ride in a
+     * car's {"by", "name"}, kind "car"; null for every other leg).
      * Called on a thread of Kav's, never the main one, within the hook's deadline.
      */
     void provide(String name, Hook hook);
