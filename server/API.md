@@ -377,9 +377,10 @@ own time (the path's time isn't used), `a` arrive by the time, `l` the last way 
 as for [Plan](#plan). Planned in one trip's turn, a planner question for each place, at most four at once.
 
 `{"from": [<answer>, null, ...]}`, one for each place in order: a [Plan](#plan) answer with that place's best route,
-the one Kav's list would put first (a sixth of the wait for its first line's next bus added), leaving the place no
-sooner than its time, or `null` where there is none. Only routes that ride. 400 for a place outside the timetable's
-area, 404 on a server with no planner of its own, 503 `busy` as for a trip.
+the cheapest as Kav's list weighs routes (a sixth of the wait for its first line's next bus added), leaving the place no
+sooner than its time, or `null` where there is none or the planner didn't answer for it in time. Only routes that ride.
+400 for a place outside the timetable's area, 404 on a server with no planner of its own, 503 `busy` as for a trip, or
+when the planner answered for no place.
 
 ## Trip links
 

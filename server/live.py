@@ -4498,7 +4498,7 @@ DRIVE_QUERY = """d%d: plan(from: {lat: %.6f, lon: %.6f}, to: {lat: %.6f, lon: %.
 
 def drives(asked, road=False, ask=None):
     """The planner's drive for each (from, to): {"seconds", "metres"} and with road its road as an encoded polyline, or
-    None where it finds none. On empty roads: the planner knows no traffic."""
+    None where it finds none; a ValueError when it didn't answer them all. On empty roads: the planner knows no traffic."""
     parts = [DRIVE_QUERY % ((i,) + tuple(a) + tuple(b) + (" legGeometry { points }" if road else "",))
              for i, (a, b) in enumerate(asked)]
     ask = ask or ask_graphql
@@ -4507,9 +4507,12 @@ def drives(asked, road=False, ask=None):
     with ThreadPoolExecutor(len(groups) or 1) as asking:
         for got in asking.map(lambda group: ask("{" + " ".join(group) + "}"), groups):
             found.update(got or {})
+    # A drive without an answer is one the planner gave up on, not one with no way.
+    if any(found.get("d%d" % i) is None for i in range(len(asked))):
+        raise ValueError("the planner didn't answer every drive")
     out = []
     for i in range(len(asked)):
-        its = (found.get("d%d" % i) or {}).get("itineraries") or []
+        its = found["d%d" % i].get("itineraries") or []
         legs = its[0].get("legs") or [] if its else []
         if not legs:
             out.append(None)
@@ -7446,14 +7449,15 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
     soonest the rider can set out from its place; arriving by when (a, or l for the last way there that night), each is
     the latest that gets there in time and leaves its place no sooner than the rider can set out from it. Of a place's
     routes, the one Kav's list would put first (route_cost()), with a sixth of the wait for its first line's next bus
-    added, so a bus every ten minutes goes before one an hour that fits too."""
+    added, so a bus every ten minutes goes before one an hour that fits too. A place the planner didn't answer for in time
+    is None too; an OSError when it answered for none."""
     ask = ask or ask_planner
     arrive = way in "al"
     by = last_way(when) if way == "l" else when
     window = LAST_WINDOW if way == "l" else ARRIVE_WINDOW if arrive else None
     twins_at(to)
     ends = (None, station_at(to))
-    me = rider()
+    me, answered = rider(), []
 
     def cost(it, ready, lines):
         c = route_cost(it, by if arrive else ready, lines, arrive)
@@ -7474,6 +7478,7 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
         except Exception as e:
             log("planner failed from a place:", repr(e))
             return None
+        answered.append(start)
         found = [i for i in itineraries(doc, stops, lines, agencies) if i["rides"] and i["dep"] >= ready - 60
                  and (not arrive or i["arr"] <= by)]
         found = [i for i in found if walks_ok(i)] or found
@@ -7484,13 +7489,17 @@ def planned_from(starts, to, when, way, modes, until, ask=None):
         used_stops = {s for l in best["legs"] if l["k"] == "r" for leg in [l] + l.get("alts", []) for s in leg["stops"]}
         used_lines = {leg["line"] for l in best["legs"] if l["k"] == "r" for leg in [l] + l.get("alts", [])}
         return {"it": [{"dep": best["dep"], "arr": best["arr"], "tags": best.get("tags", []), "legs": best["legs"],
-                        **fare_field(best, lines, stops)}],
+                        "access": accessible(best), **fare_field(best, lines, stops)}],
                 "stops": {k: v for k, v in stops.items() if k in used_stops},
                 "lines": {k: v for k, v in lines.items() if k in used_lines},
-                "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines}, "errors": []}
+                "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines}, "errors": [],
+                **({"marked": True} if marked_only() else {})}
 
     with ThreadPoolExecutor(FROM_PARTS) as asking:
-        return {"from": list(asking.map(lambda s: as_rider(me, one, s), starts))}
+        found = list(asking.map(lambda s: as_rider(me, one, s), starts))
+    if not answered:
+        raise OSError("no answer from any place")
+    return {"from": found}
 
 
 def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again=None, last=None, morning=None,
@@ -9578,7 +9587,11 @@ class Handler(BaseHTTPRequestHandler):
         if not all(inside(*p) for p in [s[:2] for s in starts] + [to]):
             return self.answer(400, {"error": "outside the timetable's area"})
         allowed = [int(m) for m in modes.split(",")] if modes else []
-        self.answer(200, as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY))
+        try:
+            found = as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY)
+        except OSError:
+            return self.answer(503, {"error": "the planner didn't answer"})
+        self.answer(200, found)
 
     def planned(self, asked):
         """Routes from one place to another, planned here on the ministry's timetable."""
