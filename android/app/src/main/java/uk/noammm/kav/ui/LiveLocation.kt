@@ -189,7 +189,7 @@ private fun StatusBlock(
     ) {
         val lineLive = r.liveFor(leg).any { it.hasLocation }
         val (headline, tint) = when {
-            a?.status == 3 -> T("Canceled for this station", "מבוטל לתחנה זו") to K.critical
+            a?.status == 3 -> T("Canceled for this station", if (feminine(legMode(leg, r))) "מבוטלת לתחנה זו" else "מבוטל לתחנה זו") to K.critical
             a?.vehicleStatus == 3 -> T("Line not departed yet", "הקו טרם יצא") to K.dim
             a != null && !a.hasLocation && a.rtUtc > 0 -> T("There's a live time, but no position right now", "יש זמן בזמן אמת, אבל אין מיקום כרגע") to K.dim
             (a == null || !a.hasLocation) && lineLive -> T("Your bus hasn't set out yet", "האוטובוס שלכם עוד לא יצא לדרך") to K.dim

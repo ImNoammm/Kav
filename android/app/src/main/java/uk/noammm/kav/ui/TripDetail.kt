@@ -404,11 +404,11 @@ internal fun RouteTags(trip: Transit.Itinerary, modifier: Modifier = Modifier, l
     }
 }
 
-// train: a late one says by how much, as the railway's own list does.
-private fun depNote(deps: List<Transit.Departure>, train: Boolean = false): String? {
+// train: a late one says by how much, as the railway's own list does. mode: the ride's kind, for the Hebrew of a canceled one.
+internal fun depNote(deps: List<Transit.Departure>, train: Boolean, mode: Mode): String? {
     val d = deps.firstOrNull() ?: return null
     val state = when (d.state) {
-        Transit.TimeState.CANCELED -> T("Canceled for this station", "מבוטל לתחנה זו")
+        Transit.TimeState.CANCELED -> T("Canceled for this station", if (feminine(mode)) "מבוטלת לתחנה זו" else "מבוטל לתחנה זו")
         Transit.TimeState.FREQUENCY -> null
         Transit.TimeState.OUT_OF_SHAPE -> T("Deviated from route", "סוטה מהמסלול")
         Transit.TimeState.REAL_TIME -> null
@@ -1002,7 +1002,7 @@ private fun BoardOption(
                 DepartureTimes(depsShown, now, waited = ride.tripId)
                 CrowdMeter(ride, r, depsShown.firstOrNull())
                 androidx.compose.animation.AnimatedContent(
-                    depNote(depsShown, r.isTrain(ride)),
+                    depNote(depsShown, r.isTrain(ride), modeOf(rt)),
                     transitionSpec = {
                         (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 60)) togetherWith
                             androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)))
