@@ -3577,6 +3577,11 @@ class LiveFeed:
     # And no bus of the route seen setting out this near its time: some routes run to other times than the timetable's
     # (route 11689: buses every six minutes, the timetable's at 15:20, 15:40, 15:50), which isn't a trip not run.
     MISSING_NEAR = 600
+    # Nor while an operator's reports are missing as a whole: this many of its trips lately due (those that should have
+    # set out MISSING_AFTER ago, and up to MISSING_LATELY before that), at least half of them with no bus seen. Its buses
+    # run then: judged by the count of Rav-Kav taps, the trips called off in such holes carried their usual riders.
+    MISSING_LATELY = 1800
+    MISSING_TELLS = 10
 
     def __init__(self, folder, history=""):
         self.folder = folder
@@ -3702,14 +3707,19 @@ class LiveFeed:
                 del self.starts[old]
         return self.starts[day]
 
+    @staticmethod
+    def agency_of(route):
+        """The operator of the timetable's route, or None."""
+        return (catalog["lines"].get(int(route)) or [None] * 7)[5] if route.isdigit() else None
+
     def missing_now(self, now):
         """The trips that should be on the road that no bus has been seen running, on routes whose other trips buses are
-        seen running: {(route, first departure): (seconds into its day, its day)}."""
+        seen running, of operators whose reports come: {(route, first departure): (seconds into its day, its day)}."""
         patterns = self.patterns_now()
         if not patterns or "ends" not in patterns:
             return {}
         today = datetime.datetime.fromtimestamp(now, ISRAEL).date()
-        due, ran, found = {}, {}, {}
+        due, ran, found, lately = {}, {}, {}, {}
         for day in (today - datetime.timedelta(days=1), today):
             for first, end, route, into in self.starts_of(day.isoformat()):
                 if first > now - self.MISSING_AFTER:
@@ -3717,11 +3727,17 @@ class LiveFeed:
                 if first < self.since:
                     continue
                 due[route] = due.get(route, 0) + 1
+                if first > now - self.MISSING_AFTER - self.MISSING_LATELY:
+                    counts = lately.setdefault(self.agency_of(route), [0, 0])
+                    counts[0] += 1
+                    counts[1] += (route, first) not in self.seen
                 if (route, first) in self.seen:
                     ran[route] = ran.get(route, 0) + 1
                 elif end >= now + self.MISSING_LEFT:
                     found[(route, first)] = (into, day.isoformat())
-        found = {k: v for k, v in found.items() if ran.get(k[0], 0) >= self.TRACKED and 2 * ran[k[0]] >= due[k[0]]}
+        silent = {a for a, (n, unseen) in lately.items() if a is not None and n >= self.MISSING_TELLS and 2 * unseen >= n}
+        found = {k: v for k, v in found.items() if ran.get(k[0], 0) >= self.TRACKED and 2 * ran[k[0]] >= due[k[0]]
+                 and self.agency_of(k[0]) not in silent}
         starts, routes = {}, {k[0] for k in found}
         for route, first in self.seen:
             if route in routes:
