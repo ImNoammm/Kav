@@ -2580,6 +2580,8 @@ class Stations:
 stations = Stations(HISTORY)
 
 
+# The planner's updates name some 130,000 stop times a snapshot, of a few thousand different seconds.
+@functools.lru_cache(maxsize=1 << 14)
 def pb_varint(n):
     out = bytearray()
     n &= (1 << 64) - 1
