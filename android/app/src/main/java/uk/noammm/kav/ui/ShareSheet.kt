@@ -197,9 +197,10 @@ internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, onDismiss: () -> U
     val failed = made?.isFailure == true
     BottomSheet(onDismiss, scrolls = true) { close ->
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = K.gap4).padding(bottom = K.gap4),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
+            SheetHeader(T("Share trip", "שיתוף נסיעה"), { close(onDismiss) })
             ShareCard(prep.trip, r, prep.card, prep.shot, prep.mapShown, Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)),
                 mapAspect = prep.mapSize?.let { it.width / it.height.toFloat() } ?: 4f)
             Column {
@@ -288,7 +289,7 @@ internal class CardLook(val look: Look, val palette: Palette, val rtl: Boolean, 
             val (from, to) = sharedNames(trip, fromLabel, toLabel, Prefs.favourites(ctx))
                 .let { (a, b) -> (net?.shown(a, english) ?: a) to (net?.shown(b, english) ?: b) }
             val hm = clockFormat()
-            val leave = hm.format(Date(trip.dep * 1000))
+            val leave = hm.format(Date(plannedLeave(trip) * 1000))
             val arrive = hm.format(Date(trip.arr * 1000))
             return CardLook(
                 look, palette(look), he,
@@ -336,7 +337,7 @@ private fun ShareCard(
                     .padding(horizontal = K.gap4, vertical = K.gap3),
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
             ) {
-                Text(card.title, style = K.type.headline, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(card.title, style = K.type.headline, color = p.text, maxLines = if (picture) 1 else 3, overflow = TextOverflow.Ellipsis)
                 RouteStrip(trip, r)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(card.times, style = K.type.subhead.tabular, color = p.textSecondary, modifier = Modifier.weight(1f))
@@ -650,7 +651,8 @@ private fun TargetButton(
     val ink by animateColorAsState(tint, tween(200), label = "targetInk")
     val press by animateFloatAsState(if (held) .9f else 1f, spring(dampingRatio = .7f, stiffness = 500f), label = "targetHeld")
     Column(
-        Modifier.width(64.dp).clip(RoundedCornerShape(K.rTile))
+        // As wide as its name needs at a large text size.
+        Modifier.width(64.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).clip(RoundedCornerShape(K.rTile))
             .clickable(role = Role.Button, onClick = onClick).padding(vertical = K.gap1),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

@@ -91,6 +91,8 @@ internal object TripShare {
         val agencies = lines.values.map { it.agencyId }.toSet()
         val details = Transit.Resolved(lines, r.stops.filterKeys { it in stopIds }, r.routeTypes.filterKeys { it in agencies })
         val o = JourneyFile.routesJson(listOf(trip), details, emptyList()).put("v", 1).put("colors", JSONArray(colors))
+        // Its start as Kav says it, the time to leave: the link's page and a chat's preview show this one.
+        o.getJSONArray("trips").getJSONObject(0).put("dep", uk.noammm.kav.ui.plannedLeave(trip))
         if (stopNamesEnglish != null) {
             val net = uk.noammm.kav.Loaded.net
             details.stops.forEach { (id, stop) ->

@@ -65,6 +65,10 @@ internal fun leaveNowFor(boards: Long, walkS: Int, now: Long): Boolean =
 internal fun leaveAt(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long): Long =
     leaveAtFor(boarding(p, r, chosen, now).second, p.walkS)
 
+// A trip's time to leave by its plan alone: a link of it is read later, and a reminder is for another day, where what's
+// live now says nothing.
+internal fun plannedLeave(trip: Transit.Itinerary): Long = leavePlan(trip)?.let { leaveAtFor(it.ride.dep, it.walkS) } ?: trip.dep
+
 internal fun lastLeave(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>): Long = lastLeaveFor(boardsAt(p, r, chosen), p.walkS)
 
 internal fun leaveNowDue(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long): Boolean =
