@@ -249,6 +249,9 @@ private fun LiveScreenForSource(model: KavModel) {
     var stopBuses by remember { mutableStateOf<Map<String, KavLive.Bus>>(emptyMap()) }
     var stopLines by remember { mutableStateOf<Map<Int, KavLive.Line>>(emptyMap()) }
     var board by remember { mutableStateOf<Pair<Int, KavLive.Board>?>(null) }
+    // When it came (upSec), and whether the stop open now was asked about since with no answer.
+    var boardAt by remember { mutableStateOf(0L) }
+    var boardMissed by remember { mutableStateOf(false) }
     // Made into words where it's shown, so it follows the language Kav shows then.
     var status by remember {
         val n = area?.buses?.size
@@ -362,10 +365,12 @@ private fun LiveScreenForSource(model: KavModel) {
     if (boardStop != null) LaunchedEffect(boardStop, lifecycle) {
         val net = model.net ?: return@LaunchedEffect
         val code = net.code.getOrElse(-boardStop - 1) { 0 }
+        boardMissed = false
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 runCatching { withContext(Dispatchers.IO) { KavLive.stops(listOf(code)) } }
-                    .onSuccess { board = boardStop to it }
+                    .onSuccess { board = boardStop to it; boardAt = upSec(); boardMissed = false }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; boardMissed = true }
                 delay(15_000)
             }
         }
@@ -779,7 +784,7 @@ private fun LiveScreenForSource(model: KavModel) {
                                 when (f) {
                                     is LiveFocus.Stop -> {
                                         // The ministry's arrivals at the stop, in the shape the card takes.
-                                        val b = board?.takeIf { it.first == f.id }?.second
+                                        val b = board?.takeIf { it.first == f.id && upSec() - boardAt <= Transit.ESTIMATE_S }?.second
                                         val due = remember(b) {
                                             b?.due.orEmpty().associate { d -> Transit.ArrivalKey(f.id, KavLive.tripIdOf(d.key)) to KavLive.dueArrival(d, f.id) }
                                         }
@@ -791,7 +796,7 @@ private fun LiveScreenForSource(model: KavModel) {
                                         }
                                         KavPart("live.stop", f.id, { liveStopArgs(model.net, stopsById[f.id], f.id) }) {
                                         LiveStopCard(
-                                            stopsById[f.id], f.id, KavLive.fresher(due, followed), dueLines, kinds, now,
+                                            stopsById[f.id], f.id, KavLive.fresher(due, followed), dueLines, kinds, now, b != null, boardMissed,
                                             onVehicle = { v -> picked = v; openVehicle(v, from = f.id) },
                                             onClose = { focus = null },
                                         )
@@ -1652,6 +1657,9 @@ private fun LiveStopCard(
     lines: Map<Int, Transit.LineInfo?>,
     modes: Map<Int, Int>,
     now: Long,
+    // The stop's board has come; asked about with no answer.
+    answered: Boolean,
+    missed: Boolean,
     onVehicle: (Tracked) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1707,6 +1715,8 @@ private fun LiveStopCard(
                 // The counts roll as buses come and go.
                 LiveText(
                     if (rows.isEmpty() && endsHere) T("No departures · every line ends here", "אין יציאות · כל הקווים מסתיימים כאן")
+                    // Held blank until the first answer, never "Nothing due" for a stop that wasn't answered about.
+                    else if (rows.isEmpty() && !answered) if (missed) T("Live locations can't be reached right now", "אין כרגע גישה למיקומים בזמן אמת") else ""
                     else if (rows.isEmpty()) T("Nothing due right now", "אין יציאות כרגע")
                     else T.count(rows.size, "1 due", "יציאה אחת", "due", "יציאות") + " · " +
                         if (moving == 1) T("1 reporting a position", "אחת מדווחת מיקום") else T("$moving reporting a position", "$moving מדווחות מיקום"),
