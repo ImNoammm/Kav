@@ -380,7 +380,7 @@ def fetch_sababus(folder, url=SABABUS_URL, waits=NAIM_WAITS):
         try:
             write_sababus(path, os.path.join(folder, "sababus-live.zip"))
             return True
-        except (KeyError, ValueError, OSError, csv.Error, zipfile.BadZipFile) as e:
+        except (KeyError, ValueError, TypeError, AttributeError, OSError, csv.Error, zipfile.BadZipFile) as e:
             print("Sababus timetable:", str(e), flush=True)
             return False
 
@@ -974,7 +974,8 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None):
             if path and not present:
                 try:
                     add_tables(weekend, reader(path, head, stops[1:]))
-                except (KeyError, ValueError, OSError, zipfile.BadZipFile) as e:
+                except (KeyError, ValueError, TypeError, AttributeError, OSError, zipfile.BadZipFile) as e:
+                    # A row cut off short has None for the rest.
                     print(reader.__name__, "left out:", repr(e), flush=True)
         dst.writestr("stops.txt", text(stops + added + in_order(head, weekend.get("stops.txt", []))))
         if len(ways) > 1:
