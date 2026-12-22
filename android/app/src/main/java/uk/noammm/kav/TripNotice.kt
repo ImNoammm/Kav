@@ -137,8 +137,8 @@ private fun along(run: Run, live: Fix?, now: Long): Double {
 
 // When the trip gets there as Kav estimates it now, the notification's "Arrive", as the trip's top bar shows it
 // (liveArrival). Extensions are told it too (TripEvents).
-internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long): Long =
-    liveArrival(journey.cutTrip(), steps, step, journey.resolved, journey.chosen, fix?.takeIf { it.isFresh(now) }, now)
+internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long, gone: Long = TripService.goneNow): Long =
+    liveArrival(journey.cutTrip(), steps, step, journey.resolved, journey.chosen, fix?.takeIf { it.isFresh(now) }, now, gone)
 
 // gone: the bus that left without the rider (rideGone), by its trip. What holds the trip keeps it, once seen, past that bus's
 // last report.
@@ -339,7 +339,7 @@ internal fun tripNotice(
             )
         }
     }
-    val arrive = journeyArrival(journey, steps, index, live, now)
+    val arrive = journeyArrival(journey, steps, index, live, now, gone)
     val twelve = uk.noammm.kav.ui.Shown.twelveHour
     val bare = if (!twelve) time(arrive)
         else java.text.SimpleDateFormat("h:mm", java.util.Locale.US).apply { timeZone = hm.timeZone }.format(Date(arrive * 1000))

@@ -504,6 +504,12 @@ private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () ->
         journey.steps()
     }
     val current = model.journeyStep.coerceIn(0, steps.lastIndex)
+    // Once seen gone, the bus stays so (rideGone), as on the trip's own screen.
+    var goneBefore by remember(journey.trip) { mutableLongStateOf(uk.noammm.kav.TripService.goneNow) }
+    val gone = remember(journey, current, model.fix, now, goneBefore) {
+        rideGone(goneBefore, steps, current, journey.resolved, journey.chosen, model.fix, now)
+    }
+    SideEffect { goneBefore = gone }
     val pager = rememberPagerState(initialPage = current) { steps.size }
     val scope = rememberCoroutineScope()
     LaunchedEffect(current) { pager.animateScrollToPage(current) }
@@ -545,7 +551,8 @@ private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () ->
                     pay = Shown.payments,
                     tripArgs = { JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(journey.cutTrip(), journey.resolved)) },
                     navParts = false,
-                    arrive = liveArrival(journey.cutTrip(), steps, current, journey.resolved, journey.chosen, model.fix, now))
+                    gone = gone,
+                    arrive = liveArrival(journey.cutTrip(), steps, current, journey.resolved, journey.chosen, model.fix, now, gone))
             }
         }
         // The dots in the middle; back to the step on now, from another, at the end of the same row.

@@ -337,18 +337,21 @@ internal fun tripArrival(
     riding: Transit.Leg? = null, fix: Fix? = null, now: Long = 0, boarding: Pair<Transit.Leg, Transit.Leg?>? = null,
     // Every line the wait for that bus offers, as its card lists them: boarding's alone when not given.
     lines: List<Pair<Transit.Leg, Transit.Leg?>> = listOfNotNull(boarding),
+    // The bus that left without the rider (rideGone), by its trip; and how long the trip waits after the ride waited for
+    // now, which a later bus there takes up before it makes the trip any longer.
+    gone: Long = 0, spare: Long = 0,
 ): Long {
     if (riding != null) return now + secondsToAlight(riding, r, fix, now) + (trip.arr - riding.arr)
     val last = chosenLegs(trip, chosen).lastOrNull { it.kind == Transit.LegKind.RIDE }
     val planned = if (last == null) trip.arr else trip.arr + (r.alightAt(last) - last.arr)
-    val later = boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now) } ?: 0L
+    val later = ((boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now, gone) } ?: 0L) - spare).coerceAtLeast(0)
     return if (later == 0L) planned else maxOf(planned, trip.arr + later)
 }
 
 // When the trip gets there now, as the top bar shows it: from the bus ridden, else from the bus waited for next.
 internal fun liveArrival(
     trip: Transit.Itinerary, steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>,
-    fix: Fix?, now: Long,
+    fix: Fix?, now: Long, gone: Long = 0,
 ): Long {
     val riding = (steps.getOrNull(current) as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
@@ -357,7 +360,8 @@ internal fun liveArrival(
         .takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait } as? Step.Wait
     val boarding = waiting?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
     val arrive = tripArrival(trip, r, chosen, riding, fix, now, boarding,
-        waiting?.let { Transit.boardingOptions(it.ride, it.wait) }.orEmpty())
+        waiting?.let { Transit.boardingOptions(it.ride, it.wait) }.orEmpty(), gone,
+        waiting?.let { w -> trip.legs.drop(w.legIndex + 1).filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep } } ?: 0L)
     // Not set out yet, it goes with the time to leave.
     return if (steps.getOrNull(current) !is Step.Start) arrive
     else maxOf(arrive, tripEndAt(trip, r, laterThanPlanned(trip, r, chosen, now)))
@@ -366,16 +370,17 @@ internal fun liveArrival(
 // Waiting for a bus over a minute past its time with nothing saying it's still coming (its own live time at the stop,
 // as busGone() reads it), the wait card has left it for the next one it shows, of any line it offers, as the missed
 // ride's card counts its next one: how much later that one gets off than the plan's bus (leaving now when none is
-// known), else 0.
+// known), else 0. A bus seen leaving without the rider (gone) is left at once, whatever time it still has.
 private fun waitedOn(
-    ride: Transit.Leg, wait: Transit.Leg?, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long,
+    ride: Transit.Leg, wait: Transit.Leg?, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, gone: Long,
 ): Long {
+    val left = gone != 0L && ride.tripId == gone
     val own = r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]?.departure()
         ?: r.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
     // A train may still stand at the station after its time.
-    if (own.timeUtc >= now - 60 || r.trainMayStand(ride, now)) return 0L
+    if (!left && (own.timeUtc >= now - 60 || r.trainMayStand(ride, now))) return 0L
     val (line, next) = lines.flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
-        .filter { (_, d) -> d.timeUtc >= now - 60 && d.state != Transit.TimeState.CANCELED }
+        .filter { (_, d) -> (!left || d.tripId != gone) && d.timeUtc >= now - 60 && d.state != Transit.TimeState.CANCELED }
         .minByOrNull { it.second.timeUtc } ?: return now - ride.dep
     return next.timeUtc + (line.arr - line.dep) - ride.arr
 }
@@ -479,7 +484,7 @@ fun NavigateScreen(
     val scope = rememberCoroutineScope()
     // Keep timetable failures for this step. An off-route warning clears when the rider returns.
     // The ride waited for once seen gone stays so while the trip waits for it (rideGone).
-    var goneBefore by remember(trip) { mutableLongStateOf(0L) }
+    var goneBefore by remember(trip) { mutableLongStateOf(uk.noammm.kav.TripService.goneNow) }
     val gone = remember(trip, r, chosen, currentStep, fix, now / 5, goneBefore) {
         if (journey == null) 0L else rideGone(goneBefore, steps, currentStep, r, chosen, fix, now)
     }
@@ -636,7 +641,7 @@ fun NavigateScreen(
                         tint = K.text)
                     Spacer(Modifier.width(K.gap3))
                     Column(Modifier.weight(1f)) {
-                        val arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now)
+                        val arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now, gone)
                         Text(T("Trip", "נסיעה"), style = K.type.headline)
                         LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
@@ -751,7 +756,7 @@ fun NavigateScreen(
                                     tripArgs = ::tripArgs,
                                     waitNote = if (failure != null) null else missed?.takeIf { it.step == page }?.line,
                                     gone = gone,
-                                    arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now),
+                                    arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now, gone),
                                     onPayInSight = if (page == currentStep) ({ cardPay = it }) else null,
                                 )
                             }
