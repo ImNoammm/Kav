@@ -743,7 +743,7 @@ internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved, later: L
 
 // The time to leave the trip's first row says: once the rider has set out (left), the time they had to leave at.
 internal fun leaveAtShown(trip: Transit.Itinerary, now: Long, r: Transit.Resolved, asked: Long, chosen: Map<Int, Int>, left: Boolean): Long =
-    (if (left) leavePlan(trip)?.let { leaveAtFor(boardsAt(it, r, chosen), it.walkS) } else leaveTime(trip, r, chosen, now, asked)?.at) ?: trip.dep
+    (if (left) leavePlan(trip)?.let { leaveAtFor(boardsAt(it, r, chosen), it.walkS, it.marginS) } else leaveTime(trip, r, chosen, now, asked)?.at) ?: trip.dep
 
 // end: the place's tile, as a stop has its photo: a favourite's icon, a place's photo from Google Maps; none for where
 // you are or a pinned spot.

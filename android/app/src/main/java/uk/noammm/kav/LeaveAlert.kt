@@ -1,7 +1,6 @@
 package uk.noammm.kav
 
 import uk.noammm.kav.ui.Fix
-import uk.noammm.kav.ui.LEAVE_MARGIN_S
 import uk.noammm.kav.ui.Step
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.boarding
@@ -17,7 +16,7 @@ import uk.noammm.kav.ui.steps
 // Whether it is time to set off: the bus can still be made (the time left to its stop less the walk is not below
 // nothing) and the margin is down to what was left for it. Once the bus can't be made it stays quiet: the plan has
 // stopped working, which its own alert says.
-internal fun leaveDue(slackS: Long): Boolean = slackS in 0..LEAVE_MARGIN_S
+internal fun leaveDue(slackS: Long, marginS: Int): Boolean = slackS in 0..marginS
 
 // The trip's alert to set off for the first stop, from the walk's length and the bus's live time (key leave-<leg>).
 internal fun leaveAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long, fired: Set<String>): TripAlert? {
@@ -39,7 +38,7 @@ internal fun leaveAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
     val at = fix?.takeIf { walking != null && it.isFresh(now) }
     val point = stop?.point
     val left = if (at != null && point != null) (metres(at.lat, at.lon, point.first, point.second)).toLong() else p.walkS.toLong()
-    if (!leaveDue(board - now - left)) return null
+    if (!leaveDue(board - now - left, p.marginS)) return null
     val name = stop?.shown() ?: journey.fromLabel
     val time = clockFormat().format(Date(board * 1000))
     return TripAlert(

@@ -2,11 +2,14 @@ package uk.noammm.kav.ui
 
 import uk.noammm.kav.data.Transit
 
-// A margin before the bus: the walk is meant to reach the stop this long before the bus leaves it.
+// The margin before the bus: how long before it leaves the walk is meant to reach the stop. It is what the plan leaves
+// there, which the server sets from how early buses come, by day, at night and as the rider chose to change; a minute at
+// least, and at most what the server ever leaves, more than that being a wait.
 internal const val LEAVE_MARGIN_S = 60
+internal const val LEAVE_MARGIN_MOST_S = 240
 
-// When to leave: a route that begins with a walk to its first ride. The walk and the ride it goes to.
-internal class LeavePlan(val ride: Transit.Leg, val wait: Transit.Leg?, val legIndex: Int, val walkS: Int)
+// When to leave: a route that begins with a walk to its first ride. The walk, the ride it goes to and the margin.
+internal class LeavePlan(val ride: Transit.Leg, val wait: Transit.Leg?, val legIndex: Int, val walkS: Int, val marginS: Int)
 
 // Null when the route doesn't begin with a walk of a minute or more to a ride. The walk is its legs' seconds, those
 // inside a station (pathway) too.
@@ -17,7 +20,8 @@ internal fun leavePlan(trip: Transit.Itinerary): LeavePlan? {
     if (before.any { it.kind != Transit.LegKind.WALK && it.kind != Transit.LegKind.WAIT }) return null
     val walkS = before.filter { it.kind == Transit.LegKind.WALK }.sumOf { (it.arr - it.dep).toInt() }
     if (walkS < 60) return null
-    return LeavePlan(trip.legs[i], before.last().takeIf { it.kind == Transit.LegKind.WAIT }, i, walkS)
+    val margin = (trip.legs[i].dep - before.first().dep - walkS).coerceIn(LEAVE_MARGIN_S.toLong(), LEAVE_MARGIN_MOST_S.toLong()).toInt()
+    return LeavePlan(trip.legs[i], before.last().takeIf { it.kind == Transit.LegKind.WAIT }, i, walkS, margin)
 }
 
 // When the bus leaves the first stop: its live time where the planner has one, else the plan's.
@@ -53,26 +57,26 @@ internal fun soonestMade(times: List<List<Long>>, walkS: Int, now: Long): Pair<I
         .minByOrNull { it.second }
 
 // The moment to set off: the walk gets to the stop a margin before the bus leaves.
-internal fun leaveAtFor(boards: Long, walkS: Int): Long = boards - walkS - LEAVE_MARGIN_S
+internal fun leaveAtFor(boards: Long, walkS: Int, marginS: Int): Long = boards - walkS - marginS
 
 // The last moment to set off and still make the bus. After it the bus can't be made.
 internal fun lastLeaveFor(boards: Long, walkS: Int): Long = boards - walkS
 
 // "Leave now" from half a minute before the time to leave, until the walk can't make the bus any more.
-internal fun leaveNowFor(boards: Long, walkS: Int, now: Long): Boolean =
-    leaveAtFor(boards, walkS) - now <= 30 && now < lastLeaveFor(boards, walkS)
+internal fun leaveNowFor(boards: Long, walkS: Int, marginS: Int, now: Long): Boolean =
+    leaveAtFor(boards, walkS, marginS) - now <= 30 && now < lastLeaveFor(boards, walkS)
 
 internal fun leaveAt(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long): Long =
-    leaveAtFor(boarding(p, r, chosen, now).second, p.walkS)
+    leaveAtFor(boarding(p, r, chosen, now).second, p.walkS, p.marginS)
 
 // A trip's time to leave by its plan alone: a link of it is read later, and a reminder is for another day, where what's
 // live now says nothing.
-internal fun plannedLeave(trip: Transit.Itinerary): Long = leavePlan(trip)?.let { leaveAtFor(it.ride.dep, it.walkS) } ?: trip.dep
+internal fun plannedLeave(trip: Transit.Itinerary): Long = leavePlan(trip)?.let { leaveAtFor(it.ride.dep, it.walkS, it.marginS) } ?: trip.dep
 
 internal fun lastLeave(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>): Long = lastLeaveFor(boardsAt(p, r, chosen), p.walkS)
 
 internal fun leaveNowDue(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long): Boolean =
-    leaveNowFor(boarding(p, r, chosen, now).second, p.walkS, now)
+    leaveNowFor(boarding(p, r, chosen, now).second, p.walkS, p.marginS, now)
 
 // A trip's leave time, as every place says it: when to set off, and whether that has come. Null for a route that
 // doesn't begin with a walk, which goes by its own time.
@@ -81,7 +85,7 @@ internal class LeaveTime(val at: Long, val now: Boolean)
 internal fun leaveTime(trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, asked: Long = 0): LeaveTime? {
     val p = leavePlan(trip) ?: return null
     val at = boarding(p, r, chosen, now, asked).second
-    return LeaveTime(leaveAtFor(at, p.walkS), leaveNowFor(at, p.walkS, now))
+    return LeaveTime(leaveAtFor(at, p.walkS, p.marginS), leaveNowFor(at, p.walkS, p.marginS, now))
 }
 
 // How much later than planned the trip's times are when its time to leave is for a later bus than the plan's (the
