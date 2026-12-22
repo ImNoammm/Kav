@@ -1126,8 +1126,8 @@ private fun Root() {
         }
     }
     var toldStops by remember { mutableStateOf(false) }
-    LaunchedEffect(KavLive.stopsUp, KavLive.enabled) {
-        if (KavLive.stopsUp || !KavLive.enabled || toldStops) return@LaunchedEffect
+    LaunchedEffect(KavLive.stopsUp, KavLive.up) {
+        if (KavLive.stopsUp || !KavLive.up || toldStops) return@LaunchedEffect
         toldStops = true
         android.widget.Toast.makeText(
             app, T("The ministry isn't answering", "משרד התחבורה לא עונה"),

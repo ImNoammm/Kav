@@ -72,15 +72,17 @@ object KavLive {
     const val STOPS_MAX = 20
     const val LATE_MAX = 16  // routes a server tells how late they run at once (live.py LATE_MOST)
 
-    // Live locations always come from a server, and whether it's answering with live buses. While it isn't, the screens
-    // keep asking it and say so.
-    val chosen get() = true
+    // Whether the server answered with live buses when last checked. One missed check, as on a weak connection, never
+    // stops live times being asked for.
     var up by mutableStateOf(true)
-    val enabled get() = chosen && up
     // Whether the ministry answers the server about single stations and lines. Its snapshot can be fine while those
-    // fail, and then the screens that need them keep asking until it answers again.
+    // fail, and then trips wait with asking about their stops until it answers again: checked with Kav on screen
+    // (stopsAnswering), and with the screen off a trip asks again by itself REFUSED_MS after the last refusal.
     var stopsUp by mutableStateOf(true)
-    val stopsEnabled get() = enabled && stopsUp
+    val stopsEnabled get() = stopsUp || abs(clock() - refusedAt) >= REFUSED_MS
+    @Volatile private var refusedAt = 0L
+    internal const val REFUSED_MS = 60_000L
+    internal var clock: () -> Long = System::currentTimeMillis
     // The server answers, but has no fresh data from the ministry (its feed is down or stale): said as that, not as a
     // connection problem.
     var feedDown by mutableStateOf(false)
@@ -150,9 +152,8 @@ object KavLive {
         return routesOf(rides.mapNotNull { r.arrival(it) } + rides.flatMap { r.liveFor(it) })
     }
 
-    // The trip's buses where the server last saw them, for what runs outside the screen; nothing when it's off or away.
+    // The trip's buses where the server last saw them, for what runs outside the screen; nothing when it's away.
     fun tripSpots(trip: Transit.Itinerary, r: Transit.Resolved): Map<String, Spot> {
-        if (!enabled) return emptyMap()
         // With the routes of its buses on their way that came without a position: the route's own answer can have one
         // for them (tripPosition).
         val rides = trip.rides.flatMap { it.options }.filter { !r.isTrain(it) }
@@ -407,6 +408,7 @@ object KavLive {
     fun stops(codes: Collection<Int>): Board = try {
         fromSource { it.liveProvider.stops(codes) }.also { stopsUp = true }
     } catch (e: Refused) {
+        refusedAt = clock()
         stopsUp = false
         throw e
     }

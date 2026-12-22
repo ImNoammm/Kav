@@ -43,13 +43,12 @@ internal fun rememberKavShape(route: Int): List<Pair<Double, Double>> = androidx
 @Composable
 internal fun rememberKavSpots(routes: List<Int>): Map<String, KavLive.Spot> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val on = KavLive.enabled
     val asked = remember(routes) { routes.distinct().take(KavLive.FOLLOW_MAX).sorted() }
     // Each refresh can bring a slightly different set of routes; that alone asks no more than every 10 s.
     val last = remember { longArrayOf(0L) }
-    val spots by produceState(emptyMap<String, KavLive.Spot>(), asked, on, lifecycle, KavLive.source, KavLive.server) {
+    val spots by produceState(emptyMap<String, KavLive.Spot>(), asked, lifecycle, KavLive.source, KavLive.server) {
         value = emptyMap()
-        if (!on || asked.isEmpty()) return@produceState
+        if (asked.isEmpty()) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             delay((last[0] + 10_000 - System.currentTimeMillis()).coerceAtLeast(0))
             while (true) {

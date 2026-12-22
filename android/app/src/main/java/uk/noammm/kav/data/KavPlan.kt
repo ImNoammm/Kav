@@ -105,7 +105,7 @@ object KavPlan {
     // answering the server live locations come from, when that's Kav's or the rider's own. Never a provider for what it
     // wasn't chosen for, nor an extension.
     fun linkPlanner(): String? = kavPlanner().takeIf { up }
-        ?: KavLive.server.takeIf { KavLive.enabled && !KavLive.source.provider } ?: kavPlanner()
+        ?: KavLive.server.takeIf { KavLive.up && !KavLive.source.provider } ?: kavPlanner()
 
     // The planner a trip is planned again on: the one that planned it. An extension's trip goes to no one else, even when
     // that extension is gone (it then says so); Kav's trip stays with Kav's server.
