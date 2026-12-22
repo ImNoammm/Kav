@@ -200,10 +200,11 @@ object KavPlan {
 
     class NoTimetable : java.io.IOException("Kav's planner has no timetable for that day")
 
-    // The server plans a few trips at once and turns the next one away as busy: that one, and one that timed out, is
-    // asked again after each of these waits, with up to a third more at random so riders turned away together don't
-    // come back together, before the rider is told. Only while one more try as long as the last still fits in
-    // retryBudgetMs: a server that doesn't answer at all costs a connect timeout on each of its addresses at every try.
+    // The server plans a few trips at once and turns the next one away as busy: that one, one that timed out, and one cut
+    // off midway, as when the phone moves from Wi-Fi to mobile data, is asked again after each of these waits, with up to
+    // a third more at random so riders turned away together don't come back together, before the rider is told. Only
+    // while one more try as long as the last still fits in retryBudgetMs: a server that doesn't answer at all costs a
+    // connect timeout on each of its addresses at every try.
     internal var retryWaitsMs = listOf(1_200L, 2_400L)
     internal var retryBudgetMs = 20_000L
     internal var clock: () -> Long = System::currentTimeMillis
@@ -216,7 +217,7 @@ object KavPlan {
             try {
                 return KavLive.planned(path, at)
             } catch (e: java.io.IOException) {
-                val again = e is java.net.SocketTimeoutException || e.message == "Kav live busy"
+                val again = e is java.net.SocketTimeoutException || e.message == "Kav live busy" || KavLive.cutOff(e)
                 val wait = retryWaitsMs.getOrNull(tries++)
                 val now = clock()
                 if (!again || wait == null || now - start + wait + (now - began) > retryBudgetMs) throw e

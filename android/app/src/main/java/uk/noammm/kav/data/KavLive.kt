@@ -191,6 +191,15 @@ object KavLive {
         }
     }
 
+    // Whether a request that failed never got to the server: its name wasn't found, or nothing connected.
+    fun unreached(e: Throwable): Boolean = e is java.net.UnknownHostException || e is java.net.ConnectException ||
+        e is java.net.NoRouteToHostException || (e is java.net.SocketTimeoutException && "connect" in e.message.orEmpty())
+
+    // Whether it was cut off after it had connected.
+    internal fun cutOff(e: java.io.IOException): Boolean = !unreached(e) && (e is java.net.SocketException || e is java.io.EOFException ||
+        (e is javax.net.ssl.SSLException && e !is javax.net.ssl.SSLHandshakeException && e !is javax.net.ssl.SSLPeerUnverifiedException) ||
+        e.message.orEmpty().startsWith("unexpected end of stream"))
+
     // The server answers Kav alone: each request carries the ten minutes it's asked in and an HMAC of them with its
     // path, made with the key Kav is built with.
     internal fun mark(path: String, key: String, nowMs: Long): String {
