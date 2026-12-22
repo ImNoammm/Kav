@@ -25,7 +25,7 @@ object KavCrowd {
     private val asked = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
     private const val KEEP_MS = 6 * 3600_000L // the levels change once a month
-    private const val RETRY_MS = 10 * 60_000L // after no answer
+    private const val RETRY_MS = 2 * 60_000L // after no answer
     private const val MOST = 16 // routes in one question, as the server takes
 
     // Asks about the routes not asked about lately, at most MOST at a time.
