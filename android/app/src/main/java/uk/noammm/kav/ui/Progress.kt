@@ -313,11 +313,13 @@ private fun riding(fix: Fix, shape: List<Pair<Double, Double>>, onRoute: Double,
 
 // A bus of the ride can be the one the rider is on: one of its line is due at the stop within a few minutes or was due
 // already (it may be running late), or one is reported near them. Not while the next is still minutes away and the
-// bus they're on, another line's, only goes their next line's way for a while.
+// bus they're on, another line's, only goes their next line's way for a while. A train is one due then by its own time
+// (trainLeaves), wherever its place, made from its times, has it and whatever its station's board has left.
 private fun busCanBeThere(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, fix: Fix): Boolean =
     r.departures(ride, wait, now).filter { it.state != Transit.TimeState.CANCELED }.minOfOrNull { it.timeUtc }
         .let { it == null || it <= now + DUE_SOON_S } ||
-        r.live.values.any { it.lineId == ride.lineId && it.hasLocation && fix.distanceTo(it.lat to it.lon) < NEAR_BUS_M }
+        r.live.values.any { it.lineId == ride.lineId && it.hasLocation && fix.distanceTo(it.lat to it.lon) < NEAR_BUS_M } ||
+        r.isTrain(ride) && r.trainLeaves(ride) <= now + DUE_SOON_S
 
 // Supplemental evidence for boarding the current ride only. Near either alighting point, the existing ride-end test
 // could consume both boarding and alighting at once, so do not infer boarding there from a newly associated position.

@@ -400,8 +400,8 @@ internal class DepLabel(
 // (on Shabbat the first bus can be the next evening). own: the trip the route is built on (a route card's first ride's),
 // always among those listed, in the third place when it comes later; marked when one listed leaves before it (issue 74:
 // "Leaves in 5, 11, 22" on a card built on another bus).
-internal fun departLabels(deps: List<Transit.Departure>, now: Long, own: Long = 0L): Pair<List<DepLabel>, Boolean> {
-    val coming = deps.sortedBy { it.timeUtc }.filter { it.timeUtc >= now - 60 }
+internal fun departLabels(deps: List<Transit.Departure>, now: Long, own: Long = 0L, waited: Long = 0L): Pair<List<DepLabel>, Boolean> {
+    val coming = deps.sortedBy { it.timeUtc }.filter { it.timeUtc >= now - 60 || waited != 0L && it.tripId == waited }
     val mine = if (own == 0L) null else coming.firstOrNull { it.tripId == own }
     val next = coming.take(3).let { first -> if (mine == null || mine in first) first else first.take(2) + mine }
     val mins = next.map { d -> ((d.timeUtc - now) / 60).toInt().takeIf { it in 0..60 && !d.rtDropped } }
@@ -460,9 +460,10 @@ internal fun departRowTexts(labels: List<DepLabel>, allMinutes: Boolean): List<P
         if (i < labels.lastIndex) (l.text + ",") to "" else l.text to (if (allMinutes) " " + T("min", "דק׳") else "")
     }
 
+// waited: a trip's own train, listed past its time while it may still stand at the station (Resolved.stillDue).
 @Composable
-internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long) {
-    val (labels, allMinutes) = departLabels(deps, now)
+internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Long = 0L) {
+    val (labels, allMinutes) = departLabels(deps, now, waited = waited)
     val texts = departRowTexts(labels, allMinutes)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap1), verticalArrangement = Arrangement.spacedBy(K.gap1)) {
         labels.forEachIndexed { index, label ->
