@@ -125,7 +125,7 @@ fun WhenSheet(
             WhenRow(T("+15 min", "${T.ltr("+15")} דק׳"), last = !resettable) {
                 close { onPick(System.currentTimeMillis() + 15 * 60_000L, Transit.TIME_DEPARTURE) }
             }
-            if (resettable) WhenRow(T("Leave now", "יציאה עכשיו"), tint = K.accentInk, last = true) { close(onNow) }
+            if (resettable) WhenRow(T("Depart now", "יציאה עכשיו"), tint = K.accentInk, last = true) { close(onNow) }
         } else {
             TimeEntry(hour, minute) { h, m -> hour = h; minute = m }
             Spacer(Modifier.height(K.gap2))
