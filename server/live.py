@@ -3632,6 +3632,7 @@ class LiveFeed:
         if changed != self.patterns_at:
             with open(path, encoding="utf-8") as f:
                 self.patterns, self.patterns_at, self.split, self.starts = json.load(f), changed, {}, {}
+            self.ends_by = {}
         return self.patterns
 
     def note(self, doc, now):
