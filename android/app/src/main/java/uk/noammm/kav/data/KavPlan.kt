@@ -435,7 +435,7 @@ object KavPlan {
         // The timetable's own time, which Kav's live times find the bus by, worked out from when its trip set out since
         // the planner's times are predicted; and the planner's, live where its updates moved it.
         val first = l.optLong("first", 0L)
-        val timetabled = (if (first > 0 && id.ns.ministry) timetabled(stops[ids.firstOrNull() ?: -1]?.code, number, first, names[line].orEmpty()) else null)
+        val timetabled = (if (first > 0 && id.ns.ministry) timetabled(stops[ids.firstOrNull() ?: -1]?.code, number, first, names[line].orEmpty(), l.optLong("sdep", dep)) else null)
             ?: l.optLong("sdep", dep)
         val live = l.optBoolean("live")
         // Beside a live time, the planner's own for the bus stays known: a kept trip is looked up on another day by it.
@@ -501,12 +501,13 @@ object KavPlan {
     }
 
     // When the timetable has the trip of that line that set out at first stop at the stop with that code, from Kav's own
-    // timetable; null when it hasn't the trip.
-    private fun timetabled(code: String?, number: String, first: Long, name: String): Long? {
+    // timetable; null when it hasn't the trip. Each platform of a station is a stop of the same code, and both ways of a
+    // line can set out the same minute: the time nearest the planner's (planned) is this trip's.
+    private fun timetabled(code: String?, number: String, first: Long, name: String, planned: Long): Long? {
         val net = uk.noammm.kav.Loaded.net ?: return null
-        val stop = KavLive.stopOfCode(net, code?.toIntOrNull() ?: return null).takeIf { it >= 0 } ?: return null
-        val at = KavLive.scheduledAt(net, stop, number, first, name) ?: return null
-        return first + Math.floorMod(at - KavLive.secondOfDay(first), 86_400)
+        val of = code?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        return net.code.indices.filter { net.code[it] == of }.mapNotNull { KavLive.scheduledAt(net, it, number, first, name) }
+            .map { first + Math.floorMod(it - KavLive.secondOfDay(first), 86_400) }.minByOrNull { kotlin.math.abs(it - planned) }
     }
 
     // A walk's turns as Kav's server sends them: [way, street, metres, lat, lon] each.
