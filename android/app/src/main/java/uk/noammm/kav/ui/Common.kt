@@ -99,7 +99,7 @@ internal fun lineAlert(r: Transit.Resolved, ride: Transit.Leg?, wait: Transit.Le
 internal fun FreshAlerts(rides: List<Pair<Transit.Leg, Transit.Resolved>> = emptyList()) {
     val shown by androidx.compose.runtime.rememberUpdatedState(rides)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(T.rtl, RideAlerts.source, RideAlerts.language, lifecycle) {
+    LaunchedEffect(T.hebrew, RideAlerts.source, RideAlerts.language, lifecycle) {
         // Once the screen has come in, so the first ask doesn't share its opening's frames.
         kotlinx.coroutines.delay(900)
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -838,7 +838,7 @@ private fun DetourStopMark(net: uk.noammm.kav.data.Net?, stop: Int?, added: Bool
 }
 
 internal fun alertWindow(a: RideAlerts.Notice): String? {
-    val day = java.text.SimpleDateFormat("d MMM", T.locale).apply { timeZone = ISRAEL }
+    val day = T.dates("d MMM").apply { timeZone = ISRAEL }
     fun at(t: Long) = java.util.Date(t * 1000).let { day.format(it) + ", " + clockFormat().format(it) }
     return when {
         a.activeFrom > 0 && a.activeTo > 0 -> T("${at(a.activeFrom)} to ${at(a.activeTo)}", "${at(a.activeFrom)} עד ${at(a.activeTo)}")

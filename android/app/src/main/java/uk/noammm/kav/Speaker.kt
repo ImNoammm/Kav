@@ -25,17 +25,20 @@ internal object Speaker {
     private var ready = false
     private var pending: String? = null
     private var pendingKey: String? = null
+    private var pendingOwn: String? = null
     private var unsaid: (() -> Unit)? = null
     private val waits = Handler(Looper.getMainLooper())
 
     // onSilent: told when nothing can be said, the phone having no text-to-speech engine or no voice for Kav's language
     // (Trip settings says so when the rider turns speech on, where the trip's alerts just keep to their sound).
+    // own: the text in Kav's own language (T.inOwn), said when the phone has no voice for an added one (T.words).
     // key: the trip alert's (TripAlert.key), which decides whether it may be said during a call; none, never then.
-    fun say(ctx: Context, text: String, key: String? = null, onSilent: (() -> Unit)? = null) {
+    fun say(ctx: Context, text: String, key: String? = null, own: String = text, onSilent: (() -> Unit)? = null) {
         val engine = tts
-        if (engine != null && ready) { if (!speak(ctx, engine, text, key)) onSilent?.invoke(); return }
+        if (engine != null && ready) { if (!speak(ctx, engine, text, key, own)) onSilent?.invoke(); return }
         pending = text
         pendingKey = key
+        pendingOwn = own
         unsaid = onSilent
         if (engine == null) connect(ctx)
     }
@@ -43,7 +46,7 @@ internal object Speaker {
     // An alert whose notification sounds at the same moment: said at once, that sound cuts the words off. So the words
     // wait for the sound to start and then to end, however long the phone's own is; with none started in time (a phone
     // on vibrate talking into headphones) they go ahead. A later alert's words take the place of ones still waiting.
-    fun sayAfterSound(ctx: Context, text: String, key: String? = null) {
+    fun sayAfterSound(ctx: Context, text: String, key: String? = null, own: String = text) {
         val app = ctx.applicationContext
         val am = app.getSystemService(AudioManager::class.java)
         val from = SystemClock.uptimeMillis()
@@ -55,7 +58,7 @@ internal object Speaker {
                 heard = heard || sounding
                 val waited = SystemClock.uptimeMillis() - from
                 if (sounding && waited < SOUND_AT_MOST_MS || !heard && waited < SOUND_STARTS_MS) waits.postDelayed(this, 100)
-                else say(app, text, key)
+                else say(app, text, key, own)
             }
         })
     }
@@ -77,7 +80,7 @@ internal object Speaker {
                 override fun onError(id: String?, code: Int) = done(id)
                 override fun onStop(id: String?, interrupted: Boolean) = done(id)
             })
-            val said = ready && started != null && pending?.let { speak(app, started, it, pendingKey) } != false
+            val said = ready && started != null && pending?.let { speak(app, started, it, pendingKey, pendingOwn ?: it) } != false
             if (!said) {
                 unsaid?.invoke()
                 // An engine installed later is found by the next try.
@@ -85,16 +88,18 @@ internal object Speaker {
             }
             pending = null
             pendingKey = null
+            pendingOwn = null
             unsaid = null
         }
     }
 
     // Whether the text went to the engine: not when it has no voice for Kav's language. During a call what may not be
     // said there isn't, and that counts as said (it isn't a missing voice).
-    private fun speak(ctx: Context, engine: TextToSpeech, text: String, key: String?): Boolean {
-        val main = if (T.lang == Lang.HE) HEBREW else Locale.UK
+    private fun speak(ctx: Context, engine: TextToSpeech, text: String, key: String?, own: String): Boolean {
+        val added = T.words?.of?.let { Locale.forLanguageTag(it.code) }?.takeIf { engine.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
+        val main = added ?: if (T.lang == Lang.HE) HEBREW else Locale.UK
         // A street's name kept apart from the sentence round it (turnText) is said as one; the marks aren't words.
-        val said = text.replace('/', ',').replace(Regex("[\u2066-\u2069]"), "")
+        val said = (if (added != null) text else own).replace('/', ',').replace(Regex("[\u2066-\u2069]"), "")
         val am = ctx.getSystemService(AudioManager::class.java)
         val call = am != null && inCall(am)
         val voice = callVoice(call, call && Prefs.spokenInCalls(ctx), key, if (call) callOutputs(am!!) else emptyList())
@@ -102,7 +107,8 @@ internal object Speaker {
         engine.setAudioAttributes(if (voice == CallVoice.CALL) IN_CALL else VOICE)
         // In English, a name in Hebrew letters (a street's, as the planners give them, or a stop's) is said by the Hebrew
         // voice, which can read it, between the English words; a phone with no Hebrew voice leaves it out.
-        val parts = if (main == HEBREW) listOf(said to main) else spokenRuns(said)
+        // So in an added language, unless Hebrew letters are its own.
+        val parts = if (main == HEBREW || added != null && T.words?.hebrewLetters == true) listOf(said to main) else spokenRuns(said, main)
         // The call has the sound to itself: nothing to lower, and asking would be refused.
         if (voice == CallVoice.USUAL && !duck(ctx)) return true
         var first = true
@@ -211,6 +217,7 @@ internal object Speaker {
         ready = false
         pending = null
         pendingKey = null
+        pendingOwn = null
         unsaid = null
     }
 }
@@ -234,9 +241,9 @@ private val TO_THE_EAR = setOf(
 )
 
 // The text in runs of Hebrew letters and the rest, each with the voice that reads it.
-internal fun spokenRuns(text: String): List<Pair<String, Locale>> =
+internal fun spokenRuns(text: String, rest: Locale = Locale.UK): List<Pair<String, Locale>> =
     Regex("[֐-׿][֐-׿0-9'\"׳״\\- ]*[֐-׿0-9'\"׳״]|[֐-׿]|[^֐-׿]+")
         .findAll(text).map { it.value }.filter { it.isNotBlank() }
-        .map { it.trim() to if (it.any { c -> c in '֐'..'׿' }) HEBREW else Locale.UK }.toList()
+        .map { it.trim() to if (it.any { c -> c in '֐'..'׿' }) HEBREW else rest }.toList()
 
 private val HEBREW = Locale.forLanguageTag("he-IL")

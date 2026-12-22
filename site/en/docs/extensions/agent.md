@@ -196,6 +196,7 @@ class Hello : KavExtension {
 | `context()` | the application's `Context` |
 | `id()` | your identity: your source and your name, `"github.<owner>.<repo>/<name>"`, or `"file.<digest>/<name>"` for a bundle added from a file |
 | `locale()` | Kav's language, `"en"` or `"he"` |
+| `language()` | API 5: the language the rider reads Kav in, `"fr"` for an added one, else as `locale()` |
 | `prefs()` | API 5: the rider's display settings as JSON text, `{"stopNames": "en", "clock": 24, "locale": "en"}` ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#planner-tabs-and-display-settings)) |
 | `trips()` | API 5: the rider's recent trips as JSON text, `null` until the rider allows it ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `onTrip(listener)` | API 5: told as the trip the rider follows starts, moves from step to step and ends, once the rider allows it (the same) |
@@ -952,6 +953,11 @@ public interface Kav {
     String id();
 
     String locale();
+
+    /** API 5. The language the rider reads Kav in: an added language's code, as its maker gives it ("fr", "pt-BR"), else
+     *  locale(). For an extension with words of its own in that language; one without them uses locale(), which stays
+     *  "en" or "he", the one the rider picked for what isn't in their language. */
+    default String language() { return locale(); }
 
     /** API 5. Rider display settings as JSON: stopNames ("en" or "he"), clock (12 or 24), and locale. */
     default String prefs() { return "{}"; }
@@ -2162,6 +2168,7 @@ it from Kav's own components (`kav.ui()`), or hand Kav a block tree and let it d
 | Offer a Home screen of your own | `home.body` and a page called `home` | `kav.home(...)` |
 | Let the rider set things | `settings` | `kav.settings()`, `kav.onSettings(...)` |
 | Change how Kav looks | a theme (`"kind": "theme"`), or a `theme` contribution | nothing |
+| Put Kav in another language | a language (`"kind": "language"`) | nothing |
 | Put a widget on the phone's home screen (API 5) | `widget.provide` and `widgets` | `kav.widget(...)` |
 
 ### Cards on Kav's screens
@@ -2490,6 +2497,70 @@ Samples: [themes/night-sea](https://github.com/ImNoammm/kav-extension-kit/blob/m
 [native/quiet-home](https://github.com/ImNoammm/kav-extension-kit/blob/main/samples/native/quiet-home/src/org/example/quiet/QuietHome.java), a theme with a setting that
 hides Home's suggestions card.
 
+### Languages
+
+A language is a package that says `"kind": "language"` in its manifest: Kav's words in another language. Kav lists it
+apart from extensions and themes, and applies one at a time, with any theme and font. It is data, so leave out
+`"native"`: Kav reads its file of texts and runs nothing.
+
+```json
+{
+  "format": 1, "kind": "language", "minKav": 48, "api": 5,
+  "name": "my-language", "displayName": "My language", "version": "1.0.0", "release": 1,
+  "description": "Kav in my language.",
+  "language": { "name": "My language", "code": "xx", "direction": "ltr", "words": "words.json" }
+}
+```
+
+| `language` field | Rule |
+|---|---|
+| `name` | the language's name in itself, at most 24 characters: what riders choose it by |
+| `code` | its BCP 47 code (`"fr"`, `"pt-BR"`), for the names of days and months and the voice that reads alerts |
+| `direction` | `"ltr"` or `"rtl"`: which way Kav's screens read |
+| `words` | the path of a `.json` file in its folder, at most 2 MB |
+
+The words file is one JSON object, from Kav's English text to yours:
+
+```json
+{
+  "Settings": "...",
+  "{1} stops": "... {1}",
+  "From {1} to {2}": "{2} ... {1}"
+}
+```
+
+- `{1}` to `{9}` stand for what Kav fills in, a number or a name. Your text may put them in another order, or leave one
+  out. Two of them need words of Kav's between them, and a text needs at least one word besides them.
+- A text that fits exactly comes first, then the one with the most words of its own, so `"{1} more stops"` comes
+  before `"{1} stops"`.
+- The names of days and months are Android's for your `code`. To bring your own, add them as texts: `"Tuesday"` and
+  `"December"`, and `"Tue"` and `"Dec"` for where there is little room (without those, the long ones show). The short
+  days are also Kav's own in line alerts.
+- Kav's texts are in its source: each `T("English", "Hebrew")`, and `PayEntry.t(ctx, "English", "Hebrew")`.
+
+**What isn't translated.** A text you leave out, or leave empty, shows in English or Hebrew, and so does one a newer Kav
+adds or rewords, so Kav works with any part of its texts done. The rider picks which of the two under Language and time;
+it starts as the one Kav was in.
+
+**Using it.** The rider applies it in Settings, Extensions, Languages, or in Settings, Language and time, beside English
+and Hebrew. Stop names and the map's names stay as the rider has them. Alerts said out loud use the phone's voice for
+`code`; a phone without one says them in the rider's English or Hebrew. While your language is off or gone, and in safe
+mode, all of Kav is in that too.
+
+Not in your language: names of stops, streets and lines, service alerts, the texts of extensions that don't have it,
+a shared trip's picture, and what Android shows for Kav by itself (its name and its list of widgets).
+
+**Extensions in the rider's language.** An extension that has its own words in an added language shows them, as it does
+Hebrew ones:
+
+- In code, `kav.language()` (API 5) is the language's `code`, or `"en"` or `"he"` with none added. Look for yours in it,
+  and use `kav.locale()` when you don't have it: that stays `"en"` or `"he"`, the rider's choice for what isn't in their
+  language. A Kav from before languages has no `language()`: catch `LinkageError` and use `locale()`.
+- In the manifest, every text given as `{ "en", "he" }` takes more languages by their code (`"fr"`), and `displayNames`
+  and `descriptions` do for the name and the description: `"displayNames": { "fr": "..." }`. `"pt"` serves `"pt-BR"` too.
+
+A Kav from before languages lists it as made for an older version of Kav, and doesn't run it.
+
 ### Home screen widgets
 
 API 5. Android only knows the widgets an app declares in its own manifest, and your code loads while Kav runs, so
@@ -2673,14 +2744,15 @@ At most 64 KB.
 | `name` | `a` to `z`, digits, `.`, `_`, `-`; starts with a letter or digit; at most 64 characters. Its folder in the bundle has this name. With the source it is the extension's identity, so it never changes. |
 | `displayName` | What riders see. Any language and emoji. Kav cleans it ("Names" below) and cuts it at 64 characters; never refused. Defaults to `name`. |
 | `displayNameHe` | Optional: its name for riders who have Kav in Hebrew, shown in place of `displayName` there and cleaned the same way. Without it, or empty after cleaning, they see `displayName`. Kav 5.2 and later read it, for any `api`; an older Kav ignores it. |
-| `kind` | `"theme"` for a theme ([screens.md](https://kavapp.link/en/docs/extensions/screens#themes)): Kav calls it a theme, lists it with themes and applies one at a time. Anything else, or none, is an extension. API 5. |
+| `displayNames`, `descriptions` | Optional: its name and description in languages riders added, by code: `{ "fr": "..." }` ([screens.md](https://kavapp.link/en/docs/extensions/screens#languages)). |
+| `kind` | `"theme"` for a theme ([screens.md](https://kavapp.link/en/docs/extensions/screens#themes)): Kav calls it a theme, lists it with themes and applies one at a time. `"language"` for a language ([screens.md](https://kavapp.link/en/docs/extensions/screens#languages)), likewise. Anything else, or none, is an extension. API 5. |
 | `version` | What riders see as the version. Any text up to 32 characters. Kav does not compare versions. |
 | `release` | Needed: a whole number from 1. Riders see it beside the version. Raise it with each release. |
 | `minKav` | The lowest Kav version code that can run it. Kav 5 is 45; set at least 45. An extension that needs a newer Kav is listed and can't be switched on. Default 0. |
 | `api` | The API it was made for: `2` or `3` for Kav 5.0, `4` for actions, screen parts, tickets and hooks, with Kav 5.1 (`minKav` 47), `5` for planner tabs, the rider's trips, home screen widgets and Kav's timetable and live vehicles, with Kav 5.2 (`minKav` 48). Default 1. |
 | `description` | At most 2000 characters. |
 | `descriptionHe` | Optional: its description for riders who have Kav in Hebrew, in place of `description`; at most 2000 characters. Read as `displayNameHe` is. |
-| `native` | Its Android code: `{ "dex": "<path in its folder>", "entry": "<full class name>" }`. Needed, except for a theme, which may bring none. See [native.md](https://kavapp.link/en/docs/extensions/native). |
+| `native` | Its Android code: `{ "dex": "<path in its folder>", "entry": "<full class name>" }`. Needed, except for a theme or a language, which may bring none. See [native.md](https://kavapp.link/en/docs/extensions/native). |
 | `permissions` | A list of plain words (the same rule as `name`). Kav shows them to riders as written. |
 | `adds` | What it adds that Kav can't see in its code: any of `"map"` (draws on Kav's maps), `"notifications"`, `"location"` (uses the phone's location) and `"settings"` (a settings view of its own). Kav says these, with what the rest of the manifest shows (a Home card, a tab, route rules), on its row in Settings › Extensions and under "It can". Another word is ignored. |
 | `contributions` | What it offers. Each: `id` (same rule as `name`, unique in the manifest), `capability` (a plain word; one from the table below does something, any other installs and does nothing), and optionally its own `permissions`. A `results.add` also takes `"stops": true`: it's asked on searches with stops on the way too ([hooks.md](https://kavapp.link/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)). An old `domain` field is ignored. |
@@ -2688,6 +2760,7 @@ At most 64 KB.
 | `pages`, `settings` | Its own screens and what the rider can set. See [screens.md](https://kavapp.link/en/docs/extensions/screens). |
 | `widgets` | Its home screen widgets, for a `widget.provide` contribution (API 5). See [screens.md](https://kavapp.link/en/docs/extensions/screens#home-screen-widgets). |
 | `theme` | Its look: colors, line badges, corners, a font, outlines, the colors of Kav's map and pictures for some of its parts, for a theme or a `theme` contribution. See [screens.md](https://kavapp.link/en/docs/extensions/screens#themes). |
+| `language` | Kav's words in another language, for a language. See [screens.md](https://kavapp.link/en/docs/extensions/screens#languages). |
 | `hooks` | For a `hooks` contribution: each function of Kav's it hooks, `{ "class", "method", "params": [types] }`. See [native.md](https://kavapp.link/en/docs/extensions/native#hooks-into-kav-itself). |
 | `tags` | For an annotator: words for up to 32 of its tags, `"id": { "en": "words", "he": "words" }`. `en` is needed, each at most 40 characters. |
 | `reasons` | Your own short reason under a line Kav shows riders. See "Reasons" below. Its old name, `explanations`, is still read. |
@@ -2871,6 +2944,7 @@ These are all the lines there are, in the order Kav lists them. The exact words,
 | **It can add a line to trip results** | it has a `slot.results` contribution | `slot.results` |
 | **It can add a part to a trip's page** | it has a `slot.trip` contribution | `slot.trip` |
 | **It can add a row to stop boards** | it has a `slot.stop` contribution | `slot.stop` |
+| **It puts Kav in another language** | it is a language (`"kind": "language"`) | `language` |
 | **It adds widgets to the home screen** | it has a `widget.provide` contribution (API 5) | `widget.provide` |
 | **It takes over**, naming the actions: paying, opening stops, trip searches... | it has an `action.<name>` contribution (API 4) | `actions` |
 | **It changes parts of Kav's screens**, naming them: Home's pay card, a trip's rides... | it has a `part.<name>` contribution (API 4) | `parts` |
@@ -3026,6 +3100,7 @@ adds the permissions or what is changed.
 | Can add a line to your trip results | יכול להוסיף שורה לתוצאות החיפוש שלכם | key `slot.results` |
 | Can add a part to a trip's page | יכול להוסיף חלק לעמוד של נסיעה | key `slot.trip` |
 | Can add a row to stop boards | יכול להוסיף שורה ללוחות תחנה | key `slot.stop` |
+| Puts Kav in another language | מעביר את Kav לשפה אחרת | key `language` |
 | Adds widgets to your home screen | מוסיף ווידג׳טים למסך הבית שלכם | key `widget.provide` |
 | Takes over: | לוקח על עצמו: | key `actions`, followed by the actions (paying: תשלום, opening stops: פתיחת תחנות...) |
 | Changes parts of Kav's screens: | משנה חלקים במסכים של Kav: | key `parts`, followed by the parts (Home's pay card: כרטיס התשלום במסך הבית...) |

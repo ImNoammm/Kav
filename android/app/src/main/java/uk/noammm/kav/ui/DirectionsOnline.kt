@@ -1390,7 +1390,7 @@ private fun whenLabel(departAt: Long, timeType: Int): String {
     // The time as Kav writes it everywhere ("2:15 PM"), the day in Kav's language.
     val time = clockFormat().format(java.util.Date(departAt))
     val stamp = if (sameDay) time
-        else java.text.SimpleDateFormat("EEE", T.locale).apply { timeZone = ISRAEL }.format(java.util.Date(departAt)) + " " + time
+        else T.dates("EEE").apply { timeZone = ISRAEL }.format(java.util.Date(departAt)) + " " + time
     return when (timeType) {
         Transit.TIME_ARRIVAL -> T("Arrive by ", "הגעה עד ") + stamp
         else -> T("Depart ", "יציאה ") + stamp

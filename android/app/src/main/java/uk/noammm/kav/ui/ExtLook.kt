@@ -28,8 +28,8 @@ import uk.noammm.kav.ext.SourceImages
 // is filled: Kav's look, Kav's Home, four tabs.
 object ExtShown {
     // icon: its own picture, drawn in the tab bar's colors; null for Kav's four squares.
-    class Tab(val identity: String, val page: String, private val title: Pair<String, String>, val icon: ImageBitmap? = null) {
-        val label get() = T(title.first, title.second.ifEmpty { title.first })
+    class Tab(val identity: String, val page: String, private val title: uk.noammm.kav.ext.Texts, val icon: ImageBitmap? = null) {
+        val label get() = title.said
     }
     class Home(val identity: String, val name: String)
 
@@ -50,7 +50,9 @@ object ExtShown {
         if (SafeMode.active) return
         ExtLook.root = ExtApp.dir(ctx)
         publish()
-        if (Screens.tab == null && Screens.theme == null && Screens.font == null) return
+        // The language the same way, here only: after this a choice (ui/ExtLanguage.kt) or refresh changes it.
+        T.words = Screens.language?.let { uk.noammm.kav.ext.Languages.load(ExtApp.dir(ctx), it) }
+        if (Screens.tab == null && Screens.theme == null && Screens.font == null && Screens.language == null) return
         val app = ctx.applicationContext
         Thread({ runCatching { refresh(app) } }, "kav-ext-screens").start()
     }
@@ -65,11 +67,11 @@ object ExtShown {
         val look = Screens.theme
         val font = Screens.font
         val s = uk.noammm.kav.ext.Slots.Picks.on
-        anyChosen = Screens.tab != null || Screens.home != null || look != null || font != null || s.isNotEmpty()
+        anyChosen = Screens.tab != null || Screens.home != null || look != null || font != null || Screens.language != null || s.isNotEmpty()
         onMain { tab = t; home = h; slots = s; ExtLook.set(look, font) }
     }
 
-    // Each choice checked against the registry: a tab, theme or font pack whose extension is off or gone steps out, and
+    // Each choice checked against the registry: a tab, theme, font pack or language whose extension is off or gone steps out, and
     // comes back when it's on again; a theme updated since it was chosen takes the new release's colours. The Home body
     // says for itself why it isn't there (ExtHome).
     fun refresh(ctx: Context) {
@@ -88,7 +90,16 @@ object ExtShown {
         }
         val look = current(Screens.theme)
         val font = current(Screens.font)
-        onMain { tab = t; ExtLook.set(look, font) }
+        // A language's words are read again only when it came back on or was updated.
+        val was = Screens.language
+        val now = was?.let { on(it.identity) }?.let(Screens::languageOf)
+        val current = if (was != null && now != null && now.sha256 != was.sha256) now.also { Screens.renewLanguage(ExtApp.dir(ctx), was, it) } else was
+        val words = now?.let { l -> T.words?.takeIf { it.of.sha256 == l.sha256 } ?: uk.noammm.kav.ext.Languages.load(ExtApp.dir(ctx), l) }
+        onMain {
+            tab = t; ExtLook.set(look, font)
+            // Not when the rider chose another meanwhile, nor over one being switched to.
+            if (Screens.language === current && T.wanted == null) T.words = words
+        }
     }
 
     private fun shown(t: Screens.Tab) = Tab(t.identity, t.page, t.title, t.icon?.let { iconOf(t.sha256, it) })

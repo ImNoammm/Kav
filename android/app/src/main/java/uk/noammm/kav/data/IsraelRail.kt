@@ -107,7 +107,7 @@ object IsraelRail {
         val hour = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = ISRAEL_TIME }.format(Date(atMs))
         val ask = JSONObject().put("fromStation", from.toString()).put("toStation", to.toString()).put("date", day)
             .put("hour", hour).put("scheduleType", "ByDeparture").put("systemType", "2")
-            .put("languageId", if (uk.noammm.kav.ui.T.rtl) "Hebrew" else "English")
+            .put("languageId", if (uk.noammm.kav.ui.T.hebrew) "Hebrew" else "English")
         val c = (RiderProxy.open(URL(SEARCH)) as HttpURLConnection).apply {
             connectTimeout = 10_000; readTimeout = 15_000
             requestMethod = "POST"; doOutput = true

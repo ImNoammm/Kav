@@ -22,6 +22,7 @@ it from Kav's own components (`kav.ui()`), or hand Kav a block tree and let it d
 | Offer a Home screen of your own | `home.body` and a page called `home` | `kav.home(...)` |
 | Let the rider set things | `settings` | `kav.settings()`, `kav.onSettings(...)` |
 | Change how Kav looks | a theme (`"kind": "theme"`), or a `theme` contribution | nothing |
+| Put Kav in another language | a language (`"kind": "language"`) | nothing |
 | Put a widget on the phone's home screen (API 5) | `widget.provide` and `widgets` | `kav.widget(...)` |
 
 ## Cards on Kav's screens
@@ -349,6 +350,70 @@ applied theme off.
 Samples: [themes/night-sea](https://github.com/ImNoammm/kav-extension-kit/blob/main/samples/themes/night-sea/manifest.json), colors, corners and outlines only, and
 [native/quiet-home](https://github.com/ImNoammm/kav-extension-kit/blob/main/samples/native/quiet-home/src/org/example/quiet/QuietHome.java), a theme with a setting that
 hides Home's suggestions card.
+
+## Languages
+
+A language is a package that says `"kind": "language"` in its manifest: Kav's words in another language. Kav lists it
+apart from extensions and themes, and applies one at a time, with any theme and font. It is data, so leave out
+`"native"`: Kav reads its file of texts and runs nothing.
+
+```json
+{
+  "format": 1, "kind": "language", "minKav": 48, "api": 5,
+  "name": "my-language", "displayName": "My language", "version": "1.0.0", "release": 1,
+  "description": "Kav in my language.",
+  "language": { "name": "My language", "code": "xx", "direction": "ltr", "words": "words.json" }
+}
+```
+
+| `language` field | Rule |
+|---|---|
+| `name` | the language's name in itself, at most 24 characters: what riders choose it by |
+| `code` | its BCP 47 code (`"fr"`, `"pt-BR"`), for the names of days and months and the voice that reads alerts |
+| `direction` | `"ltr"` or `"rtl"`: which way Kav's screens read |
+| `words` | the path of a `.json` file in its folder, at most 2 MB |
+
+The words file is one JSON object, from Kav's English text to yours:
+
+```json
+{
+  "Settings": "...",
+  "{1} stops": "... {1}",
+  "From {1} to {2}": "{2} ... {1}"
+}
+```
+
+- `{1}` to `{9}` stand for what Kav fills in, a number or a name. Your text may put them in another order, or leave one
+  out. Two of them need words of Kav's between them, and a text needs at least one word besides them.
+- A text that fits exactly comes first, then the one with the most words of its own, so `"{1} more stops"` comes
+  before `"{1} stops"`.
+- The names of days and months are Android's for your `code`. To bring your own, add them as texts: `"Tuesday"` and
+  `"December"`, and `"Tue"` and `"Dec"` for where there is little room (without those, the long ones show). The short
+  days are also Kav's own in line alerts.
+- Kav's texts are in its source: each `T("English", "Hebrew")`, and `PayEntry.t(ctx, "English", "Hebrew")`.
+
+**What isn't translated.** A text you leave out, or leave empty, shows in English or Hebrew, and so does one a newer Kav
+adds or rewords, so Kav works with any part of its texts done. The rider picks which of the two under Language and time;
+it starts as the one Kav was in.
+
+**Using it.** The rider applies it in Settings, Extensions, Languages, or in Settings, Language and time, beside English
+and Hebrew. Stop names and the map's names stay as the rider has them. Alerts said out loud use the phone's voice for
+`code`; a phone without one says them in the rider's English or Hebrew. While your language is off or gone, and in safe
+mode, all of Kav is in that too.
+
+Not in your language: names of stops, streets and lines, service alerts, the texts of extensions that don't have it,
+a shared trip's picture, and what Android shows for Kav by itself (its name and its list of widgets).
+
+**Extensions in the rider's language.** An extension that has its own words in an added language shows them, as it does
+Hebrew ones:
+
+- In code, `kav.language()` (API 5) is the language's `code`, or `"en"` or `"he"` with none added. Look for yours in it,
+  and use `kav.locale()` when you don't have it: that stays `"en"` or `"he"`, the rider's choice for what isn't in their
+  language. A Kav from before languages has no `language()`: catch `LinkageError` and use `locale()`.
+- In the manifest, every text given as `{ "en", "he" }` takes more languages by their code (`"fr"`), and `displayNames`
+  and `descriptions` do for the name and the description: `"displayNames": { "fr": "..." }`. `"pt"` serves `"pt-BR"` too.
+
+A Kav from before languages lists it as made for an older version of Kav, and doesn't run it.
 
 ## Home screen widgets
 

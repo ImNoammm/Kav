@@ -39,13 +39,13 @@ object PageSpecs {
 
     // entry: it opens on its own, with no arguments, so Settings offers "Open" for it (default true). A page that only
     // makes sense opened from another page with arguments says "entry": false.
-    class PageDecl(val id: String, val title: Pair<String, String>, val tab: Boolean, val entry: Boolean = true, val icon: String? = null)
+    class PageDecl(val id: String, val title: Texts, val tab: Boolean, val entry: Boolean = true, val icon: String? = null)
     class Setting(
-        val key: String, val type: Type, val label: Pair<String, String>, val default: Any,
-        val min: Double = 0.0, val max: Double = 0.0, val maxLength: Int = 0, val options: List<Pair<String, Pair<String, String>>> = emptyList(),
+        val key: String, val type: Type, val label: Texts, val default: Any,
+        val min: Double = 0.0, val max: Double = 0.0, val maxLength: Int = 0, val options: List<Pair<String, Texts>> = emptyList(),
         val step: Double = 1.0,
-        // A number's unit, said after its value ("3 min"); English and Hebrew, empty when it has none.
-        val unit: Pair<String, String> = "" to "",
+        // A number's unit, said after its value ("3 min"); empty when it has none.
+        val unit: Texts = Texts.NONE,
     )
 
     // provides: it declares page.provide, so its pages are asked.
@@ -55,12 +55,9 @@ object PageSpecs {
         val tabs get() = pages.filter { it.tab }
     }
 
-    // Its words in English and Hebrew; another language is ignored.
-    private fun words(o: JSONObject?, what: String): Pair<String, String> {
-        val en = o?.opt("en") as? String
-        if (en.isNullOrEmpty()) throw TrustError("$what: needs English words")
-        return en to ((o.opt("he") as? String).orEmpty())
-    }
+    // Its words in English, Hebrew and any other language.
+    private fun words(o: JSONObject?, what: String, max: Int = 200): Texts =
+        o?.let { Texts.of(it, max) }?.takeIf { it.en.isNotEmpty() } ?: throw TrustError("$what: needs English words")
 
     // What the manifest declares; check() has refused anything that breaks these rules at install.
     fun of(m: Manifest): Decl = read(m)
@@ -112,8 +109,8 @@ object PageSpecs {
                 if (min >= max || d < min || d > max) throw TrustError("setting $key: default must be within min and max")
                 val step = if (o.has("step")) num("step") else 1.0
                 if (step <= 0 || step > max - min) throw TrustError("setting $key: step must be above 0 and within the range")
-                val unit = o.optJSONObject("unit")?.let { words(it, "setting $key unit") } ?: ("" to "")
-                if (unit.first.length > 16 || unit.second.length > 16) throw TrustError("setting $key: a unit is a word or two")
+                val unit = o.optJSONObject("unit")?.let { words(it, "setting $key unit", 16) } ?: Texts.NONE
+                if (unit.en.length > 16 || unit.he.length > 16) throw TrustError("setting $key: a unit is a word or two")
                 Setting(key, type, label, d, min, max, step = step, unit = unit)
             }
             // Chosen with Kav's own pickers: nothing chosen until the rider picks.
@@ -199,10 +196,10 @@ object ExtSettings {
     // A change for the extension's log: the setting's name, with its value only for a number, a switch or a choice. What the
     // rider typed or picked (a text may be a password, a place their home) is never written there.
     fun said(s: PageSpecs.Setting, v: Any): String = when (s.type) {
-        PageSpecs.Type.NUMBER -> "${s.label.first} ${java.math.BigDecimal.valueOf((v as Number).toDouble()).stripTrailingZeros().toPlainString()} ${s.unit.first}".trimEnd()
-        PageSpecs.Type.TOGGLE -> "${s.label.first} ${if (v == true) "on" else "off"}"
-        PageSpecs.Type.CHOICE -> "${s.label.first} ${s.options.firstOrNull { it.first == v }?.second?.first ?: v}"
-        else -> s.label.first
+        PageSpecs.Type.NUMBER -> "${s.label.en} ${java.math.BigDecimal.valueOf((v as Number).toDouble()).stripTrailingZeros().toPlainString()} ${s.unit.en}".trimEnd()
+        PageSpecs.Type.TOGGLE -> "${s.label.en} ${if (v == true) "on" else "off"}"
+        PageSpecs.Type.CHOICE -> "${s.label.en} ${s.options.firstOrNull { it.first == v }?.second?.en ?: v}"
+        else -> s.label.en
     }
 
     // Saves one value. False when it isn't valid; nothing is written then.

@@ -46,13 +46,16 @@ internal object PayHistory {
 // year * 12 + month, from 0, in Israel time.
 private fun monthKey(ms: Long): Int = Calendar.getInstance(ISRAEL).run { timeInMillis = ms; get(Calendar.YEAR) * 12 + get(Calendar.MONTH) }
 
-private fun monthName(key: Int): String = SimpleDateFormat("MMMM yyyy", if (T.rtl) Locale("iw") else Locale.US)
+private fun months(pattern: String) =
+    if (T.words != null) T.dates(pattern) else SimpleDateFormat(pattern, if (T.hebrew) Locale("iw") else Locale.US)
+
+private fun monthName(key: Int): String = months("MMMM yyyy")
     .apply { timeZone = ISRAEL }
     .format(Calendar.getInstance(ISRAEL).apply { clear(); set(key / 12, key % 12, 1, 12, 0) }.time)
 
 // In Israel's time, as the month is counted.
 private fun shortMonth(key: Int): String =
-    SimpleDateFormat("MMM", if (T.rtl) Locale("iw") else Locale.US).apply { timeZone = ISRAEL }.format(
+    months("MMM").apply { timeZone = ISRAEL }.format(
         Calendar.getInstance(ISRAEL).apply { clear(); set(key / 12, key % 12, 1) }.time,
     )
 

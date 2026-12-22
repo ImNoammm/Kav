@@ -448,8 +448,7 @@ private fun clockLabel(t: Long, days: Long): String {
     return when (days) {
         0L -> time
         1L -> T("tomorrow $time", "מחר $time")
-        else -> java.time.format.DateTimeFormatter.ofPattern("EEEE", T.locale)
-            .format(java.time.Instant.ofEpochSecond(t).atZone(ISRAEL.toZoneId())) + " " + time
+        else -> T.dates("EEEE").apply { timeZone = ISRAEL }.format(Date(t * 1000)) + " " + time
     }
 }
 

@@ -194,8 +194,8 @@ private fun LineList(model: KavModel, net: Net, list: LineListState, note: Strin
             uk.noammm.kav.requestLocationOnce(ctx) { model.locate(it.first, it.second) }
         }
     }
-    // T.lang: the sections' names (Saved, Recent, Nearest to you) are words, so they're made again in a new language.
-    LaunchedEffect(net, endpoints, model.here, q, types, model.savedLines, T.lang) {
+    // T.said: the sections' names (Saved, Recent, Nearest to you) are words, so they're made again in a new language.
+    LaunchedEffect(net, endpoints, model.here, q, types, model.savedLines, T.said) {
         val here = model.here
         lead = if (q.isNotBlank()) {
             if (here == null) emptyList()
@@ -887,8 +887,8 @@ private fun DayTimes(times: List<Int>, now: Int) {
 private fun scheduleDay(d: Int, night: Boolean): String = when (d) {
     0 -> T("Today", "היום")
     1 -> T("Tomorrow", "מחר")
-    else -> java.time.format.DateTimeFormatter.ofPattern("EEE", T.locale)
-        .format(java.time.LocalDate.now(ISRAEL.toZoneId()).plusDays(d.toLong() - if (night) 1 else 0))
+    else -> T.dates("EEE").apply { timeZone = ISRAEL }
+        .format(java.util.Date.from(java.time.LocalDate.now(ISRAEL.toZoneId()).plusDays(d.toLong() - if (night) 1 else 0).atTime(12, 0).atZone(ISRAEL.toZoneId()).toInstant()))
 }
 
 // A stop's live times (stopLive) and the clock they were asked at, every 30 s while shown, as its board asks for them.
@@ -1377,9 +1377,9 @@ private class ScheduleListState(val source: Source) {
     var leadFor: List<Any?>? = null
     var leadReady by mutableStateOf(false)
 
-    fun sectionsKey(lines: List<Schedules.Line>, q: String, types: IntArray) = listOf(lines, q, types, T.lang, StopNames.english)
+    fun sectionsKey(lines: List<Schedules.Line>, q: String, types: IntArray) = listOf(lines, q, types, T.said, StopNames.english)
     fun leadKey(lines: List<Schedules.Line>, here: Pair<Double, Double>?, q: String, types: IntArray, saved: List<String>, recent: List<String>) =
-        listOf(lines, here, q, types, saved, recent, T.lang, StopNames.english)
+        listOf(lines, here, q, types, saved, recent, T.said, StopNames.english)
 }
 
 private var keptSchedule: ScheduleListState? = null
@@ -1439,8 +1439,8 @@ private fun ScheduleLines(model: KavModel, net: Net, state: ScheduleListState, l
             uk.noammm.kav.requestLocationOnce(ctx) { model.locate(it.first, it.second) }
         }
     }
-    // T.lang and the stop names' language are in the key (leadKey), so a change of either makes the sections again.
-    LaunchedEffect(lines, model.here, q, types, model.savedLines, T.lang, StopNames.english) {
+    // T.said and the stop names' language are in the key (leadKey), so a change of either makes the sections again.
+    LaunchedEffect(lines, model.here, q, types, model.savedLines, T.said, StopNames.english) {
         val key = state.leadKey(lines, model.here, q, types, model.savedLines, uk.noammm.kav.Prefs.recentLines(ctx))
         if (state.leadFor == key) return@LaunchedEffect
         val here = model.here
@@ -1650,7 +1650,7 @@ private fun TimetableLineDetail(model: KavModel, net: Net, route: Int, onBack: (
     val list = remember(net) { lineListFor(net) }
     var ways by remember(route) { mutableStateOf(emptyList<Pair<Int, String>>()) }
     // Its buttons' words, made again in a new language, the stop names' included.
-    LaunchedEffect(route, T.lang, StopNames.english) {
+    LaunchedEffect(route, T.said, StopNames.english) {
         val ends = list.endpoints.ifEmpty { withContext(Dispatchers.Default) { lineEndpoints(net).also { twinsFor(net, it) } }.also { list.endpoints = it } }
         ways = withContext(Dispatchers.Default) { weekWays(net, route, ends) }
     }
@@ -1844,7 +1844,7 @@ private fun LinePage(
         if (live.routes.isEmpty()) return@LaunchedEffect
         lateness = withContext(Dispatchers.IO) { KavLive.lateness(live.routes) }
     }
-    val late = remember(lateness, live.routes, T.lang) {
+    val late = remember(lateness, live.routes, T.said) {
         lateness?.let { lateLine(it, live.routes, lateBand(java.util.Calendar.getInstance(ISRAEL)), java.time.LocalDate.now(ISRAEL.toZoneId())) }
     }
     // The line's other ways' live locations too, as often while the page shows, so a switch to one shows its own at once.
@@ -2093,7 +2093,7 @@ private fun LinePage(
                 horizontalArrangement = Arrangement.spacedBy(K.gap2),
             ) {
                 if (all.size > 1) {
-                    val labels = remember(all, T.lang, StopNames.english) { wayLabels(net, all) }
+                    val labels = remember(all, T.said, StopNames.english) { wayLabels(net, all) }
                     all.forEachIndexed { i, _ -> Chip(labels.getOrElse(i) { "" }, i == pick) { picked = i; focus = -1 } }
                 } else weekWays.forEach { (r, label) -> Chip(label, r == route) { if (r != route) onWeekWay(r) } }
             }

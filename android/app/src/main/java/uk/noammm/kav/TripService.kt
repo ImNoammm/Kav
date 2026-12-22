@@ -317,13 +317,16 @@ class TripService : Service() {
         // An alert whose step is over leaves the shade: the bus boarded or gone, the ride got off, the walk done.
         shownAlert()?.let { (shown, until) -> if (!alertStillDue(shown, journey, step, now, until)) NotificationManagerCompat.from(this).cancel(ALERT_ID) }
         gone = rideGone(gone, journey.steps(), step, journey.resolved, journey.chosen, latest, now)
-        val due = listOfNotNull(
+        fun alerts() = listOfNotNull(
             cutLostAlert(journey),
             replanAlert(journey, step, latest, now, gone),
             leaveAlert(journey, step, latest, now, fired),
             tripAlert(journey, step, latest, now),
             transferAlert(journey, step, TicketStore.kept, now * 1000),
-        ).firstOrNull { it.key !in fired } ?: return
+        )
+        val due = alerts().firstOrNull { it.key !in fired } ?: return
+        // As Kav's own language says it, for a phone with no voice for an added one.
+        val own = if (T.words == null) due.spoken else T.inOwn { alerts().firstOrNull { it.key == due.key }?.spoken } ?: due.spoken
         fired.add(due.key)
         lastAlert = due.key
         sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
@@ -333,7 +336,7 @@ class TripService : Service() {
             if (exit) T("Exit ticket", "כרטיס יציאה") to PayEntry.pay(this, RavPass.Section.TRAIN) else null, due.key, due.until)
         val spoken = if (due.turn) Prefs.spokenTurns(this) else Prefs.spokenAlerts(this)
         // During a call Speaker decides by itself what may be said, where only the rider hears it.
-        if (spoken && (Speaker.mayTalk(this) || Speaker.inCall(this))) Speaker.sayAfterSound(this, due.spoken, due.key)
+        if (spoken && (Speaker.mayTalk(this) || Speaker.inCall(this))) Speaker.sayAfterSound(this, due.spoken, due.key, own)
     }
 
     // The key of the trip alert in the shade and the time its bus leaves (a leave alert's, else 0), from the alert itself,

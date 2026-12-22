@@ -55,7 +55,6 @@ import androidx.compose.ui.unit.sp
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.data.SavedTime
 import uk.noammm.kav.data.Transit
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -322,7 +321,7 @@ internal fun dayLabel(today: Calendar, offset: Int): String {
     if (same(c, today)) return T("Today", "היום")
     val tomorrow = (today.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
     if (same(c, tomorrow)) return T("Tomorrow", "מחר")
-    return SimpleDateFormat("EEE d MMM", T.locale).apply { timeZone = ISRAEL }.format(Date(c.timeInMillis))
+    return T.dates("EEE d MMM").apply { timeZone = ISRAEL }.format(Date(c.timeInMillis))
 }
 
 // A kept time as the first list shows it, in the rider's clock: "Arrive by 08:00", "Depart at 7:30 PM".

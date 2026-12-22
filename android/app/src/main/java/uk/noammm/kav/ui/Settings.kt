@@ -461,6 +461,10 @@ internal fun LookChoices(inset: Dp = 0.dp, heading: @Composable (String) -> Unit
     }
 }
 
+// An alert said as it will be, and what's said when the phone has no voice for it.
+private fun sample(ctx: android.content.Context, text: () -> String) =
+    uk.noammm.kav.Speaker.say(ctx, text(), own = T.inOwn(text)) { noVoice(ctx) }
+
 // Speech turned on where the phone can say nothing: it has no text-to-speech engine, or none with a voice for Kav's
 // language.
 private fun noVoice(ctx: android.content.Context) = android.widget.Toast.makeText(
@@ -483,13 +487,13 @@ internal fun OnTheWayChoices(onChange: () -> Unit) {
                 "מושמעות מעל מה שמתנגן, בשפה של Kav. במצב שקט, רק באוזניות.",
             )) { on ->
                 spoken = on; Prefs.setSpokenAlerts(ctx, on); onChange()
-                if (on) uk.noammm.kav.Speaker.say(ctx, T("Alerts will sound like this", "כך יישמעו ההתראות")) { noVoice(ctx) }
+                if (on) sample(ctx) { T("Alerts will sound like this", "כך יישמעו ההתראות") }
             }
         }
         row {
             ToggleRow(T("Say walking directions", "הקראת הוראות הליכה"), turns, { WalkGlyph(toggleInk(turns), 16.dp) }) { on ->
                 turns = on; Prefs.setSpokenTurns(ctx, on); onChange()
-                if (on) uk.noammm.kav.Speaker.say(ctx, T("Turn right onto Herzl", "פנו ימינה להרצל")) { noVoice(ctx) }
+                if (on) sample(ctx) { T("Turn right onto Herzl", "פנו ימינה להרצל") }
             }
             // Only with alerts said out loud, which it is about.
             AnimatedVisibility(
@@ -1730,7 +1734,8 @@ private fun CheckLines(c: KavLive.Check) {
             },
             c.timetable?.let { from ->
                 val day = runCatching {
-                    java.time.LocalDate.parse(from).format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", T.locale))
+                    T.dates("d MMMM").apply { timeZone = ISRAEL }
+                        .format(java.util.Date.from(java.time.LocalDate.parse(from).atTime(12, 0).atZone(ISRAEL.toZoneId()).toInstant()))
                 }.getOrNull()
                 if (day != null) true to T("Today's timetable: from $day", "לוח הזמנים של היום: מ-$day")
                 else false to T("Today's timetable: not built yet", "לוח הזמנים של היום: עוד לא נבנה")
@@ -1968,7 +1973,7 @@ private fun languageSummary(): String {
     val stops = !StopNames.english
     val map = MapFile.labels == Lang.HE
     return listOf(
-        T.lang.label,
+        T.name,
         if (stops == map) T("stops and map ", "תחנות ומפה ") + inLang(stops)
         else T("stops ", "תחנות ") + inLang(stops) + " · " + T("map ", "מפה ") + inLang(map),
         if (Shown.twelveHour) T("12-hour clock", "שעון 12 שעות") else T("24-hour clock", "שעון 24 שעות"),
@@ -1981,23 +1986,28 @@ private fun languageSummary(): String {
 @Composable
 internal fun LanguageAndTime(ctx: android.content.Context, setup: Boolean = false) {
     // The language being switched to counts as Kav's at once, so a tap on it never shows the three apart on the way.
-    val preset = Presets.language(T.wanted ?: T.lang, StopNames.english, MapFile.labels)
+    // With an added one, stop names and the map's are the rider's own choice, and only names that differ are Custom.
+    val preset = if (T.nextWords != null) T.lang.takeIf { StopNames.english == (MapFile.labels == Lang.EN) }
+        else Presets.language(T.wanted ?: T.lang, StopNames.english, MapFile.labels)
     var picked by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val custom = Presets.custom(picked, preset != null)
-    val langs = Presets.languagesFrom(T.lang)
+    val langs = languageChoices()
     if (!setup) Sub(T("Language", "שפה"))
     KavSegmented(
         langs.map { it.label } + T("Custom", "מותאם אישית"),
-        selected = if (custom) langs.size else langs.indexOf(preset),
+        selected = if (custom) langs.size else langs.indexOfFirst { it.chosen },
         onSelect = { i ->
             picked = i == langs.size
-            langs.getOrNull(i)?.let { l ->
-                T.switchTo(l); Prefs.setLang(ctx, l)
-                StopNames.english = l == Lang.EN; Prefs.setStopNamesEnglish(ctx, l == Lang.EN)
-                MapFile.labels = l; Prefs.setMapLabels(ctx, l)
+            langs.getOrNull(i)?.let { c ->
+                chooseLanguage(ctx, c)
+                c.own?.let { l ->
+                    StopNames.english = l == Lang.EN; Prefs.setStopNamesEnglish(ctx, l == Lang.EN)
+                    MapFile.labels = l; Prefs.setMapLabels(ctx, l)
+                }
             }
         },
     )
+    OwnLanguageRow(ctx)
     CustomRows(custom) {
         Sub(T("Kav's language", "השפה של Kav"))
         LanguageRow(ctx)
@@ -2184,11 +2194,8 @@ private fun SeenChoice(model: KavModel, onChoose: () -> Unit) {
 
 @Composable
 private fun LanguageRow(ctx: android.content.Context) {
-    val langs = Presets.languagesFrom(T.lang)
-    KavSegmented(
-        langs.map { it.label }, selected = langs.indexOf(T.wanted ?: T.lang),
-        onSelect = { i -> val l = langs[i]; T.switchTo(l); Prefs.setLang(ctx, l) },
-    )
+    val langs = languageChoices()
+    KavSegmented(langs.map { it.label }, selected = langs.indexOfFirst { it.chosen }, onSelect = { i -> chooseLanguage(ctx, langs[i]) })
 }
 
 // The language of stops', stations', towns' and lines' ends' names, apart from Kav's own, and nothing else: as the

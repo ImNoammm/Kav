@@ -306,7 +306,7 @@ private fun rememberHost(): suspend () -> PageHost {
 private fun ExtPageScreen(model: KavModel, e: ExtEntry, onBack: (() -> Unit)?) {
     val app = LocalContext.current.applicationContext
     val title = remember(e) { runCatching { ExtShown.host(app).decl(e.identity)?.page(e.page)?.title }.getOrNull() }
-        ?.let { T(it.first, it.second.ifEmpty { it.first }) }.orEmpty()
+        ?.said.orEmpty()
     if (uk.noammm.kav.ext.Native.screen(e.identity, e.page) != null) {
         NativeScreen(model, e.identity, title, e.page, e.args, onBack)
         return
@@ -359,7 +359,7 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
             ExtUi.changed()
         }
     }
-    fun label(p: Pair<String, String>) = T(p.first, p.second.ifEmpty { p.first })
+    fun label(p: uk.noammm.kav.ext.Texts) = p.said
     // Its settings' names are its maker's: they wrap rather than being cut.
     val whole = Int.MAX_VALUE
     // A value said at a row's end, kept to a few words.
@@ -374,7 +374,7 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
             when (s.type) {
                 PageSpecs.Type.TOGGLE -> SwitchRow(label(s.label), v.optBoolean(s.key, s.default as? Boolean ?: false), titleMaxLines = whole) { save(s.key, it) }
                 PageSpecs.Type.NUMBER -> ListRow(label(s.label), titleMaxLines = whole, chevron = false, trailing = {
-                    ExtStepper(v.optDouble(s.key, s.default as Double), s.min, s.max, s.step, label(s.unit).takeIf { s.unit.first.isNotEmpty() }.orEmpty()) { save(s.key, it) }
+                    ExtStepper(v.optDouble(s.key, s.default as Double), s.min, s.max, s.step, label(s.unit).takeIf { s.unit.en.isNotEmpty() }.orEmpty()) { save(s.key, it) }
                 })
                 PageSpecs.Type.CHOICE -> ListRow(label(s.label), titleMaxLines = whole, value = s.options.firstOrNull { it.first == v.optString(s.key) }?.let { label(it.second) },
                     onClick = { picking = s })
@@ -487,7 +487,7 @@ internal fun rememberExtHome(model: KavModel): ExtHome? {
     val chosen = ExtShown.home ?: return null
     val app = LocalContext.current.applicationContext
     val h = remember(chosen.identity) { ExtHome(chosen.identity, chosen.name) }
-    val lang = T.lang
+    val lang = T.said
     // Asked again when it changed in Settings (turned off or on, updated).
     val tick = ExtUi.tick
     val ready = ExtNative.ready
@@ -559,7 +559,7 @@ internal fun extScreenRows(hub: Hub, i: Registry.Installed): ListGroupScope.() -
     val on = hub.active(i) && !SafeMode.active
     fun choose(block: () -> Unit) = scope.launch { io { block() }; ExtShown.publish(); ExtUi.changed() }
     val dir = ExtApp.dir(app)
-    fun words(p: Pair<String, String>) = T(p.first, p.second.ifEmpty { p.first })
+    fun words(p: uk.noammm.kav.ext.Texts) = p.said
     val tab = Screens.tab
     val home = Screens.home
     val look = Screens.theme

@@ -17,10 +17,9 @@ object SafeStart {
 
     fun sync(ctx: Context, installed: Boolean) = runCatching {
         if (!installed) { ShortcutManagerCompat.removeDynamicShortcuts(ctx, listOf(ID)); return@runCatching }
-        val he = uk.noammm.kav.Prefs.lang(ctx) == uk.noammm.kav.ui.Lang.HE
         val info = ShortcutInfoCompat.Builder(ctx, ID)
-            .setShortLabel(if (he) "מצב בטוח" else "Safe mode")
-            .setLongLabel(if (he) "פתיחה במצב בטוח" else "Start in safe mode")
+            .setShortLabel(uk.noammm.kav.PayEntry.t(ctx, "Safe mode", "מצב בטוח"))
+            .setLongLabel(uk.noammm.kav.PayEntry.t(ctx, "Start in safe mode", "פתיחה במצב בטוח"))
             .setIcon(IconCompat.createWithResource(ctx, R.drawable.shortcut_safe))
             .setIntent(Intent(ACTION).setClass(ctx, uk.noammm.kav.MainActivity::class.java))
             .setRank(2).build()

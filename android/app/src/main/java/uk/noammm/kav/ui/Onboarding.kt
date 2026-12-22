@@ -156,7 +156,7 @@ private fun WelcomeStep(button: @Composable () -> Unit, logo: SetupLogo) {
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap3), horizontalArrangement = Arrangement.End) {
                 KavChip(
-                    (T.wanted ?: T.lang).label, selected = false, onClick = { languages = true },
+                    T.name, selected = false, onClick = { languages = true },
                     icon = Icons.Rounded.Language,
                     trailing = Icons.Rounded.ExpandMore,
                 )

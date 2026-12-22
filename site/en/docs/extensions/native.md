@@ -168,6 +168,7 @@ class Hello : KavExtension {
 | `context()` | the application's `Context` |
 | `id()` | your identity: your source and your name, `"github.<owner>.<repo>/<name>"`, or `"file.<digest>/<name>"` for a bundle added from a file |
 | `locale()` | Kav's language, `"en"` or `"he"` |
+| `language()` | API 5: the language the rider reads Kav in, `"fr"` for an added one, else as `locale()` |
 | `prefs()` | API 5: the rider's display settings as JSON text, `{"stopNames": "en", "clock": 24, "locale": "en"}` ([hooks.md](/en/docs/extensions/hooks#planner-tabs-and-display-settings)) |
 | `trips()` | API 5: the rider's recent trips as JSON text, `null` until the rider allows it ([hooks.md](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `onTrip(listener)` | API 5: told as the trip the rider follows starts, moves from step to step and ends, once the rider allows it (the same) |

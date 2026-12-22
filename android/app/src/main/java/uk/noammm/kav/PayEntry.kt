@@ -47,7 +47,7 @@ internal object PayEntry {
     fun chosen(ctx: Context): Boolean = uk.noammm.kav.ext.Actions.held("pay") || Prefs.ravPass(ctx)
 
     // In the rider's language in Kav, for what Kav posts while none of its screens is open.
-    fun t(ctx: Context, en: String, he: String) = if (Prefs.lang(ctx) == Lang.HE) he else en
+    fun t(ctx: Context, en: String, he: String) = uk.noammm.kav.ui.T.words?.say(en) ?: if (Prefs.lang(ctx) == Lang.HE) he else en
 
     // The chosen payment app's name in the rider's language.
     fun appName(ctx: Context): String {
@@ -183,7 +183,7 @@ internal object PayEntry {
         TicketStore.load(app)
         val chosen = chosen(app)
         val live = if (on(app)) TicketTimes.latest(TicketStore.kept, System.currentTimeMillis()) else null
-        val state = "$chosen:${live?.key}:${Prefs.lang(app)}"
+        val state = "$chosen:${live?.key}:${Prefs.lang(app)}:${uk.noammm.kav.ui.T.words?.of?.sha256}"
         if (state != synced) {
             synced = state
             shortcuts(app, chosen, live)
@@ -289,8 +289,8 @@ internal object TicketNotice {
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
                 .setName(PayEntry.t(ctx, "Live ticket", "כרטיס בתוקף"))
-                .setDescription(if (Prefs.lang(ctx) == Lang.HE) "הכרטיס שנקרא ${PayEntry.appFrom(ctx)}, במרחק הקשה אחת מהקוד שלו"
-                    else "The ticket read from ${PayEntry.appName(ctx)}, one tap from its code")
+                .setDescription(PayEntry.t(ctx, "The ticket read from ${PayEntry.appName(ctx)}, one tap from its code",
+                    "הכרטיס שנקרא ${PayEntry.appFrom(ctx)}, במרחק הקשה אחת מהקוד שלו"))
                 .build(),
         )
         val text = (live.paidAt?.let { PayEntry.t(ctx, "Paid at ${TicketTimes.clock(it)}", "שולם ב-${TicketTimes.clock(it)}") }

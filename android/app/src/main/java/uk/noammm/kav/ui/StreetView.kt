@@ -257,7 +257,7 @@ private fun Loading() {
 }
 
 private fun monthName(m: Int): String =
-    if (m !in 1..12) "" else java.text.DateFormatSymbols(T.locale).months[m - 1]
+    if (m !in 1..12) "" else T.dates("MMMM").dateFormatSymbols.months[m - 1]
 
 @Composable
 private fun StreetPane(shown: StopLook, pano: StreetPano.Pano, onReady: () -> Unit) {
