@@ -8901,7 +8901,7 @@ def signed(path, mark, now=None, key=None):
     if abs(slot - int(now // 600)) > 18:
         return False
     want = hmac.new(key, f"{slot}:{urllib.parse.unquote(path)}".encode(), hashlib.sha256).hexdigest()[:32]
-    return hmac.compare_digest(want, mac)
+    return hmac.compare_digest(want.encode(), mac.encode())
 
 
 SERVED_EVERY = 60  # seconds the server's account of its other parts is good for: every app asks for the status twice a minute
