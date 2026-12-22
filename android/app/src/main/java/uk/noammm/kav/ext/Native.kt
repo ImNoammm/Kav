@@ -56,8 +56,13 @@ object Native {
         @Volatile var onTrip: Kav.TripListener? = null
         // API 5: its home screen widgets' content, by widget id (Widgets).
         val widgets = ConcurrentHashMap<String, Kav.Widget>()
+        // API 5: when it changed its own settings in the last minute (Kav.setSettings).
+        val settingsAt = ArrayList<Long>()
         // API 5: told its alarms (ExtAlarms).
         @Volatile var onAlarm: Kav.Alarm? = null
+        // API 5: told once when Kav stops calling it (retire), and why it did, once it has.
+        @Volatile var onStop: Kav.Stopped? = null
+        @Volatile var stopped: String? = null
     }
 
     private val loaded = ConcurrentHashMap<String, Loaded>()
@@ -96,16 +101,26 @@ object Native {
 
     // Switched off, revoked, blocked or uninstalled: Kav stops calling its code for the rest of this run (its cards,
     // screens, hooks and map things go). What its code started on its own runs until Kav closes; it loads again, if on,
-    // at the next start.
-    fun retire(identity: String) = synchronized(loaded) {
+    // at the next start. Its stop listener is told why (Kav.onStop): "off", "removed", "blocked" or "update", so it can
+    // stop what it started.
+    fun retire(identity: String, reason: String = "off") = synchronized(loaded) {
         val pending = starting.remove(identity)
         val gone = loaded.remove(identity)
         if (gone != null || pending != null) {
             NativeMap.drop(identity)
             listOfNotNull(gone, pending).forEach(::release)
+            listOfNotNull(gone, pending).forEach { l -> l.stopped = reason; tellStopped(l) }
             // Its widgets on the home screen say it's off.
             Widgets.refresh(identity, ask = false)
         }
+    }
+
+    // Its stop listener told, once, on a thread of its own: however long it takes, nothing of Kav's waits for it.
+    private fun tellStopped(l: Loaded) = synchronized(loaded) {
+        val reason = l.stopped ?: return@synchronized
+        val s = l.onStop ?: return@synchronized
+        l.onStop = null
+        hooks.execute { NativeGuard.call(l.identity, "stop") { s.stopped(reason) } }
     }
 
     // What it added that outlives a call: its hooks taken out, and the screens that ask for its actions told.
@@ -179,8 +194,16 @@ object Native {
     // The rider changed one of its settings: its listener is told, with all of them, on a thread of Kav's.
     fun settingsChanged(identity: String, settings: String) {
         val l = loaded[identity]?.onSettings ?: return
-        hooks.execute { NativeGuard.call(identity, "settings") { l.changed(settings) } }
+        hooks.execute {
+            telling.set(identity)
+            try { NativeGuard.call(identity, "settings") { l.changed(settings) } } finally { telling.remove() }
+        }
     }
+
+    // The extension being told of its settings on this thread.
+    private val telling = ThreadLocal<String?>()
+
+    private const val SETTINGS_A_MINUTE = 30
 
     private val hooks = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "kav-native-hook").apply { isDaemon = true } }
 
@@ -201,7 +224,7 @@ object Native {
     @Synchronized fun start(ctx: Context, hub: Hub) {
         if (SafeMode.active) return
         for (i in hub.registry.installed) {
-            loaded[i.identity]?.takeIf { it.sha256 != i.sha256 }?.let { retire(i.identity) }
+            loaded[i.identity]?.takeIf { it.sha256 != i.sha256 }?.let { retire(i.identity, "update") }
             if (!hub.active(i) || loaded.containsKey(i.identity) || starting.containsKey(i.identity)) continue
             // Built for a newer API than this Kav has: its calls would fail, so it isn't started.
             if (i.manifest.api > Kav.API) { Log.i(TAG, "${i.identity}: needs API ${i.manifest.api}, this Kav has ${Kav.API}"); continue }
@@ -392,6 +415,9 @@ object Native {
 
         override fun onAlarm(listener: Kav.Alarm?) { l.onAlarm = listener }
 
+        // Stopped while its start() was still running: told at once.
+        override fun onStop(listener: Kav.Stopped?) { l.onStop = listener; tellStopped(l) }
+
         override fun pickFile(types: Array<String>?, picked: Kav.Picked) {
             uk.noammm.kav.ui.ExtPicks.file(types?.toList().orEmpty().ifEmpty { listOf("*/*") }) { uri ->
                 NativeGuard.call(i.identity, "pickFile") { picked.picked(uri?.toString()) }
@@ -418,12 +444,36 @@ object Native {
         override fun settings(): String =
             runCatching { ExtSettings.read(hub.registry.stateDir(i.identity), PageSpecs.of(i.manifest)).toString() }.getOrDefault("{}")
         override fun onSettings(changed: Kav.SettingsChanged?) { l.onSettings = changed }
+        // Its own settings changed by its code, as the rider would on its page: saved all or none, said in its log, its
+        // listener told and Kav's screens showing them asked again.
+        // Not once Kav has stopped it: a release that was replaced would save by its own, older declaration. No more often
+        // than SETTINGS_A_MINUTE, and a change made while it's told of one isn't told to it again, so one that answers
+        // each change with another never goes round.
+        override fun setSettings(values: String): Boolean {
+            if (l.stopped != null) return false
+            val dir = hub.registry.stateDir(i.identity) ?: return false
+            val decl = runCatching { PageSpecs.of(i.manifest) }.getOrNull() ?: return false
+            val asked = runCatching { JSONObject(values) }.getOrNull() ?: return false
+            val changed = synchronized(l.settingsAt) {
+                val now = System.currentTimeMillis()
+                l.settingsAt.removeAll { now - it !in 0 until 60_000 }
+                if (l.settingsAt.size >= SETTINGS_A_MINUTE) return false
+                ExtSettings.writeAll(dir, decl, asked)?.also { if (it.isNotEmpty()) l.settingsAt += now } ?: return false
+            }
+            if (changed.isEmpty()) return true
+            log("Changed its settings: " + changed.joinToString { (s, v) -> ExtSettings.said(s, v) })
+            if (telling.get() != i.identity) settingsChanged(i.identity, settings())
+            runCatching { uk.noammm.kav.ui.ExtUi.changedSoon() }
+            return true
+        }
         override fun settingsScreen(screen: Kav.Screen?) { l.settingsScreen = screen }
         // The answer comes on the main thread, under the crash guard like any call into its code.
         override fun pickPlace(picked: Kav.Picked) {
             uk.noammm.kav.ui.ExtPicks.ask { place -> NativeGuard.call(i.identity, "pickPlace") { picked.picked(place?.toString()) } }
         }
         override fun log(text: String) {
+            // Its log went with it: nothing of it is left behind for one added again.
+            if (l.stopped == "removed") return
             ExtLog.init(hub.dir)
             runCatching { ExtLog.add(i.identity, JSONObject().put("t", System.currentTimeMillis() / 1000).put("log", text.take(4000))) }
         }

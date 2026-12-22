@@ -31,7 +31,7 @@ class Manifest(val json: JSONObject) {
     // Its own picture, a file of the package (PNG, JPEG or WebP), shown where it's listed and installed. Empty: none.
     val icon: String = json.optString("icon")
     val contributions: List<Declared> = json.optJSONArray("contributions").objects().map {
-        Declared(it.optString("id"), it.optString("capability"), it.optJSONArray("permissions").strings().sorted())
+        Declared(it.optString("id"), it.optString("capability"), it.optJSONArray("permissions").strings().sorted(), it.optBoolean("stops"))
     }
     // An annotator's tags with their words: {"quiet": {"en": "Quiet streets", "he": "רחובות שקטים"}}.
     val tags: Map<String, Pair<String, String>> = json.optJSONObject("tags")?.let { t ->
@@ -43,7 +43,8 @@ class Manifest(val json: JSONObject) {
     val explanations: Map<String, Pair<String, String>> = (json.optJSONObject("reasons") ?: json.optJSONObject("explanations"))?.let { t ->
         t.keys().asSequence().mapNotNull { k -> t.optJSONObject(k)?.let { k to (it.optString("en") to it.optString("he")) } }.toMap()
     }.orEmpty()
-    class Declared(val id: String, val capability: String, val permissions: List<String>)
+    // stops: a "results.add" that knows of stops on the way, and so is asked on searches with them (KavPlans).
+    class Declared(val id: String, val capability: String, val permissions: List<String>, val stops: Boolean = false)
     // A theme ("kind": "theme", ext/Looks.kt): Kav calls it a theme, lists it with themes, and applies one at a time.
     // Any other kind, or none, is an extension.
     val isTheme: Boolean get() = json.optString("kind") == Themes.KIND

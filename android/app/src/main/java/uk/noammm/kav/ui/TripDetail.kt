@@ -245,6 +245,7 @@ fun TripDetailScreen(
                     onStop = { if (!Actions.take(ctx, "trip.end") { JSONObject().put("trip", Slots.trip(trip, r)) }) end() },
                     onExit = exitNavigation,
                     onPlan = { if (!Actions.take(ctx, "nav.plan", ::navArgs)) planShown() },
+                    covered = planFromNavigation,
                 )
                 }
                 androidx.compose.animation.AnimatedVisibility(
