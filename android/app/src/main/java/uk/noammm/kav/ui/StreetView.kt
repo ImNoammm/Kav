@@ -482,7 +482,7 @@ private fun StreetWebView(page: String, ground: Int, onReady: () -> Unit) {
                 IconButton({ command("north") }) { Icon(Icons.Rounded.Explore, T("Face north", "פנייה לצפון"), tint = K.text) }
                 IconButton({ command("motion") }) { Icon(Icons.Rounded.ScreenRotation,
                     if (tracking) T("Turn phone motion off", "כיבוי תנועת הטלפון") else T("Turn phone motion on", "הפעלת תנועת הטלפון"),
-                    tint = if (tracking) K.accent else K.dim) }
+                    tint = if (tracking) K.accentInk else K.dim) }
             }
         }
     }

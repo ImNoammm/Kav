@@ -370,7 +370,7 @@ private fun Endpoint(label: String, here: Boolean, dot: Boolean, onClick: () -> 
         Canvas(Modifier.size(10.dp)) {
             val w = size.width
             if (dot) drawCircle(K.text, w * .40f, Offset(w * .5f, w * .5f))
-            else drawCircle(if (here) K.accent else K.textTertiary, w * .34f, Offset(w * .5f, w * .5f), style = Stroke(w * .16f))
+            else drawCircle(if (here) K.accentInk else K.textTertiary, w * .34f, Offset(w * .5f, w * .5f), style = Stroke(w * .16f))
         }
         Text(
             label, style = K.type.body, color = if (placeholder || label.endsWith("…")) K.textTertiary else K.text,

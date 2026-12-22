@@ -1443,6 +1443,8 @@ internal fun StopRail(
     Box(modifier.fillMaxWidth()) {
         Canvas(Modifier.matchParentSize()) {
             val progress = eased
+            // Deepened in the light look, where the pale accent was fainter than the part already passed.
+            val ahead = K.accentInk
             val x = if (layoutDirection == LayoutDirection.Rtl) size.width - 10.dp.toPx() else 10.dp.toPx()
             val wide = 3.dp.toPx()
             var decidedSplit = Float.NaN
@@ -1453,7 +1455,7 @@ internal fun StopRail(
                 val f = (progress - (i + 1)).coerceIn(0f, 1f)
                 val split = y0 + (y1 - y0) * f
                 if (f > 0f) drawLine(K.routeIdle, Offset(x, y0), Offset(x, split), wide)
-                if (f < 1f) drawLine(K.route, Offset(x, split), Offset(x, y1), wide)
+                if (f < 1f) drawLine(ahead, Offset(x, split), Offset(x, y1), wide)
                 if (f > 0f && f < 1f) decidedSplit = split
             }
             stops.forEachIndexed { i, _ ->
@@ -1463,7 +1465,7 @@ internal fun StopRail(
                 val rad = if (i == 0 || i == stops.lastIndex) 5.dp.toPx() else 3.5.dp.toPx()
                 drawCircle(K.bg, rad + 2.dp.toPx(), Offset(x, cy))
                 if (done) drawCircle(K.routeIdle, rad, Offset(x, cy))
-                else drawCircle(K.route, rad, Offset(x, cy), style = Stroke(2.dp.toPx()))
+                else drawCircle(ahead, rad, Offset(x, cy), style = Stroke(2.dp.toPx()))
             }
             if (!decidedSplit.isNaN()) {
                 val r = stopArrowImageBitmap.width / 2f + .1f

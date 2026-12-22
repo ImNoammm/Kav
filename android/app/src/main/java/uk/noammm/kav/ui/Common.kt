@@ -872,7 +872,7 @@ private fun AlertBody(text: String, detour: RideAlerts.Detour?, openLine: (Strin
 // An alert's sentence with each line it names ("Line 20", "לקו 4", "קווים 9 ו-19") a link to the line.
 @Composable
 private fun LinkedText(text: String, openLine: (String) -> Unit) {
-    val link = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = K.accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+    val link = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = K.accentInk, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
     val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val shown = remember(text, ltr) {
         // In an English notice a line with a Hebrew letter ("17ב'") is one piece read left to right, or its letter turns

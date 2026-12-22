@@ -112,8 +112,9 @@ object K {
         set(v) { ownAccent = v }
     // Accents are always pale, so text on them stays dark in every look.
     val onAccent get() = if (light) text else bg
-    // The accent as text and links. On white a pale accent is deepened until it reads at 4.5:1.
-    val accentInk: Color get() = if (light) readable(accent, surface) else accent
+    // The accent as text and links. In the light look a pale accent is deepened until it reads at 4.5:1 on the page,
+    // which is a little darker than the cards.
+    val accentInk: Color get() = if (light) readable(accent, bg) else accent
     val route get() = accent
     val live get() = accent
     var routeIdle by mutableStateOf(Color(0xFF7E7E87))

@@ -3526,7 +3526,7 @@ fun TileMap(
                                 camera.resume()
                             }
                         },
-                        floating = true, tint = if (turning) K.accent else K.text,
+                        floating = true, tint = if (turning) K.accentInk else K.text,
                     )
                 }
             }

@@ -238,7 +238,7 @@ internal fun CentredHeader(avatar: @Composable () -> Unit, title: String, subtit
         else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2, Alignment.CenterHorizontally)) {
             subtitle?.let { Text(T.iso(it), style = K.type.subhead, textAlign = TextAlign.Center) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap1)) {
-                Icon(if (kav) Icons.Rounded.VerifiedUser else Icons.Rounded.GppMaybe, null, tint = if (kav) K.accent else K.problem, modifier = Modifier.size(16.dp))
+                Icon(if (kav) Icons.Rounded.VerifiedUser else Icons.Rounded.GppMaybe, null, tint = if (kav) K.accentInk else K.problem, modifier = Modifier.size(16.dp))
                 Text(if (kav) T("Made by Kav", "נוצר על ידי Kav") else T("Third-party", "צד שלישי"), style = K.type.subhead, maxLines = 1)
             }
         }
