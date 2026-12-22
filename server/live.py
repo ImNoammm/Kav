@@ -4357,9 +4357,10 @@ TRAIN_CHANGE = 180
 # for the two runs (railway_platform()) are one island at the station (RAILWAY_ISLANDS).
 ISLAND_CHANGE = 120
 # The rider's planner settings, the plan path's /as/<letters>: one letter each for the walking pace (s slow, f fast),
-# walking (l less, m "I don't mind walking"), changes (f fewer) and the time at the stop (t tight, r relaxed). Any other
-# letter, one left out, or none at all is the usual (n), and a trip with only the usual is planned as without them.
-RIDER_LETTERS, USUAL = ("sf", "lm", "f", "tr"), "nnnn"
+# walking (l less, m "I don't mind walking"), changes (f fewer), the time at the stop (t tight, r relaxed) and the
+# vehicles (a only those marked wheelchair accessible, marked_only()). Any other letter, one left out, or none at all is
+# the usual (n), and a trip with only the usual is planned as without them.
+RIDER_LETTERS, USUAL = ("sf", "lm", "f", "tr", "a"), "nnnnn"
 # Walking pace, m/s. Slow is about the 15th percentile of older pedestrians at crossings (0.97, Knoblauch and others
 # 1996), fast a brisk adult's (comfortable pace 1.27 to 1.46 by age and sex, Bohannon 1997). Both are on
 # OpenTripPlanner's 0.05 m/s steps, so it walks them as asked and walk_at_pace() has nothing to retime.
@@ -4397,8 +4398,19 @@ def asked_as(letters):
 
 
 def rider():
-    """The settings of the trip being planned: pace, walking, changes, time at the stop."""
+    """The settings of the trip being planned: pace, walking, changes, time at the stop, vehicles."""
     return getattr(riders, "now", USUAL)
+
+
+def marked_only():
+    """Whether the rider takes only vehicles the timetable marks wheelchair accessible. Trains, which it marks neither way,
+    stay: otp/prepare.py has the planner take them, and no answer calls one marked (accessible())."""
+    return rider()[4:5] == "a"
+
+
+def marked(trip):
+    """Whether the planner may take a trip for marked_only()."""
+    return (trip or {}).get("wheelchairAccessible") == "POSSIBLE"
 
 
 def as_rider(settings, work, *args, **kwargs):
@@ -4474,12 +4486,12 @@ def local_id(gtfs_id):
 
 def plan_kinds(frm, to, modes, via=()):
     """The questions a trip needs: the routes list, walking and cycling all the way, transit with a bike when trains or
-    light rail may be taken, and every operator's routes ("all") where East Jerusalem's run. Going by other places on
-    the way, only the routes list."""
+    light rail may be taken, and every operator's routes ("all") where East Jerusalem's run. No bikes for a rider who takes
+    only vehicles marked wheelchair accessible. Going by other places on the way, only the routes list."""
     if via:
         return ["main"]
-    kinds = ["main", "walk", "cycle"]
-    if not modes or any(m in BIKES_ON for m in modes):
+    kinds = ["main", "walk"] if marked_only() else ["main", "walk", "cycle"]
+    if not marked_only() and (not modes or any(m in BIKES_ON for m in modes)):
         kinds.append("bike")
     if (not modes or 3 in modes) and any(JERUSALEM[0] < p[0] < JERUSALEM[1] and JERUSALEM[2] < p[1] < JERUSALEM[3] for p in (frm, to)):
         kinds.append("all")
@@ -4704,6 +4716,8 @@ def plan_variables(frm, to, when, arrive, modes, kind="main", via=(), window=Non
         out["modes"] = {"directOnly": True, "direct": ["WALK" if kind == "walk" else "BICYCLE"]}
         if kind == "walk" and me[0] != "n":
             out["prefs"] = {"street": {"walk": {"speed": PACE[me[0]]}}}
+        if marked_only():
+            out.setdefault("prefs", {})["accessibility"] = {"wheelchair": {"enabled": True}}
         return out
     out["modes"] = {"transitOnly": True}
     allowed = sorted(set(modes)) if modes else []
@@ -4738,6 +4752,9 @@ def plan_variables(frm, to, when, arrive, modes, kind="main", via=(), window=Non
         # Every mode the planner may take must be named once any is given a cost of its own.
         named = out["modes"].setdefault("transit", {}).get("transit") or [{"mode": m} for m in ALL_MODES]
         out["modes"]["transit"]["transit"] = [dict(m, cost={"reluctance": rail}) if m["mode"] in RAIL_MODES else m for m in named]
+    if marked_only():
+        # Only trips marked wheelchair accessible, and walks round stairs where there's a way (router-config.json).
+        out.setdefault("prefs", {})["accessibility"] = {"wheelchair": {"enabled": True}}
     return out
 
 
@@ -5093,7 +5110,7 @@ def itineraries(doc, stops, lines, agencies, alike=False):
                          "sdep": sdep, "sarr": sarr, "live": live, "first": first,
                          "stops": stops_once(calls), "shape": shape, "next": nxt, "head": leg.get("headsign") or "",
                          # A trip the timetable marks wheelchair accessible (trains are marked neither way).
-                         "acc": (leg.get("trip") or {}).get("wheelchairAccessible") == "POSSIBLE"})
+                         "acc": marked(leg.get("trip")) and route["type"] != 2})
             legs[-1].update({k: leg[k] for k in ("via", "stay") if leg.get(k)})
         metres = {i: l["m"] for i, l in enumerate(legs) if l["k"] == "w"}
         from_the_door(legs, ends)
@@ -5101,6 +5118,8 @@ def itineraries(doc, stops, lines, agencies, alike=False):
         walk_at_pace(legs, inside)
         lean_first(legs)
         if not legs or not changes_kept(legs, lines, stops):
+            continue
+        if marked_only() and not all(l["acc"] or lines[l["line"]][6] == 2 for l in legs if l["k"] == "r"):
             continue
         found.append({"dep": legs[0]["dep"], "arr": legs[-1]["arr"], "cost": node["generalizedCost"], "rides": rides,
                       "walk": sum(l["arr"] - l["dep"] for l in legs if l["k"] == "w"), "legs": legs})
@@ -5419,6 +5438,8 @@ def alternatives(routes, stops, lines, agencies, ask=ask_graphql, since=None, un
             # The road it takes there, its stops placed from the start of its run so one it passes twice is placed right.
             run = [(x["lat"], x["lon"]) for x in p["pattern"]["stops"][:at + len(calls)]]
             r = p["pattern"]["route"]
+            if marked_only() and not marked(first["trip"]) and r["type"] != 2:
+                continue  # a whole line is marked or not, so the ride's own line needs no such look
             route = local_id(r["gtfsId"])
             path = own_road(route, (p["pattern"].get("patternGeometry") or {}).get("points"), run, at)
             if len(path) < 2:
@@ -5438,7 +5459,7 @@ def alternatives(routes, stops, lines, agencies, ask=ask_graphql, since=None, un
                    "sdep": first["serviceDay"] + first["scheduledDeparture"], "live": bool(first["realtime"]), "arr": None,
                    "first": set_out(first), "head": first.get("headsign") or "",
                    "stops": stops_once(calls), "shape": encode(path), "next": [departure(t, st) for t, st in later[:5]],
-                   "acc": first["trip"].get("wheelchairAccessible") == "POSSIBLE"}
+                   "acc": marked(first["trip"]) and r["type"] != 2}
             if k in earlier:
                 alt["before"] = before(choices, when(first), trip.split("~")[0])
             leg["alts"].append(alt)
@@ -7395,7 +7416,7 @@ def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again
     further() asks the routes list's question over the whole time from now to then, up to LAST_DAY_WINDOW, asked first.
     A rider's walking and changes are weighed last (answer_for()): the list is built as the usual's, from the same answers."""
     own = rider()
-    return as_rider(own[0] + "nn" + own[3], answer_for, own, doc, when, arrive, ask, more, frm, to, again, last, morning,
+    return as_rider(own[0] + "nn" + own[3:], answer_for, own, doc, when, arrive, ask, more, frm, to, again, last, morning,
                     earlier, reluctant, wider, official, direct, weighed, rested, off, now, until, soonest, further)
 
 
@@ -7680,6 +7701,8 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
         "lines": {k: v for k, v in lines.items() if k in used_lines},
         "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines},
         "errors": errors,
+        # The app checks the routes itself where the answer doesn't say so (a server from before marked_only()).
+        **({"marked": True} if marked_only() else {}),
     }
 
 
@@ -9433,7 +9456,7 @@ class Handler(BaseHTTPRequestHandler):
         if WEIGHED and way in "nd" and not via:
             asking = ThreadPoolExecutor(1)
             # half a second inside the wait below, so the answers that came in time are taken when one hasn't
-            like = asking.submit(as_rider, rider()[0] + "nn" + rider()[3], weighed_answers, frm, to, when, allowed, at, by=WEIGHED_BY - 0.5,
+            like = asking.submit(as_rider, rider()[0] + "nn" + rider()[3:], weighed_answers, frm, to, when, allowed, at, by=WEIGHED_BY - 0.5,
                                  main=lambda wait: main_answer.result(timeout=wait))
             asking.shutdown(wait=False)
         sparing = None

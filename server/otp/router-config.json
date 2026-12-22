@@ -20,6 +20,9 @@
     // first bus in five. A change gets its minute from boardSlack too, so transferSlack adds none.
     "boardSlack": "1m",
     "transferSlack": "0s",
+    // Asked for vehicles marked wheelchair accessible only (server/live.py marked_only()): trips without the mark are left
+    // out, as OpenTripPlanner does by itself, but not stops, which the ministry's timetable says nothing of.
+    "wheelchairAccessibility": { "stop": { "onlyConsiderAccessible": false, "unknownCost": 0, "inaccessibleCost": 3600 } },
     // The routes the filters would remove come too, each naming them: server/live.py drops them all but those only the
     // one comparing with walking all the way names (a bus slower than walking by a few seconds is still a bus).
     "itineraryFilters": { "debug": "limit-to-search-window" }

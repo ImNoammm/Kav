@@ -273,7 +273,10 @@ GET /live/v1/plan/<from lat>,<from lon>,<to lat>,<to lon>/<unix seconds><way>[/<
   2. walking: `l` less (a minute on foot counts twice), `m` "I don't mind walking" (counts half);
   3. changes: `f` fewer (each change counts twice);
   4. time at the stop: `t` tight (no spare time before the bus, half a minute at a change), `r` relaxed (a minute and a
-     half before the bus, three at a change).
+     half before the bus, three at a change);
+  5. vehicles: `a` only those the ministry's timetable marks wheelchair accessible. Trains have no mark and stay. No routes
+     with a bike, and walks go round stairs where there's a way. The answer then has `"marked": true`: one without it is
+     from a server that doesn't know the letter, and its routes aren't chosen for it (see `access`).
 
   Pace and time at the stop go to the planner. Walking and changes are weighed in Kav's list only (the planner is asked
   as for the usual): the usual's list in the rider's order, and at most one more route, the one the rider's weights find
@@ -318,6 +321,8 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
   - `sec` (optional): the section a route belongs to, by the app's ids: 3 the timetable card, 521 walking or cycling all
     the way, 522 transit with a bike, 1461 East Jerusalem's operators, 1561 the taxi card, 1581 a taxi to transit. Left
     out for the main list.
+  - `access`: whether every line of the route, the other lines offered included, is marked wheelchair accessible in the
+    ministry's timetable. `false` for a route with a train, which has no mark. It says nothing of stops and walks.
   - `fare` (optional): the route's regular fare in agorot paying in an app, the ministry's fares added up as the price
     control order has it (changes within 90 minutes on the fare up to 15 km included, and a day pass where that is
     less). Left out where any of it is unsure. `singles` beside it: the single fares added up, where a day pass made
