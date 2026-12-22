@@ -411,12 +411,10 @@ class MainActivity : ComponentActivity() {
             uk.noammm.kav.ui.LatestRoute.preload(applicationContext)
             runCatching { uk.noammm.kav.data.SearchLog.load(applicationContext) }
         }.start()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Set here too: a window swiped away as the small one never says it left it, and a trip keeps the process (and
-            // this with it), so the next window would open covered by the small one's card.
-            Pip.active = isInPictureInPictureMode
-            addOnPictureInPictureModeChangedListener { Pip.active = it.isInPictureInPictureMode }
-        }
+        // Set here too: a window swiped away as the small one never says it left it, and a trip keeps the process (and
+        // this with it), so the next window would open covered by the small one's card.
+        Pip.active = isInPictureInPictureMode
+        addOnPictureInPictureModeChangedListener { Pip.active = it.isInPictureInPictureMode }
         T.lang = Prefs.lang(this)
         // Restored, or reopened from Recents: the link or backup was already handled.
         val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
@@ -454,7 +452,6 @@ class MainActivity : ComponentActivity() {
     }
 
     fun updatePipParams() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(2, 1))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(Pip.wanted).setSeamlessResizeEnabled(false)
         runCatching { setPictureInPictureParams(builder.build()) }
@@ -519,7 +516,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Pip.wanted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (Pip.wanted && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(2, 1)).build()) }
         }
     }

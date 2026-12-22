@@ -422,7 +422,7 @@ object ExtWidgets {
     // placed (pinned). False when the launcher can't.
     fun pin(ctx: Context, identity: String, widget: Widgets.Decl): Boolean {
         val mgr = AppWidgetManager.getInstance(ctx)
-        if (Build.VERSION.SDK_INT < 26 || !mgr.isRequestPinAppWidgetSupported) return false
+        if (!mgr.isRequestPinAppWidgetSupported) return false
         val provider = if (widget.size == Widgets.Size.WIDE) ExtWidgetWide::class.java else ExtWidgetSmall::class.java
         val done = Intent(ctx, provider).setAction(ACTION_PINNED).putExtra(EXTRA_IDENTITY, identity).putExtra(EXTRA_WIDGET, widget.id)
         // Mutable: Android adds the placed widget's id to it.

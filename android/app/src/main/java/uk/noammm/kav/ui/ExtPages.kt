@@ -531,7 +531,7 @@ internal fun extScreenRows(hub: Hub, i: Registry.Installed): ListGroupScope.() -
     val scope = rememberCoroutineScope()
     val decl = remember(i.sha256) { runCatching { PageSpecs.of(i.manifest) }.getOrNull() } ?: return {}
     val widgets = remember(i.sha256) { uk.noammm.kav.ext.Widgets.of(i.manifest) }
-    val pin = remember { android.os.Build.VERSION.SDK_INT >= 26 && android.appwidget.AppWidgetManager.getInstance(app).isRequestPinAppWidgetSupported }
+    val pin = remember { android.appwidget.AppWidgetManager.getInstance(app).isRequestPinAppWidgetSupported }
     val theme = remember(i.sha256) { Screens.themeOf(i) }
     val on = hub.active(i) && !SafeMode.active
     fun choose(block: () -> Unit) = scope.launch { io { block() }; ExtShown.publish(); ExtUi.changed() }
