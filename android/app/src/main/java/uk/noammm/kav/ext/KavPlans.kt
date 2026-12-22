@@ -23,7 +23,11 @@ import uk.noammm.kav.ui.isFresh
 //   asked:    {"query": {"from": [lat, lon], "to", "at", "way", "now", "settings", "modes", "stops", "reason"}, "routes":
 //              [Kav's], "trip"}: reason "search", or "replan" for Kav's New route from here, which also gives the trip under
 //              way; at 0 for a search for now; stops the stops on the way still ahead, as the rider set them
-//   answered: [{"ref", "start", "walks": [seconds, ...]}]
+//   answered: [{"ref", "start", "walks": [seconds, ...], "car"}]
+// car (optional): a ride in someone's car the route starts with, from where the search does to where the route starts,
+// {"shape", "dep", "arr", "name"}: shape its road as an encoded polyline (five decimals), from within SAME_PLACE_M of the
+// search's start to within SAME_PLACE_M of the route's; dep and arr when it leaves and lets the rider out, in seconds; name
+// what to call that place (optional). The route then leaves no sooner than the car lets the rider out (start, by default).
 // Each route it answers goes first in the results, at most MOST_ADDED of each: start is when the rider leaves (the route's
 // own by default), walks how long each walk before its first ride takes (the route's own by default). Kav lays the walks and
 // waits out from start, and takes the route only when they reach the first ride by when it leaves. likely_missed, worked
@@ -183,16 +187,46 @@ object KavPlans {
     ): List<Kept>? = runCatching {
         val a = JSONArray(text)
         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
-            kept(identity, o.optString("ref"), nowS)?.let { fitting(it, from, to, stops) }?.let { given(it, o, nowS) }
+            val car = o.optJSONObject("car")
+            if (car == null) kept(identity, o.optString("ref"), nowS)?.let { fitting(it, from, to, stops) }?.let { given(it, o, nowS) }
+            else carFirst(identity, car, from, nowS)?.let { leg ->
+                kept(identity, o.optString("ref"), nowS)?.let { fitting(it, leg.shape.last(), to, stops) }
+                    ?.let { given(it, o, nowS, leg) }
+            }
         }.take(MOST_ADDED)
     }.getOrNull()
 
     // A kept route laid out by an answer's start and walks; null when it can't be laid out so.
-    internal fun given(k: Kept, o: JSONObject, nowS: Long): Kept? {
+    internal fun given(k: Kept, o: JSONObject, nowS: Long, car: Transit.Leg? = null): Kept? {
         val start = if (o.has("start") && !o.isNull("start")) o.getLong("start") else null
         val walks = o.optJSONArray("walks")?.let { w -> (0 until w.length()).map { w.getLong(it) } }
-        return laidOut(k, start, walks, nowS)?.let { Kept(it, k.resolved, k.at, k.stops) }
+        if (car == null) return laidOut(k, start, walks, nowS)?.let { Kept(it, k.resolved, k.at, k.stops) }
+        // After a car: no sooner than it lets the rider out, and through no stop on the way before its first ride, as the
+        // car would have to stop there.
+        if (start != null && start < car.arr) return null
+        val first = k.route.legs.indexOfFirst { it.kind == Transit.LegKind.RIDE }
+        if (first < 0 || (0 until first).any { k.route.legs[it].visit != null }) return null
+        val laid = laidOut(k, start ?: car.arr, walks, nowS) ?: return null
+        return Kept(laid.with(legs = listOf(car) + laid.legs, dep = car.dep), k.resolved, k.at, k.stops)
     }
+
+    // A car ride an extension's answer starts a route with ("car"), from where the search starts; null when it isn't right:
+    // no road, a road that doesn't start there, times that aren't, or one that has left already.
+    internal fun carFirst(identity: String, o: JSONObject, from: Pair<Double, Double>?, nowS: Long): Transit.Leg? {
+        val road = o.optString("shape").takeIf { it.length <= ROAD_MOST } ?: return null
+        val shape = runCatching { uk.noammm.kav.data.KavLive.decodePolyline(road) }.getOrNull()
+            ?.filter { it.first in -90.0..90.0 && it.second in -180.0..180.0 } ?: return null
+        val dep = o.optLong("dep"); val arr = o.optLong("arr")
+        if (shape.size < 2 || dep < nowS - 60 || arr <= dep || arr - dep > DAY_S) return null
+        if (from != null && uk.noammm.kav.ui.metres(from.first, from.second, shape[0].first, shape[0].second) > SAME_PLACE_M) return null
+        val name = uk.noammm.kav.ext.Names.clean(o.optString("name")).take(NAME_MOST)
+        return Transit.Leg(Transit.LegKind.CAR, dep = dep, arr = arr, meters = uk.noammm.kav.ui.pathLength(shape).toInt(), shape = shape,
+            car = Transit.Car(identity, name))
+    }
+
+    // How much of a car ride's place name is kept, and the longest road taken (in characters of its polyline).
+    private const val NAME_MOST = 64
+    private const val ROAD_MOST = 100_000
 
     // Whether any extension switched on would add routes: only then is the question put together. stops: the search has stops
     // on the way.
@@ -238,6 +272,7 @@ object KavPlans {
     // route for another trip (from or to elsewhere, or through other stops on the way than the ones still ahead), one whose
     // first ride the rider can't make from there, or Kav's screen isn't running.
     fun switchTrip(identity: String, o: JSONObject, nowS: Long): Boolean {
+        if (o.has("car")) return switchCar(identity, o, nowS)
         val k = kept(identity, o.optString("ref"), nowS)?.let { if (o.has("start") || o.has("walks")) given(it, o, nowS) else it }
             ?: return false
         val (journey, step) = uk.noammm.kav.TripBridge.journey?.invoke() ?: return false
@@ -249,6 +284,40 @@ object KavPlans {
         // The trip as it was kept, not the copy with the shorter ride, opens the journey it became.
         val kept = if (off == null) next else next.copy(before = journey.before + journey.trip)
         return onMain { uk.noammm.kav.TripBridge.switchTo?.invoke(journey, kept, at) == true }
+    }
+
+    // From a car ride, the rider in it: the car going on to another place ("car", as results.add's, from where the rider
+    // is now to where the route starts), then the route. The car ride keeps its own start and time.
+    private fun switchCar(identity: String, o: JSONObject, nowS: Long): Boolean {
+        val (journey, step) = uk.noammm.kav.TripBridge.journey?.invoke() ?: return false
+        val fix = uk.noammm.kav.TripBridge.fixNow?.invoke()?.takeIf { it.isFresh(nowS) }
+        val (next, at) = carSwitched(identity, journey, step, o, fix, nowS) ?: return false
+        return onMain { uk.noammm.kav.TripBridge.switchTo?.invoke(journey, next, at) == true }
+    }
+
+    internal fun carSwitched(
+        identity: String, journey: uk.noammm.kav.ActiveJourney, step: Int, o: JSONObject, fix: uk.noammm.kav.ui.Fix?, nowS: Long,
+    ): Pair<uk.noammm.kav.ActiveJourney, Int>? {
+        val trip = journey.cutTrip()
+        if (trip.dep != o.optLong("dep") || trip.arr != o.optLong("arr")) return null
+        val after = o.optInt("after", -1)
+        val was = trip.legs.getOrNull(after)?.takeIf { it.kind == Transit.LegKind.CAR } ?: return null
+        // Only while the rider is in that car, or about to set out in it.
+        val steps = journey.steps()
+        val now = steps.getOrNull(step)
+        if (!(now is uk.noammm.kav.ui.Step.Car && now.legIndex == after) && !(now is uk.noammm.kav.ui.Step.Start && step + 1 < steps.size &&
+                (steps[step + 1] as? uk.noammm.kav.ui.Step.Car)?.legIndex == after)) return null
+        // The new road starts where the rider is, or where the car ride did without a fresh fix.
+        val here = fix?.let { it.lat to it.lon } ?: was.shape.firstOrNull() ?: return null
+        val car = carFirst(identity, o.getJSONObject("car"), here, nowS) ?: return null
+        val visits = trip.legs.count { it.visit != null }
+        if (visits > 0) return null
+        val k = kept(identity, o.optString("ref"), nowS)?.let { fitting(it, car.shape.last(), endOf(trip, journey.resolved), emptyList()) }
+            ?.let { given(it, o, nowS, car) } ?: return null
+        val going = k.route.with(legs = listOf(uk.noammm.kav.ui.carGoingOn(was, car, here)) + k.route.legs.drop(1), dep = was.dep)
+        val from = uk.noammm.kav.ui.ReplanFrom(here, 0, after, after)
+        val next = uk.noammm.kav.ui.switched(journey, from, going, k.resolved, journey.stopovers)
+        return next to uk.noammm.kav.ui.stepAfterSwitch(next, from, step)
     }
 
     internal fun switched(

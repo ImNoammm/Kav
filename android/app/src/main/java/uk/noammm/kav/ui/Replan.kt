@@ -5,6 +5,7 @@ import uk.noammm.kav.TripAlert
 import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.Transit
 import kotlin.math.max
+import uk.noammm.kav.ext.with
 
 // A trip under way whose plan no longer works, and a new route from where the rider is. Every rule here decides only
 // on what Kav knows for sure: a missing or old fix, or a bus with no live data, decides nothing.
@@ -200,6 +201,36 @@ internal fun detour(
         missed, arrive, departureOf(missed, wait, r, now).timeUtc, nextDeparture(options, r, now, arrive - CHANGE_LATE_S)))
 }
 
+// In a car: the ride the rider gets out for is cancelled, or leaves before the car gets there (CHANGE_LATE_S, as for a
+// change, by carOffAt()), or the car is far from its road, on another or past the place. Where the rider is says it, so
+// nothing is said without a fresh fix; only a cancelled ride needs no place. A new route starts where the rider is, in
+// place of the car ride (replanned()).
+private fun carFailure(
+    step: Step.Car, steps: List<Step>, at: Int, trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map<Int, Int>, live: Fix?, now: Long,
+): Failure? {
+    val waiting = waitedFor(steps, at)
+    if (live == null) {
+        val (ride, wait) = waiting?.let { choice(it, chosen) } ?: return null
+        val from = ReplanFrom(step.leg.shape.firstOrNull() ?: return null, 0, step.legIndex, step.legIndex)
+        if (departureOf(ride, wait, r, now).status != 3) return null
+        return Failure(Broken.CANCELLED, "cancelled-${waiting.legIndex}-${ride.tripId}", from, ride,
+            next = nextDeparture(Transit.boardingOptions(waiting.ride, waiting.wait), r, now, step.leg.arr, ride.tripId))
+    }
+    val from = ReplanFrom(live.lat to live.lon, 0, step.legIndex, step.legIndex)
+    if (distanceToPath(live.lat, live.lon, step.leg.shape) > OFF_ROUTE_M + 3 * live.slack)
+        return Failure(Broken.OFF_ROUTE, "off-$at", from)
+    if (waiting == null) return null
+    val (ride, wait) = choice(waiting, chosen)
+    val ready = carOffAt(step.leg, live, now) + walkBetween(trip, step.legIndex, waiting.legIndex)
+    val options = Transit.boardingOptions(waiting.ride, waiting.wait)
+    val own = departureOf(ride, wait, r, now)
+    if (own.status == 3) return Failure(Broken.CANCELLED, "cancelled-${waiting.legIndex}-${ride.tripId}", from, ride,
+        next = nextDeparture(options, r, now, ready, ride.tripId))
+    if (options.any { (o, w) -> departureOf(o, w, r, now).let { it.status != 3 && it.timeUtc + CHANGE_LATE_S >= ready } }) return null
+    return Failure(Broken.LATE_CHANGE, "late-${waiting.legIndex}-${ride.tripId}", from, ride, ready, own.timeUtc,
+        nextDeparture(options, r, now, ready))
+}
+
 private fun choice(step: Step.Wait, chosen: Map<Int, Int>) = boardingChoice(step.ride, step.wait, chosen[step.legIndex] ?: 0)
 
 private fun departureOf(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long) =
@@ -228,6 +259,7 @@ private fun legsDone(step: Step, trip: Transit.Itinerary): Int = when (step) {
     is Step.Ride -> step.legIndex + 1
     is Step.Taxi -> trip.legs.indexOfFirst { it === step.leg } + 1
     is Step.Cycle -> trip.legs.indexOfFirst { it === step.leg } + 1
+    is Step.Car -> step.legIndex + 1
     is Step.Start -> 0
     is Step.Arrive -> trip.legs.size
 }
@@ -242,6 +274,7 @@ private fun legsKept(step: Step, trip: Transit.Itinerary): Int {
         is Step.Ride -> step.legIndex + 1
         is Step.Taxi -> legs.indexOfFirst { it === step.leg } + 1
         is Step.Cycle -> legs.indexOfFirst { it === step.leg } + 1
+        is Step.Car -> step.legIndex + 1
         is Step.Start -> 0
         is Step.Arrive -> legs.size
     }.coerceIn(0, legs.size)
@@ -359,6 +392,7 @@ internal fun planFailure(
     val step = steps[at]
     if (step is Step.Start || step is Step.Arrive) return null
     val live = fix?.takeIf { it.isFresh(now) }
+    if (step is Step.Car) return carFailure(step, steps, at, trip, r, chosen, live, now)
     val done = legsDone(step, trip)
     val keep = legsKept(step, trip)
     // The ride walked to or waited for, before any ride; or the ride the rider is on.
@@ -447,6 +481,7 @@ internal fun planFailure(
                 is Step.Ride -> listOf(boardingChoice(s.ride, s.wait, chosen[s.legIndex] ?: 0).first.shape)
                 is Step.Taxi -> listOf(s.leg.shape)
                 is Step.Cycle -> listOf(s.leg.shape)
+                is Step.Car -> listOf(s.leg.shape)
                 is Step.Arrive -> listOf(s.focus.takeLast(1))
                 is Step.Start -> emptyList()
             }
@@ -557,7 +592,12 @@ private const val LONG_MISS_MIN = 30L
 // The trip on a new route from where the failure says to where it ends, through the stops on the way not passed yet:
 // the planner's first route, after the legs it keeps; and the step the trip is on then. Null when no planner answers or
 // none is found. Network: call it off the main thread.
-internal fun replanned(journey: ActiveJourney, from: ReplanFrom, routeTypes: List<Int>, current: Int): Pair<ActiveJourney, Int>? {
+internal fun replanned(journey: ActiveJourney, given: ReplanFrom, routeTypes: List<Int>, current: Int): Pair<ActiveJourney, Int>? {
+    // In a car: the new route starts where the rider is, in place of the car ride. The extension that added it may give
+    // the car going on to another place (results.add), which keeps the ride's own start and time; else the rider gets out
+    // here, and the car ride ends where they are.
+    val car = journey.steps().getOrNull(current) as? Step.Car
+    val from = if (car == null) given else ReplanFrom(given.at, 0, car.legIndex, car.legIndex)
     // The trip as it is followed, with a destination changed on the way: a new route goes where it ends now, and its
     // stops on the way are the ones left before there.
     val trip = journey.cutTrip()
@@ -588,6 +628,18 @@ internal fun replanned(journey: ActiveJourney, from: ReplanFrom, routeTypes: Lis
         c.routes
     }
     val route = routes.firstOrNull { !planned.plan.isTaxiCard(it) && it.legs.isNotEmpty() } ?: return null
+    if (car != null) {
+        val first = route.legs.first()
+        if (first.kind == Transit.LegKind.CAR) {
+            val going = route.with(legs = listOf(carGoingOn(car.leg, first, from.at)) + route.legs.drop(1), dep = car.leg.dep)
+            val next = switched(journey, from, going, resolved, journey.stopovers.take(trip.legs.take(from.keep).count { it.visit != null }) + stopovers)
+            return next to stepAfterSwitch(next, from, current)
+        }
+        val out = journey.copy(trip = journey.trip.with(legs = journey.trip.legs.mapIndexed { i, l -> if (i == car.legIndex) carEndedHere(l, from.at, now) else l }))
+        val past = ReplanFrom(from.at, from.time, car.legIndex + 1, car.legIndex + 1)
+        val next = switched(out, past, route, resolved, journey.stopovers.take(trip.legs.take(past.keep).count { it.visit != null }) + stopovers)
+        return next to stepAfterSwitch(next, past, current)
+    }
     // The stops on the way that the legs kept visit stay the trip's too, so its list goes on matching its legs. One passed
     // whose leg on isn't kept (the rider is on the walk from it) is behind the trip.
     val visitsKept = trip.legs.take(from.keep).count { it.visit != null }
@@ -640,4 +692,4 @@ internal fun firedAfterSwitch(fired: Set<String>, was: List<Transit.Leg>, now: L
     }.toSet()
 
 // A ride's alerts by its leg (tripAlert): arriving, delayed, get off.
-private val LEG_ALERT = Regex("(?:wait|traffic|ride)-(\\d+)")
+private val LEG_ALERT = Regex("(?:wait|traffic|ride|car)-(\\d+)")

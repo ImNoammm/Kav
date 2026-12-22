@@ -164,6 +164,7 @@ internal fun tripNotice(
             is Step.Ride -> pick(s.ride, s.wait, s.legIndex).first.let { it to colourOf(it) }
             is Step.Taxi -> s.leg to colourOf(s.leg)
             is Step.Cycle -> s.leg to colourOf(s.leg)
+            is Step.Car -> s.leg to colourOf(s.leg)
             else -> return@mapIndexedNotNull null
         }
         Run(i, leg.shape, lengthOf(leg), leg.dep, leg.arr, colour, s is Step.Walk, ride = leg.takeIf { s is Step.Ride })
@@ -328,6 +329,15 @@ internal fun tripNotice(
             "$togo · ${place(step.leg.toStop)}", T("Cycle", "רכיבה"),
             togo, Glyph(Mode.OTHER), colourOf(step.leg),
         )
+        // The minutes left in the car, by where it is on its road.
+        is Step.Car -> {
+            val mins = minsLeft(uk.noammm.kav.ui.carLeft(step.leg, live, now))
+            val soon = if (mins <= 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
+            Say(
+                step.leg.car?.place?.ifBlank { null }?.let { "$soon · $it" } ?: soon, T("Ride in a car", "נסיעה ברכב"),
+                soon, Glyph(Mode.OTHER), colourOf(step.leg),
+            )
+        }
         is Step.Arrive -> {
             val away = step.focus.lastOrNull()?.let { end -> live?.distanceTo(end) }
             val here = away == null || away < 40
@@ -443,6 +453,7 @@ internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, no
         key.startsWith("wait-") -> waiting()
         key.startsWith("traffic-") -> waiting() || riding()
         key.startsWith("ride-") -> riding()
+        key.startsWith("car-") -> step is Step.Car && step.legIndex == leg
         key.startsWith(TURN_KEY) -> step is Step.Walk
         key.startsWith("leave-") -> leaveStillDue(journey, current, now, until)
         key.startsWith(GONE_KEY) -> key.removePrefix(GONE_KEY).substringBefore('-').toIntOrNull()?.let { gone ->
@@ -464,6 +475,10 @@ private const val LAST_STRETCH_BUS_M = 400.0
 private const val LAST_STRETCH_S = 90.0
 private const val TRAFFIC_AHEAD_S = 30 * 60L
 
+// How long before getting out of a car its alert comes, and on a drive shorter than that.
+private const val CAR_OUT_S = 180L
+private const val CAR_OUT_SHORT_S = 60L
+
 internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long): TripAlert? {
     val steps = journey.steps()
     if (steps.isEmpty()) return null
@@ -476,6 +491,21 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
             val (turn, metres) = nextTurn(step.leg, at) ?: return null
             if (metres > TURN_AHEAD_M) null
             else TripAlert("$TURN_KEY${turn.lat},${turn.lon}", turnText(turn, step.leg), walkTo(step, r))
+        }
+        // In a car: getting out, CAR_OUT_S before it (a minute before on a drive shorter than that). Not by the plan's time
+        // while the phone says the car is elsewhere.
+        is Step.Car -> {
+            val left = uk.noammm.kav.ui.carLeft(step.leg, fix, now)
+            val ahead = if (step.leg.arr - step.leg.dep < CAR_OUT_S) CAR_OUT_SHORT_S else CAR_OUT_S
+            val elsewhere = fix?.takeIf { it.isFresh(now) }?.let { !uk.noammm.kav.ui.onCarRoad(step.leg, it) } == true
+            if (left > ahead || elsewhere) null else {
+                val mins = ((left + 30) / 60).coerceAtLeast(1)
+                val title = T("Get out in $mins min", "יורדים בעוד $mins דק׳")
+                val place = step.leg.car?.place.orEmpty()
+                if (place.isEmpty()) TripAlert("car-${step.legIndex}", title, T("Get out of the car", "ירידה מהרכב"))
+                else TripAlert("car-${step.legIndex}", title, place,
+                    if (T.rtl || place.none { it in '\u0590'..'\u05FF' }) "$title, $place" else title)
+            }
         }
         is Step.Wait -> {
             val (ride, wait) = boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)
