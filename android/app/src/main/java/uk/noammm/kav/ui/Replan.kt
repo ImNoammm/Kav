@@ -469,7 +469,7 @@ internal fun failureTitle(f: Failure, r: Transit.Resolved): String {
     val line = f.missed?.let { rideName(it, r) }.orEmpty()
     val she = f.missed?.let { feminine(legMode(it, r)) } == true
     return when (f.kind) {
-        Broken.CANCELLED -> T("$line is canceled", "$line מבוטל")
+        Broken.CANCELLED -> T("$line is canceled", if (she) "$line מבוטלת" else "$line מבוטל")
         Broken.GONE -> T("$line has left", if (she) "$line כבר יצאה" else "$line כבר יצא")
         Broken.LATE_CHANGE -> T("This connection won't work", "לא תספיקו להחליף")
         Broken.OFF_ROUTE -> f.bus?.let { rideName(it, r) }?.let {

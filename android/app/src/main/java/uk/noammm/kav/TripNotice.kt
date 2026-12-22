@@ -33,6 +33,7 @@ import uk.noammm.kav.ui.distanceToPath
 import uk.noammm.kav.ui.drawModeMark
 import uk.noammm.kav.ui.drawWalker
 import uk.noammm.kav.ui.isFresh
+import uk.noammm.kav.ui.feminine
 import uk.noammm.kav.ui.legMode
 import uk.noammm.kav.ui.earlyLabel
 import uk.noammm.kav.ui.lateLabel
@@ -243,7 +244,7 @@ internal fun tripNotice(journey: ActiveJourney, current: Int, fix: Fix?, now: Lo
             val dep = nextWaited(ride, wait, r, now)
             val glyph = Glyph(legMode(ride, r))
             if (dep.status == 3) Say(
-                T("${lineName(ride)} is canceled", "${lineName(ride)} מבוטל"),
+                T("${lineName(ride)} is canceled", if (feminine(legMode(ride, r))) "${lineName(ride)} מבוטלת" else "${lineName(ride)} מבוטל"),
                 // As the app's card says it: with a later bus there known, the route is updated.
                 (uk.noammm.kav.ui.replanAlert(journey, index, fix, now)?.text ?: T("Tap for a new route from here", "הקישו למסלול חדש מכאן")) + ".",
                 T("Canceled", "בוטל"), glyph, colourOf(ride),
