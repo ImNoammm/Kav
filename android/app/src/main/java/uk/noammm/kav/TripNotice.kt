@@ -164,6 +164,7 @@ internal fun tripNotice(
             is Step.Ride -> pick(s.ride, s.wait, s.legIndex).first.let { it to colourOf(it) }
             is Step.Taxi -> s.leg to colourOf(s.leg)
             is Step.Cycle -> s.leg to colourOf(s.leg)
+            is Step.Car -> s.leg to colourOf(s.leg)
             else -> return@mapIndexedNotNull null
         }
         Run(i, leg.shape, lengthOf(leg), leg.dep, leg.arr, colour, s is Step.Walk, ride = leg.takeIf { s is Step.Ride })
@@ -326,6 +327,10 @@ internal fun tripNotice(
         )
         is Step.Cycle -> Say(
             "$togo · ${place(step.leg.toStop)}", T("Cycle", "רכיבה"),
+            togo, Glyph(Mode.OTHER), colourOf(step.leg),
+        )
+        is Step.Car -> Say(
+            step.leg.car?.place?.ifBlank { null }?.let { "$togo · $it" } ?: togo, T("Ride in a car", "נסיעה ברכב"),
             togo, Glyph(Mode.OTHER), colourOf(step.leg),
         )
         is Step.Arrive -> {

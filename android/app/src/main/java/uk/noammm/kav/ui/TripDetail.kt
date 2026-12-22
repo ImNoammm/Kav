@@ -515,6 +515,17 @@ private fun Timeline(
                 Transit.LegKind.BIKE -> Rail(Mark.NONE, Seg(K.muted), Seg(K.muted)) {
                     Step(cycleLabel(l), null)
                 }
+                // A ride in someone's car: how long, then where it lets the rider out and when.
+                Transit.LegKind.CAR -> {
+                    val car = Seg(tintOf(l))
+                    Rail(Mark.NONE, car, car) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+                            CarGlyph()
+                            Text(T("Ride in a car · ${durMinutes(l.minutes)}", "נסיעה ברכב · ${durMinutes(l.minutes)}"), style = K.type.subhead)
+                        }
+                    }
+                    Rail(Mark.STOP, car, walk, tintOf(l)) { Step(carOffWords(l), hm.format(Date((l.arr + (later?.arr(i) ?: 0)) * 1000))) }
+                }
                 Transit.LegKind.RIDE -> {
                     val wait = trip.legs.getOrNull(i - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }
                     val tint = tintOf(l)

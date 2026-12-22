@@ -417,7 +417,7 @@ object Pipeline {
     internal fun tripRef(id: Long): String? =
         RefTable.tripRef(id)?.toString() ?: KavPlan.tripKeyOf(id)?.let { Namespace.MINISTRY.ref(Kind.TRIP, it).toString() }
 
-    private val KINDS = listOf(Transit.LegKind.WALK, Transit.LegKind.WAIT, Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.OTHER)
+    private val KINDS = listOf(Transit.LegKind.WALK, Transit.LegKind.WAIT, Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.OTHER, Transit.LegKind.CAR)
 
     private fun e6(v: Double?) = if (v == null || !v.isFinite()) 0 else Math.round(v * 1e6).toInt()
 
@@ -448,7 +448,12 @@ object Pipeline {
             .put("turns", JSONArray(l.turns.map { u ->
                 JSONObject().put("way", u.way).put("street", u.street).put("metres", u.metres).put("lat", u.lat).put("lon", u.lon)
             }))
+            .put("car", carJson(l))
     }
+
+    // A ride in a car: the extension that added it (its identity) and its name for the place it lets the rider out; null for
+    // every other leg.
+    internal fun carJson(l: Transit.Leg): Any = l.car?.let { JSONObject().put("by", it.by).put("name", it.place) } ?: JSONObject.NULL
 
     // A ride's live times as Kav has them, at the stop it's boarded at and the one it's left at; null without one.
     internal fun liveDep(l: Transit.Leg, r: Transit.Resolved): Long? =
@@ -500,6 +505,7 @@ object Pipeline {
             }
         }
         for (t in routes) for (l in t.legs) w.int(l.insideSeconds)
+        for (t in routes) for (l in t.legs) w.str(l.car?.by).str(l.car?.place)
         return w.bytes()
     }
 
