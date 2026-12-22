@@ -649,11 +649,14 @@ fun LinePlateBadge(
     val ink = lerp(shown?.ink ?: text, text, strip)
     val glyphInk = lerp(shown?.ink ?: Ink.textSecondary, Ink.textSecondary, strip)
     val badgePlate = Ink.badgePlate
+    val style = (if (dense) K.type.subhead else K.type.bodyStrong).tabular
+    // As tall as its number at a large text size, so the number stays in its middle.
+    val tall = with(androidx.compose.ui.platform.LocalDensity.current) { style.lineHeight.toDp() } + 4.dp * strip
     Column(
         modifier
             .widthIn(min = 44.dp)
             .width(IntrinsicSize.Max)
-            .height(if (dense) 24.dp else 28.dp)
+            .height(maxOf(if (dense) 24.dp else 28.dp, tall))
             .clip(shape)
             .background(shown?.fill ?: Ink.fill)
             .border(1.dp, lerp(shown?.edge ?: Color.Transparent, Ink.borderStrong, strip), shape),
@@ -668,7 +671,7 @@ fun LinePlateBadge(
             if (!number.isNullOrBlank()) {
                 Text(
                     sababusLabel(number) ?: number,
-                    style = (if (dense) K.type.subhead else K.type.bodyStrong).tabular, color = ink,
+                    style = style, color = ink,
                     fontWeight = FontWeight.Medium, maxLines = 1,
                 )
             }
