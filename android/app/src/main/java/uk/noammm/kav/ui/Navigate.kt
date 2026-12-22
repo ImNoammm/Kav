@@ -193,7 +193,7 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
     out.add(Step.Arrive(toLabel, trip.arr, all.lastOrNull { it.shape.isNotEmpty() }?.shape ?: whole,
         all.takeLastWhile { it.kind == Transit.LegKind.WALK }.flatMap { it.shape }))
     (out.getOrNull(1) as? Step.Wait)?.let { first ->
-        out[0] = Step.Start(fromLabel, trip.dep, out[0].focus, first.ride, first.wait, first.legIndex)
+        out[0] = Step.Start(fromLabel, trip.dep, out[0].focus, first.ride, first.wait, first.legIndex, leavePlan(trip))
     }
     return out
 }
@@ -339,12 +339,13 @@ internal fun tripArrival(
     lines: List<Pair<Transit.Leg, Transit.Leg?>> = listOfNotNull(boarding),
     // The bus that left without the rider (rideGone), by its trip; and how long the trip waits after the ride waited for
     // now, which a later bus there takes up before it makes the trip any longer.
-    gone: Long = 0, spare: Long = 0,
+    // reach: when a rider on the walk to that bus gets to its stop; 0 when not known, or there.
+    gone: Long = 0, spare: Long = 0, reach: Long = 0,
 ): Long {
     if (riding != null) return now + secondsToAlight(riding, r, fix, now) + (trip.arr - riding.arr)
     val last = chosenLegs(trip, chosen).lastOrNull { it.kind == Transit.LegKind.RIDE }
     val planned = if (last == null) trip.arr else trip.arr + (r.alightAt(last) - last.arr)
-    val later = ((boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now, gone) } ?: 0L) - spare).coerceAtLeast(0)
+    val later = ((boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now, gone, reach) } ?: 0L) - spare).coerceAtLeast(0)
     return if (later == 0L) planned else maxOf(planned, trip.arr + later)
 }
 
@@ -365,9 +366,12 @@ internal fun liveArrival(
     val waiting = if (riding != null) null else steps.drop(current.coerceAtLeast(0))
         .takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait } as? Step.Wait
     val boarding = waiting?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
+    // On the walk to it, when the rider gets to its stop: a bus gone by then isn't theirs. Not known without a fix.
+    val reach = (step as? Step.Walk)?.takeIf { waiting != null && it.toLeg == waiting.legIndex }
+        ?.let { walk -> here?.let { walkEnds(walk.leg, it, now) } } ?: 0L
     val arrive = tripArrival(trip, r, chosen, riding, fix, now, boarding,
         waiting?.let { Transit.boardingOptions(it.ride, it.wait) }.orEmpty(), gone,
-        waiting?.let { w -> trip.legs.drop(w.legIndex + 1).filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep } } ?: 0L)
+        waiting?.let { w -> trip.legs.drop(w.legIndex + 1).filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep } } ?: 0L, reach)
     // Not set out yet, it goes with the time to leave.
     return if (step !is Step.Start) arrive
     else maxOf(arrive, tripEndAt(trip, r, laterThanPlanned(trip, r, chosen, now)))
@@ -380,18 +384,18 @@ private const val THERE_M = 40.0
 // as busGone() reads it), the wait card has left it for the next one it shows, of any line it offers, as the missed
 // ride's card counts its next one: how much later that one gets off than the plan's bus (leaving now when none is
 // known), else 0. A bus seen leaving without the rider (gone), or off its stop's board (offBoard), is left at once, whatever
-// time it still has.
+// time it still has, and so is one that leaves before the rider can be at the stop (reach).
 private fun waitedOn(
-    ride: Transit.Leg, wait: Transit.Leg?, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, gone: Long,
+    ride: Transit.Leg, wait: Transit.Leg?, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, gone: Long, reach: Long,
 ): Long {
     val left = gone != 0L && ride.tripId == gone || r.offBoard(ride, wait, now)
     val own = r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]?.departure()
         ?: r.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
     // A train may still stand at the station after its time.
-    if (!left && (own.timeUtc >= now - 60 || r.trainMayStand(ride, now))) return 0L
+    if (!left && own.timeUtc >= reach && (own.timeUtc >= now - 60 || r.trainMayStand(ride, now))) return 0L
     val (line, next) = lines.flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
-        .filter { (_, d) -> (!left || d.tripId != gone) && d.timeUtc >= now - 60 && d.state != Transit.TimeState.CANCELED }
-        .minByOrNull { it.second.timeUtc } ?: return now - ride.dep
+        .filter { (_, d) -> (!left || d.tripId != gone) && d.timeUtc >= maxOf(now - 60, reach) && d.state != Transit.TimeState.CANCELED }
+        .minByOrNull { it.second.timeUtc } ?: return maxOf(now, reach) - ride.dep
     return next.timeUtc + (line.arr - line.dep) - ride.arr
 }
 
