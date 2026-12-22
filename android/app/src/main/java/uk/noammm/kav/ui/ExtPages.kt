@@ -337,7 +337,8 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
     val scope = rememberCoroutineScope()
     var decl by remember(identity) { mutableStateOf<PageSpecs.Decl?>(null) }
     var values by remember(identity) { mutableStateOf<org.json.JSONObject?>(null) }
-    LaunchedEffect(identity) {
+    // Read again when anything changed them, the extension's own code too (Kav.setSettings).
+    LaunchedEffect(identity, ExtUi.tick) {
         val h = host()
         decl = io { h.decl(identity) }.getOrNull()
         values = io { h.settings(identity) }.getOrNull()
@@ -359,6 +360,8 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
         }
     }
     fun label(p: Pair<String, String>) = T(p.first, p.second.ifEmpty { p.first })
+    // Its settings' names are its maker's: they wrap rather than being cut.
+    val whole = Int.MAX_VALUE
     // A value said at a row's end, kept to a few words.
     fun short(t: String) = if (t.length > 24) t.take(23).trimEnd() + "…" else t
     // The one of Kav's pickers open now.
@@ -369,15 +372,15 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
         for (r in before) row(r)
         for (s in settings) row {
             when (s.type) {
-                PageSpecs.Type.TOGGLE -> SwitchRow(label(s.label), v.optBoolean(s.key, s.default as? Boolean ?: false)) { save(s.key, it) }
-                PageSpecs.Type.NUMBER -> ListRow(label(s.label), chevron = false, trailing = {
+                PageSpecs.Type.TOGGLE -> SwitchRow(label(s.label), v.optBoolean(s.key, s.default as? Boolean ?: false), titleMaxLines = whole) { save(s.key, it) }
+                PageSpecs.Type.NUMBER -> ListRow(label(s.label), titleMaxLines = whole, chevron = false, trailing = {
                     ExtStepper(v.optDouble(s.key, s.default as Double), s.min, s.max, s.step, label(s.unit).takeIf { s.unit.first.isNotEmpty() }.orEmpty()) { save(s.key, it) }
                 })
-                PageSpecs.Type.CHOICE -> ListRow(label(s.label), value = s.options.firstOrNull { it.first == v.optString(s.key) }?.let { label(it.second) },
+                PageSpecs.Type.CHOICE -> ListRow(label(s.label), titleMaxLines = whole, value = s.options.firstOrNull { it.first == v.optString(s.key) }?.let { label(it.second) },
                     onClick = { picking = s })
-                PageSpecs.Type.TEXT -> ListRow(label(s.label), value = v.optString(s.key).takeIf { it.isNotEmpty() }?.let { short(T.iso(it)) } ?: T("Not set", "לא הוגדר"),
+                PageSpecs.Type.TEXT -> ListRow(label(s.label), titleMaxLines = whole, value = v.optString(s.key).takeIf { it.isNotEmpty() }?.let { short(T.iso(it)) } ?: T("Not set", "לא הוגדר"),
                     onClick = { picking = s })
-                PageSpecs.Type.COLOR -> ListRow(label(s.label), onClick = { picking = s }, trailing = {
+                PageSpecs.Type.COLOR -> ListRow(label(s.label), titleMaxLines = whole, onClick = { picking = s }, trailing = {
                     colorOf(v.optString(s.key))?.let { c -> Box(Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c)) }
                 })
                 // A place, a stop, a time or a date: what's chosen at the row's end, Kav's picker a tap away.
@@ -388,7 +391,7 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
                         PageSpecs.Type.TIME -> (raw as? String)?.takeIf { it.isNotEmpty() }?.let { t -> T.ltr(hhmm(t.substringBefore(':').toInt() * 3600 + t.substringAfter(':').toInt() * 60)) }
                         else -> (raw as? String)?.takeIf { it.isNotEmpty() }?.let(::dateWords)
                     }
-                    ListRow(label(s.label), value = chosen ?: T("Not chosen", "לא נבחר"), onClick = {
+                    ListRow(label(s.label), titleMaxLines = whole, value = chosen ?: T("Not chosen", "לא נבחר"), onClick = {
                         if (s.type == PageSpecs.Type.PLACE || s.type == PageSpecs.Type.STOP)
                             ExtPicks.ask(stop = s.type == PageSpecs.Type.STOP, title = label(s.label)) { picked -> if (picked != null) save(s.key, picked) }
                         else picking = s

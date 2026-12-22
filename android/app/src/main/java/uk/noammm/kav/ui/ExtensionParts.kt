@@ -284,8 +284,10 @@ internal fun Arriving(already: Boolean, content: @Composable () -> Unit) {
 // A row that turns something on or off, with no icon, as the rows beside it in its card: its words, and the switch at its
 // end, which the whole row flips. info: its explanation, behind the row's (i).
 @Composable
-internal fun SwitchRow(title: String, on: Boolean, subtitle: String? = null, info: String? = null, onChange: (Boolean) -> Unit) = ListRow(
-    title, subtitle = subtitle, subtitleMaxLines = 2,
+internal fun SwitchRow(
+    title: String, on: Boolean, subtitle: String? = null, info: String? = null, titleMaxLines: Int = 1, onChange: (Boolean) -> Unit,
+) = ListRow(
+    title, subtitle = subtitle, subtitleMaxLines = 2, titleMaxLines = titleMaxLines,
     modifier = Modifier.semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off },
     trailing = { KavSwitch(on) }, onClick = { onChange(!on) }, chevron = false, info = info,
 )

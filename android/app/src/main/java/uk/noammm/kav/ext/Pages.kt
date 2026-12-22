@@ -180,8 +180,33 @@ object ExtSettings {
         PageSpecs.Type.COLOR -> (v as? String)?.takeIf { it.isEmpty() || COLOR.matches(it) }?.uppercase()
     }
 
+    // Saves several values at once (Kav.setSettings), all or none: the settings that changed, with their new values, or
+    // null when a key isn't declared or a value isn't valid; nothing is written then.
+    @Synchronized fun writeAll(stateDir: File, decl: PageSpecs.Decl, values: JSONObject): List<Pair<PageSpecs.Setting, Any>>? {
+        val now = read(stateDir, decl)
+        val changed = mutableListOf<Pair<PageSpecs.Setting, Any>>()
+        for (key in values.keys()) {
+            val s = decl.settings.firstOrNull { it.key == key } ?: return null
+            val v = valid(s, values.opt(key)) ?: return null
+            if (valid(s, now.opt(key))?.toString() != v.toString()) changed += s to v
+        }
+        if (changed.isEmpty()) return changed
+        changed.forEach { (s, v) -> now.put(s.key, v) }
+        Files.replace(File(stateDir, FILE), now.toString().toByteArray())
+        return changed
+    }
+
+    // A change for the extension's log: the setting's name, with its value only for a number, a switch or a choice. What the
+    // rider typed or picked (a text may be a password, a place their home) is never written there.
+    fun said(s: PageSpecs.Setting, v: Any): String = when (s.type) {
+        PageSpecs.Type.NUMBER -> "${s.label.first} ${java.math.BigDecimal.valueOf((v as Number).toDouble()).stripTrailingZeros().toPlainString()} ${s.unit.first}".trimEnd()
+        PageSpecs.Type.TOGGLE -> "${s.label.first} ${if (v == true) "on" else "off"}"
+        PageSpecs.Type.CHOICE -> "${s.label.first} ${s.options.firstOrNull { it.first == v }?.second?.first ?: v}"
+        else -> s.label.first
+    }
+
     // Saves one value. False when it isn't valid; nothing is written then.
-    fun write(stateDir: File, decl: PageSpecs.Decl, key: String, value: Any): Boolean {
+    @Synchronized fun write(stateDir: File, decl: PageSpecs.Decl, key: String, value: Any): Boolean {
         val s = decl.settings.firstOrNull { it.key == key } ?: return false
         val v = valid(s, value) ?: return false
         val all = read(stateDir, decl).put(key, v)
