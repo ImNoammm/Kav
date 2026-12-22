@@ -20,6 +20,7 @@ import os
 import shutil
 import sys
 import zipfile
+import zoneinfo
 
 DAYS = {"W": 14, "F": 28, "S": 28}  # days looked back: Fridays and Saturdays come once a week
 WINDOW = 2700  # trips that set out up to 45 minutes either side count
@@ -320,4 +321,7 @@ def predict(where, folder, today, kept=None):
 
 
 if __name__ == "__main__":
-    print("predicted:", predict(sys.argv[1], sys.argv[2], datetime.date.today()), flush=True)
+    # Israel's day: just after midnight there the container's clock, on UTC, has the day before, and the day just over
+    # would be left out.
+    today = datetime.datetime.now(zoneinfo.ZoneInfo("Asia/Jerusalem")).date()
+    print("predicted:", predict(sys.argv[1], sys.argv[2], today), flush=True)
