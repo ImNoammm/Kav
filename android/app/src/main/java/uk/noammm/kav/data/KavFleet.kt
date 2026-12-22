@@ -17,15 +17,16 @@ object KavFleet {
 
     private var buses by mutableStateOf<Map<String, Bus?>>(emptyMap())
 
-    // Asks about the bus once, unless its live times come from another provider.
+    // Asks about the bus until it's answered once, unless its live times come from another provider.
     suspend fun ask(vehicleId: String) = withContext(Dispatchers.IO) {
         val plate = plateOf(vehicleId) ?: return@withContext
         synchronized(this@KavFleet) {
             if (buses.containsKey(plate)) return@withContext
             buses = buses + (plate to null)
         }
-        val got = KavLive.bus(plate)?.let { runCatching { parse(it) }.getOrNull() } ?: return@withContext
-        synchronized(this@KavFleet) { buses = buses + (plate to got) }
+        val got = runCatching { KavLive.bus(plate)?.let(::parse) }
+        // One that got no answer is asked again when its card is next opened.
+        synchronized(this@KavFleet) { buses = if (got.isSuccess) buses + (plate to got.getOrNull()) else buses - plate }
     }
 
     fun of(vehicleId: String): Bus? = plateOf(vehicleId)?.let { buses[it] }

@@ -129,14 +129,14 @@ object KavLive {
     }
 
     // What kind of bus this plate is (the server's bus/, from the ministry's file of the operators' buses; KavFleet), the
-    // answer as it came, or null: none when it isn't in the file. Only from the server live times come from, Kav's or the
-    // rider's own.
+    // answer as it came, or null: none when it isn't in the file. Throws when the server didn't answer. Only from the
+    // server live times come from, Kav's or the rider's own.
     fun bus(plate: String): String? {
         if (source.liveProvider != Server) return null
         return try {
             get("bus/$plate", quick = true)
-        } catch (e: Exception) {
-            null
+        } catch (e: java.io.IOException) {
+            if (e.message == "Kav live HTTP 404") null else throw e
         }
     }
 
