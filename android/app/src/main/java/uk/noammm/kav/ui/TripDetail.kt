@@ -470,9 +470,9 @@ private fun Timeline(
             l.visit?.let { at ->
                 Rail(Mark.STOP, walk, walk, K.textSecondary) {
                     val name = at.place.ifBlank { T("Stop on the way", "עצירה בדרך") }
-                    val until = hm.format(Date(at.until * 1000))
+                    val until = hm.format(Date((at.until + (later?.dep(i) ?: 0)) * 1000))
                     if (at.stay) Step("$name · ${durMinutes(at.minutes)}", T("until $until", "עד $until"))
-                    else Step(name, hm.format(Date(at.from * 1000)))
+                    else Step(name, hm.format(Date((at.from + (later?.dep(i) ?: 0)) * 1000)))
                 }
             }
             when (l.kind) {
@@ -499,7 +499,6 @@ private fun Timeline(
                     Step(cycleLabel(l), null)
                 }
                 Transit.LegKind.RIDE -> {
-                    val first = later?.takeIf { it.legIndex == i }
                     val wait = trip.legs.getOrNull(i - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }
                     val tint = tintOf(l)
                     val ride = Seg(tint)
@@ -509,7 +508,7 @@ private fun Timeline(
                         Rail(Mark.STOP, walk, ride, tint) {
                             StopRowDetail(
                                 stopRowName(r, l.fromStop, T("Board here", "עלייה כאן")), board?.code,
-                                hm.format(Date((l.dep + (first?.board ?: 0)) * 1000)), mode,
+                                hm.format(Date((l.dep + (later?.dep(i) ?: 0)) * 1000)), mode,
                                 platform = r.platform(l, wait),
                                 stopId = l.fromStop,
                                 streetView = (board?.point ?: l.shape.firstOrNull())?.let { lookAt(it, l, r, board) },
@@ -524,13 +523,13 @@ private fun Timeline(
                         val next = trip.legs[n]
                         val nextWait = trip.legs.getOrNull(n - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }
                         // A train as the railway expects it in, a bus as planned.
-                        val arrive = hm.format(Date(((if (r.isTrain(l)) r.alightAt(l) else l.arr) + (first?.alight ?: 0)) * 1000))
+                        val arrive = hm.format(Date(((if (r.isTrain(l)) r.alightAt(l) else l.arr) + (later?.arr(i) ?: 0)) * 1000))
                         // From train to train: where the next one leaves from, against where this one comes in.
                         val change = trainChange(l, next, nextWait, r)
                         Rail(Mark.STOP, ride, Seg(tintOf(next)), tintOf(next)) {
                             StopRowDetail(
                                 stopRowName(r, l.toStop, T("Change here", "החלפה כאן")), alight?.code,
-                                hm.format(Date(next.dep * 1000)), legMode(next, r),
+                                hm.format(Date((next.dep + (later?.dep(n) ?: 0)) * 1000)), legMode(next, r),
                                 platform = r.platform(next, nextWait),
                                 stopId = l.toStop,
                                 streetView = alight?.point?.let { lookAt(it, l, r, alight) },
@@ -549,7 +548,7 @@ private fun Timeline(
                         Rail(Mark.STOP, ride, walk, tint) {
                             StopRowDetail(
                                 stopRowName(r, l.toStop, T("Get off here", "ירידה כאן")), alight?.code,
-                                hm.format(Date(((if (r.isTrain(l)) r.alightAt(l) else l.arr) + (first?.alight ?: 0)) * 1000)), mode,
+                                hm.format(Date(((if (r.isTrain(l)) r.alightAt(l) else l.arr) + (later?.arr(i) ?: 0)) * 1000)), mode,
                                 platform = if (r.isTrain(l)) r.alightPlatform(l) else "",
                                 stopId = if (l === lastRide) l.toStop else -1,
                                 streetView = alight?.point?.let { lookAt(it, l, r, alight) },
