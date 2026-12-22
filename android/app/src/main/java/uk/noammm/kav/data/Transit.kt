@@ -386,12 +386,13 @@ object Transit {
             .sortedBy { it.departure().timeUtc }
 
         // The live platform; else the one the plan gives this very train, which plans can name well ahead (a live
-        // time without a platform mustn't hide it); else a bus station's from the timetable.
+        // time without a platform mustn't hide it); else the last one it had live; else a bus station's from the timetable.
         fun platform(ride: Leg, wait: Leg? = null): String =
             arrival(ride)?.platform?.ifBlank { null }
                 ?: departures(ride, wait).firstOrNull { it.tripId == ride.tripId && it.platform.isNotBlank() }?.platform
                 ?: wait?.options?.firstOrNull { it.lineId == ride.lineId }?.nextDeps
                     ?.firstOrNull { it.tripId == ride.tripId && it.platform.isNotBlank() }?.platform
+                ?: KavLive.platformSeen(ride)
                 ?: ride.platform.ifBlank { null }
                 ?: plannedPlatform(ride, ride.fromStop).ifBlank { null }
                 ?: railPlatforms(ride)?.from.orEmpty()

@@ -1162,6 +1162,10 @@ object KavLive {
             owned += Triple(ride.fromStop, bus, ride.lineId)
             out[Transit.ArrivalKey(ride.fromStop, ride.tripId)] =
                 dueArrival(bus, ride.fromStop, ride.lineId, ride.tripId, timetabled ?: ride.dep, pattern)
+            if (bus.platform.isNotBlank()) {
+                if (platformsSeen.size > 500) platformsSeen.clear()
+                platformsSeen[Transit.ArrivalKey(ride.fromStop, ride.tripId)] = bus.platform
+            }
         }
         for ((stop, bus, line) in owned) {
             val key = Transit.ArrivalKey(stop, tripIdOf(bus.key))
@@ -1169,6 +1173,11 @@ object KavLive {
         }
         return Rides(out, patterns)
     }
+
+    // The platform each ride last had live. A station's board drops a train as it comes in, and its platform with it,
+    // while the train stands there and the rider is on the way to it.
+    private val platformsSeen = java.util.concurrent.ConcurrentHashMap<Transit.ArrivalKey, String>()
+    fun platformSeen(ride: Transit.Leg): String? = platformsSeen[Transit.ArrivalKey(ride.fromStop, ride.tripId)]
 
     // How far from now a ride can be and still be the buses due now.
     private const val FAR = 7_200L
