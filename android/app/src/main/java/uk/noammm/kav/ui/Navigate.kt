@@ -353,6 +353,9 @@ internal fun liveArrival(
     trip: Transit.Itinerary, steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>,
     fix: Fix?, now: Long,
 ): Long {
+    // In a car with no ride after it: by where the car is on its road.
+    (steps.getOrNull(current) as? Step.Car)?.takeIf { s -> trip.legs.drop(s.legIndex + 1).none { it.kind == Transit.LegKind.RIDE } }
+        ?.let { return carOffAt(it.leg, fix, now) + (trip.arr - it.leg.arr).coerceAtLeast(0) }
     val riding = (steps.getOrNull(current) as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
     // The ride walked to or waited for next, before any ride: its wait card's bus is the one taken.
@@ -1120,9 +1123,14 @@ internal fun StepCard(
             GettButton(step.leg)
         }
 
-        is Step.Car -> Card(T("Ride in a car", "נסיעה ברכב"), active, trailing = durMinutes(step.leg.minutes)) {
-            Text(carOffWords(step.leg), style = K.type.body)
-            LiveText(hm.format(Date(step.leg.arr * 1000)), style = K.type.subhead.tabular)
+        // On the way, by where the car is on its road: the minutes left and when the rider gets out.
+        is Step.Car -> {
+            val left = carLeft(step.leg, fix?.takeIf { active }, now)
+            Card(T("Ride in a car", "נסיעה ברכב"), active,
+                trailing = durMinutes(if (active) minsLeft(left).toInt() else step.leg.minutes)) {
+                Text(carOffWords(step.leg), style = K.type.body)
+                LiveText(hm.format(Date((if (active) now + left else step.leg.arr) * 1000)), style = K.type.subhead.tabular)
+            }
         }
 
         is Step.Cycle -> Card(cycleLabel(step.leg), active) {
