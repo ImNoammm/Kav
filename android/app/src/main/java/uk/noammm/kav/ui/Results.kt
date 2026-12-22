@@ -613,7 +613,7 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Numbers large and units small, the same for minutes and hours.
             Row(Modifier.weight(1f)) {
-                durParts(it.durationMin).forEachIndexed { i, (n, unit) ->
+                durParts(lengthMin(it, r)).forEachIndexed { i, (n, unit) ->
                     Text(if (i > 0) " $n" else "$n", style = K.type.title.tabular, maxLines = 1, modifier = Modifier.alignByBaseline())
                     Text(" $unit", style = K.type.subhead, maxLines = 1, modifier = Modifier.alignByBaseline())
                 }

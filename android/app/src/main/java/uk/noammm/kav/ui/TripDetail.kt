@@ -724,10 +724,13 @@ internal fun tripEndAt(trip: Transit.Itinerary, r: Transit.Resolved, later: Late
     return planned + (r.alightAt(ride) - ride.arr)
 }
 
+// A trip's length in whole minutes, as its card and its page both say it, to the end they show (tripEndAt).
+internal fun lengthMin(trip: Transit.Itinerary, r: Transit.Resolved): Int = ((tripEndAt(trip, r) - trip.dep) / 60).toInt()
+
 // The summary's length of the trip and when it arrives, by the same end as the trip's last row (tripEndAt).
 internal fun summaryTimes(trip: Transit.Itinerary, r: Transit.Resolved, later: Later? = null): Pair<String, String> {
     val end = tripEndAt(trip, r, later)
-    return dur((tripEndAt(trip, r) - trip.dep).toInt()) to T("Arrives ${hm.format(Date(end * 1000))}", "הגעה ב-${hm.format(Date(end * 1000))}")
+    return durMinutes(lengthMin(trip, r)) to T("Arrives ${hm.format(Date(end * 1000))}", "הגעה ב-${hm.format(Date(end * 1000))}")
 }
 
 // end: the place's tile, as a stop has its photo: a favourite's icon, a place's photo from Google Maps; none for where
