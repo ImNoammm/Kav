@@ -435,7 +435,7 @@ object ExtWidgets {
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val identity = intent.getStringExtra(EXTRA_IDENTITY) ?: return
         val widget = intent.getStringExtra(EXTRA_WIDGET) ?: return
-        // Only a widget just placed, with no choice yet: the receiver is open to other apps, which mustn't change one.
+        // Only a widget just placed, with no choice yet.
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID || id !in placed(ctx) || Widgets.Placed.of(id) != null) return
         choose(ctx, id, identity, widget)
     }

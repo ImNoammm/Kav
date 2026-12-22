@@ -227,11 +227,12 @@
         </activity>
 
         <!-- Home screen widgets that show an extension's (ExtWidgets.kt): a small one and a wide one, both resizable, and
-             the screen where the rider chooses which extension's widget one shows. Exported, as the launcher asks them;
-             each checks the widget is Kav's own. -->
+             the screen where the rider chooses which extension's widget one shows. Only that screen is open to other apps,
+             as the launcher starts it (it checks the widget is Kav's own); Android itself updates the widgets, and no
+             other app may tap one. -->
         <receiver
             android:name=".ExtWidgetSmall"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/widget_small">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -240,7 +241,7 @@
         </receiver>
         <receiver
             android:name=".ExtWidgetWide"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/widget_wide">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
