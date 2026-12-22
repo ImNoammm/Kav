@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +26,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import uk.noammm.kav.data.StopNames
 import uk.noammm.kav.data.stopOfKey
 import uk.noammm.kav.ui.K
-import uk.noammm.kav.ui.KavButton
 import uk.noammm.kav.ui.KavTheme
 import uk.noammm.kav.ui.ListGroup
 import uk.noammm.kav.ui.ListRow
@@ -38,8 +36,8 @@ import uk.noammm.kav.ui.T
 // the rider reconfigures it. The choice is kept per widget, so several widgets can show several stops. In Kav's look;
 // backing out places nothing.
 class DeparturesWidgetConfigActivity : ComponentActivity() {
-    // A saved stop: its key, and its name and town from the timetable (its number without one).
-    private class Option(val key: String, val name: String, val city: String)
+    // A saved stop: its key, and its name and the line under it (stopDetail) from the timetable (its number without one).
+    private class Option(val key: String, val name: String, val detail: String)
 
     private var options by mutableStateOf<List<Option>?>(null)
 
@@ -52,12 +50,13 @@ class DeparturesWidgetConfigActivity : ComponentActivity() {
             AppWidgetManager.getInstance(this).getAppWidgetInfo(id)?.provider != ComponentName(this, DeparturesWidget::class.java)) {
             finish(); return
         }
+        // With no saved stop there is nothing to choose: the widget says to save one, and shows the first one saved.
+        if (Prefs.savedStops(this).isEmpty()) { place(id); return }
         T.lang = Prefs.lang(this)
         StopNames.english = Prefs.stopNamesEnglish(this)
         K.accent = Color(Prefs.accent(this))
         K.applyTheme(Prefs.look(this))
         enableEdgeToEdge()
-        val app = applicationContext
         Thread {
             options = runCatching { load() }.getOrDefault(emptyList())
         }.start()
@@ -76,22 +75,9 @@ class DeparturesWidgetConfigActivity : ComponentActivity() {
                         ScreenHeader(T("Choose a stop", "בחירת תחנה"), back = { finish() })
                         val list = options
                         Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
-                            when {
-                                list == null -> {}
-                                list.isEmpty() -> {
-                                    Text(
-                                        T("Save a stop in Kav first.", "שמרו קודם תחנה בKav."),
-                                        style = K.type.body, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap3),
-                                    )
-                                    KavButton(T("Open Kav", "פתיחת Kav"), {
-                                        startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                        finish()
-                                    }, modifier = Modifier.padding(horizontal = K.gap4))
-                                }
-                                else -> ListGroup {
-                                    for (o in list) row {
-                                        ListRow(o.name, subtitle = o.city.ifBlank { null }, onClick = { choose(id, o.key) })
-                                    }
+                            if (list != null) ListGroup {
+                                for (o in list) row {
+                                    ListRow(o.name, subtitle = o.detail.ifBlank { null }, onClick = { choose(id, o.key) })
                                 }
                             }
                         }
@@ -109,14 +95,18 @@ class DeparturesWidgetConfigActivity : ComponentActivity() {
         val names = Prefs.savedStopNames(this)
         return keys.map { key ->
             val stop = net?.stopOfKey(key)?.takeIf { it >= 0 }
-            val option = if (net == null || stop == null) Option(key, key.substringBefore('/'), "") else Option(key, net.stopName(stop), net.cityName(stop))
+            val option = if (net == null || stop == null) Option(key, key.substringBefore('/'), "") else Option(key, net.stopName(stop), uk.noammm.kav.ui.stopDetail(net, stop))
             // A stop the rider named is listed by that name, its own name under it.
-            names[key]?.let { Option(key, it, listOf(option.name, option.city).filter { s -> s.isNotBlank() }.joinToString(" · ")) } ?: option
+            names[key]?.let { Option(key, it, listOf(option.name, option.detail).filter { s -> s.isNotBlank() }.joinToString(" · ")) } ?: option
         }
     }
 
     private fun choose(id: Int, key: String) {
         Prefs.setWidgetStop(this, id, key)
+        place(id)
+    }
+
+    private fun place(id: Int) {
         DeparturesWidget.update(this, id)
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
         finish()
