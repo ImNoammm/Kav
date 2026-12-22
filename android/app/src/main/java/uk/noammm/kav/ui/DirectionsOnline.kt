@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -969,21 +971,32 @@ fun DirectionsOnline(model: KavModel) {
             // With no trip to plan yet, its chips are there but not tappable.
             fun androidx.compose.foundation.lazy.LazyListScope.shiftRow(time: String, active: Boolean) = item(key = "shift") {
                 KavPart("results.time.shift", time, { JSONObject().put("firstDeparture", time) }) {
-                    Row(
+                    val earlier = T("Earlier", "מוקדם יותר")
+                    val later = T("Later", "מאוחר יותר")
+                    val measurer = rememberTextMeasurer()
+                    BoxWithConstraints(
                         Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(240),
                             fadeOutSpec = androidx.compose.animation.core.tween(150),
                             placementSpec = androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f))
                             .fillMaxWidth().padding(horizontal = K.gap4),
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                    // Where a large text leaves no room for the words, the arrows stand alone beside the time.
+                    val words = with(LocalDensity.current) {
+                        fun wide(text: String, style: androidx.compose.ui.text.TextStyle) = measurer.measure(text, style, maxLines = 1).size.width.toDp()
+                        wide(earlier, K.type.subhead) + wide(later, K.type.subhead) +
+                            // The widest a time gets, so stepping from 9:45 to 10:00 doesn't change the buttons.
+                            maxOf(wide(time, K.type.caption.tabular), wide(if (Shown.twelveHour) "10:00 AM" else "10:00", K.type.caption.tabular)) +
+                            (18.dp + K.gap2 + K.gap4 * 2) * 2 + K.gap2 * 2 <= maxWidth
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         fun nudge(delta: Long) {
                             val now = System.currentTimeMillis()
                             val base = if (departAt == 0L) now else departAt
                             val next = (base + delta).let { if (it < now + 60_000L) 0L else it }
                             selectTime(next, if (next == 0L) Transit.TIME_DEPARTURE else timeType)
                         }
-                        KavChip(T("Earlier", "מוקדם יותר"), selected = false, onClick = { nudge(-15 * 60_000L) },
-                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft, enabled = active)
+                        KavChip(earlier, selected = false, onClick = { nudge(-15 * 60_000L) },
+                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft, enabled = active, bare = !words)
                         Spacer(Modifier.weight(1f))
                         // The time rolls up for Later and down for Earlier.
                         RollingText(
@@ -992,8 +1005,9 @@ fun DirectionsOnline(model: KavModel) {
                             order = compareBy { t -> t.filter(Char::isDigit).toIntOrNull() ?: 0 },
                         )
                         Spacer(Modifier.weight(1f))
-                        KavChip(T("Later", "מאוחר יותר"), selected = false, onClick = { nudge(15 * 60_000L) },
-                            trailing = Icons.AutoMirrored.Rounded.KeyboardArrowRight, enabled = active)
+                        KavChip(later, selected = false, onClick = { nudge(15 * 60_000L) },
+                            trailing = Icons.AutoMirrored.Rounded.KeyboardArrowRight, enabled = active, bare = !words)
+                    }
                     }
                 }
             }

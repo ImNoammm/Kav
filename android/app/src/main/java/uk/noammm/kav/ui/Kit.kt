@@ -244,6 +244,8 @@ fun KavChip(
     check: Boolean = false,
     // A chip that can't be used yet: in place, greyed and not tappable, as a disabled button is.
     enabled: Boolean = true,
+    // Its icon alone, the label spoken, where the words don't fit.
+    bare: Boolean = false,
 ) {
     // On a skin, a chosen chip is its button pressed.
     val piece = K.skin?.let { sk -> (if (selected) sk["buttonPressed"] else null) ?: sk["button"] }
@@ -280,14 +282,14 @@ fun KavChip(
             .minimumInteractiveComponentSize()
             .heightIn(min = 36.dp)
             .then(face)
-            .semantics { this.selected = selected }
+            .semantics { this.selected = selected; if (bare) contentDescription = label }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = K.gap4),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
-        ChangingText(label) { Text(it, style = K.type.subhead, color = ink, maxLines = 1) }
+        if (!bare) ChangingText(label) { Text(it, style = K.type.subhead, color = ink, maxLines = 1) }
         if (trailing != null) Icon(trailing, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
     }
 }
