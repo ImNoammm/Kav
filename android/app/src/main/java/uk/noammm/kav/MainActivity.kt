@@ -1109,6 +1109,9 @@ private fun Root() {
                     ).show()
                     KavLive.up = answering
                     if (answering && !KavLive.stopsUp) withContext(Dispatchers.IO) { KavLive.stopsAnswering() }
+                    // Its own failed question isn't a reason to check again at once: with the ministry silent about stations
+                    // that went round without a pause, from every phone with Kav open.
+                    if (!KavLive.stopsUp) KavLive.recheck.tryReceive()
                     val plans = KavPlan.server
                     val c = check(plans) as? KavLive.Check.Answers
                     if (c == null && opening && plans != live) android.widget.Toast.makeText(
