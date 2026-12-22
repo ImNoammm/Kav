@@ -513,6 +513,12 @@ object Transit {
             return out(planned.filter { mine(it) || it.timeUtc >= from }.sortedBy { it.timeUtc })
         }
 
+        // Whether the ride's own bus is off its stop's board while later ones of its line are on it: it has left, before the
+        // plan's time too, and the wait card lists only the others. Nothing is known without a board, and a bus the board
+        // doesn't reach yet is listed from the plan.
+        fun offBoard(ride: Leg, wait: Leg?, now: Long): Boolean =
+            ride.tripId != 0L && departures(ride, wait, now).let { all -> all.isNotEmpty() && all.none { it.tripId == ride.tripId } }
+
         fun line(id: Int): LineInfo? = lines[id]
         fun stop(id: Int): StopInfo? = stops[id]
         // As shown (StopNames).

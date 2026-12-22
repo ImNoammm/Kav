@@ -414,10 +414,13 @@ private const val LEFT_AFTER_S = 60L
 
 // The bus a wait is for, as the wait card lists it first: the soonest of its line still to come, which can be an earlier
 // trip running late rather than the one the plan names. Never a later one than the plan's, which could miss a change
-// after it, and never one canceled for the stop; with none, the plan's own, as it was.
+// after it, and never one canceled for the stop; with none, the plan's own, as it was. Once the plan's own is off the
+// stop's board (offBoard), the next one on it.
 internal fun waitedDeparture(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long): Transit.Departure {
     val deps = r.departures(ride, wait, now)
-    val planned = deps.firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
+    val planned = deps.firstOrNull { it.tripId == ride.tripId }
+        ?: deps.firstOrNull { it.timeUtc >= now - LEFT_AFTER_S && it.status != 3 && r.offBoard(ride, wait, now) }
+        ?: Transit.Departure(ride.tripId, ride.dep)
     return deps.filter { it.timeUtc >= now - LEFT_AFTER_S && it.timeUtc <= planned.timeUtc && it.status != 3 }
         .minByOrNull { it.timeUtc } ?: planned
 }
@@ -429,7 +432,7 @@ internal fun nextWaited(
     lines: List<Pair<Transit.Leg, Transit.Leg?>> = listOf(ride to wait),
 ): Transit.Departure {
     val dep = waitedDeparture(ride, wait, r, now)
-    val left = gone != 0L && dep.tripId == gone
+    val left = gone != 0L && dep.tripId == gone || r.offBoard(ride, wait, now)
     if (!left && (dep.status == 3 || r.stillDue(ride, dep, now))) return dep
     return lines.flatMap { (o, w) ->
         r.departures(o, w, now).filter { (gone == 0L || it.tripId != gone) && r.stillDue(o, it, now) && it.status != 3 }
@@ -447,7 +450,7 @@ internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, no
     fun waiting() = step is Step.Wait && step.legIndex == leg && run {
         val (ride, wait) = boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)
         val at = waitedDeparture(ride, wait, journey.resolved, now).timeUtc
-        now - at <= LEFT_AFTER_S
+        now - at <= LEFT_AFTER_S && !(key.startsWith("wait-") && journey.resolved.offBoard(ride, wait, now))
     }
     fun riding() = step is Step.Ride && step.legIndex == leg
     return when {
