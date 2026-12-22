@@ -9329,8 +9329,9 @@ class Handler(BaseHTTPRequestHandler):
             rows = standing(gone_by(running(timetabled(rows, codes, now)), now, buses=buses), now)
             rows = one_run_a_bus(trains_on_board(with_later(named_trains(quiet(rows, now)), codes, now, buses=buses), now))
             rows = sababus_board(rows, now)
-        except Exception:
-            return self.answer(503, {"error": "the ministry didn't answer"})
+        except Exception as e:
+            # Kav's own share of requests spent (board()) isn't the ministry going quiet: the app asks again, and says nothing.
+            return self.answer(503, {"error": "busy" if str(e) == "busy" else "the ministry didn't answer"})
         self.answer(200, {
             "at": int(now), "next": int(now + FOLLOW_TTL), "a": rows, "lines": lines_of(r[1] for r in rows),
         })
