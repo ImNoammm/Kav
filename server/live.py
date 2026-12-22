@@ -9519,8 +9519,12 @@ class Server(ThreadingHTTPServer):
 
     def service_actions(self):
         if time.time() >= getattr(self, "next_share_cleanup", 0):
-            shared_trips.purge()
             self.next_share_cleanup = time.time() + 3600
+            # An error out of here ends serve_forever(), and the server with it.
+            try:
+                shared_trips.purge()
+            except (sqlite3.Error, OSError) as error:
+                log("trip links not cleaned up:", repr(error))
 
     def handle_error(self, request, client_address):
         error = sys.exc_info()[1]
