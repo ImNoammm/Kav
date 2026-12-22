@@ -652,7 +652,7 @@ fun NavigateScreen(
                     Column(Modifier.weight(1f)) {
                         val arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now, gone)
                         Text(T("Trip", "נסיעה"), style = K.type.headline)
-                        LiveText("${durMinutes(minsLeft(arrive - now).toInt())} · ${hm.format(Date(arrive * 1000))}",
+                        LiveText("${leftText(minsLeft(arrive - now))} · ${hm.format(Date(arrive * 1000))}",
                             style = K.type.subhead.tabular, maxLines = 1)
                     }
                     // Paid: the ticket and its code in one tap, for an inspector, by the ticket mark Kav's live tickets have. Not yet: the
@@ -1262,7 +1262,7 @@ internal fun StepCard(
             // timetable alone, as the stops' times below are colored: in the header, which stays as the card follows the bus
             // down its stops.
             val timed = if (times.any { it.live }) T("Live", "בזמן אמת") else T("Scheduled", "מתוזמן")
-            Card(header, active, trailing = durMinutes(mins.toInt()) + if (active) " · $timed" else "", scroll = scroll) {
+            Card(header, active, trailing = if (active) "${leftText(mins)} · $timed" else durMinutes(mins.toInt()), scroll = scroll) {
                 StopLine(alight?.shown() ?: T("your stop", "התחנה שלכם"), alight?.code, legMode(ride, r), stopId = ride.toStop,
                     streetView = alight?.point?.let { lookAt(it, ride, r, alight) })
                 Spacer(Modifier.height(K.gap2))

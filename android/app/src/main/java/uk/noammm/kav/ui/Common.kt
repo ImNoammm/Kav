@@ -281,6 +281,9 @@ fun nowSec(): Int {
 // more time than there is. Under a minute, and gone, 0: the places that show it say "now" for that.
 fun minsLeft(secs: Long): Long = if (secs <= 0) 0 else secs / 60
 
+// Minutes left (minsLeft) as a trip's own screen says them: "55 min", "1 hr 8 min", "now".
+fun leftText(mins: Long): String = if (mins <= 0) T("now", "עכשיו") else durMinutes(mins.toInt())
+
 fun relative(t: Int, from: Int = nowSec()): String? {
     val d = t - from
     if (d < 0 || d > 3600) return null
