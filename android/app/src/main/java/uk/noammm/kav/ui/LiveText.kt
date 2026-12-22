@@ -71,7 +71,7 @@ fun LiveText(
         modifier
             .layout { measurable, constraints ->
                 val p = measurable.measure(constraints)
-                val s = morph.size(text, IntSize(p.width, p.height)) { change.value }
+                val s = morph.size(text, IntSize(p.width, p.height), change.value)
                 layout(s.width, s.height) { p.placeRelative(0, 0) }
             }
             .drawWithContent { drawMorph(morph, change.value) },
@@ -116,15 +116,13 @@ private class Morph {
         plan = null
     }
 
-    // The box from where it was when the text changed to the new text's size. How far the change has got is read only
-    // when the two differ: read, it lays the text and all around it out again at each frame of the change.
-    fun size(text: AnnotatedString, size: IntSize, t: () -> Float): IntSize {
+    // The box from where it was when the text changed to the new text's size.
+    fun size(text: AnnotatedString, size: IntSize, t: Float): IntSize {
         if (text != sizedFor) {
             from = shown ?: size
             sizedFor = text
         }
-        if (from == size) return size.also { shown = it }
-        val e = FastOutSlowInEasing.transform(t())
+        val e = FastOutSlowInEasing.transform(t)
         return IntSize(lerp(from.width, size.width, e), lerp(from.height, size.height, e)).also { shown = it }
     }
 }
