@@ -9013,6 +9013,10 @@ def served(now, planner=planner_answers):
 
 
 working = threading.BoundedSemaphore(MAX_WORKING)
+# Of those, the most that may be trips waiting for the planner, and timetables being downloaded: each keeps its place
+# for seconds or longer, and together they leave room for the live times.
+planning_or_waiting = threading.BoundedSemaphore(MAX_WORKING // 4)
+downloading = threading.BoundedSemaphore(MAX_WORKING // 2)
 share_reading = threading.BoundedSemaphore(32)  # upload bodies have their own bounded admission
 
 
@@ -9286,7 +9290,12 @@ class Handler(BaseHTTPRequestHandler):
         if (trip := PLAN.match(path)) is not None:
             return self.in_turn(trip)
         if (bundle := BUNDLE_FILE.match(path)) is not None:
-            return self.bundle(bundle.group(1))
+            if not downloading.acquire(blocking=False):
+                return self.answer(503, {"error": "busy"})
+            try:
+                return self.bundle(bundle.group(1))
+            finally:
+                downloading.release()
         if (shape := SHAPE.match(path)) is not None:
             route = int(shape.group(1))
             if not catalog["shapes"]:
@@ -9393,12 +9402,17 @@ class Handler(BaseHTTPRequestHandler):
     def in_turn(self, asked):
         """plan() when it is the trip's turn (MAX_PLANNING, PLAN_QUEUE), or the busy answer."""
         self.came = time.time()  # for plan()'s PLAN_BY
-        if not planning.acquire(timeout=PLAN_QUEUE):
+        if not planning_or_waiting.acquire(blocking=False):
             return self.answer(503, {"error": "busy"})
         try:
-            self.plan(asked)
+            if not planning.acquire(timeout=PLAN_QUEUE):
+                return self.answer(503, {"error": "busy"})
+            try:
+                self.plan(asked)
+            finally:
+                planning.release()
         finally:
-            planning.release()
+            planning_or_waiting.release()
 
     def plan(self, asked):
         """planned() for the rider's settings, its path's last part (asked_as())."""
