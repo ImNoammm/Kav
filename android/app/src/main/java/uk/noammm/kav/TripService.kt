@@ -463,6 +463,8 @@ class TripService : Service() {
 
         private var running: TripService? = null
         val showing get() = running != null
+        // The ride waited for that left without the rider, as the service knows it: what is opened later starts from it.
+        val goneNow get() = running?.gone ?: 0L
 
         // The phone's screen is off and nothing of the trip comes for minutes yet: its live times can be asked for less
         // often, and no alert waits for them.

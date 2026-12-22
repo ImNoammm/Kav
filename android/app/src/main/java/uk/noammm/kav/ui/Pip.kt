@@ -41,7 +41,7 @@ fun PipOverlay(model: KavModel) {
     Box(Modifier.fillMaxSize().background(K.bg), contentAlignment = Alignment.CenterStart) {
         val accent = K.accent.toArgb()
         // Once seen gone, the bus stays so (rideGone), as on the trip's own screen.
-        var goneBefore by remember(journey?.trip) { mutableLongStateOf(0L) }
+        var goneBefore by remember(journey?.trip) { mutableLongStateOf(uk.noammm.kav.TripService.goneNow) }
         val gone = journey?.let { remember(it, model.journeyStep, model.fix, now, goneBefore) {
             rideGone(goneBefore, it.steps(), model.journeyStep, it.resolved, it.chosen, model.fix, now)
         } } ?: 0L

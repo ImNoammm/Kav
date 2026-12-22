@@ -293,7 +293,7 @@ private fun DayDepartures(shown: Departures?, chosen: Long, now: Long, onPick: (
             if (day.failed) {
                 NoteCard(T("Couldn't check the timetable. Try again.", "לא הצלחנו לבדוק את לוח הזמנים. נסו שוב."), Modifier.padding(top = K.gap3))
                 KavButton(T("Try again", "נסו שוב"), onRetry, Modifier.padding(top = K.gap2), style = ButtonStyle.Secondary)
-            } else if (day.times.isEmpty()) NoteCard(T("No matching departure on this day.", "אין יציאה מתאימה ביום הזה."), Modifier.padding(top = K.gap3))
+            } else if (day.times.isEmpty()) NoteCard(T("No matching departure found for this day.", "לא נמצאה יציאה מתאימה ביום הזה."), Modifier.padding(top = K.gap3))
         }
     }
 }

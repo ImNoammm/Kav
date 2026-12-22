@@ -836,6 +836,13 @@ internal fun PlanChoices(model: KavModel) {
                     ToggleRow(f.label, on, { FilterGlyph(f, on) }) { model.setFilter(ctx, f, it) }
                 }
             }
+            row {
+                val marked = KavPlan.settings.marked
+                ToggleRow(
+                    T("Only lines marked wheelchair accessible", "רק קווים שמסומנים כנגישים לכיסא גלגלים"), marked,
+                    { AccessibleGlyph(toggleInk(marked), 18.dp) }, titleMaxLines = 2, info = markedInfo(),
+                ) { on -> KavPlan.settings.copy(marked = on).let { KavPlan.settings = it; Prefs.setPlanSettings(ctx, it) } }
+            }
         }
         RouteSettings()
         InfoHeader(T("What a card shows", "מה מוצג בכרטיס"), T(
@@ -923,6 +930,15 @@ private fun RouteSettings() {
         }
     }
 }
+
+// What the marks cover and what they don't, and what an accessible intercity bus asks of the rider.
+internal fun markedInfo() = T(
+    "By the marks in the Ministry of Transport's timetable. Trains have no mark, so they stay, and the route says so. " +
+        "There is no information on stops, sidewalks or a broken ramp. A place on an accessible intercity bus must be booked " +
+        "with its operator, at least a day ahead.",
+    "לפי הסימון בלוח הזמנים של משרד התחבורה. לרכבות אין סימון, ולכן הן נשארות, וזה כתוב במסלול. " +
+        "אין מידע על תחנות, על מדרכות ועל רמפה מקולקלת. באוטובוס בין-עירוני נגיש צריך להזמין מקום אצל המפעיל, לפחות יום מראש.",
+)
 
 // What each choice does, under its own "i", in a rider's words; the rules themselves are the server's (live.py
 // rider_cost(), kept()).

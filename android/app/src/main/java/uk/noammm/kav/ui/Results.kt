@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.LeftToday
 import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.Timetable
@@ -663,10 +664,18 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
                 }
             }
         }
-        // Every ride on a vehicle marked wheelchair accessible (the timetable says nothing of stops and walks): a tag after the planner's.
-        RouteTags(it, last = if (Shown.accessibility && it.accessible) T("Wheelchair accessible", "נגיש לכיסא גלגלים") else null, few = fewLeftTags(it, r), hoursLater = times.hoursLater)
+        // What the timetable says of a wheelchair on the route's lines: a tag after the planner's.
+        RouteTags(it, last = accessWord(it, r), few = fewLeftTags(it, r), hoursLater = times.hoursLater)
         footer?.invoke()
     }
+}
+
+// What a route's card and page say of a wheelchair, in the timetable's name: every line is marked accessible, which says
+// nothing of the stops and walks. For a rider who takes only marked lines, a route with a train says trains have no mark.
+internal fun accessWord(trip: Transit.Itinerary, r: Transit.Resolved): String? = when {
+    trip.accessible -> if (Shown.accessibility) T("Marked wheelchair accessible", "מסומן כנגיש לכיסא גלגלים") else null
+    KavPlan.settings.marked && trip.rides.any(r::isTrain) -> T("Train: no accessibility info", "רכבת: אין מידע על נגישות")
+    else -> null
 }
 
 // A route whose time to leave has come, while leaving now still gets to its first ride by the plan's time: the minutes

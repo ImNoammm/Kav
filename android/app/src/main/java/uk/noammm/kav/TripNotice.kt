@@ -137,8 +137,8 @@ private fun along(run: Run, live: Fix?, now: Long): Double {
 
 // When the trip gets there as Kav estimates it now, the notification's "Arrive", as the trip's top bar shows it
 // (liveArrival). Extensions are told it too (TripEvents).
-internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long): Long =
-    liveArrival(journey.cutTrip(), steps, step, journey.resolved, journey.chosen, fix?.takeIf { it.isFresh(now) }, now)
+internal fun journeyArrival(journey: ActiveJourney, steps: List<Step>, step: Int, fix: Fix?, now: Long, gone: Long = TripService.goneNow): Long =
+    liveArrival(journey.cutTrip(), steps, step, journey.resolved, journey.chosen, fix?.takeIf { it.isFresh(now) }, now, gone)
 
 // gone: the bus that left without the rider (rideGone), by its trip. What holds the trip keeps it, once seen, past that bus's
 // last report.
@@ -247,8 +247,12 @@ internal fun tripNotice(
             )
         }
         is Step.Wait -> {
-            val (ride, wait) = pick(step.ride, step.wait, step.legIndex)
-            val dep = nextWaited(ride, wait, r, now, gone)
+            val own = pick(step.ride, step.wait, step.legIndex)
+            val lines = Transit.boardingOptions(step.ride, step.wait)
+            val dep = nextWaited(own.first, own.second, r, now, gone, lines)
+            val (ride, wait) = (listOf(own) + lines).firstOrNull { (o, w) ->
+                o.tripId == dep.tripId || r.departures(o, w, now).any { it.tripId == dep.tripId }
+            } ?: own
             val glyph = Glyph(legMode(ride, r))
             if (dep.status == 3) Say(
                 T("${lineName(ride)} is canceled", if (feminine(legMode(ride, r))) "${lineName(ride)} מבוטלת" else "${lineName(ride)} מבוטל"),
@@ -274,7 +278,8 @@ internal fun tripNotice(
                     "${lineName(ride)} · $leaves",
                     (where + timed).joinToString(" · "),
                     if (mins == 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳"),
-                    glyph, colourOf(ride), leaves, dep, brief = where.joinToString(" · "),
+                    glyph, if (ride === own.first) colourOf(ride) else routeTints(listOf(ride), r).first().toArgb(),
+                    leaves, dep, brief = where.joinToString(" · "),
                 )
             }
         }
@@ -339,7 +344,7 @@ internal fun tripNotice(
             )
         }
     }
-    val arrive = journeyArrival(journey, steps, index, live, now)
+    val arrive = journeyArrival(journey, steps, index, live, now, gone)
     val twelve = uk.noammm.kav.ui.Shown.twelveHour
     val bare = if (!twelve) time(arrive)
         else java.text.SimpleDateFormat("h:mm", java.util.Locale.US).apply { timeZone = hm.timeZone }.format(Date(arrive * 1000))
@@ -417,12 +422,18 @@ internal fun waitedDeparture(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.R
         .minByOrNull { it.timeUtc } ?: planned
 }
 
-// The same for the notification: once the plan's own has gone, the line's next one, as the wait card shows by then.
-internal fun nextWaited(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, gone: Long = 0): Transit.Departure {
+// The same for the notification: once the plan's own has gone, the next one of any line the wait offers (lines), as the
+// wait card shows by then and the arrival goes by (liveArrival).
+internal fun nextWaited(
+    ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, gone: Long = 0,
+    lines: List<Pair<Transit.Leg, Transit.Leg?>> = listOf(ride to wait),
+): Transit.Departure {
     val dep = waitedDeparture(ride, wait, r, now)
     val left = gone != 0L && dep.tripId == gone
     if (!left && (dep.status == 3 || r.stillDue(ride, dep, now))) return dep
-    return r.departures(ride, wait, now).filter { (gone == 0L || it.tripId != gone) && r.stillDue(ride, it, now) && it.status != 3 }.minByOrNull { it.timeUtc } ?: dep
+    return lines.flatMap { (o, w) ->
+        r.departures(o, w, now).filter { (gone == 0L || it.tripId != gone) && r.stillDue(o, it, now) && it.status != 3 }
+    }.minByOrNull { it.timeUtc } ?: dep
 }
 
 // Whether the alert given under this key is still about where the trip is, or its step is over and it leaves the shade:

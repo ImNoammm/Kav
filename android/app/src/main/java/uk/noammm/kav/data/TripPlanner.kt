@@ -16,9 +16,13 @@ interface TripPlanner {
 // Kav's server or the rider's own, at `at`: stops on the way go in its path, at most three, with how long to stay at each.
 // A server from before stops could be stayed at doesn't know a path with minutes in it (404): the parts are then planned
 // one by one and joined here, as for a planner that takes no stops. One from before planner settings doesn't know a path
-// with them (404) either: it's asked again with the usual.
+// with them (404) either: it's asked again with the usual. A rider who takes only lines marked wheelchair accessible gets
+// no others from a server that doesn't say it left them out (onlyMarked).
 class ServerPlanner(private val at: String) : TripPlanner {
-    override fun plan(r: PlanRequest): KavPlan.Planned = try {
+    override fun plan(r: PlanRequest): KavPlan.Planned =
+        ask(r).let { if (r.settings.marked && !it.marked) it.onlyMarked() else it }
+
+    private fun ask(r: PlanRequest): KavPlan.Planned = try {
         KavPlan.parse(
             KavPlan.asked(KavPlan.path(r.from, r.to, r.whenMs, r.timeType, r.routeTypes, r.taxi, r.stopovers.map { it.lat to it.lon },
                 r.stopovers.map { it.stayMin }) + r.settings.path(), at),
@@ -27,7 +31,7 @@ class ServerPlanner(private val at: String) : TripPlanner {
     } catch (e: java.io.IOException) {
         if (e.message != "Kav live HTTP 404") throw e
         if (r.settings != PlanSettings.USUAL) {
-            plan(PlanRequest(r.from, r.to, r.whenMs, r.timeType, r.routeTypes, r.taxi, r.stopovers))
+            ask(PlanRequest(r.from, r.to, r.whenMs, r.timeType, r.routeTypes, r.taxi, r.stopovers))
         } else {
             if (r.stopovers.none { it.stayMin > 0 }) throw e
             LegByLeg(this).plan(r)
@@ -93,6 +97,7 @@ class LegByLeg(private val inner: TripPlanner) : TripPlanner {
             dep = parts.first().dep, arr = parts.last().arr,
             fare = if (fares.all { it >= 0 }) fares.sum() else -1, currency = parts.first().currency,
             co2g = parts.map { it.co2g }.let { c -> if (c.all { it >= 0 }) c.sum() else -1 },
+            accessible = parts.any { it.accessible } && parts.all { it.accessible || it.rides.isEmpty() },
             provider = parts.first().provider, policy = parts.first().policy,
         )
     }

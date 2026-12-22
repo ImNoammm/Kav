@@ -33,10 +33,12 @@ class SavedTripDepartureTest {
     // A planner whose line 1 leaves its stop at these minutes of a day, 3 minutes' walk from the start, answering as
     // Kav's does: the route once, by its first departure from the time asked, with the line's next four; set out 2 minutes
     // to spare before the walk, but never before the time asked. made: from which of them the rest of the route is made.
-    private class Line(val minutes: List<Int>, val made: (Int) -> Boolean = { true }) {
+    // listed: whether the route is among the few it lists, asked from a minute.
+    private class Line(val minutes: List<Int>, val listed: (Int) -> Boolean = { true }, val made: (Int) -> Boolean = { true }) {
         val asked = ArrayList<Int>()
         fun answer(from: Long): SavedTripDeparture.Result {
             asked += (from / 60).toInt()
+            if (!listed((from / 60).toInt())) return SavedTripDeparture.Result.None
             val ahead = minutes.filter { (it - 3) * 60L >= from }
             val first = ahead.firstOrNull(made) ?: return SavedTripDeparture.Result.None
             val deps = ahead.filter { it >= first }.take(5).map { Transit.Departure(it.toLong(), it * 60L) }
@@ -82,6 +84,17 @@ class SavedTripDepartureTest {
         // Retimed by a minute, it still is found.
         val retimed = Line((every(5, 0) + (noon + 1)).sorted())
         assertEquals((noon - 4) * 60L, retimed.day(noon - 5).departure)
+    }
+
+    @Test fun aRouteTheListLeavesOutEarlierIsStillFound() {
+        val times = (every(30, 0) + (noon + 2)).sorted()
+        // Listed only from its own time on: the first answer already has it.
+        val own = Line(times, { it >= noon - 5 })
+        assertEquals((noon - 3) * 60L, own.day(noon - 5).departure)
+        assertEquals(4, own.asked.size)
+        // Or from ten minutes before.
+        assertEquals((noon - 3) * 60L, Line(times, { it >= noon - 15 }).day(noon - 5).departure)
+        assertNull(Line(times, { false }).day(noon - 5).departure)
     }
 
     @Test fun aLineThatDoesNotRunThenHasNoDeparture() {

@@ -1028,6 +1028,13 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None):
         for r in trips[1:]:
             if r[route] in carry:
                 r[bikes] = "1"
+        # The ministry marks trains neither accessible nor not, and the planner takes only trips marked accessible for a
+        # rider who asks for those (router-config.json): marked here, trains stay. server/live.py never calls one marked.
+        if "wheelchair_accessible" in trips[0]:
+            wheelchair, trains = trips[0].index("wheelchair_accessible"), {r[routes[0].index("route_id")] for r in routes[1:] if r[mode] == "2"}
+            for r in trips[1:]:
+                if r[route] in trains and r[wheelchair] in ("", "0"):
+                    r[wheelchair] = "1"
         trips += in_order(trips[0], weekend.get("trips.txt", []))
         dst.writestr("trips.txt", text(trips))
 
