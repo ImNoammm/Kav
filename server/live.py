@@ -5341,6 +5341,10 @@ def alternatives(routes, stops, lines, agencies, ask=ask_graphql, since=None, un
                       if when(st) > leg["dep"] and trip_of(st) != leg.get("trip") and boarded(st, order) is not None}.items())
         # Five departures: this one and the next four.
         leg["next"] = [departure(t, st) for t, st in own[:4]]
+        # Whether a later train goes there on any line, between any platforms: then this one isn't the last (facts()).
+        leg["more"] = (lines.get(leg["line"]) or [None] * 7)[6] == 2 and any(
+            when(st) > leg["dep"] and boarded(st, order) is not None
+            for choices in ways.values() for p, order in choices for st in timed.get(p["pattern"]["id"], []))
 
         def before(choices, until, own_trip=None):
             """A line's departures there from the time asked about up to until, oldest first."""
@@ -7121,7 +7125,7 @@ def facts(it):
         headway = (times[-1] - times[0]) / (len(times) - 1)
     # A ride is a line's last only when no later bus takes it there: none of its own route's (next) nor of the other
     # lines' (alts). A line's other variant is a route of its own (Rosh HaAyin's 255 at 05:15, the other 255 at 06:00).
-    last = any(not l["next"] and not any(a["dep"] > l["dep"] for a in l.get("alts") or []) for l in rides)
+    last = any(not l["next"] and not l.get("more") and not any(a["dep"] > l["dep"] for a in l.get("alts") or []) for l in rides)
     return {"dep": it["dep"], "arr": it["arr"], "rides": len(rides), "walk": it["walk"], "walk_m": walked(it),
             "slack": slack, "wait": wait, "headway": headway, "last": last,
             "choices": bool(rides) and all(l.get("alts") for l in rides)}
@@ -7572,6 +7576,9 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
                 if any(it is p for p in picks):
                     late_by = asked_by
     tags = tag([facts(it) for it in picks], arrive)
+    for it in picks + extra:
+        for l in it["legs"]:
+            l.pop("more", None)  # only facts() reads it
     tags = [([after[1]] + t)[:2] if p else t for t, p in zip(tags, past)]
     if late_by is not None:
         # How many minutes after the time asked it gets there (the app's "late:" tag: "12 min late").
