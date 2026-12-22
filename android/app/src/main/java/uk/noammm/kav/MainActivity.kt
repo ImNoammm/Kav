@@ -1103,7 +1103,7 @@ private fun Root() {
                             KavLive.feedDown -> T("The Ministry of Transport's live feed isn't working right now",
                                 "המידע בזמן אמת של משרד התחבורה לא פועל כרגע")
                             KavLive.own -> T("Your server isn't answering", "השרת שלכם לא עונה")
-                            else -> T("Kav's server is offline", "השרת של Kav לא זמין")
+                            else -> T("Kav's server can't be reached", "אין גישה לשרת של Kav")
                         },
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
@@ -1114,7 +1114,7 @@ private fun Root() {
                     if (c == null && opening && plans != live) android.widget.Toast.makeText(
                         app,
                         if (plans != KavLive.KAV_SERVER) T("Your server isn't answering · no trip planning", "השרת שלכם לא עונה · אין תכנון מסלולים")
-                        else T("Kav's server is offline · no trip planning", "השרת של Kav לא זמין · אין תכנון מסלולים"),
+                        else T("Kav's server can't be reached · no trip planning", "אין גישה לשרת של Kav · אין תכנון מסלולים"),
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
                     KavPlan.up = c != null

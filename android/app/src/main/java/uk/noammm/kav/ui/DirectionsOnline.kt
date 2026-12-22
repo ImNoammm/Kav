@@ -705,8 +705,7 @@ fun DirectionsOnline(model: KavModel) {
                 )
                 uk.noammm.kav.ext.Extensions.isAddress(asked) ->
                     KavPlan.tabName(asked).let { T("$it didn't answer.", "$it לא ענה.") }
-                ownServer -> T("Your server didn't answer.", "השרת שלכם לא ענה.")
-                else -> T("Kav's server didn't answer.", "השרת של Kav לא ענה.")
+                else -> serverFailedWords(ownServer, e)
             } }
             planning = false
         }
@@ -1398,6 +1397,14 @@ private fun couldntRefresh(ctx: android.content.Context): () -> String {
     val offline = !uk.noammm.kav.hasNetwork(ctx)
     return { if (offline) T("Couldn't update the routes: no connection", "המסלולים לא עודכנו: אין חיבור לאינטרנט")
         else T("Couldn't update the routes", "המסלולים לא עודכנו") }
+}
+
+// Why a search on a server, Kav's or the rider's own, failed: never reached is not the same as not answering.
+internal fun serverFailedWords(own: Boolean, e: Throwable): String = when {
+    KavLive.unreached(e) -> if (own) T("Your server can't be reached right now.", "אין כרגע גישה לשרת שלכם.")
+        else T("Kav's server can't be reached right now.", "אין כרגע גישה לשרת של Kav.")
+    own -> T("Your server didn't answer.", "השרת שלכם לא ענה.")
+    else -> T("Kav's server didn't answer.", "השרת של Kav לא ענה.")
 }
 
 private fun emptyArgs(reason: String) = org.json.JSONObject().put("reason", reason)
