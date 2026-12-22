@@ -62,10 +62,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import uk.noammm.kav.ui.cutTrip
+import uk.noammm.kav.ui.drawCar
 import uk.noammm.kav.ui.endLabel
 import uk.noammm.kav.ui.steps
 
-internal data class Glyph(val mode: Mode?, val here: Boolean = false)
+internal data class Glyph(val mode: Mode?, val here: Boolean = false, val car: Boolean = false)
 
 internal data class TripNotice(
     val title: String,
@@ -227,14 +228,15 @@ internal fun tripNotice(
         is Step.Start -> {
             val leave = leaveTime(journey.trip, journey.resolved, journey.chosen, now)
             val at = leave?.at ?: step.time
+            val glyph = Glyph(null, car = journey.trip.legs.firstOrNull()?.kind == Transit.LegKind.CAR)
             if (leave?.now ?: leavesNow(journey.trip, now)) Say(
                 T("Leave now", "יציאה עכשיו"),
                 T("Start from ${placeLabel(step.label)}", "התחלה מ${placeLabel(step.label)}"),
-                T("now", "עכשיו"), Glyph(null), accent,
+                T("now", "עכשיו"), glyph, accent,
             ) else Say(
                 T("Leave at ${time(at)}", "יציאה ב-${time(at)}"),
                 T("Start from ${placeLabel(step.label)}", "התחלה מ${placeLabel(step.label)}"),
-                time(at), Glyph(null), accent,
+                time(at), glyph, accent,
             )
         }
         is Step.Walk -> {
@@ -337,7 +339,7 @@ internal fun tripNotice(
             val mins = minsLeft(uk.noammm.kav.ui.carLeft(step.leg, live, now))
             val soon = if (mins <= 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
             Say(step.leg.car?.place?.ifBlank { null }?.let { "$soon · $it" } ?: soon, T("Ride in a car", "נסיעה ברכב"),
-                soon, Glyph(Mode.OTHER), colourOf(step.leg))
+                soon, Glyph(null, car = true), colourOf(step.leg))
         }
         is Step.Arrive -> {
             val away = step.focus.lastOrNull()?.let { end -> live?.distanceTo(end) }
@@ -400,6 +402,7 @@ private fun icon(glyph: Glyph, tint: Int, px: Int, round: Boolean): Bitmap = ico
                 drawCircle(ink, span * 0.42f, centre, style = Stroke(span * 0.13f))
                 drawCircle(ink, span * 0.17f, centre)
             }
+            glyph.car -> inset((size.width - span) / 2) { drawCar(ink) }
             mode == null -> inset((size.width - span) / 2) { drawWalker(ink) }
             else -> drawModeMark(mode, centre, span, ink)
         }

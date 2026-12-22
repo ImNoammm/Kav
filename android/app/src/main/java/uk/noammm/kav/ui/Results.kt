@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
@@ -64,6 +65,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -907,6 +910,14 @@ internal fun CycleGlyph(leg: Transit.Leg?, tint: Color = Ink.muted, size: androi
 @Composable
 internal fun CarGlyph(tint: Color = Ink.muted, size: androidx.compose.ui.unit.Dp = 18.dp) =
     Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = tint, modifier = Modifier.size(size))
+
+// The same car drawn on a picture (the trip notification's), over all of it.
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCar(ink: Color) {
+    val car = Icons.Rounded.DirectionsCar
+    scale(size.width / car.viewportWidth, size.height / car.viewportHeight, androidx.compose.ui.geometry.Offset.Zero) {
+        car.root.filterIsInstance<VectorPath>().forEach { drawPath(it.pathData.toPath(), ink) }
+    }
+}
 
 // Where a ride in a car lets the rider out, as its extension names it, else "Get out of the car".
 internal fun carOffWords(leg: Transit.Leg): String =
