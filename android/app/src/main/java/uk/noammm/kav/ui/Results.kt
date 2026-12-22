@@ -55,6 +55,7 @@ import uk.noammm.kav.data.LeftToday
 import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.Timetable
 import uk.noammm.kav.data.Transit
+import uk.noammm.kav.ext.ResultsButtons
 import java.util.Date
 import java.util.Locale
 import androidx.compose.material.icons.rounded.Close
@@ -192,6 +193,9 @@ fun PlanHeader(
     onRemoveStop: (Int) -> Unit = {},
     // A place of the way moved, held or by its handle: the start, the stops and the destination, counted from the start, 0.
     onMove: (from: Int, to: Int) -> Unit = { _, _ -> },
+    // An extension's round button under the swap button (ResultsButtons), shown with stops on the way too.
+    button: ResultsButtons.Look? = null,
+    onButton: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().animateContentSize(tween(260)).padding(horizontal = K.gap4, vertical = K.gap3)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
@@ -290,6 +294,7 @@ fun PlanHeader(
                     }
                 }
             }
+            if (stops.isEmpty() || button != null) Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
             if (stops.isEmpty()) {
                 // The button turns as the two ends trade places.
                 var turned by remember { mutableFloatStateOf(0f) }
@@ -303,8 +308,23 @@ fun PlanHeader(
                     )
                 }
             }
+            if (button != null) ResultsButton(button, onButton)
+            }
         }
     }
+}
+
+// An extension's round button on the results (ResultsButtons): filled in the accent while it's on.
+@Composable
+private fun ResultsButton(look: ResultsButtons.Look, onClick: () -> Unit) {
+    val icon = iconOf(look.icon) ?: return
+    if (!look.on) return KavIconButton(icon, look.label, onClick, floating = true, tint = K.text)
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).background(K.accent)
+            .semantics { contentDescription = look.label; stateDescription = T("On", "פועל") }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = null, tint = K.onAccent, modifier = Modifier.size(24.dp)) }
 }
 
 const val MAX_STOPOVERS = 3

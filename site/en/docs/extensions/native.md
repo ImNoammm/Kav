@@ -130,6 +130,7 @@ declares it too:
 | `kav.widget("next", ...)`, `kav.refreshWidget("next")` | `"api": 5`, a contribution `widget.provide` and the widget `{"id": "next", ...}` under `widgets` ([screens.md](/en/docs/extensions/screens#home-screen-widgets)) |
 | `kav.part("screen.overlay", "after", ...)` | `"api": 5` and a contribution `part.screen.overlay` ([below](#over-the-whole-screen)) |
 | `kav.capture(...)`, `kav.captureBehind(...)`, `kav.pieces()` | `"api": 5` and a contribution `screen.capture` (the same) |
+| `kav.resultsButton(...)` | `"api": 5` and a contribution `results.button` ([below](#a-round-button-on-the-results)) |
 | `kav.settings()`, `kav.onSettings(...)` | `settings` ([screens.md](/en/docs/extensions/screens)) |
 | `kav.map()`, `kav.settingsScreen(...)`, notifications, location | nothing, but say so in `adds` so riders are told |
 
@@ -185,6 +186,7 @@ class Hello : KavExtension {
 | `onAlarm(listener)` | API 5: told each of your alarms by its id (the same) |
 | `onStop(listener)` | API 5: told once when Kav stops calling your code, and why ([below](#the-crash-guard-and-safe-mode)) |
 | `pickFile(types, picked)` | API 5: Android's photo or file picker over Kav's screen; told the file chosen, or `null` (the same) |
+| `resultsButton(button)` | API 5, newer than Kav 5.5: one round button on a search's results, under the swap button ([below](#a-round-button-on-the-results)) |
 | `capture(captured)` | API 5: a picture of Kav's screen as it shows now and the boxes of its pieces, on the main thread ([below](#over-the-whole-screen)) |
 | `captureBehind(captured)` | API 5: the same, and with it the screen without its pieces (the same) |
 | `pieces()` | API 5: the boxes of Kav's screen's pieces as they are now, at once and without a picture, on the main thread; not in Kav 5.2.5 and older (the same) |
@@ -297,8 +299,9 @@ val size = ui.textSize("body")                            // sp
 val font = ui.typeface(c, 600)                            // Kav's font at a weight, for your own TextViews
 ```
 
-- Icons for `row` and `iconButton`: `back`, `star`, `heart`, `bus`, `train`, `walk`, `bike`, `clock`, `map`, `pin`, `info`, `warning`,
-  `check`, `plus`, `edit`, `delete`, `search`, `list`, `home`, `calendar`, `settings`. Another name shows none.
+- Icons for `row` and `iconButton`: `back`, `star`, `heart`, `bus`, `train`, `walk`, `bike`, `car` (newer than Kav 5.5),
+  `clock`, `map`, `pin`, `info`, `warning`, `check`, `plus`, `edit`, `delete`, `search`, `list`, `home`, `calendar`,
+  `settings`. Another name shows none.
 - Colors: `bg`, `surface`, `surfaceRaised`, `fill`, `fillStrong`, `separator`, `text`, `textSecondary`,
   `textTertiary`, `surface2`, `surface3`, `surface4`, `borderStrong`, `sunken`, `routeIdle`, `problem`, `critical`,
   `realtime`, `accent`.
@@ -733,6 +736,35 @@ paying is on, then `end` ("End trip"). The answer is the buttons to show, in ord
 one or one Kav can't read, Kav shows its own. When your buttons change (a ride kept, then paid), call
 `kav.provide("trip.notification", ...)` again: Kav posts the notification again at once. Kav 5.1 and older never ask,
 and show their own buttons.
+
+### A round button on the results
+
+```kotlin
+// manifest: "api": 5 and a contribution with capability "results.button"
+kav.resultsButton(object : Kav.ResultsButton {
+    // search: {"from", "to", "stops", "at", "way"}. null: no button on this search.
+    override fun look(search: String) = """{"icon": "car", "label": "I have a ride", "on": $haveRide}"""
+    override fun tapped(activity: Context, search: String) { openRideSheet(activity, JSONObject(search)) }
+})
+// Later, once the rider set up a ride: the button is asked again, and fills in the accent.
+haveRide = true; kav.resultsButton(button)
+```
+
+One round button on a search's results, under the button that swaps the start and the destination, the same size and
+look as it; with stops on the way, where the swap button isn't shown, it is there alone. It is one spot: of the
+extensions that set a button, the one the rider switched on last has it, and the others show none.
+
+Kav asks `look` on the main thread each time the search changes (a place, the time, a stop on the way) and when you call
+`kav.resultsButton` again, so keep it quick. Answer `{"icon", "label", "on"}`: `icon` one of Kav's icon names (as for
+`row`, `car` among them), `label` the words screen readers say for it, and `on` `true` to fill it in the accent, the way
+a setting that's on looks. `null`, or an answer with no label or an icon Kav doesn't have, shows no button on that
+search. `tapped` is told a tap, on the main thread, with the screen's `Activity` to open a sheet or a screen of yours.
+
+Both are told the search on screen: `from` and `to` each `{"name", "lat", "lon"}` (`from` is where the rider is when they
+picked no start, and `null` until Kav knows where that is; `to` is `null` until they pick one), `stops` the places on
+the way, `at` in seconds since 1970 (`0` for now) and `way` `"depart"`, `"arrive"` or `"last"`. `kav.resultsButton(null)`
+takes your button away. Riders see "Adds a button to trip results" on your extension's page. Kav 5.5 and older don't
+have it, nor `Kav.ResultsButton`: a call throws `NoClassDefFoundError` there, so catch `LinkageError`.
 
 ### Tickets
 
