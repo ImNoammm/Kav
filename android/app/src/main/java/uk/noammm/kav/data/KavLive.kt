@@ -444,7 +444,6 @@ object KavLive {
 
     // Kav's server, or the rider's own copy of it: the one at `server`.
     object Server : LiveProvider {
-        override val nearbyOnly get() = false
         override fun follow(routes: List<Int>) = parse(get("follow/" + routes.distinct().take(FOLLOW_MAX).sorted().joinToString(",")))
         override fun area(box: DoubleArray) = parseArea(get("area/" + box.joinToString(",") { String.format(java.util.Locale.US, "%.2f", it) }))
         override fun line(number: String, codes: List<Int>) = parseArea(get("line/" + URLEncoder.encode(number, "UTF-8").replace("+", "%20")))

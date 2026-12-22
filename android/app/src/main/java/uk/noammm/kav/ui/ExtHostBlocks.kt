@@ -121,7 +121,7 @@ internal fun LineBlock(model: KavModel, number: String) {
             .clickable(role = Role.Button) {
                 ExtPageNav.close(model)
                 model.rememberReturn(Tab.Lines)
-                model.scheduleLine = null; model.lineRoute = -1; model.lineFocusStop = -1
+                model.lineRoute = -1; model.lineFocusStop = -1
                 model.lineQuery = number; model.tab = Tab.Lines
             }.padding(K.gap4),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),

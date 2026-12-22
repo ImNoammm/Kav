@@ -102,11 +102,11 @@ object KavData {
 
     // {"stop", "limit"}: its next departures as its board in Kav shows them now (ui/Stations.kt boardJson). Null when
     // the timetable hasn't loaded or Kav doesn't know the stop.
-    fun departures(ctx: Context, net: Net, query: JSONObject): JSONArray? {
+    fun departures(net: Net, query: JSONObject): JSONArray? {
         val stop = stopIndex(net, query.optString("stop"))
         if (stop < 0) return null
         val limit = query.optInt("limit", 20).coerceIn(1, DEPARTURES_MOST)
-        return kotlinx.coroutines.runBlocking { uk.noammm.kav.ui.boardJson(ctx, net, stop, limit) }
+        return kotlinx.coroutines.runBlocking { uk.noammm.kav.ui.boardJson(net, stop, limit) }
     }
 
     // -- Rides into Kav's ride history --------------------------------------------------------------------------------

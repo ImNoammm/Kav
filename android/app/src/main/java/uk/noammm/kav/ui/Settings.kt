@@ -1315,15 +1315,13 @@ internal fun PlanningSource() {
                 K.realtime to T("Connected · trip planner ready", "מחובר · מתכנן המסלולים מוכן")
             answers?.planner == false -> K.problem to T("Connected, but its trip planner isn't ready yet", "מחובר, אבל מתכנן המסלולים שלו עוד לא מוכן")
             answers != null -> K.problem to T("Connected, but it doesn't plan trips", "מחובר, אבל הוא לא מתכנן מסלולים")
-            else -> K.problem to if (KavPlan.source.provider) T("Provider unavailable. Try again later.", "הספק לא זמין. נסו שוב מאוחר יותר.")
-                else T("Not reachable. Tap for details", "לא זמין. הקישו לפרטים")
+            else -> K.problem to T("Not reachable. Tap for details", "לא זמין. הקישו לפרטים")
         }
     }
 }
 
 // Where the Lines tab, a line's stops and times, and stop boards come from: the week on the phone, Kav's (built on GitHub)
-// or the rider's own server's, or a provider asked online as each opens, with the week on the phone standing in while it
-// can't be reached.
+// or the rider's own server's.
 @Composable
 internal fun TimetableSource() {
     val ctx = LocalContext.current
@@ -1338,15 +1336,11 @@ internal fun TimetableSource() {
                     "שבוע היציאות ששמור בטלפון, מלוח הזמנים של משרד התחבורה. קווים ולוחות תחנות לא שואלים אף אחד.",
                 )
                 Source.OWN -> T("The week your own server builds, kept on your phone. ", "השבוע שהשרת שלכם בונה, שמור בטלפון. ") + kavStill()
-            } + if (s.provider) T(" Without signal, Kav shows the timetable on your phone instead.", " בלי קליטה, Kav מציגה במקום זאת את לוח הזמנים שבטלפון.") else ""
+            }
         },
         Source.TIMETABLE, Schedules.source, { s -> Schedules.source = s; Prefs.setTimetableSource(ctx, s) },
         // The week on the phone asks no one until it's updated (below); the own server once it's set up.
-        server = when {
-            Schedules.source.provider -> KavLive.serverOf(Schedules.source)
-            Schedules.source == Source.OWN -> KavLive.ownServer.ifEmpty { null }
-            else -> null
-        },
+        server = if (Schedules.source == Source.OWN) KavLive.ownServer.ifEmpty { null } else null,
         // Set up above already when live locations or trip planning come from it too.
         fields = KavLive.source != Source.OWN && KavPlan.source != Source.OWN,
         note = if (Schedules.source == Source.OWN && KavLive.ownServer.isEmpty() && (KavLive.source == Source.OWN || KavPlan.source == Source.OWN)) {
@@ -1356,11 +1350,9 @@ internal fun TimetableSource() {
         val answers = c as? KavLive.Check.Answers
         when {
             c == null -> K.textTertiary to ""
-            answers != null && Schedules.source.provider -> K.realtime to T("Connected · timetable ready", "מחובר · לוח הזמנים זמין")
             answers?.timetable?.isNotEmpty() == true -> K.realtime to T("Connected · its week is built", "מחובר · השבוע שלו בנוי")
             answers != null -> K.problem to T("Connected, but its week isn't built yet", "מחובר, אבל השבוע שלו עוד לא נבנה")
-            else -> K.problem to if (Schedules.source.provider) T("Provider unavailable. Try again later.", "הספק לא זמין. נסו שוב מאוחר יותר.")
-                else T("Not reachable. Tap for details", "לא זמין. הקישו לפרטים")
+            else -> K.problem to T("Not reachable. Tap for details", "לא זמין. הקישו לפרטים")
         }
     }
 }

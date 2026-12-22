@@ -403,7 +403,6 @@ class MainActivity : ComponentActivity() {
         MapFile.keep = Prefs.keepMap(this)
         MapFile.init(this)
         uk.noammm.kav.data.Timetable.init(this)
-        uk.noammm.kav.data.Schedules.init(this)
         KavPlan.init(this)
         uk.noammm.kav.ui.StopPhotos.init(this)
         uk.noammm.kav.data.PlacePhotos.init(this)
@@ -747,31 +746,22 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     var lineRoute by mutableIntStateOf(-1)
     // The stop to open on the line shown, when it was opened from a trip.
     var lineFocusStop by mutableIntStateOf(-1)
-    // A line from the timetable's provider (Schedules) in place of the week's, the provider it came from, and the code
-    // of the stop to open on it.
-    var scheduleLine by mutableStateOf<uk.noammm.kav.data.Schedules.Line?>(null)
-    var scheduleSource by mutableStateOf(Source.KAV)
-    var scheduleStop by mutableIntStateOf(-1)
     private data class ReturnPage(
         val destination: Tab, val tab: Tab, val stationStop: Int, val lineRoute: Int,
-        val lineFocusStop: Int, val scheduleLine: uk.noammm.kav.data.Schedules.Line?,
-        val scheduleSource: Source, val scheduleStop: Int,
+        val lineFocusStop: Int,
     )
     private val returns = ArrayDeque<ReturnPage>()
     fun rememberReturn(destination: Tab) {
-        if (tab != destination) returns.addLast(ReturnPage(
-            destination, tab, stationStop, lineRoute, lineFocusStop, scheduleLine, scheduleSource, scheduleStop,
-        ))
+        if (tab != destination) returns.addLast(ReturnPage(destination, tab, stationStop, lineRoute, lineFocusStop))
     }
     private fun returnTo(destination: Tab): Boolean {
         val page = returns.lastOrNull()?.takeIf { it.destination == destination } ?: return false
         returns.removeLast()
         stationStop = page.stationStop; lineRoute = page.lineRoute; lineFocusStop = page.lineFocusStop
-        scheduleLine = page.scheduleLine; scheduleSource = page.scheduleSource; scheduleStop = page.scheduleStop
         tab = page.tab
         return true
     }
-    fun backFromLine() { if (!returnTo(Tab.Lines)) { lineRoute = -1; scheduleLine = null } }
+    fun backFromLine() { if (!returnTo(Tab.Lines)) lineRoute = -1 }
     // Whether back from the tab goes to where it was opened from (a line found from an alert, say).
     fun returnsTo(destination: Tab) = returns.lastOrNull()?.destination == destination
     fun backFromStation() { if (!returnTo(Tab.Stations)) stationStop = -1 }
@@ -797,13 +787,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     val toTop = kotlinx.coroutines.flow.MutableSharedFlow<Tab>(extraBufferCapacity = 1)
     fun goToTop(t: Tab) { toTop.tryEmit(t) }
     fun resetOpenPages() {
-        stationStop = -1; lineRoute = -1; scheduleLine = null; returns.clear()
-    }
-    fun openSchedule(line: uk.noammm.kav.data.Schedules.Line, code: Int) {
-        if (uk.noammm.kav.ui.lineTaken(this, line.number, net?.code?.indexOfFirst { it == code } ?: -1)) return
-        rememberReturn(Tab.Lines)
-        scheduleLine = line; scheduleSource = uk.noammm.kav.data.Schedules.source; scheduleStop = code
-        lineRoute = -1; tab = Tab.Lines
+        stationStop = -1; lineRoute = -1; returns.clear()
     }
 
     var stopQuery by mutableStateOf("")
@@ -1333,7 +1317,7 @@ private fun Shell(model: KavModel) {
                 model.openStation(stop)
             } else if (number != null) {
                 model.rememberReturn(Tab.Lines)
-                model.scheduleLine = null; model.lineRoute = -1; model.lineFocusStop = -1
+                model.lineRoute = -1; model.lineFocusStop = -1
                 model.lineQuery = number; model.tab = Tab.Lines
             }
             alertFrom = from

@@ -3,9 +3,6 @@ package uk.noammm.kav.data
 // Where live locations come from. KavLive asks whichever one the rider picked (Source.live) and keeps its own guards
 // round it; each provider only fetches and reads its answer.
 interface LiveProvider {
-    // Only vehicles serving stops near the place asked about, not every vehicle there.
-    val nearbyOnly: Boolean
-
     fun follow(routes: List<Int>): KavLive.Answer
     fun area(box: DoubleArray): KavLive.Area
     fun line(number: String, codes: List<Int>): KavLive.Area

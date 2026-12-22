@@ -1,6 +1,5 @@
 package uk.noammm.kav.ui
 
-import uk.noammm.kav.data.liveProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
@@ -430,7 +429,7 @@ private fun LiveScreenForSource(model: KavModel) {
     // its road; each is kept for the session.
     val nearRoutes = remember(vehicles) { vehicles.mapNotNull { KavLive.routeOf(it.arrival.vehicleId)?.takeIf { r -> r > 0 } }.distinct().take(24) }
     LaunchedEffect(nearRoutes) {
-        if (KavLive.source.liveProvider.nearbyOnly || nearRoutes.isEmpty()) return@LaunchedEffect
+        if (nearRoutes.isEmpty()) return@LaunchedEffect
         delay(1_000)
         val todo = nearRoutes.filter { KavLive.shapeNow(it).isEmpty() }
         val next = java.util.concurrent.atomic.AtomicInteger()
@@ -749,7 +748,6 @@ private fun LiveScreenForSource(model: KavModel) {
                                 },
                                 label = "liveStatus",
                             ) { (_, text) -> LiveText(text, style = K.type.caption.tabular) }
-                            if (KavLive.source.liveProvider.nearbyOnly) Text(T("Vehicles serving nearby stops", "כלי רכב המשרתים תחנות סמוכות"), style = K.type.caption, color = K.textSecondary)
                         }
                     },
                 )

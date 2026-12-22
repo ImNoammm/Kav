@@ -161,7 +161,7 @@ internal object NextBuses {
         val net = Loaded.net ?: runCatching { kotlinx.coroutines.runBlocking { loadNet(app) } }.getOrNull() ?: return null
         val stop = net.stopOfKey(key).takeIf { it >= 0 } ?: return null
         var reached = false
-        val rows = kotlinx.coroutines.runBlocking { uk.noammm.kav.ui.boardJson(app, net, stop, MOST) { reached = it } }
+        val rows = kotlinx.coroutines.runBlocking { uk.noammm.kav.ui.boardJson(net, stop, MOST) { reached = it } }
         return Got(key, net.stopName(stop), now, reached, fromBoard(rows))
     }
 

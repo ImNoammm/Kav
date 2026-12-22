@@ -151,14 +151,6 @@ fun TripDetailScreen(
         }
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    // The boards of the trip's stops asked ahead, so the one tapped opens with its provider's times: where it boards,
-    // changes and gets off first, then the stops along its rides.
-    LaunchedEffect(trip) {
-        kotlinx.coroutines.delay(1_000)
-        val rides = trip.legs.filter { it.kind == Transit.LegKind.RIDE }
-        val stops = rides.flatMap { listOf(it.fromStop, it.toStop) } + rides.flatMap { it.stops }
-        BoardsAhead.stops(ctx, stops.mapNotNull { r.stop(it)?.ministryCode() }, 16)
-    }
     // The timetable's line of this ride, at the stop it boards at.
     val openLine: (Transit.Leg, Transit.Resolved) -> Unit = { ride, res ->
         scope.launch {
@@ -168,7 +160,7 @@ fun TripDetailScreen(
             if (net == null) {
                 // The week still on its way: the line by its number on the Lines tab, which shows it arriving.
                 model.rememberReturn(uk.noammm.kav.Tab.Lines)
-                model.scheduleLine = null; model.lineRoute = -1; model.lineFocusStop = -1
+                model.lineRoute = -1; model.lineFocusStop = -1
                 model.lineQuery = number; model.tab = uk.noammm.kav.Tab.Lines
                 return@launch
             }

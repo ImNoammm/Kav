@@ -361,7 +361,7 @@ object Native {
         override fun departures(query: String?): String? {
             offMain("departures")
             val net = uk.noammm.kav.Loaded.net ?: return null
-            return KavData.departures(app, net, JSONObject(query?.ifBlank { null } ?: "{}"))?.toString()
+            return KavData.departures(net, JSONObject(query?.ifBlank { null } ?: "{}"))?.toString()
         }
 
         override fun addRides(rides: String) {

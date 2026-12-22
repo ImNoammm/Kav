@@ -2070,15 +2070,14 @@ internal fun rememberGreyRoad(ride: Transit.Leg, arrival: Transit.Arrival?, r: T
         val off = ride.shape.lastOrNull() ?: r.stop(ride.toStop)?.point
         if (whole.size < 2 || off == null) whole else splitPath(whole, off.first, off.second).first
     }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val net = uk.noammm.kav.Loaded.net
-    val stops by produceState(emptyList<Pair<Double, Double>>(), ride, road, net, uk.noammm.kav.data.Schedules.source) {
+    val stops by produceState(emptyList<Pair<Double, Double>>(), ride, road, net) {
         val number = ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }
         val from = r.stop(ride.fromStop)?.ministryCode()
         val to = r.stop(ride.toStop)?.ministryCode()
         value = if (road.size < 2 || number.isEmpty() || from == null || to == null) emptyList()
         else withContext(Dispatchers.IO) {
-            approachStops(ctx, net, number, r.line(ride.lineId)?.routeName.orEmpty(), from, to)
+            approachStops(net, number, from, to)
                 .filter { (lat, lon) -> distanceToPath(lat, lon, road) <= APPROACH_STOP_M }
         }
     }
@@ -2090,28 +2089,9 @@ internal fun greyStopDots(stops: List<Pair<Double, Double>>): List<MapDot> = sto
     listOf(MapDot(lat, lon, MapInk.bg, 5f), MapDot(lat, lon, Color.Transparent, 3f, MapInk.routeIdle, 1.6f))
 }
 
-// The stops a ride's line calls at before the rider boards, from the timetable picked in Settings: that line's way that
-// stops at the boarding stop and later where the rider gets off, its stops before the boarding one. The provider's own
-// ways (Schedules, kept for the day), found by the line's ministry name where it lists it; the week on the phone for
-// Kav's or the rider's own timetable.
-internal fun approachStops(
-    ctx: android.content.Context, net: uk.noammm.kav.data.Net?, number: String, routeName: String, from: Int, to: Int,
-): List<Pair<Double, Double>> {
-    if (uk.noammm.kav.data.Schedules.online) {
-        val lines = runCatching { uk.noammm.kav.data.Schedules.keptLines(ctx) ?: uk.noammm.kav.data.Schedules.lines(ctx) }.getOrNull()
-            ?: return emptyList()
-        // Each line asked about is a request to the provider: its ministry name, else a few of that number.
-        val asked = approachLines(lines, number, routeName)
-        for (line in asked) {
-            val ways = runCatching { uk.noammm.kav.data.Schedules.ways(line) }.getOrNull() ?: continue
-            for (w in ways) {
-                val at = w.stops.indexOfFirst { it.code == from }
-                if (at > 0 && w.stops.drop(at + 1).any { it.code == to })
-                    return w.stops.take(at).filter { it.lat.isFinite() && it.lon.isFinite() }.map { it.lat to it.lon }
-            }
-        }
-        return emptyList()
-    }
+// The stops a ride's line calls at before the rider boards, from the week on the phone: the line's trip that stops at the
+// boarding stop and later where the rider gets off, its stops before the boarding one.
+internal fun approachStops(net: uk.noammm.kav.data.Net?, number: String, from: Int, to: Int): List<Pair<Double, Double>> {
     val n = net ?: return emptyList()
     val routes = n.rShort.indices.filter { n.rShort[it] == number }.toHashSet()
     for (t in n.tripRoute.indices) {
@@ -2123,15 +2103,6 @@ internal fun approachStops(
             return (first until board).map { k -> n.stStop[k].let { n.lat[it] to n.lon[it] } }
     }
     return emptyList()
-}
-
-private const val APPROACH_LINES_ASKED = 2
-
-internal fun approachLines(
-    lines: List<uk.noammm.kav.data.Schedules.Line>, number: String, routeName: String,
-): List<uk.noammm.kav.data.Schedules.Line> {
-    val same = lines.filter { it.number == number }
-    return same.filter { routeName.isNotEmpty() && routeName in it.names }.ifEmpty { same.take(APPROACH_LINES_ASKED) }
 }
 
 // The stretch of a line's road from its bus to the rider's stop, lit while waiting. None when the
