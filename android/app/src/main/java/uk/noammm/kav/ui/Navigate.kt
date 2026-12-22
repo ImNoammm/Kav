@@ -348,12 +348,17 @@ internal fun tripArrival(
     return if (later == 0L) planned else maxOf(planned, trip.arr + later)
 }
 
-// When the trip gets there now, as the top bar shows it: from the bus ridden, else from the bus waited for next.
+// When the trip gets there now, as the top bar shows it: from the bus ridden, else from the bus waited for next, and on
+// the walk that ends it from what is left of that walk, whichever bus brought the rider there.
 internal fun liveArrival(
     trip: Transit.Itinerary, steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>,
     fix: Fix?, now: Long, gone: Long = 0,
 ): Long {
-    val riding = (steps.getOrNull(current) as? Step.Ride)
+    val here = fix?.takeIf { it.isFresh(now) }
+    val step = steps.getOrNull(current)
+    if (here != null && step is Step.Walk && steps.drop(current + 1).all { it is Step.Arrive }) return walkEnds(step.leg, here, now)
+    if (here != null && step is Step.Arrive && step.focus.lastOrNull()?.let { here.distanceTo(it) < THERE_M } == true) return now
+    val riding = (step as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
     // The ride walked to or waited for next, before any ride: its wait card's bus is the one taken.
     val waiting = if (riding != null) null else steps.drop(current.coerceAtLeast(0))
@@ -363,9 +368,12 @@ internal fun liveArrival(
         waiting?.let { Transit.boardingOptions(it.ride, it.wait) }.orEmpty(), gone,
         waiting?.let { w -> trip.legs.drop(w.legIndex + 1).filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep } } ?: 0L)
     // Not set out yet, it goes with the time to leave.
-    return if (steps.getOrNull(current) !is Step.Start) arrive
+    return if (step !is Step.Start) arrive
     else maxOf(arrive, tripEndAt(trip, r, laterThanPlanned(trip, r, chosen, now)))
 }
+
+// This near its end, the trip is there (as onStep() has it).
+private const val THERE_M = 40.0
 
 // Waiting for a bus over a minute past its time with nothing saying it's still coming (its own live time at the stop,
 // as busGone() reads it), the wait card has left it for the next one it shows, of any line it offers, as the missed
