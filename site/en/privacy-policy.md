@@ -26,6 +26,7 @@ When you pick Kav for live buses, planning or timetables, the app asks Kav's ser
 - trips between the start and end you plan: the time, the stops on the way, the kinds of transport and your trip settings
   (your walking pace, say, or only lines marked wheelchair accessible);
 - how late the lines you look at usually run, and the roads they take;
+- the places and times an extension you turned on asks Kav to plan from, or how long to drive between;
 - the English of a line alert your phone got in Hebrew;
 - the server's status.
 
