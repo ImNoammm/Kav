@@ -1069,7 +1069,10 @@ public interface Kav {
      *  5.5 and older ignore stops). Answers {"routes": [...]}, each route as route rules get it with a "ref" Kav keeps
      *  it by for 15 minutes (for "results.add" and switchTrip); no routes when it found none; null when the planner can't
      *  be reached. It asks the network: never on the main thread,
-     *  where it throws. A query that isn't right throws. */
+     *  where it throws. A query that isn't right throws. Newer than Kav 5.5, "starts" in place of "from" plans from
+     *  several places at once: 1 to 8, each {"from": [lat, lon], "at"} (the soonest the rider can set out from it), way
+     *  "d", "a" or "l" (the last way there that night), no stops; the answer has each place's best route, with "start"
+     *  its index in starts. */
     default String plan(String query) { return null; }
 
     /** API 5. The trip under way goes on with a route plan() gave, from where one of its rides ends, as Kav's own New
@@ -2078,6 +2081,15 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
   `ref` for 15 minutes (the last 60 of yours), for `results.add` and `kav.switchTrip`; another extension's `ref` is
   unknown to you. No routes when the planner found none, `null` when it can't be reached. A query that isn't right
   throws.
+- **From several places at once** (newer than Kav 5.5), for an extension that plans with a car (a ride from a
+  friend, park and ride): `starts` in place of `from`, 1 to 8 places, each `{"from": [lat, lon], "at"}`, `at` the
+  soonest the rider can set out from it, in seconds since 1970. `way` is `"d"`, `"a"` or `"l"` (the last way there that
+  night); with `"a"` and `"l"`, the query's own `at` is the time to get there by. No `stops`. Kav's server plans from
+  every place in one turn, as one trip, and the answer has the best route on from each, as Kav's list would put first,
+  leaving its place no sooner than its `at`, with `"start"` its place's index in `starts`; a place with none has no
+  route. Much lighter on Kav's server than a `kav.plan` for each place, which would soon be answered busy. `null` when
+  the server can't be reached or is from before it (a rider's own server not yet updated). **Kav 5.5 and older** take
+  no `starts` and throw, as for a query without `from`.
 
 **`results.add`: your routes first in Kav's results.** Once Kav's own planner has answered a search and its routes
 are on screen, Kav asks each extension that provides `results.add`, with a contribution of that capability. Its

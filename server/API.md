@@ -92,6 +92,7 @@ All under `/live/v1/`, all `GET` unless said, all JSON.
 | `late/<route>,<route>,...` | How late those routes usually run against the timetable, up to 16 at once |
 | `plan/...` | Trip routes: see [Plan](#plan) |
 | `busy/<route>,<route>,...` | How busy those routes usually are at each hour of the week, from Rav-Kav taps, up to 16 at once |
+| `from/...` | The best route on from each of several places: see [From several places](#from-several-places) |
 | `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz` | The week's timetable the app downloads |
 | `alerts/he`, `alerts/en` | Israel's line alerts with every notice, in Hebrew or English: see [alerts](#alerts) |
 | `translate` (`POST`) | Notices the phone got from Google, in English: see [translate](#translate) |
@@ -344,6 +345,22 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
 - **`agencies`**: the operators' names, by agency id.
 - **`errors`**: OpenTripPlanner's routing error codes (`NO_TRANSIT_CONNECTION`, `OUTSIDE_SERVICE_PERIOD`, ...). Empty when
   there are none.
+
+## From several places
+
+```
+GET /live/v1/from/<lat>,<lon>,<unix seconds>[;<lat>,<lon>,<unix seconds>...]/<to lat>,<to lon>/<unix seconds><way>[/<modes>][/as/<settings>]
+```
+
+For an extension that plans with a car (a ride from a friend, park and ride; Kav.plan's `starts`): up to 8 places,
+each with the soonest the rider can set out from it, and one destination. `<way>`: `d` leave from each place at its
+own time (the path's time isn't used), `a` arrive by the time, `l` the last way there that night. `<modes>` and `as`
+as for [Plan](#plan). Planned in one trip's turn, a planner question for each place, at most four at once.
+
+`{"from": [<answer>, null, ...]}`, one for each place in order: a [Plan](#plan) answer with that place's best route,
+the one Kav's list would put first (a sixth of the wait for its first line's next bus added), leaving the place no
+sooner than its time, or `null` where there is none. Only routes that ride. 400 for a place outside the timetable's
+area, 404 on a server with no planner of its own, 503 `busy` as for a trip.
 
 ## Trip links
 

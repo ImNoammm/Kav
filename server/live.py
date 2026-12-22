@@ -4327,6 +4327,14 @@ FOLLOW = re.compile(r"^/live/v1/follow/([0-9]{1,9}(?:,[0-9]{1,9}){0,%d})$" % (MA
 PLAN = re.compile(r"^/live/v1/plan/(\d\d\.\d{1,6}),(\d\d\.\d{1,6}),(\d\d\.\d{1,6}),(\d\d\.\d{1,6})/(\d{10})([adnl])"
                   r"(?:/([0-7](?:,[0-7]){0,7}))?(?:/via/(\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?(?:;\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?){0,2}))?"
                   r"(?:/as/([0-9A-Za-z]{1,8}))?$")
+# A trip from several places at once (planned_from()): up to FROM_MOST, each asked of the planner on its own, at most
+# FROM_PARTS at once, in one trip's turn.
+FROM_MOST, FROM_PARTS = 8, 4
+# From several places: "<lat>,<lon>,<unix seconds>" each (the soonest the rider can set out from it), ";" between them;
+# then where to, and the time and way as a plan's path has them (way d, a or l).
+FROM_PLACE = r"\d\d\.\d{1,6},\d\d\.\d{1,6},\d{10}"
+PLAN_FROM = re.compile(r"^/live/v1/from/(%s(?:;%s){0,%d})/(\d\d\.\d{1,6}),(\d\d\.\d{1,6})/(\d{10})([dal])"
+                       r"(?:/([0-7](?:,[0-7]){0,7}))?(?:/as/([0-9A-Za-z]{1,8}))?$" % (FROM_PLACE, FROM_PLACE, FROM_MOST - 1))
 MODES = {0: "TRAM", 1: "SUBWAY", 2: "RAIL", 3: "BUS", 4: "FERRY", 5: "CABLE_CAR", 6: "GONDOLA", 7: "FUNICULAR"}
 BIKES_ON = (0, 2)  # light rail and trains, which take a bike along
 # The answer's sections by the app's ids: the routes list, the timetable card, walking or cycling all the way, transit
@@ -7376,6 +7384,60 @@ def on_kavs_times(found, when, lines, ask, stops=None):
     return out
 
 
+def planned_from(starts, to, when, way, modes, until, ask=None):
+    """The best route on from each of several places to one destination, as an extension that plans with a car asks
+    (a ride from a friend, park and ride): {"from": [a plan's answer (API.md) with that place's one route, or None
+    where there is none, ...]}, one for each place in order. Leaving at a time (way d), each is looked for from the
+    soonest the rider can set out from its place; arriving by when (a, or l for the last way there that night), each is
+    the latest that gets there in time and leaves its place no sooner than the rider can set out from it. Of a place's
+    routes, the one Kav's list would put first (route_cost()), with a sixth of the wait for its first line's next bus
+    added, so a bus every ten minutes goes before one an hour that fits too."""
+    ask = ask or ask_planner
+    arrive = way in "al"
+    by = last_way(when) if way == "l" else when
+    window = LAST_WINDOW if way == "l" else ARRIVE_WINDOW if arrive else None
+    twins_at(to)
+    ends = (None, station_at(to))
+    me = rider()
+
+    def cost(it, ready, lines):
+        c = route_cost(it, by if arrive else ready, lines, arrive)
+        first = next((l for l in it["legs"] if l["k"] == "r"), None)
+        if first is not None:
+            gap = min([n[0] - first["dep"] for n in first.get("next") or [] if n[0] > first["dep"]], default=7200)
+            c += min(gap, 7200) / 60 / 6
+        return c
+
+    def one(start):
+        lat, lon, ready = start
+        left = until - time.time()
+        if left < 1:
+            return None
+        stops, lines, agencies = {}, {}, {}
+        try:
+            doc = ask(plan_variables((lat, lon), to, by if arrive else ready, arrive, modes, "main", (), window, at=ends), left)
+        except Exception as e:
+            log("planner failed from a place:", repr(e))
+            return None
+        found = [i for i in itineraries(doc, stops, lines, agencies) if i["rides"] and i["dep"] >= ready - 60
+                 and (not arrive or i["arr"] <= by)]
+        found = [i for i in found if walks_ok(i)] or found
+        if not found:
+            return None
+        best = min(found, key=lambda i: cost(i, ready, lines))
+        alternatives([best], stops, lines, agencies, ask_graphql, None, until)
+        used_stops = {s for l in best["legs"] if l["k"] == "r" for leg in [l] + l.get("alts", []) for s in leg["stops"]}
+        used_lines = {leg["line"] for l in best["legs"] if l["k"] == "r" for leg in [l] + l.get("alts", [])}
+        return {"it": [{"dep": best["dep"], "arr": best["arr"], "tags": best.get("tags", []), "legs": best["legs"],
+                        **fare_field(best, lines, stops)}],
+                "stops": {k: v for k, v in stops.items() if k in used_stops},
+                "lines": {k: v for k, v in lines.items() if k in used_lines},
+                "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines}, "errors": []}
+
+    with ThreadPoolExecutor(FROM_PARTS) as asking:
+        return {"from": list(asking.map(lambda s: as_rider(me, one, s), starts))}
+
+
 def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again=None, last=None, morning=None,
                 earlier=None, reluctant=None, wider=None, official=None, direct=None, weighed=None, rested=None, off=None,
                 now=None, until=None, soonest=None, further=None):
@@ -9255,6 +9317,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.late(late.group(1).split(","))
         if (busy := BUSY_PATH.match(path)) is not None:
             return self.busy(busy.group(1).split(","))
+        if (trip := PLAN_FROM.match(path)) is not None:
+            return self.from_in_turn(trip)
         if (trip := PLAN.match(path)) is not None:
             return self.in_turn(trip)
         if (bundle := BUNDLE_FILE.match(path)) is not None:
@@ -9375,6 +9439,28 @@ class Handler(BaseHTTPRequestHandler):
     def plan(self, asked):
         """planned() for the rider's settings, its path's last part (asked_as())."""
         as_rider(asked_as(asked.group(9)), Handler.planned, self, asked)
+
+    def from_in_turn(self, asked):
+        """plan_from() in a trip's turn, as in_turn() has it for a trip."""
+        self.came = time.time()
+        if not planning.acquire(timeout=PLAN_QUEUE):
+            return self.answer(503, {"error": "busy"})
+        try:
+            self.plan_from(asked)
+        finally:
+            planning.release()
+
+    def plan_from(self, asked):
+        """planned_from() for the rider's settings."""
+        if not OTP_URL:
+            return self.answer(404, {"error": "no planner here"})
+        places, tlat, tlon, when, way, modes, letters = asked.groups()
+        starts = [(float(a), float(b), int(c)) for a, b, c in (p.split(",") for p in places.split(";"))]
+        to = (float(tlat), float(tlon))
+        if not all(inside(*p) for p in [s[:2] for s in starts] + [to]):
+            return self.answer(400, {"error": "outside the timetable's area"})
+        allowed = [int(m) for m in modes.split(",")] if modes else []
+        self.answer(200, as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY))
 
     def planned(self, asked):
         """Routes from one place to another, planned here on the ministry's timetable."""

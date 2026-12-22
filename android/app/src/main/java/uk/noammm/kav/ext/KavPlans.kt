@@ -58,15 +58,22 @@ object KavPlans {
 
     internal fun forget() = kept.clear()
 
+    // starts: several places to plan from at once, each with the soonest the rider can set out from it, in place of from.
     class Query(
         val from: Pair<Double, Double>, val to: Pair<Double, Double>, val atS: Long, val way: Char, val settings: PlanSettings,
-        val modes: List<Int>, val stops: List<Transit.Place> = emptyList(),
+        val modes: List<Int>, val stops: List<Transit.Place> = emptyList(), val starts: List<Triple<Double, Double, Long>> = emptyList(),
     )
+
+    // The most places a query's starts may have.
+    const val STARTS_MOST = 8
 
     // Its query: {"from": [lat, lon], "to": [lat, lon], "at", "way", "settings", "modes", "stops"}, stops the stops on the
     // way, each {"name", "lat", "lon", "stay"}: stay the minutes there, 0 to 60, 0 to pass by. A query that isn't right
     // throws.
+    // Or, with "starts" in place of "from", several places at once: each {"from": [lat, lon], "at"}, at the soonest the
+    // rider can set out from it, 1 to STARTS_MOST of them; way "d", "a" or "l" (the last way there that night); no stops.
     internal fun query(o: JSONObject): Query {
+        if (o.has("starts")) return startsQuery(o)
         fun place(name: String): Pair<Double, Double> {
             val a = o.optJSONArray(name) ?: throw IllegalArgumentException("$name is [lat, lon]")
             val p = a.optDouble(0) to a.optDouble(1)
@@ -91,6 +98,34 @@ object KavPlans {
         }.orEmpty()
         return Query(place("from"), place("to"), o.optLong("at", 0).coerceAtLeast(0), way[0],
             letters?.let(PlanSettings::of) ?: KavPlan.settings, modes, stops)
+    }
+
+    private fun startsQuery(o: JSONObject): Query {
+        fun point(a: JSONArray?, name: String): Pair<Double, Double> {
+            val p = a?.let { it.optDouble(0) to it.optDouble(1) }
+            require(p != null && p.first in -90.0..90.0 && p.second in -180.0..180.0) { "$name is [lat, lon]" }
+            return p
+        }
+        val a = o.optJSONArray("starts") ?: throw IllegalArgumentException("starts is a list")
+        require(a.length() in 1..STARTS_MOST) { "starts has 1 to $STARTS_MOST" }
+        require(!o.has("from")) { "starts or from, not both" }
+        require(o.isNull("stops") || (o.optJSONArray("stops")?.length() ?: 0) == 0) { "starts has no stops on the way" }
+        val starts = (0 until a.length()).map { i ->
+            val s = a.optJSONObject(i) ?: throw IllegalArgumentException("each start is {\"from\": [lat, lon], \"at\"}")
+            val p = point(s.optJSONArray("from"), "a start's from")
+            val at = s.optLong("at", 0)
+            require(at > 0) { "a start's at is seconds since 1970" }
+            Triple(p.first, p.second, at)
+        }
+        val way = o.optString("way", "d").ifEmpty { "d" }
+        require(way == "d" || way == "a" || way == "l") { "way is \"d\", \"a\" or \"l\"" }
+        val atS = o.optLong("at", 0)
+        require(way == "d" || atS > 0) { "at is the time to get there by" }
+        val modes = o.optJSONArray("modes")?.let { m -> (0 until m.length()).map { m.getInt(it) } } ?: ALL_MODES
+        val letters = o.optString("settings").takeIf { it.isNotEmpty() }
+        return Query(starts[0].first to starts[0].second, point(o.optJSONArray("to"), "to"),
+            if (way == "d") starts.minOf { it.third } else atS, way[0], letters?.let(PlanSettings::of) ?: KavPlan.settings, modes,
+            starts = starts)
     }
 
     // A query's stops on the way as JSON, as Kav.plan takes them.
@@ -135,6 +170,7 @@ object KavPlans {
     // Kav.plan: null when Kav's planner can't be reached; no routes when it found none.
     fun plan(identity: String, q: Query): JSONObject? {
         val at = KavPlan.plannerOf(KavPlan.source) ?: return null
+        if (q.starts.isNotEmpty()) return planFrom(identity, q, at)
         val planned = try {
             KavPlan.plan(q.from, q.to, q.atS * 1000, if (q.way == 'a') Transit.TIME_ARRIVAL else Transit.TIME_DEPARTURE, q.modes, false,
                 q.stops, at, q.settings)
@@ -146,6 +182,26 @@ object KavPlans {
             return null
         }
         return answer(identity, planned.plan.laidOut().filterNot(planned.plan::isTaxiCard), planned.resolved, System.currentTimeMillis() / 1000, q.stops)
+    }
+
+    // From several places at once: each place's best route, with "start" its place's index in starts. A place with none
+    // has no route. null when the server can't be reached, or is from before it.
+    private fun planFrom(identity: String, q: Query, at: String): JSONObject? {
+        val planned = try {
+            KavPlan.planFrom(q.starts, q.to, q.atS, q.way, q.modes, at, q.settings)
+        } catch (e: java.io.IOException) {
+            return null
+        } catch (e: org.json.JSONException) {
+            return null
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        val now = System.currentTimeMillis() / 1000
+        return JSONObject().put("routes", JSONArray(planned.flatMapIndexed { i, p ->
+            p?.plan?.laidOut()?.filterNot(p.plan::isTaxiCard).orEmpty().take(1).map { route ->
+                Pipeline.routeJson(route, p!!.resolved).put("ref", keep(identity, route, p.resolved, now)).put("start", i)
+            }
+        }))
     }
 
     internal fun answer(identity: String, routes: List<Transit.Itinerary>, r: Transit.Resolved, now: Long, stops: List<Transit.Place> = emptyList()): JSONObject =
