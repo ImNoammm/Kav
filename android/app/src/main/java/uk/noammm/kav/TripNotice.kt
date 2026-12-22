@@ -24,7 +24,6 @@ import uk.noammm.kav.ui.aboard
 import uk.noammm.kav.ui.RideAlong
 import uk.noammm.kav.ui.WalkAlong
 import uk.noammm.kav.ui.boardingChoice
-import uk.noammm.kav.ui.buildSteps
 import uk.noammm.kav.ui.chosenLegs
 import uk.noammm.kav.ui.clockFormat
 import uk.noammm.kav.ui.distanceLabel

@@ -8,7 +8,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uk.noammm.kav.ext.Extensions
 import uk.noammm.kav.ext.Kind
-import uk.noammm.kav.ext.Names
 import uk.noammm.kav.ext.Namespace
 import uk.noammm.kav.ext.PlanChecks
 import uk.noammm.kav.ext.RefTable

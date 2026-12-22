@@ -1,6 +1,5 @@
 package uk.noammm.kav.ui
 
-import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.*
@@ -42,7 +41,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import uk.noammm.kav.hasLocationPermission
 import uk.noammm.kav.requestLocationOnce
 import uk.noammm.kav.data.Transit

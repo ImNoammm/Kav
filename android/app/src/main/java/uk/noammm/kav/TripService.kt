@@ -21,7 +21,6 @@ import androidx.core.app.ServiceCompat
 import uk.noammm.kav.data.JourneyFile
 import uk.noammm.kav.ui.Fix
 import uk.noammm.kav.ui.T
-import uk.noammm.kav.ui.buildSteps
 import uk.noammm.kav.ui.journeyProgress
 import uk.noammm.kav.ui.arrivedAtEnd
 import uk.noammm.kav.ui.ARRIVED_END_S

@@ -43,7 +43,6 @@ import uk.noammm.kav.data.RailTrip
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.departureOf
 import uk.noammm.kav.data.shownName
-import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

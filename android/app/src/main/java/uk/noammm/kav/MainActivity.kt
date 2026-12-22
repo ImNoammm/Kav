@@ -51,13 +51,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.location.LocationRequestCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -85,7 +83,6 @@ import uk.noammm.kav.data.GoogleMaps
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.TripLink
 import uk.noammm.kav.data.Net
-import uk.noammm.kav.data.RecentRoutes
 import uk.noammm.kav.data.Source
 import uk.noammm.kav.data.Sources
 import uk.noammm.kav.data.StopNames

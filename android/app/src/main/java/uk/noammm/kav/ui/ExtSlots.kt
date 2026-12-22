@@ -1,27 +1,14 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.ext.ExtApp
-import uk.noammm.kav.ext.ExtUses
-import uk.noammm.kav.ext.Hub
-import uk.noammm.kav.ext.Registry
 import uk.noammm.kav.ext.SafeMode
 import uk.noammm.kav.ext.Slots
 
