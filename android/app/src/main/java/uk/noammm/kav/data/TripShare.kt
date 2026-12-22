@@ -129,7 +129,7 @@ internal object TripShare {
         val o = JSONObject(String(bytes, Charsets.UTF_8))
         require(o.getInt("v") == 1 && o.getJSONArray("trips").length() == 1)
         val saved = checkNotNull(JourneyFile.routes(o))
-        require(saved.routes.single().legs.isNotEmpty())
+        require(saved.routes.single().legs.isNotEmpty() && JourneyFile.real(saved.routes.single()))
         KavPlan.Planned(Transit.Plan(saved.routes), saved.resolved)
     }.getOrNull()
 }

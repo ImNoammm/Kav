@@ -143,6 +143,18 @@ object JourneyFile {
         ).takeIf { it.routes.isNotEmpty() }
     } catch (e: Exception) { null }
 
+    // Whether a trip from outside this phone (a shared link, a backup) has only times and places there are. Kav makes
+    // none other, and one made up to have them would close Kav wherever it's shown.
+    internal fun real(t: Transit.Itinerary): Boolean {
+        fun time(s: Long) = s in 0..4_102_444_800L
+        fun at(p: Pair<Double, Double>) = p.first in -90.0..90.0 && p.second in -180.0..180.0
+        fun leg(l: Transit.Leg): Boolean = time(l.dep) && time(l.arr) &&
+            l.nextDeps.all { time(it.staticUtc) && time(it.rtUtc) && time(it.statisticalUtc) } &&
+            (l.shape + listOfNotNull(l.taxiPickup, l.taxiDropoff) + l.turns.map { it.lat to it.lon }).all(::at) &&
+            l.visit.let { it == null || time(it.from) && time(it.until) } && l.alternatives.all(::leg)
+        return time(t.dep) && time(t.arr) && t.legs.all(::leg)
+    }
+
     private fun json(t: Transit.Itinerary): JSONObject = JSONObject()
         .put("guid", t.guid).put("group", t.group)
         .put("legs", JSONArray().apply { t.legs.forEach { put(json(it)) } })

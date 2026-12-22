@@ -93,7 +93,8 @@ object SavedTrips {
         dir.listFiles()?.forEach { it.delete() }
         val ids = ArrayList<Long>()
         for (i in 0 until trips.length()) {
-            val journey = runCatching { JourneyFile.parse(JSONObject(trips.optString(i))) }.getOrNull()?.first ?: continue
+            val journey = runCatching { JourneyFile.parse(JSONObject(trips.optString(i))) }.getOrNull()?.first
+                ?.takeIf { JourneyFile.real(it.trip) } ?: continue
             val id = now - i
             if (save(dir, Entry(id, journey))) ids.add(id)
         }
