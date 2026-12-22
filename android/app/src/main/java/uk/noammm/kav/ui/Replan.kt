@@ -531,6 +531,20 @@ internal fun missedChangeNext(step: Step.Ride, r: Transit.Resolved, now: Long, a
     return minsLeft(next.timeUtc - taken.timeUtc)
 }
 
+// Before setting out: how long after the bus the rider changes to the next one leaves, by the leg changed to, where that
+// is a long wait (LONG_MISS_MIN). By the plan's own times, which the page opens with. later: the trip's times when it
+// leaves on a later bus than the plan's.
+internal fun longMissedChanges(trip: Transit.Itinerary, r: Transit.Resolved, now: Long, later: Later? = null): Map<Int, Long> {
+    val planned = Transit.Resolved(r.lines, r.stops, r.routeTypes)
+    return buildSteps(trip, "", "").filterIsInstance<Step.Ride>().mapNotNull { step ->
+        val wait = missedChangeNext(step, planned, now, step.ride.arr + (later?.arr(step.legIndex) ?: 0L))
+        if (wait != null && wait > LONG_MISS_MIN) step.change!!.legIndex to wait else null
+    }.toMap()
+}
+
+// Three of four buses are followed by their line's next one within this, so a longer wait is one to know of.
+private const val LONG_MISS_MIN = 30L
+
 // The trip on a new route from where the failure says to where it ends, through the stops on the way not passed yet:
 // the planner's first route, after the legs it keeps; and the step the trip is on then. Null when no planner answers or
 // none is found. Network: call it off the main thread.

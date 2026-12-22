@@ -446,6 +446,12 @@ private fun Timeline(
 ) {
     val shaped = trip.legs.filter { it.shape.size >= 2 && it.kind != Transit.LegKind.WALK }
     val fares = remember(trip) { rideFares(trip) }
+    // What missing a change costs, for a rider still to set out: on the way, the ride's card says it.
+    val missed = remember(trip, r.lines, later, left) {
+        if (left) emptyMap<Int, Long>() else longMissedChanges(trip, r, System.currentTimeMillis() / 1000, later)
+    }
+    fun missedNote(ride: Int) = missed[ride]?.let { durMinutes(it.toInt()).replace(' ', '\u00A0') }
+        ?.let { T("Next one is $it later", "היציאה הבאה $it אחריה") }
     val tints = routeTints(shaped, r)
     fun tintOf(l: Transit.Leg) = tints.getOrNull(shaped.indexOf(l)) ?: K.route
     val walk = Seg(K.dim, walk = true)
@@ -523,6 +529,7 @@ private fun Timeline(
                                 platform = r.platform(l, wait),
                                 stopId = l.fromStop,
                                 streetView = (board?.point ?: l.shape.firstOrNull())?.let { lookAt(it, l, r, board) },
+                                note = missedNote(i),
                             )
                             Spacer(Modifier.height(K.gap2))
                             KavPart("trip.ride", l, { leg(trip, r, i) }) { BoardCard(l, wait, r, onTrack, onReport, asked, left) { RideSummary(l, r, fares[i]) { leg(trip, r, i) } } }
@@ -544,7 +551,7 @@ private fun Timeline(
                                 platform = r.platform(next, nextWait),
                                 stopId = l.toStop,
                                 streetView = alight?.point?.let { lookAt(it, l, r, alight) },
-                                note = T("Change here · you arrive $arrive", "החלפה כאן · מגיעים ב-$arrive"),
+                                note = listOfNotNull(T("Change here · you arrive $arrive", "החלפה כאן · מגיעים ב-$arrive"), missedNote(n)).joinToString("\n"),
                             )
                             change?.let {
                                 Spacer(Modifier.height(K.gap2))
