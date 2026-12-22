@@ -1121,6 +1121,7 @@ fun DirectionsOnline(model: KavModel) {
                         KavPartRow("results.empty", reason, { emptyArgs(reason) }, listMotion().padding(K.gap4)) { m ->
                         NoteCard(
                             if (raw.isEmpty() && daysOff != null) daysOff.note
+                            else if (raw.isEmpty() && settings.marked) noMarkedRoutes()
                             else if (raw.isEmpty()) T("No routes found for this trip.", "לא נמצאו מסלולים לנסיעה הזו.")
                             else T("Every route found is switched off in your filters.", "כל המסלולים שנמצאו הוסתרו על ידי המסננים שלכם."),
                             m,
@@ -1141,6 +1142,7 @@ fun DirectionsOnline(model: KavModel) {
                     if (raw.none { t -> t.legs.any { it.kind == Transit.LegKind.RIDE } }) item(key = "no-transit") {
                         NoteCard(
                             if (daysOff != null) daysOff.note
+                            else if (settings.marked) noMarkedRoutes()
                             else T("No public transport found for this time.", "לא נמצאה תחבורה ציבורית לשעה הזו."),
                             listMotion().padding(horizontal = K.gap4, vertical = K.gap2),
                         )
@@ -1511,3 +1513,9 @@ private fun PlanFailed(
         other?.let { (label, go) -> KavButton(label, go, Modifier.padding(top = K.gap2), style = ButtonStyle.Plain) }
     }
 }
+
+// Nothing found for a rider who takes only lines marked wheelchair accessible (PlanSettings.marked).
+private fun noMarkedRoutes() = T(
+    "No routes found with only lines marked wheelchair accessible.",
+    "לא נמצאו מסלולים שכל הקווים בהם מסומנים כנגישים לכיסא גלגלים.",
+)
