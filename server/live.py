@@ -8709,6 +8709,9 @@ def kind_name(route_type, he):
     return names.get(route_type, ("Other", "אחר"))[he]
 
 
+TRIP_MOST = 50  # a shared trip's parts looked at for its words, and a ride's trips and other lines
+
+
 def trip_said(trip, now=None):
     """A shared trip in words for a chat's preview of its link, in its page's language and as the card in Kav's Share
     sheet says it: from where to where, then when it leaves (with the day, where that isn't today) and gets there, and
@@ -8724,11 +8727,13 @@ def trip_said(trip, now=None):
         lines, types = saved.get("lines") or {}, saved.get("types") or {}
         leave, arrive = (datetime.datetime.fromtimestamp(int(journey[k]), ISRAEL) for k in ("dep", "arr"))
         rides = []
-        for leg in journey.get("legs") or []:
+        # No trip has near this many parts, nor a ride this many choices: one made up to have thousands would hold the
+        # server up for minutes.
+        for leg in (journey.get("legs") or [])[:TRIP_MOST]:
             if leg.get("kind") != "RIDE":
                 continue
-            options = leg.get("alts") or [leg]
-            choices = [o.get("line") for o in sorted(options, key=lambda o: o.get("dep") or 0)] + list(leg.get("altLines") or [])
+            options = (leg.get("alts") or [leg])[:TRIP_MOST]
+            choices = [o.get("line") for o in sorted(options, key=lambda o: o.get("dep") or 0)] + (leg.get("altLines") or [])[:TRIP_MOST]
             labels = []
             for line in dict.fromkeys(choices):
                 label = next((o.get("name") for o in options if o.get("line") == line and o.get("name")), None) or \
