@@ -10,11 +10,11 @@ package uk.noammm.kav.ext
 //
 // Each later kind or use is added here with a key, and gets explanations with no other change.
 object ExtUses {
-    enum class What { KIND, SEES_SEARCHES, CHANGES_RESULTS, KEEPS_DATA, PERMISSIONS, SCREENS, TAB, HOME, LOOK, SLOT_HOME, SLOT_RESULTS, SLOT_TRIP, SLOT_STOP, WIDGETS, NATIVE, ADDS, ACTIONS, PARTS, HOOKS, SEES_SCREEN }
+    enum class What { KIND, SEES_SEARCHES, CHANGES_RESULTS, KEEPS_DATA, PERMISSIONS, SCREENS, TAB, HOME, LOOK, SLOT_HOME, SLOT_RESULTS, SLOT_TRIP, SLOT_STOP, WIDGETS, NATIVE, ADDS, ACTIONS, PARTS, HOOKS, SEES_SCREEN, LANGUAGE }
 
     // key: what an explanation names it by. detail: the kind's capability, what it changes (as capabilities) or the
-    // permissions. note: the publisher's explanation (English, Hebrew), when it gave one.
-    class Line(val key: String, val what: What, val detail: List<String>, val note: Pair<String, String>?)
+    // permissions. note: the publisher's explanation, when it gave one.
+    class Line(val key: String, val what: What, val detail: List<String>, val note: Texts?)
 
     // The kinds Kav runs today, in the order they're listed.
     val KINDS = listOf(Capabilities.PLAN, Capabilities.BOARD, StopPhotoHook.CAPABILITY, TripButtons.CAPABILITY, ResultsButtons.CAPABILITY, KavPlans.ADD, TripAccess.HISTORY, TripAccess.FOLLOW, Pipeline.WALK, Pipeline.TRANSFER, Pipeline.FILTER, Pipeline.RANK, Pipeline.ANNOTATE)
@@ -25,9 +25,9 @@ object ExtUses {
     val CHANGES = listOf(Pipeline.WALK, Pipeline.TRANSFER, Pipeline.FILTER, Pipeline.RANK, Pipeline.ANNOTATE)
     // Every key an explanation can name, for the developer kit: a kind's capability, or one of these.
     val KEYS = KINDS + listOf("searches", "results", "data", "native", "permissions", "actions", "parts", MethodHooks.CAPABILITY, ScreenPieces.CAPABILITY) + SCREEN_KEYS + Manifest.ADDS
-    // Its own screens, a page the rider can pin as a tab, a Home body, a theme and home screen widgets (ext/Pages.kt,
-    // ext/Looks.kt, ext/Widgets.kt).
-    private val SCREEN_KEYS get() = listOf(PageSpecs.PAGE, "tab", PageSpecs.HOME, Looks.CAPABILITY, Widgets.CAPABILITY) + Slots.CAPABILITIES
+    // Its own screens, a page the rider can pin as a tab, a Home body, a theme, a language and home screen widgets
+    // (ext/Pages.kt, ext/Looks.kt, ext/Languages.kt, ext/Widgets.kt).
+    private val SCREEN_KEYS get() = listOf(PageSpecs.PAGE, "tab", PageSpecs.HOME, Looks.CAPABILITY, Languages.KIND, Widgets.CAPABILITY) + Slots.CAPABILITIES
 
     fun of(m: Manifest): List<Line> {
         val caps = m.contributions.map { it.capability }.toSet()
@@ -39,6 +39,7 @@ object ExtUses {
             if (screens?.tabs?.isNotEmpty() == true) line("tab", What.TAB)
             if (PageSpecs.HOME in caps) line(PageSpecs.HOME, What.HOME)
             if (Looks.declares(m)) line(Looks.CAPABILITY, What.LOOK)
+            if (m.isLanguage) line(Languages.KIND, What.LANGUAGE)
             // What it says it adds that Kav can't see in its code (Manifest.adds): its maps, notifications, location, settings.
             for (a in m.adds) line(a, What.ADDS, listOf(a))
             // Its cards on Kav's own screens (ext/Slots.kt), on from when it's switched on.

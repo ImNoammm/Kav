@@ -36,7 +36,6 @@ import uk.noammm.kav.RecentTrip
 import uk.noammm.kav.TicketStore
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.SavedTrips
-import java.text.SimpleDateFormat
 import java.util.Date
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.MyLocation
@@ -487,7 +486,7 @@ private fun tripWhen(at: Long): String {
     if (sameDay()) return clockFormat().format(Date(at))
     now.add(java.util.Calendar.DAY_OF_YEAR, -1)
     if (sameDay()) return T("Yesterday", "אתמול")
-    return SimpleDateFormat("d MMM", T.locale).apply { timeZone = ISRAEL }.format(Date(at))
+    return T.dates("d MMM").apply { timeZone = ISRAEL }.format(Date(at))
 }
 
 @Composable

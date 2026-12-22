@@ -575,7 +575,7 @@ private fun Wheel(count: Int, index: Int, label: (Int) -> String, description: S
 }
 
 internal fun dayName(d: Int): String =
-    if (T.rtl) listOf("א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳")[d] else listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")[d]
+    T(listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")[d], listOf("א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳")[d])
 
 // "Sun-Thu · 08:00-09:00": an alert's days and hours.
 internal fun alertWhen(a: LineAlert): String {

@@ -40,7 +40,7 @@ object GoogleAlerts {
     fun of(ride: Transit.Leg, r: Transit.Resolved): Alert? {
         val notices = answers[key(ride, r) ?: return null]?.notices?.ifEmpty { null } ?: return null
         val worst = notices.maxBy { it.category }
-        return Alert(worst.category, if (T.rtl) worst.label else englishLabel(worst.category, worst.title + worst.label), notices.map { it.id }, Source.GOOGLE)
+        return Alert(worst.category, if (T.hebrew) worst.label else englishLabel(worst.category, worst.title + worst.label), notices.map { it.id }, Source.GOOGLE)
     }
 
     fun notices(ids: List<String>): List<Notice>? {

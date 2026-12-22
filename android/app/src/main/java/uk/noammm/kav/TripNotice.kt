@@ -607,7 +607,7 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
                 // An English voice can't read the Hebrew most stop names are in.
                 nearEnd -> TripAlert(
                     "ride-${step.legIndex}", title, listOfNotNull(stop, change).joinToString(" · "),
-                    (if (T.rtl || stop.none { it in '\u0590'..'\u05FF' }) "$title, $stop" else title) + (change?.let { ". $it" } ?: ""),
+                    (if (T.hebrew || stop.none { it in '\u0590'..'\u05FF' }) "$title, $stop" else title) + (change?.let { ". $it" } ?: ""),
                 )
                 jammed -> {
                     val at = clockFormat().format(Date(r.alightAt(ride) * 1000))

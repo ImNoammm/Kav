@@ -536,7 +536,7 @@ internal fun daysBack(at: Long, now: Long = System.currentTimeMillis() / 1000): 
 private fun dayName(back: Int, at: Long): String = when (back) {
     0 -> T("Today", "היום")
     1 -> T("Yesterday", "אתמול")
-    else -> SimpleDateFormat("EEE d MMM", T.locale).apply { timeZone = ISRAEL }.format(Date(at * 1000))
+    else -> T.dates("EEE d MMM").apply { timeZone = ISRAEL }.format(Date(at * 1000))
 }
 
 private fun momentLabel(at: Long): String = dayName(daysBack(at), at) + ", " + clockFormat().format(Date(at * 1000))

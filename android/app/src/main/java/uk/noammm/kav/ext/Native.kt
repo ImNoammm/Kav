@@ -40,8 +40,8 @@ object Native {
     }
 
     // What one loaded extension added, by its identity. onAt: when the rider switched it on (Registry.Installed.enabledAt).
-    // nameHe: its name in Hebrew (Manifest.displayNameHe), "" when it has none.
-    class Loaded(val identity: String, val name: String, val loader: ClassLoader, val sha256: String = "", val onAt: Long = 0, val nameHe: String = "") {
+    // nameHe: its name in Hebrew (Manifest.displayNameHe), "" when it has none; said: its name as the rider sees it now.
+    class Loaded(val identity: String, val name: String, val loader: ClassLoader, val sha256: String = "", val onAt: Long = 0, val nameHe: String = "", val said: (() -> String)? = null) {
         val cards = ConcurrentHashMap<String, Kav.Card>()
         val screens = ConcurrentHashMap<String, Kav.Screen>()
         val hooks = ConcurrentHashMap<String, Kav.Hook>()
@@ -92,7 +92,7 @@ object Native {
     fun isLoaded(identity: String) = loaded.containsKey(identity)
     // The loaded extensions that provide a hook, with when each was switched on.
     fun providing(hook: String): List<Pair<String, Long>> = loaded.values.filter { it.hooks.containsKey(hook) }.map { it.identity to it.onAt }
-    fun nameOf(identity: String): String? = loaded[identity]?.let { if (uk.noammm.kav.ui.T.rtl) it.nameHe.ifEmpty { it.name } else it.name }
+    fun nameOf(identity: String): String? = loaded[identity]?.let { it.said?.invoke() ?: if (uk.noammm.kav.ui.T.hebrew) it.nameHe.ifEmpty { it.name } else it.name }
 
     // The loaded extensions holding an action, and their views on a part, as Actions and Parts order them.
     fun actionsOf(name: String): List<Actions.Holder> = loaded.values.mapNotNull { l -> l.actions[name]?.let { Actions.Holder(l.identity, l.onAt, it) } }
@@ -249,7 +249,7 @@ object Native {
         val dex = verifiedDex(registry.packageDir(i.identity) ?: return, i.sha256, s.dex)
         val loader = dalvik.system.InMemoryDexClassLoader(java.nio.ByteBuffer.wrap(dex), Native::class.java.classLoader)
         val m = i.manifest
-        val l = Loaded(i.identity, m.defaultName, loader, i.sha256, i.enabledAt.takeIf { it > 0 } ?: i.installedAt, m.displayNameHe)
+        val l = Loaded(i.identity, m.defaultName, loader, i.sha256, i.enabledAt.takeIf { it > 0 } ?: i.installedAt, m.displayNameHe) { m.displayName }
         synchronized(registry) {
             val current = registry.get(i.identity) ?: return
             if (current.sha256 != i.sha256 || !hub.active(current)) return
@@ -312,6 +312,7 @@ object Native {
         override fun context() = app
         override fun id() = i.identity
         override fun locale() = uk.noammm.kav.ui.T.lang.code
+        override fun language() = uk.noammm.kav.ui.T.words?.of?.code ?: locale()
         override fun prefs() = Extensions.prefs().toString()
 
         // API 5: the rider's trips, each behind its own contribution and the rider's switch (TripAccess).

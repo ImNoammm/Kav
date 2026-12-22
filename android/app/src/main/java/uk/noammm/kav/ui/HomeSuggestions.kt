@@ -389,7 +389,7 @@ private fun stepSaid(s: RouteStep, r: Transit.Resolved): String = when (s.kind) 
 internal fun RouteLine(route: ActiveJourney) {
     val r = route.resolved
     val steps = remember(route.trip) { routeSteps(route.trip) }
-    val said = remember(steps, T.lang) {
+    val said = remember(steps, T.said) {
         T("from ${placeLabel(route.fromLabel)}: ", "${fromPlaceHe(route.fromLabel)}: ") + steps.joinToString(", ") { stepSaid(it, r) }
     }
     val shown = steps

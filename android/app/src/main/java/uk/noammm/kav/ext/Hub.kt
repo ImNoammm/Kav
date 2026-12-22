@@ -58,7 +58,7 @@ class Hub(
         val asset: String = "",
         val nameHe: String = "",
     ) {
-        val name: String get() = if (uk.noammm.kav.ui.T.rtl) nameHe.ifEmpty { defaultName } else defaultName
+        val name: String get() = if (uk.noammm.kav.ui.T.hebrew) nameHe.ifEmpty { defaultName } else defaultName
         // The id its extensions' identities and namespaces start with: "github.<owner>.<repo>" or "file.<digest>".
         val publisher get() = if (kind == Kind.GITHUB) "github." + repo.lowercase().replace('/', '.') else "file." + key.substringAfter(':')
         val address get() = if (kind == Kind.GITHUB) "github.com/$repo" else name

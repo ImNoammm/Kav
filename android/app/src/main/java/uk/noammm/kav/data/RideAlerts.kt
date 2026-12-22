@@ -67,7 +67,7 @@ object RideAlerts {
     fun english(): Boolean = translates() && when (language) {
         "en" -> true
         "he" -> false
-        else -> !uk.noammm.kav.ui.T.rtl
+        else -> !uk.noammm.kav.ui.T.hebrew
     }
 
     // A ride's line's alert, as far as it's known now: a server's list, or Google's answer for the ride.

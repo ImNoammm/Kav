@@ -283,7 +283,7 @@ internal fun dateWords(value: String): String = runCatching {
     val today = Calendar.getInstance(ISRAEL)
     val c = Calendar.getInstance(ISRAEL).apply { set(y, m - 1, d) }
     val days = Math.round((c.timeInMillis - today.timeInMillis) / 86_400_000.0).toInt()
-    if (days in -1..1) dayLabel(today, days) else java.text.SimpleDateFormat("EEE d MMM yyyy", T.locale).apply { timeZone = ISRAEL }.format(c.time)
+    if (days in -1..1) dayLabel(today, days) else T.dates("EEE d MMM yyyy").apply { timeZone = ISRAEL }.format(c.time)
 }.getOrDefault(value)
 
 // The presets: Kav's own accents and a spread of clear colours, light to deep.

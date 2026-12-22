@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.MyLocation
@@ -424,6 +425,7 @@ internal fun listingIcon(capabilities: List<String>): ImageVector = when {
     Capabilities.BOARD in capabilities -> Icons.Rounded.DepartureBoard
     "slot.home" in capabilities || PageSpecs.HOME in capabilities -> Icons.Rounded.Home
     Looks.CAPABILITY in capabilities -> Icons.Rounded.Palette
+    uk.noammm.kav.ext.Languages.KIND in capabilities -> Icons.Rounded.Language
     uk.noammm.kav.ext.Widgets.CAPABILITY in capabilities -> Icons.Rounded.Widgets
     PageSpecs.PAGE in capabilities -> Icons.Rounded.Dashboard
     "slot.results" in capabilities -> Icons.AutoMirrored.Rounded.List
@@ -496,6 +498,7 @@ private fun lineIcon(l: ExtUses.Line): ImageVector = when (l.what) {
     ExtUses.What.PARTS -> Icons.Rounded.Dashboard
     ExtUses.What.HOOKS -> Icons.Rounded.Build
     ExtUses.What.SEES_SCREEN -> Icons.Rounded.Screenshot
+    ExtUses.What.LANGUAGE -> Icons.Rounded.Language
 }
 
 // An action an extension takes over (ext/Actions.kt), as a few words.
@@ -679,12 +682,13 @@ internal fun lineWords(l: ExtUses.Line): String {
         ExtUses.What.ACTIONS -> T("Takes over: ", "לוקח על עצמו: ") + l.detail.joinToString(list, transform = ::actionWords)
         ExtUses.What.PARTS -> T("Changes parts of Kav's screens: ", "משנה חלקים במסכים של Kav: ") + l.detail.joinToString(list, transform = ::partWords)
         ExtUses.What.HOOKS -> T("Changes how Kav itself works", "משנה את האופן שבו Kav עצמה פועלת")
+        ExtUses.What.LANGUAGE -> T("Puts Kav in another language", "מעביר את Kav לשפה אחרת")
         ExtUses.What.SEES_SCREEN -> T("Sees a picture of Kav's screen, without what you type", "רואה תמונה של המסך של Kav, בלי מה שאתם מקלידים")
     }
 }
 
 // The publisher's explanation of a line, in Kav's language, else the other one.
-private fun noteOf(l: ExtUses.Line): String? = l.note?.let { (en, he) -> (if (T.rtl) he.ifEmpty { en } else en.ifEmpty { he }).ifEmpty { null } }
+private fun noteOf(l: ExtUses.Line): String? = l.note?.said?.ifEmpty { null }
 
 // What an extension adds, in a few of Kav's words, for its row in a source's list and in Installed: from the
 // capabilities its listing or manifest names. As many as fit a line, then how many more, so nothing is cut.

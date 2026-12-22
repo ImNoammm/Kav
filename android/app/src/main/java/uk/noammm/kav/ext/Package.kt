@@ -11,8 +11,11 @@ class Manifest(val json: JSONObject) {
     // name for a rider who has Kav in Hebrew, cleaned the same way; empty: none.
     val defaultName: String = Names.clean(json.optString("displayName")).ifBlank { name }
     val displayNameHe: String = Names.clean(json.optString("displayNameHe"))
-    // The name the rider sees: the Hebrew one while Kav is in Hebrew and there is one.
-    val displayName: String get() = if (uk.noammm.kav.ui.T.rtl) displayNameHe.ifEmpty { defaultName } else defaultName
+    // "displayNames": {"fr": "..."}, its name in any other language, for a rider with that one added (Languages);
+    // "descriptions" the same.
+    private val displayNames: Map<String, String> = Texts.more(json.optJSONObject("displayNames")).mapValues { Names.clean(it.value) }.filterValues { it.isNotEmpty() }
+    // The name the rider sees: in their added language, the Hebrew one while Kav is in Hebrew, where there is one.
+    val displayName: String get() = Texts.inAdded(displayNames) ?: if (uk.noammm.kav.ui.T.hebrew) displayNameHe.ifEmpty { defaultName } else defaultName
     val version: String = json.optString("version")
     val release: Long = json.whole("release", -1)
     val minKav: Int = json.small("minKav", 0)
@@ -21,7 +24,8 @@ class Manifest(val json: JSONObject) {
     // rider sees, chosen as displayName is.
     private val defaultDescription: String = json.optString("description")
     val descriptionHe: String = json.optString("descriptionHe")
-    val description: String get() = if (uk.noammm.kav.ui.T.rtl) descriptionHe.ifEmpty { defaultDescription } else defaultDescription
+    private val descriptions: Map<String, String> = Texts.more(json.optJSONObject("descriptions"))
+    val description: String get() = Texts.inAdded(descriptions) ?: if (uk.noammm.kav.ui.T.hebrew) descriptionHe.ifEmpty { defaultDescription } else defaultDescription
     val permissions: List<String> = json.optJSONArray("permissions").strings().sorted()
     // What it adds that Kav can't see in its code (native code draws and posts by itself): "map", "notifications",
     // "location", "settings". Words Kav says on its row and under "It can"; any other word is ignored.
@@ -34,14 +38,14 @@ class Manifest(val json: JSONObject) {
         Declared(it.optString("id"), it.optString("capability"), it.optJSONArray("permissions").strings().sorted(), it.optBoolean("stops"))
     }
     // An annotator's tags with their words: {"quiet": {"en": "Quiet streets", "he": "רחובות שקטים"}}.
-    val tags: Map<String, Pair<String, String>> = json.optJSONObject("tags")?.let { t ->
-        t.keys().asSequence().mapNotNull { k -> t.optJSONObject(k)?.let { k to (it.optString("en") to it.optString("he")) } }.toMap()
+    val tags: Map<String, Texts> = json.optJSONObject("tags")?.let { t ->
+        t.keys().asSequence().mapNotNull { k -> t.optJSONObject(k)?.let { k to Texts.of(it, 40) } }.toMap()
     }.orEmpty()
     // The publisher's one-sentence reason for a line Kav shows about it (ExtUses), by the line's key or permission word:
     // {"internet": {"en": "Fetches the weather forecast", "he": "…"}}. Shown under Kav's own words, never instead.
     // "reasons" in api 2; "explanations", its old name, is still read.
-    val explanations: Map<String, Pair<String, String>> = (json.optJSONObject("reasons") ?: json.optJSONObject("explanations"))?.let { t ->
-        t.keys().asSequence().mapNotNull { k -> t.optJSONObject(k)?.let { k to (it.optString("en") to it.optString("he")) } }.toMap()
+    val explanations: Map<String, Texts> = (json.optJSONObject("reasons") ?: json.optJSONObject("explanations"))?.let { t ->
+        t.keys().asSequence().mapNotNull { k -> t.optJSONObject(k)?.let { k to Texts.of(it, 140) } }.toMap()
     }.orEmpty()
     // stops: a "results.add" that knows of stops on the way, and so is asked on searches with them (KavPlans).
     class Declared(val id: String, val capability: String, val permissions: List<String>, val stops: Boolean = false)
@@ -49,9 +53,12 @@ class Manifest(val json: JSONObject) {
     // Any other kind, or none, is an extension.
     val isTheme: Boolean get() = json.optString("kind") == Themes.KIND
 
-    // Android code only: a JavaScript package, or one with no code at all, was made for an older Kav. A theme may bring
-    // no code: its colors are data.
-    val older: Boolean get() = json.has("runtime") || (!Native.declares(this) && !isTheme)
+    // A language ("kind": "language", ext/Languages.kt): listed with languages, one applied at a time.
+    val isLanguage: Boolean get() = json.optString("kind") == Languages.KIND
+
+    // Android code only: a JavaScript package, or one with no code at all, was made for an older Kav. A theme or a
+    // language may bring no code: its colors, or its words, are data.
+    val older: Boolean get() = json.has("runtime") || (!Native.declares(this) && !isTheme && !isLanguage)
 
     fun check() {
         if (json.whole("format", 0) != 1L) throw TrustError("unknown package format")
@@ -71,8 +78,8 @@ class Manifest(val json: JSONObject) {
         for (u in listOf(issues, homepage)) if (u.isNotEmpty() && !u.startsWith("https://")) throw TrustError("bad link")
         val notes = json.opt("reasons") ?: json.opt("explanations")
         if (notes != null && (notes !is JSONObject || notes.keys().asSequence().any { notes.opt(it) !is JSONObject })) throw TrustError("bad reasons")
-        if (explanations.any { (_, v) -> v.first.length > 140 || v.second.length > 140 }) throw TrustError("bad reasons")
-        if (tags.size > 32 || tags.any { (k, v) -> !CONTRIBUTION.matches(k) || v.first.isBlank() || v.first.length > 40 || v.second.length > 40 })
+        if (explanations.any { (_, v) -> v.en.length > 140 || v.he.length > 140 }) throw TrustError("bad reasons")
+        if (tags.size > 32 || tags.any { (k, v) -> !CONTRIBUTION.matches(k) || v.en.isBlank() || v.en.length > 40 || v.he.length > 40 })
             throw TrustError("bad tags")
         // Its pages, settings, theme and widgets (ext/Pages.kt, ext/Looks.kt, ext/Widgets.kt).
         PageSpecs.check(this)
@@ -131,7 +138,7 @@ object Names {
     // first letter is Latin after the rest, so the Hebrew names come first.
     fun order(): Comparator<String> {
         val alphabet = java.text.Collator.getInstance(uk.noammm.kav.ui.T.locale)
-        val hebrew = uk.noammm.kav.ui.T.rtl
+        val hebrew = uk.noammm.kav.ui.T.hebrew
         return compareBy<String> { hebrew && it.firstOrNull { c -> c.isLetter() }?.let { c -> Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN } == true }
             .then(alphabet)
     }
@@ -166,6 +173,7 @@ object Packages {
         m.check()
         if (m.icon.isNotEmpty() && (m.icon !in files || !Regex(".+\\.(png|jpg|jpeg|webp)").matches(m.icon.lowercase()))) throw TrustError("its icon isn't a picture in it")
         Native.check(m, files.keys)
+        Languages.check(m, files)
         files.keys.firstOrNull { it.lowercase().endsWith(".dex") && it != Native.of(m)?.dex }?.let { throw TrustError("it can't bring code it doesn't declare: $it") }
     }
 }

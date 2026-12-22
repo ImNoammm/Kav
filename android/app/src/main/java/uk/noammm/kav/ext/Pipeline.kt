@@ -573,17 +573,17 @@ object Pipeline {
 // judged by the same ones, not by whatever the rider has picked since.
 class Pinned(
     val namespace: Namespace, val contribution: String, val sha256: String, val release: Long, val required: Boolean,
-    val label: String = "", val tags: Map<String, Pair<String, String>> = emptyMap(),
+    val label: String = "", val tags: Map<String, Texts> = emptyMap(),
 ) {
     fun json(): JSONObject = JSONObject().put("ns", namespace.key).put("c", contribution).put("sha", sha256).put("rel", release)
         .put("req", required).put("label", label)
-        .put("tags", JSONObject().apply { tags.forEach { (k, v) -> put(k, JSONArray().put(v.first).put(v.second)) } })
+        .put("tags", JSONObject().apply { tags.forEach { (k, v) -> put(k, JSONArray().put(v.en).put(v.he).put(JSONObject(v.more))) } })
 
     companion object {
         fun of(o: JSONObject): Pinned? {
             val ns = Namespace.of(o.optString("ns")) ?: return null
             val t = o.optJSONObject("tags")
-            val tags = t?.keys()?.asSequence()?.associateWith { k -> t.getJSONArray(k).let { it.optString(0) to it.optString(1) } }.orEmpty()
+            val tags = t?.keys()?.asSequence()?.associateWith { k -> t.getJSONArray(k).let { Texts(it.optString(0), it.optString(1), Texts.more(it.optJSONObject(2))) } }.orEmpty()
             return Pinned(ns, o.optString("c"), o.optString("sha"), o.optLong("rel"), o.optBoolean("req"), o.optString("label"), tags)
         }
     }
@@ -631,20 +631,20 @@ class Snapshot(
 // one of Kav's own tags.
 object Tags {
     private const val PREFIX = "x:"
-    private val words = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+    private val words = java.util.concurrent.ConcurrentHashMap<String, Texts>()
 
     fun of(p: Pinned, tag: String): String {
         val k = "$PREFIX${p.namespace.key}:${p.contribution}:$tag"
         // Its declared words, or the tag itself as its words in both languages.
-        words[k] = p.tags[tag] ?: (tag to tag)
+        words[k] = p.tags[tag] ?: Texts(tag, tag)
         return k
     }
 
     fun isTheirs(tag: String) = tag.startsWith(PREFIX)
 
-    // English and Hebrew. A tag not learnt in this run is its own words.
-    fun word(tag: String): Pair<String, String>? = words[tag]
-        ?: tag.takeIf(::isTheirs)?.substringAfterLast(':')?.takeIf { it.isNotEmpty() }?.let { it to it }
+    // A tag not learnt in this run is its own words.
+    fun word(tag: String): Texts? = words[tag]
+        ?: tag.takeIf(::isTheirs)?.substringAfterLast(':')?.takeIf { it.isNotEmpty() }?.let { Texts(it, it) }
 
     // A snapshot's tags learnt again (a journey reopened after a restart).
     fun learn(s: Snapshot) { for (p in s.annotate) for (t in p.tags.keys) of(p, t) }

@@ -90,8 +90,8 @@ class ExtWidgetSetup : ComponentActivity() {
                                 else -> ListGroup {
                                     for (o in list) row {
                                         ListRow(
-                                            T(o.decl.title.first, o.decl.title.second.ifEmpty { o.decl.title.first }),
-                                            subtitle = listOfNotNull(T.iso(o.name), o.decl.description.takeIf { it.first.isNotEmpty() }?.let { T(it.first, it.second.ifEmpty { it.first }) })
+                                            o.decl.title.said,
+                                            subtitle = listOfNotNull(T.iso(o.name), o.decl.description.said.ifEmpty { null })
                                                 .joinToString(" · "),
                                             subtitleMaxLines = 2,
                                             onClick = { choose(id, o) },

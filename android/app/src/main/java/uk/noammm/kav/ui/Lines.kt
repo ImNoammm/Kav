@@ -163,8 +163,8 @@ private fun LineList(model: KavModel, net: Net, list: LineListState) {
             uk.noammm.kav.requestLocationOnce(ctx) { model.locate(it.first, it.second) }
         }
     }
-    // T.lang: the sections' names (Saved, Recent, Nearest to you) are words, so they're made again in a new language.
-    LaunchedEffect(net, endpoints, model.here, q, types, model.savedLines, T.lang) {
+    // T.said: the sections' names (Saved, Recent, Nearest to you) are words, so they're made again in a new language.
+    LaunchedEffect(net, endpoints, model.here, q, types, model.savedLines, T.said) {
         val here = model.here
         lead = if (q.isNotBlank()) {
             if (here == null) emptyList()
@@ -843,8 +843,8 @@ private fun DayTimes(times: List<Int>, now: Int) {
 private fun scheduleDay(d: Int, night: Boolean): String = when (d) {
     0 -> T("Today", "היום")
     1 -> T("Tomorrow", "מחר")
-    else -> java.time.format.DateTimeFormatter.ofPattern("EEE", T.locale)
-        .format(java.time.LocalDate.now(ISRAEL.toZoneId()).plusDays(d.toLong() - if (night) 1 else 0))
+    else -> T.dates("EEE").apply { timeZone = ISRAEL }
+        .format(java.util.Date.from(java.time.LocalDate.now(ISRAEL.toZoneId()).plusDays(d.toLong() - if (night) 1 else 0).atTime(12, 0).atZone(ISRAEL.toZoneId()).toInstant()))
 }
 
 // A stop's live times (stopLive) and the clock they were asked at, every 30 s while shown, as its board asks for them.
@@ -1293,7 +1293,7 @@ private fun TimetableLineDetail(model: KavModel, net: Net, route: Int, onBack: (
     val list = remember(net) { lineListFor(net) }
     var ways by remember(route) { mutableStateOf(emptyList<Pair<Int, String>>()) }
     // Its buttons' words, made again in a new language, the stop names' included.
-    LaunchedEffect(route, T.lang, StopNames.english) {
+    LaunchedEffect(route, T.said, StopNames.english) {
         val ends = list.endpoints.ifEmpty { withContext(Dispatchers.Default) { lineEndpoints(net).also { twinsFor(net, it) } }.also { list.endpoints = it } }
         ways = withContext(Dispatchers.Default) { weekWays(net, route, ends) }
     }
@@ -1404,7 +1404,7 @@ private fun LinePage(
         if (live.routes.isEmpty()) return@LaunchedEffect
         lateness = withContext(Dispatchers.IO) { KavLive.lateness(live.routes) }
     }
-    val late = remember(lateness, live.routes, T.lang) {
+    val late = remember(lateness, live.routes, T.said) {
         lateness?.let { lateLine(it, live.routes, lateBand(java.util.Calendar.getInstance(ISRAEL)), java.time.LocalDate.now(ISRAEL.toZoneId())) }
     }
     val next = remember(route, wayVariants, StopNames.english) {

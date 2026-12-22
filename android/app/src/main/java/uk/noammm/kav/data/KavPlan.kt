@@ -569,7 +569,7 @@ object KavPlan {
     // A tag's words as Kav is shown now; null for a tag it has no words for.
     fun tagWord(tag: String): String? = TAG_WORDS[tag]?.let { (en, he) -> T(en, he) }
         ?: tag.takeIf { it.startsWith(LATE) }?.removePrefix(LATE)?.toIntOrNull()?.let { T("$it min late", "באיחור של $it דק׳") }
-        ?: tag.takeIf { it.startsWith("x:") }?.let(uk.noammm.kav.ext.Tags::word)?.let { (en, he) -> T.iso(T(en, he)) }
+        ?: tag.takeIf { it.startsWith("x:") }?.let(uk.noammm.kav.ext.Tags::word)?.let { T.iso(it.said) }
 
     // A saved tag read back. An older Kav saved its words, in either language: those turn back into the tag.
     internal fun tagOf(saved: String): String? = when {

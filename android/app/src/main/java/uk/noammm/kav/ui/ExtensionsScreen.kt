@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Delete
@@ -57,6 +58,7 @@ import uk.noammm.kav.ext.GitHub
 import uk.noammm.kav.ext.Manifest
 import uk.noammm.kav.ext.PageSpecs
 import uk.noammm.kav.ext.Pipeline
+import uk.noammm.kav.ext.Languages
 import uk.noammm.kav.ext.NativeGuard
 import uk.noammm.kav.ext.Registry
 import uk.noammm.kav.ext.SafeMode
@@ -151,7 +153,7 @@ private fun iso(s: String) = T.iso(s)
 // "1.0.0 · 2 KB · Dana's extensions": parts of a line, each isolated, so in Hebrew they keep their order.
 private fun parts(vararg p: String?) = p.filterNotNull().joinToString(" · ", transform = ::iso)
 
-private fun date(s: Long) = if (s <= 0) "" else java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, T.locale).format(java.util.Date(s * 1000))
+private fun date(s: Long) = if (s <= 0) "" else T.named(java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, T.locale)).format(java.util.Date(s * 1000))
 
 // The source's own picture, or the community picture already on this phone.
 @Composable
@@ -299,6 +301,7 @@ private fun ExtensionsMain() {
         top == null -> null
         top == "sources" -> T("Sources", "מקורות")
         top == "themes" -> T("Themes", "ערכות נושא")
+        top == "languages" -> T("Languages", "שפות")
         top.startsWith("s:") -> hub.source(top.removePrefix("s:"))?.name
         else -> hub.registry.get(top.removePrefix("e:"))?.displayName
     }
@@ -341,6 +344,9 @@ private fun ExtensionsMain() {
                     SectionHeader(T("Fonts", "גופנים"))
                     FontList(hub) { open("e:$it") }
                 }
+            }
+            step == "languages" -> Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3).padding(top = K.gap3)) {
+                LanguageList(hub) { open("e:$it") }
             }
             step.startsWith("s:") -> hub.source(step.removePrefix("s:"))
                 ?.let { SourcePage(hub, it, ::open, ::back) } ?: LaunchedEffect(step) { back() }
@@ -427,14 +433,14 @@ private fun sourceStatus(hub: Hub, s: Hub.Source): Pair<String?, Boolean> = when
 private fun dayWords(s: Long): String {
     val then = java.util.Calendar.getInstance().apply { timeInMillis = s * 1000 }
     val thisYear = then.get(java.util.Calendar.YEAR) == java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-    return java.text.SimpleDateFormat(if (thisYear) "d MMM" else "d MMM yyyy", T.locale).format(then.time)
+    return T.dates(if (thisYear) "d MMM" else "d MMM yyyy").format(then.time)
 }
 
 // Its switch: on runs it at once, off stops it; one Kav turned off after crashes comes back on with its count cleared. A
 // tab it offers goes in the bar when no other extension's is there, and a planner it brings gets its tab on the results
 // the first time it's switched on. After that the planner's tab goes while its extension is off and is back with it,
 // unless the rider switched the planner off themselves (Selections.rest).
-private fun switchOn(ctx: Context, hub: Hub, id: String, v: Boolean) {
+internal fun switchOn(ctx: Context, hub: Hub, id: String, v: Boolean) {
     val first = hub.registry.get(id)?.enabledAt == 0L
     hub.setEnabled(id, v)
     hub.registry.get(id)?.let { i -> runCatching { Selections.rest(ExtApp.dir(ctx), i.namespace, !i.enabled) } }
@@ -483,6 +489,13 @@ private fun appliedName(hub: Hub): String = listOfNotNull(
 @Composable
 private fun ThemeRow(hub: Hub, i: Registry.Installed, line: String?, onOpen: () -> Unit) {
     val ctx = LocalContext.current
+    // A language's is the same row, applied apart from the themes.
+    if (i.manifest.isLanguage) {
+        val on = hub.active(i)
+        ThemeChoiceRow(i.displayName, line, { ExtTile(hub.registry.iconFile(i.identity), listOf(Languages.KIND), 40.dp) },
+            on, hub.blocked(i) == null && i.problem.isEmpty(), { applyLanguage(ctx, hub, if (on) null else i.identity) }, onOpen)
+        return
+    }
     val pack = Themes.isFontPack(i)
     val applied = hub.active(i) && (if (pack) Themes.appliedFont(hub.registry.installed) else Themes.applied(hub.registry.installed))?.identity == i.identity
     ThemeChoiceRow(i.displayName, line, { ExtTile(hub.registry.iconFile(i.identity), listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
@@ -552,6 +565,17 @@ internal fun FontList(hub: Hub, onOpen: (String) -> Unit) {
             kavOwn, true, { applyLook(ctx, hub, null, fonts = true) }, null)
         else ThemeChoiceRow("Open Sans", T("Kav's own font", "הגופן של Kav"), { SourceAvatar(null, "Kav", 40.dp, kav = true) },
             kavOwn, true, { applyLook(ctx, hub, null, fonts = true) }, null)
+    }, onOpen)
+}
+
+// The installed languages, Kav's own first: one applied at a time, as the themes are.
+@Composable
+private fun LanguageList(hub: Hub, onOpen: (String) -> Unit) {
+    ExtUi.tick
+    val ctx = LocalContext.current
+    LooksBySource(hub, hub.registry.installed.filter { it.manifest.isLanguage }, {
+        ThemeChoiceRow("English · עברית", T("Kav's own languages", "השפות של Kav"), { SourceAvatar(null, "Kav", 40.dp, kav = true) },
+            hub.registry.installed.none { it.manifest.isLanguage && hub.active(it) }, true, { applyLanguage(ctx, hub, null) }, null)
     }, onOpen)
 }
 
@@ -628,6 +652,11 @@ private fun MainExtensions(hub: Hub, open: (String) -> Unit, addSource: () -> Un
                 ListRow(T("Themes", "ערכות נושא"), subtitle = appliedName(hub),
                     leading = { Icon(Icons.Rounded.Palette, null, tint = K.dim) }, onClick = { open("themes") })
             }
+            // And the languages, the same way.
+            if (hub.registry.installed.any { it.manifest.isLanguage }) row {
+                ListRow(T("Languages", "שפות"), subtitle = T.name,
+                    leading = { Icon(Icons.Rounded.Language, null, tint = K.dim) }, onClick = { open("languages") })
+            }
         }
         // The switches, each a few words, in one group; what they do is behind the group's (i), as in the rest of Settings.
         val useList = hub.useBlockList
@@ -679,12 +708,12 @@ private fun SourceCard(hub: Hub, s: Hub.Source, open: Boolean, onToggle: () -> U
 
 // A source's extensions, each with its switch; tapped, one opens its page.
 @Composable
-private fun ExtSwitches(hub: Hub, s: Hub.Source, onExtension: (String) -> Unit, themes: Boolean = true, extensions: Boolean = true) {
+private fun ExtSwitches(hub: Hub, s: Hub.Source, onExtension: (String) -> Unit, themes: Boolean = true, extensions: Boolean = true, languages: Boolean = themes) {
     val ctx = LocalContext.current
     val all = hub.extensions(s)
     // Nothing to list says nothing: the card's status line says why. Its themes come after its extensions, each with
     // Apply in place of a switch.
-    if (extensions) all.filter { !it.manifest.isTheme }.forEach { i ->
+    if (extensions) all.filter { !it.manifest.isTheme && !it.manifest.isLanguage }.forEach { i ->
         key(i.identity) {
             val trouble = troubleOf(hub, i)
             ExtSwitchRow(i.displayName, trouble ?: rowWords(i.manifest, if (hasSettings(i)) ROW_ROOM_WITH_SETTINGS else ROW_ROOM), trouble != null,
@@ -695,6 +724,9 @@ private fun ExtSwitches(hub: Hub, s: Hub.Source, onExtension: (String) -> Unit, 
     // Under the source page's own Themes header (no extensions beside them) a theme's row needn't say it's one.
     if (themes) for (i in all.filter { it.manifest.isTheme }) key(i.identity) {
         ThemeRow(hub, i, troubleOf(hub, i) ?: if (extensions) T("Theme", "ערכת נושא") else null) { onExtension(i.identity) }
+    }
+    if (languages) for (i in all.filter { it.manifest.isLanguage }) key(i.identity) {
+        ThemeRow(hub, i, troubleOf(hub, i) ?: if (extensions) T("Language", "שפה") else null) { onExtension(i.identity) }
     }
 }
 
@@ -874,15 +906,19 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
                 s.updatedAt.takeIf { it > 0 }?.let { DetailFact(T("Last updated", "עודכן לאחרונה"), date(it)) }
             }
         }
-        // What the rider came for, straight under the header: its extensions, then its themes.
+        // What the rider came for, straight under the header: its extensions, then its themes and languages.
         val all = hub.extensions(s)
-        if (all.any { !it.manifest.isTheme } || all.isEmpty()) {
+        if (all.any { !it.manifest.isTheme && !it.manifest.isLanguage } || all.isEmpty()) {
             SectionHeader(T("Extensions", "תוספים"))
             Column(Modifier.fillMaxWidth().panel(K.rCard)) { ExtSwitches(hub, s, { open("e:$it") }, themes = false) }
         }
         if (all.any { it.manifest.isTheme }) {
             SectionHeader(T("Themes", "ערכות נושא"))
-            Column(Modifier.fillMaxWidth().panel(K.rCard)) { ExtSwitches(hub, s, { open("e:$it") }, extensions = false) }
+            Column(Modifier.fillMaxWidth().panel(K.rCard)) { ExtSwitches(hub, s, { open("e:$it") }, extensions = false, languages = false) }
+        }
+        if (all.any { it.manifest.isLanguage }) {
+            SectionHeader(T("Languages", "שפות"))
+            Column(Modifier.fillMaxWidth().panel(K.rCard)) { ExtSwitches(hub, s, { open("e:$it") }, themes = false, extensions = false, languages = true) }
         }
         ListGroup(Modifier.padding(top = K.gap3)) {
             s.page?.let { page ->
@@ -947,14 +983,14 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
     val screens = extScreenRows(hub, i)
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
         HeaderCard({
-            CentredHeader({ ExtTile(hub.registry.iconFile(i.identity), if (m.isTheme) listOf(uk.noammm.kav.ext.Looks.CAPABILITY) else m.contributions.map { it.capability } + m.adds, 72.dp) }, i.displayName, fromWords(hub, i).ifEmpty { null },
+            CentredHeader({ ExtTile(hub.registry.iconFile(i.identity), if (m.isTheme) listOf(uk.noammm.kav.ext.Looks.CAPABILITY) else if (m.isLanguage) listOf(Languages.KIND) else m.contributions.map { it.capability } + m.adds, 72.dp) }, i.displayName, fromWords(hub, i).ifEmpty { null },
                 kav = ExtApp.kavMade(i.source), version = m.version)
             // Its publisher's own words for what it is, a clear gap under the name; a long one opens in full on a tap.
             if (m.description.isNotEmpty()) Description(iso(m.description.take(2000)), Modifier.padding(top = K.gap4))
             // What's wrong with it, a line each.
             hub.blocked(i)?.let { FlagLine(T("Blocked: ", "חסום: ") + reasonWords(it.reason), Modifier.padding(top = K.gap2), tint = K.critical) }
-            // A theme is mostly a look: one that also brings code says so up front, as it can do anything an extension can.
-            if (m.isTheme && uk.noammm.kav.ext.Native.declares(m)) FlagLine(T("Runs its own code, with full access", "מריצה קוד משלה, עם גישה מלאה"), Modifier.padding(top = K.gap2))
+            // A theme is mostly a look, and a language its words: one that also brings code says so up front, as it can do anything an extension can.
+            if ((m.isTheme || m.isLanguage) && uk.noammm.kav.ext.Native.declares(m)) FlagLine(T("Runs its own code, with full access", "מריצה קוד משלה, עם גישה מלאה"), Modifier.padding(top = K.gap2))
             if (i.problem.isNotEmpty() && i.problem != NativeGuard.CRASHED) FlagLine(engineWords(i.problem).replaceFirstChar { it.uppercase() }, Modifier.padding(top = K.gap2))
         }) {
             // The technical part, folded away: what its manifest says it can do, its files.
@@ -970,13 +1006,14 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
             if (m.isTheme) PowerCard(i.enabled, if (Themes.isFontPack(i)) T("Use this font", "שימוש בגופן הזה") else T("Use this theme", "שימוש בערכת הנושא")) {
                 applyLook(ctx, hub, if (it) i.identity else null, fonts = Themes.isFontPack(i))
             }
+            else if (m.isLanguage) PowerCard(i.enabled, T("Use this language", "שימוש בשפה הזו"), Icons.Rounded.Language) { applyLanguage(ctx, hub, if (it) i.identity else null) }
             else PowerCard(i.enabled) { switchOn(ctx, hub, i.identity, it) }
         }
         // Kav turned it off itself, after its code made Kav close twice (NativeGuard): said here, with the way back.
         if (i.problem == NativeGuard.CRASHED) Box(Modifier.padding(top = K.gap3)) {
             Notice(Icons.Rounded.PauseCircle, T("Turned off by Kav", "‏Kav כיבתה את התוסף"),
                 T("Made Kav close twice", "גרם לKav להיסגר פעמיים"), T("Turn on", "הפעלה"),
-            ) { switchOn(ctx, hub, i.identity, true) }
+            ) { if (m.isLanguage) applyLanguage(ctx, hub, i.identity) else switchOn(ctx, hub, i.identity, true) }
         }
         // One card for everything the rider sets: what it adds, its screens, then its own settings. Only while it's on: it
         // folds in as it's switched on and away as it's switched off (the values are kept).
@@ -997,12 +1034,12 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
 // An extension's own switch on its page, a card of its own: the power mark, whether it's on, and the switch, which the
 // whole card flips. Off, a line under it says to turn it on, so a page with nothing else on it doesn't look broken.
 // A theme's is "Use this theme", with its palette mark: on applies it (and takes any other theme off), off goes back to
-// Kav's own look.
+// Kav's own look; a language's the same, with its own mark.
 @Composable
-private fun PowerCard(on: Boolean, theme: String? = null, onChange: (Boolean) -> Unit) {
+private fun PowerCard(on: Boolean, theme: String? = null, mark: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.Palette, onChange: (Boolean) -> Unit) {
     ListGroup(Modifier.padding(top = K.gap3).animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f))) {
         row {
-            if (theme != null) ToggleRow(theme, on, { Icon(Icons.Rounded.Palette, null, tint = toggleInk(on), modifier = Modifier.size(20.dp)) }, onChange = onChange)
+            if (theme != null) ToggleRow(theme, on, { Icon(mark, null, tint = toggleInk(on), modifier = Modifier.size(20.dp)) }, onChange = onChange)
             else ToggleRow(if (on) T("On", "פועל") else T("Off", "כבוי"), on,
                 { Icon(Icons.Rounded.PowerSettingsNew, null, tint = toggleInk(on), modifier = Modifier.size(20.dp)) },
                 subtitle = if (on) null else T("Turn it on to use it", "הפעילו כדי להשתמש בו"), onChange = onChange)
@@ -1130,7 +1167,7 @@ private fun LogPart(log: List<org.json.JSONObject>) {
     }
 }
 
-private fun clock(s: Long): String = java.text.SimpleDateFormat("d MMM HH:mm:ss", T.locale).format(java.util.Date(s * 1000))
+private fun clock(s: Long): String = T.dates("d MMM HH:mm:ss").format(java.util.Date(s * 1000))
 
 // A private repository's token: what it needs, where it goes, and a new one in place of one that ran out.
 @Composable

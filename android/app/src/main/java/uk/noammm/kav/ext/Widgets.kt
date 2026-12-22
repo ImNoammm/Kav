@@ -37,7 +37,7 @@ object Widgets {
 
     enum class Size(val key: String) { SMALL("small"), WIDE("wide") }
 
-    class Decl(val id: String, val title: Pair<String, String>, val description: Pair<String, String>, val size: Size)
+    class Decl(val id: String, val title: Texts, val description: Texts, val size: Size)
 
     class Bad(message: String) : Exception(message)
 
@@ -50,11 +50,8 @@ object Widgets {
 
     fun check(m: Manifest) { read(m) }
 
-    private fun words(o: JSONObject?, what: String, required: Boolean): Pair<String, String> {
-        val en = o?.opt("en") as? String
-        if (en.isNullOrEmpty()) { if (required) throw TrustError("$what: needs English words") else return "" to "" }
-        return en to ((o.opt("he") as? String).orEmpty())
-    }
+    private fun words(o: JSONObject?, what: String, required: Boolean): Texts =
+        o?.let { Texts.of(it, 200) }?.takeIf { it.en.isNotEmpty() } ?: if (required) throw TrustError("$what: needs English words") else Texts.NONE
 
     private fun read(m: Manifest): List<Decl> {
         val wa = m.json.opt("widgets")

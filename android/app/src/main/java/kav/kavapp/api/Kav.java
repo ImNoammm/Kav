@@ -25,6 +25,11 @@ public interface Kav {
 
     String locale();
 
+    /** API 5. The language the rider reads Kav in: an added language's code, as its maker gives it ("fr", "pt-BR"), else
+     *  locale(). For an extension with words of its own in that language; one without them uses locale(), which stays
+     *  "en" or "he", the one the rider picked for what isn't in their language. */
+    default String language() { return locale(); }
+
     /** API 5. Rider display settings as JSON: stopNames ("en" or "he"), clock (12 or 24), and locale. */
     default String prefs() { return "{}"; }
 
