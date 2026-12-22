@@ -61,11 +61,17 @@ internal object SavedTripDeparture {
         var before = ahead(same)
         var from = at - 2 * Times.MOVED_MOST * 60
         for (n in 1..SEARCHES) {
-            val found = routes(from) ?: return Day(null, true)
+            val found = (if (from == at) same else routes(from)) ?: return Day(null, true)
             before = maxOf(before, ahead(found))
             val more = found.flatMap { lineDepartures(journey.trip, it) }.filter { boards.isEmpty() || it > boards.last() }
             boards += more
-            val off = boards.minOfOrNull { Times.apart(it - before, at) } ?: return Day(null)
+            if (boards.isEmpty()) {
+                // The planner lists a few best ways, the kept one not always among them: nearer its time, then at it.
+                if (from == at) return Day(null)
+                from += Times.MOVED_MOST * 60
+                continue
+            }
+            val off = boards.minOf { Times.apart(it - before, at) }
             val last = boards.last() - before
             if (more.isEmpty() || last >= at && Times.apart(last, at) >= 2 * minOf(off, Times.MOVED_MOST)) break
             if (n == SEARCHES) return Day(null)
