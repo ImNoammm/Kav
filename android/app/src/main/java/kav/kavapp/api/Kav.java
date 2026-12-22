@@ -165,7 +165,9 @@ public interface Kav {
      *  route that doesn't start where the rider gets off and end where the trip does (within 500 metres), one whose first
      *  ride leaves before they can be there, one plan() planned through other stops on the way than the ones still ahead,
      *  or Kav's screen not running. Only while the rider allows following trips; needs a contribution with capability
-     *  "trips.follow", without it, it throws. From any thread. */
+     *  "trips.follow", without it, it throws. From any thread. Newer than Kav 5.5, from a car ride the rider is in: after
+     *  the car leg's index and "car" the car going on, as results.add's, from where the rider is to where the route
+     *  starts; the car ride keeps its own start and time. */
     default boolean switchTrip(String change) { return false; }
 
     /** API 5. Wakes Kav at atMillis (milliseconds since 1970), with Kav closed too, and tells onAlarm's listener id once

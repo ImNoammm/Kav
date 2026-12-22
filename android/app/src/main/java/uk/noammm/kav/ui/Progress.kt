@@ -368,6 +368,7 @@ private fun done(
 ): Boolean {
     val target = stepTarget(step, r, chosen)
     val slack = live?.slack ?: 0.0
+    if (step is Step.Car) return carDone(step, live, target, slack, now)
     return when (step) {
         // At the stop itself there is no walk to time: on to the wait at its own time, or the bus's where that comes sooner.
         is Step.Start -> startNow || now >= (step.leave?.let {
@@ -441,6 +442,25 @@ private fun rideLeftBehind(step: Step.Ride, chosen: Map<Int, Int>, fix: Fix): Bo
     if (ride.shape.size < 2) return false
     return RideAlong.of(ride, fix.lat to fix.lon) > pathLength(ride.shape) - 60 - fix.slack
 }
+
+// Out of a car: not while it drives on past the place, but once it has slowed down there; with no fix, a minute after the
+// plan has it there.
+private fun carDone(step: Step.Car, live: Fix?, target: Pair<Double, Double>?, slack: Double, now: Long): Boolean =
+    if (live != null && target != null) live.distanceTo(target) < 60 + slack && live.speed <= CAR_SLOW &&
+        carAlong(step.leg, live) > pathLength(step.leg.shape) - REACHED_M - slack else now >= step.leg.arr + 60
+
+// Out of a car, whose step isn't done by its own place: let out a little before it, or at the next ride's stop already.
+// Its road often goes where the rider then walks or rides, so being there alone doesn't say they are out of the car.
+private fun carLeftBehind(steps: List<Step>, i: Int, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix): Boolean {
+    val step = steps[i] as Step.Car
+    if (fix.speed <= CAR_SLOW && carAlong(step.leg, fix) > pathLength(step.leg.shape) - 2 * REACHED_M - fix.slack) return true
+    val next = steps.drop(i + 1).firstOrNull { it is Step.Wait } ?: return false
+    return fix.speed <= WALKS && stepTarget(next, r, chosen)?.let { fix.distanceTo(it) < 40 + fix.slack } == true
+}
+
+// A car about to stop, and a rider on foot, in metres a second.
+private const val CAR_SLOW = 8f
+private const val WALKS = 2.5f
 
 // How far before the end of its road a ride counts as at its stop, by the way it goes.
 private const val REACHED_M = 150.0
@@ -593,6 +613,8 @@ internal fun journeyProgress(
         for (k in steps.lastIndex downTo i + 1) {
             if (!onStep(steps[k], r, chosen, live, walks(k))) continue
             if ((i until k).any { j ->
+                    steps[j] is Step.Car && !done(steps[j], r, chosen, now, live, fix, false, emptyList()) &&
+                        !carLeftBehind(steps, j, r, chosen, live) ||
                     steps[j] is Step.Ride && !done(steps[j], r, chosen, now, live, fix, false, walks(j)) &&
                         !(j == i && rideLeftBehind(steps[j] as Step.Ride, chosen, live))
                 }

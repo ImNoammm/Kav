@@ -260,6 +260,11 @@ class TripService : Service() {
                 left = ride.arr - now
                 if (left > 480) Need.RIDING else Need.CLOSE
             }
+            // A car says nothing of where it is but by the phone in it: close as getting out comes near.
+            is Step.Car -> {
+                left = uk.noammm.kav.ui.carLeft(s.leg, fix, now)
+                if (left > 480) Need.WAITING else Need.CLOSE
+            }
             else -> { left = 0; Need.CLOSE }
         }
     }
@@ -657,7 +662,7 @@ private const val AWAY_FIX_ACCURACY_M = 50f
 internal fun farFromStep(step: Step?, fix: Fix?, now: Long, watched: Boolean, already: Boolean): Boolean {
     if (watched || fix == null || now - fix.at > AWAY_FIX_AGE_S || fix.accuracy > AWAY_FIX_ACCURACY_M) return false
     val place = when (step) {
-        is Step.Walk, is Step.Ride -> step.focus.lastOrNull()
+        is Step.Walk, is Step.Ride, is Step.Car -> step.focus.lastOrNull()
         is Step.Wait -> step.focus.firstOrNull()
         else -> null
     } ?: return false
