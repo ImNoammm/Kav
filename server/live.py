@@ -5603,7 +5603,7 @@ LONG_WAIT = 1300  # seconds waiting at one change
 FREQUENT = 300  # seconds between the first line's departures, on average, at most
 
 
-def tag(routes, arrive=False):
+def tag(routes):
     """What each route is: its labels, from the routes' own facts. Each route is a dict with dep, arr, rides,
     walk (seconds on foot), walk_m (metres), slack (the least spare time at a change, None without one), wait (the
     longest wait at a change), headway (seconds between the first line's departures, None if unknown), last (rides
@@ -7751,7 +7751,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
                 it.update(dep=it["legs"][0]["dep"], arr=it["legs"][-1]["arr"])
                 if any(it is p for p in picks):
                     late_by = asked_by
-    tags = tag([facts(it) for it in picks], arrive)
+    tags = tag([facts(it) for it in picks])
     for it in picks + extra:
         for l in it["legs"]:
             l.pop("more", None)  # only facts() reads it

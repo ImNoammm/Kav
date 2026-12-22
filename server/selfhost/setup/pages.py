@@ -36,11 +36,8 @@ ICONS = {
     "storage": '<path d="M10 16h.01"/><path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 '
                '0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M21.946 12.013H2.054"/>'
                '<path d="M6 16h.01"/>',
-    "user": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 '
-            '2 2v1.662"/>',
     "signout": '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
     "search": '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
-    "chevron": '<path d="m6 9 6 6 6-6"/>',
     "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
     "qr": '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" '
           'height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 '
@@ -479,7 +476,7 @@ def hidden(csrf, **more):
         '<input type="hidden" name="%s" value="%s">' % (k, esc(v)) for k, v in more.items())
 
 
-def sheet(sid, title, body, foot, action=None, fields="", autoshow=False, wide=False):
+def sheet(sid, title, body, foot, action=None, fields="", autoshow=False):
     """A popup over the page (<dialog>), for one short task: a title, its content, Cancel and the action. Opened by a button
     with data-dialog=sid (JS), or as the page loads (autoshow)."""
     inner = ('<div class="sheet-head"><h2>%s</h2><button type="button" class="icon-button" data-close title="Close" '
