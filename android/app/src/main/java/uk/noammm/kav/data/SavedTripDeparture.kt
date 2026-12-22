@@ -24,6 +24,8 @@ internal object SavedTripDeparture {
         ?.let(Extensions::address) ?: KavPlan.replanAt(journey.trip).orEmpty()
 
     private fun endpoints(journey: ActiveJourney): Pair<Pair<Double, Double>, Pair<Double, Double>>? {
+        // A ride in someone's car is that day's: the planner has none to find on another.
+        if (journey.trip.legs.any { it.kind == Transit.LegKind.CAR }) return null
         val start = journey.trip.legs.firstNotNullOfOrNull { it.shape.firstOrNull() ?: journey.resolved.stop(it.fromStop)?.point }
         val end = journey.trip.legs.asReversed().firstNotNullOfOrNull { it.shape.lastOrNull() ?: journey.resolved.stop(it.toStop)?.point }
         return if (start != null && end != null && start != end) start to end else null
