@@ -474,6 +474,18 @@ internal fun busOn(ride: Transit.Leg, r: Transit.Resolved, trip: Long?): Transit
     return r.live.values.filter { it.tripId == trip && it.hasLocation && it.stopId in stops }.maxByOrNull { it.sampleUtc }
 }
 
+// A train ride's times from station to station, as the timetable has them (KavLive.trainClock), found once for each ride.
+private val trainClocks = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
+private fun trainClock(ride: Transit.Leg, r: Transit.Resolved): IntArray? {
+    if (!r.isTrain(ride)) return null
+    val net = uk.noammm.kav.Loaded.net ?: return null
+    val key = "${ride.tripId}:${ride.dep}:${ride.fromStop}:${ride.toStop}"
+    if (trainClocks.size > 200) trainClocks.clear()
+    return trainClocks.getOrPut(key) {
+        uk.noammm.kav.data.KavLive.trainClock(net, ride.stops.map { r.stops[it]?.ministryCode() ?: 0 }, ride.dep) ?: IntArray(0)
+    }
+}
+
 // When the rider's bus reaches each stop of the ride: its live time where there is one. Elsewhere it's in step with the
 // nearest things known around the stop (live times, the rider aboard right now), at the plan's pace past the last of
 // them, so a jam that holds the bus up moves every stop after it. With nothing known, the plan moved by the ride's delay.
@@ -495,7 +507,15 @@ internal fun rideTimes(
         f.coerceAtLeast(furthest).also { furthest = it }
     }
     val span = (ride.arr - ride.dep).coerceAtLeast(0)
-    fun planned(f: Double) = ride.dep + (f * span).toLong()
+    // The plan's own pace: even along the road, and for a train as the timetable has it from station to station, whose
+    // stretches differ by far: the last one to Jerusalem takes 9 minutes less than an even pace gives it.
+    val pace = trainClock(ride, r)?.takeIf { it.size == n && it.last() > 0 }
+    fun planned(f: Double): Long {
+        if (pace == null) return ride.dep + (f * span).toLong()
+        val i = share.indexOfLast { it <= f }.coerceIn(0, n - 2)
+        val along = if (share[i + 1] > share[i]) ((f - share[i]) / (share[i + 1] - share[i])).coerceIn(0.0, 1.0) else 1.0
+        return ride.dep + ((pace[i] + along * (pace[i + 1] - pace[i])) / pace.last() * span).toLong()
+    }
     val live = ride.stops.map { id -> trip?.let { r.live[Transit.ArrivalKey(id, it)] }?.rtUtc?.takeIf { it > 0 } }
     val known = ArrayList<Pair<Double, Long>>()
     ride.stops.indices.forEach { i -> live[i]?.let { known += share[i] to it } }

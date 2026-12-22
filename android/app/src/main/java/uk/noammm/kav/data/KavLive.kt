@@ -758,6 +758,25 @@ object KavLive {
         return found
     }
 
+    // The timetable's seconds from a train ride's first station to each of its stations (their codes, in order), by the train
+    // that leaves the first one nearest that time and calls at them all; null when the timetable has none.
+    fun trainClock(net: Net, stations: List<Int>, dep: Long): IntArray? {
+        if (stations.size < 2 || stations.any { it <= 0 }) return null
+        val due = secondOfDay(dep)
+        var found = -1
+        var best = 3_601
+        // A station can be a stop for each of its platforms, all with its code.
+        for (s in 0 until net.nStops) if (net.code[s] == stations[0]) for (i in net.dStart[s] until net.dStart[s + 1]) {
+            val st = net.dConn[i]
+            val off = abs(Math.floorMod(net.stDep[st] - due + 43_200, 86_400) - 43_200)
+            if (off >= best) continue
+            val t = net.tripOf(st)
+            if (net.rType[net.tripRoute[t]] != 2 || st + stations.size > net.tripStart[t + 1]) continue
+            if (stations.indices.all { net.code[net.stStop[st + it]] == stations[it] }) { best = off; found = st }
+        }
+        return if (found < 0) null else IntArray(stations.size) { net.stDep[found + it] - net.stDep[found] }
+    }
+
     // The timetable's stop time at a station of a train due there, under way or not yet out: by when it set out, else
     // by when it leaves and where its line comes from and goes. Null when the timetable can't place it.
     fun trainStopTime(net: Net, stop: Int, d: Due, line: Line?, now: Long): Int? {
