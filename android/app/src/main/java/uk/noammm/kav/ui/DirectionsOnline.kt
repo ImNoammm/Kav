@@ -188,6 +188,8 @@ fun DirectionsOnline(model: KavModel) {
     // A pull on the results asking for the same trip again (the routes stay until it answers), and, when it couldn't,
     // what is said above them.
     var refreshing by remember { mutableStateOf(false) }
+    // Asked by an extension (Kav's own "results.refresh"): the routes asked for again, as a pull does.
+    var refreshAsked by remember { mutableIntStateOf(0) }
     var refreshFailed by remember { mutableStateOf<(() -> String)?>(null) }
     // What the route cards' coming in follows (popIn): the routes, except those a pull brought in place of others, where
     // only a new card comes in and the rest stay as they are.
@@ -296,6 +298,7 @@ fun DirectionsOnline(model: KavModel) {
         }
         onResults("results.place.pick") { pickPlace(it.optString("end"), it.optInt("index", -1)) }
         onResults("results.endpoints.swap") { swapEnds() }
+        onResults("results.refresh") { refreshAsked++ }
         onResults("results.stop.remove") { removeStop(it.optInt("index", -1)) }
         onResults("results.stop.stay") { stayAtStop(it.optInt("index", -1), it.optInt("minutes", -1)) }
         onResults("results.time.select") { a ->
@@ -900,13 +903,16 @@ fun DirectionsOnline(model: KavModel) {
     val canRefresh = error == null && ruleFailure == null && toLL != null && fromLL != null && !planning && !checking &&
         plannedFor == planKey
     fun refresh() { if (canRefresh && !refreshing) { refreshing = true; planAgain++ } }
+    LaunchedEffect(refreshAsked) { if (refreshAsked > 0) refresh() }
+    // A pull, or TalkBack's action: an extension holding "results.refresh" goes first.
+    fun pulled() = resultAction("results.refresh") { refresh() }
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     val refreshWords = T("Refresh", "רענון")
-    Box(Modifier.fillMaxSize().clipToBounds().pullToRefresh(refreshing, pull, canRefresh, PULL_REACH) { refresh() }) {
+    Box(Modifier.fillMaxSize().clipToBounds().pullToRefresh(refreshing, pull, canRefresh, PULL_REACH) { pulled() }) {
         LazyColumn(
             // The list follows the finger down, and holds the room for Kav's track while it asks.
             Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PULL_REACH.toPx() }
-                .semantics { if (canRefresh) customActions = listOf(CustomAccessibilityAction(refreshWords) { refresh(); true }) },
+                .semantics { if (canRefresh) customActions = listOf(CustomAccessibilityAction(refreshWords) { pulled(); true }) },
             state = resultsState,
             contentPadding = PaddingValues(bottom = K.gap6 + LocalBottomBarInset.current),
             verticalArrangement = Arrangement.spacedBy(K.gap3),
