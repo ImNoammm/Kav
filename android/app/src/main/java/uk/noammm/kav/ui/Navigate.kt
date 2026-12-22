@@ -687,7 +687,8 @@ fun NavigateScreen(
                     KavPart("nav.problem", shown.failure.key, { failureArgs(shown.failure) }) {
                         ReplanCard(shown.failure, r, now, shown.planning, shown.failed,
                             onReplan = { if (problem != null) replanTapped(shown.failure) },
-                            onKeep = { if (problem != null) keepTapped(shown.failure) })
+                            onKeep = { if (problem != null) keepTapped(shown.failure) },
+                            onReport = { model.openReport(it) })
                     }
                 }
             }
@@ -797,17 +798,25 @@ private val problemIn = androidx.compose.animation.expandVertically(spring(dampi
 private val problemOut = androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.Top) +
     androidx.compose.animation.fadeOut(tween(120))
 
-// The plan stopped working: why, and a new route from here in one tap; the close button keeps the route.
+// The plan stopped working: why, and a new route from here in one tap; the close button keeps the route. A bus gone may
+// have driven past the rider: the flag reports it, the ride filled in as Kav knew it when it went.
 @Composable
 private fun ReplanCard(
     failure: Failure, r: Transit.Resolved, now: Long, planning: Boolean, failed: Boolean,
-    onReplan: () -> Unit, onKeep: () -> Unit,
+    onReplan: () -> Unit, onKeep: () -> Unit, onReport: (ReportFor) -> Unit,
 ) {
+    val report = remember(failure.key) {
+        failure.missed?.takeIf { failure.kind == Broken.GONE }?.let { rideReport(it, r, busOn(it, r, it.tripId), failure.leaves) }
+    }
     Column(Modifier.padding(horizontal = K.gap4).padding(top = K.gap2).fillMaxWidth().glassSurface(K.rCard).padding(K.gap3)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = K.critical, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(K.gap2))
             ChangingText(failureTitle(failure, r), Modifier.weight(1f)) { Text(it, style = K.type.bodyStrong, color = K.text) }
+            if (report != null) {
+                ReportButton { onReport(report) }
+                Spacer(Modifier.width(K.gap2))
+            }
             KavIconButton(Icons.Rounded.Close, T("Keep this route", "להישאר במסלול הזה"), onKeep, size = 36.dp)
         }
         // A problem in another's place may have this line where the other had none, or none where it had one.

@@ -16,7 +16,8 @@ internal enum class Broken { CANCELLED, GONE, LATE_CHANGE, OFF_ROUTE }
 internal class ReplanFrom(val at: Pair<Double, Double>, val time: Long, val keep: Int, val done: Int)
 
 // missed: the ride that can't be taken; riding, the one the rider is on when it's a change. arrive and leaves: when the
-// rider gets to the change and when its bus leaves. next: the next departure there they can still take, 0 if none known.
+// rider gets to the change and when its bus leaves, or a bus gone (GONE) left. next: the next departure there they can
+// still take, 0 if none known.
 // bus: off the route on a ride, the ride whose bus left its road with the rider on it; otherBus, the rider is on another
 // bus while that ride's own goes its way.
 internal class Failure(
@@ -391,6 +392,7 @@ internal fun planFailure(
         if (gone != 0L && ride.tripId == gone || live != null && busGone(ride, r, live, now)) {
             kept = keptOnNext(steps, at, waiting, trip, r, live, now, ride.tripId) > 0
             if (!kept) return Failure(Broken.GONE, "gone-${waiting.legIndex}-${ride.tripId}", fromHere ?: return null, ride,
+                leaves = minOf(now, departureOf(ride, waiting.wait, r, now).timeUtc),
                 next = nextDeparture(Transit.boardingOptions(waiting.ride, waiting.wait), r, now, now, ride.tripId))
         }
     }
@@ -465,9 +467,10 @@ private fun rideName(ride: Transit.Leg, r: Transit.Resolved): String {
 
 internal fun failureTitle(f: Failure, r: Transit.Resolved): String {
     val line = f.missed?.let { rideName(it, r) }.orEmpty()
+    val she = f.missed?.let { feminine(legMode(it, r)) } == true
     return when (f.kind) {
         Broken.CANCELLED -> T("$line is canceled", "$line מבוטל")
-        Broken.GONE -> T("You missed $line", "פספסתם את $line")
+        Broken.GONE -> T("$line has left", if (she) "$line כבר יצאה" else "$line כבר יצא")
         Broken.LATE_CHANGE -> T("This connection won't work", "לא תספיקו להחליף")
         Broken.OFF_ROUTE -> f.bus?.let { rideName(it, r) }?.let {
             if (f.otherBus) T("You're not on $it", "אתם לא ב$it") else T("$it left its route", "$it יצא מהמסלול")

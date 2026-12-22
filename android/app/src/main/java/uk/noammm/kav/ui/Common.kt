@@ -362,6 +362,9 @@ fun modeName(m: Mode): String = when (m) {
     Mode.TAXI -> T("Share taxi", "מונית שירות"); Mode.OTHER -> T("Other", "אחר")
 }
 
+// Whether the kind's Hebrew name is feminine, for what is said of a ride by it.
+internal fun feminine(m: Mode) = m == Mode.TRAIN || m == Mode.TRAM || m == Mode.FERRY || m == Mode.TAXI
+
 @Composable
 fun WalkGlyph(tint: Color = K.dim, size: androidx.compose.ui.unit.Dp = 13.dp) {
     Canvas(Modifier.size(size)) { drawWalker(tint) }
