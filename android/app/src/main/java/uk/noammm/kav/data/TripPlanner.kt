@@ -97,6 +97,7 @@ class LegByLeg(private val inner: TripPlanner) : TripPlanner {
             dep = parts.first().dep, arr = parts.last().arr,
             fare = if (fares.all { it >= 0 }) fares.sum() else -1, currency = parts.first().currency,
             co2g = parts.map { it.co2g }.let { c -> if (c.all { it >= 0 }) c.sum() else -1 },
+            accessible = parts.any { it.accessible } && parts.all { it.accessible || it.rides.isEmpty() },
             provider = parts.first().provider, policy = parts.first().policy,
         )
     }

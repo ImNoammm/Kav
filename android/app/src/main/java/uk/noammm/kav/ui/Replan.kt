@@ -603,8 +603,12 @@ internal fun switched(
     // The legs kept are the trip's as followed: a ride whose destination was changed on the way stays ending there.
     val trip = journey.cutTrip()
     val a = journey.resolved
-    val legs = trip.legs.take(from.keep) + route.legs
-    val joined = Transit.Itinerary(trip.guid, trip.group, legs, trip.dep, route.arr, tags = route.tags, sectionId = trip.sectionId,
+    val kept = trip.legs.take(from.keep)
+    val legs = kept + route.legs
+    // Marked accessible while every part with a ride is: the rides kept, and the route.
+    val accessible = legs.any { it.kind == Transit.LegKind.RIDE } && (trip.accessible || kept.none { it.kind == Transit.LegKind.RIDE }) &&
+        (route.accessible || route.rides.isEmpty())
+    val joined = Transit.Itinerary(trip.guid, trip.group, legs, trip.dep, route.arr, accessible = accessible, tags = route.tags, sectionId = trip.sectionId,
         provider = trip.provider, policy = trip.policy)
     return journey.copy(
         trip = joined,
