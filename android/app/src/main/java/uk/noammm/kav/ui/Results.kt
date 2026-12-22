@@ -998,8 +998,10 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
         ),
         modifier = labels.firstOrNull { l -> l.own }?.let { o -> Modifier.semantics { stateDescription = ownSaid(o) } } ?: Modifier,
         style = K.type.subhead,
-        // A third line only with a platform, so a long station's name never costs the line its fare.
-        maxLines = if (platform.isNotBlank()) 3 else 2, overflow = TextOverflow.Ellipsis,
+        // A third line only with a platform, so a long station's name never costs the line its fare; one more at a large
+        // text size, where two hold less.
+        maxLines = (if (platform.isNotBlank()) 3 else 2) + if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 1 else 0,
+        overflow = TextOverflow.Ellipsis,
     )
     }
 }
