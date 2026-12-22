@@ -25,6 +25,7 @@ from contextlib import ExitStack, closing, contextmanager
 import bisect
 import base64
 import calendar
+import collections
 import csv
 import datetime
 import functools
@@ -1461,6 +1462,7 @@ def lines_of(routes):
 
 
 state = {"snapshot": None, "next": 0.0, "asked": 0.0, "failing": None}
+taken = collections.deque(maxlen=20)  # how long each of the last snapshots took from asking till riders had it
 wake = threading.Event()
 
 # The snapshot gives a train's place but never when it gets anywhere, so the railway stations' own lists give each
@@ -2067,7 +2069,7 @@ def trains_on_board(rows, now, places=None):
 
 def take_snapshot():
     """The ministry's snapshot, given to everything that follows the buses; in state for riders once the recorder has it."""
-    errors = []
+    errors, start = [], time.time()
     for url, source in ((URL, "main"), (BACKUP, "backup")):
         if not url:
             continue
@@ -2083,7 +2085,10 @@ def take_snapshot():
             continue
         recorder.feed(doc)
         # Riders have it from here on: the rest takes seconds more, half a minute when the stations' lists are slow.
-        state["snapshot"] = snapshot = Snapshot(at, rows, source)
+        snapshot = Snapshot(at, rows, source)
+        # With when to ask for the next: an app told while the rest is still being done would come back for nothing.
+        state["snapshot"], state["next"] = snapshot, next_due(start)
+        taken.append(time.time() - start)
         paced.feed(doc)
         live_feed.feed(doc, train_lists(time.time()))
         tram_lists(time.time())
@@ -4000,6 +4005,24 @@ class LiveFeed:
 live_feed = LiveFeed(REALTIME, HISTORY)
 
 
+SNAPSHOT_OUT = 6  # seconds after its time by which a snapshot can be had
+
+
+def next_snapshot(start):
+    """When to ask for the next snapshot, the last having been asked for at start. The ministry's are of each quarter of a
+    minute, and are asked for SNAPSHOT_OUT after it, SNAPSHOT_EVERY apart at the least. A round held up by the work of the
+    one before starts late, and so would all after it, so they're put right after the snapshot of the full minute: the
+    one of a quarter past comes some seconds late itself, often too late to be had, and is left out then."""
+    quarter = start // SNAPSHOT_EVERY * SNAPSHOT_EVERY
+    if quarter % 60 == 0 and start - quarter > SNAPSHOT_OUT + 1:
+        return quarter + 2 * SNAPSHOT_EVERY + SNAPSHOT_OUT
+    return max(start + SNAPSHOT_EVERY, quarter + SNAPSHOT_EVERY + SNAPSHOT_OUT)
+
+
+def next_due(start):
+    return next_snapshot(start) if time.time() - state["asked"] < IDLE_AFTER else start + IDLE_EVERY
+
+
 def poll():
     while True:
         start = time.time()
@@ -4013,13 +4036,7 @@ def poll():
             if state["failing"] != str(e):
                 log("snapshot failing:", e)
                 state["failing"] = str(e)
-            snapshot = state["snapshot"]
-        busy = time.time() - state["asked"] < IDLE_AFTER
-        due = start + (SNAPSHOT_EVERY if busy else IDLE_EVERY)
-        if busy and snapshot is not None:
-            # A new snapshot comes out every 15 seconds: ask a little after the next one.
-            due = min(max(due, snapshot.at + SNAPSHOT_EVERY + 3), start + 30)
-        state["next"] = due
+        state["next"] = due = next_due(start)
         while (left := due - time.time()) > 0:
             if wake.wait(left):
                 wake.clear()
@@ -9272,7 +9289,9 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(200, {"made": table["made"], "bus": said})
 
     def snapshot_next(self, woke, now):
-        return int(now + 5 if woke else min(max(state["next"] + 2, now + 5), now + 30))
+        """When to ask again: as the next snapshot comes out, by how long nine in ten of the last ones took."""
+        took = sorted(taken)[int(0.9 * (len(taken) - 1))] if taken else 2
+        return math.ceil(now + 5 if woke else min(max(state["next"] + took, now + 5), now + 30))
 
     def area(self, south, west, north, east, fresh, now):
         """Every bus the snapshot has in a box around where the app looks, with its line."""
