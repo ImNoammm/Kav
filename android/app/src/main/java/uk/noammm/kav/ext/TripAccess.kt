@@ -133,6 +133,7 @@ object TripEvents {
     // estimates it now: as planFailure() counts it for its warning that a change won't work. Aboard, by the bus the
     // rider is on and where they are on its road; waiting, by the ride's live times. null for any other step.
     internal fun alightAt(s: Step?, j: ActiveJourney, fix: Fix?, now: Long): Long? {
+        if (s is Step.Car) return uk.noammm.kav.ui.carOffAt(s.leg, fix?.takeIf { it.isFresh(now) }, now)
         if (s !is Step.Ride && s !is Step.Wait) return null
         val ride = legOf(s, j.chosen) ?: return null
         val r = j.resolved

@@ -1081,7 +1081,9 @@ public interface Kav {
      *  route that doesn't start where the rider gets off and end where the trip does (within 500 metres), one whose first
      *  ride leaves before they can be there, one plan() planned through other stops on the way than the ones still ahead,
      *  or Kav's screen not running. Only while the rider allows following trips; needs a contribution with capability
-     *  "trips.follow", without it, it throws. From any thread. */
+     *  "trips.follow", without it, it throws. From any thread. Newer than Kav 5.5, from a car ride the rider is in: after
+     *  the car leg's index and "car" the car going on, as results.add's, from where the rider is to where the route
+     *  starts; the car ride keeps its own start and time. */
     default boolean switchTrip(String change) { return false; }
 
     /** API 5. Wakes Kav at atMillis (milliseconds since 1970), with Kav closed too, and tells onAlarm's listener id once
@@ -2028,7 +2030,9 @@ kav.onTrip { event ->
   or the start and end). For a wait or a ride, `alightAt` is when its ride gets to the stop the rider gets off at, as
   Kav estimates it now, in seconds since 1970: on board, by the bus the rider is on and where they are on its road
   (as Kav's warning that a change won't work counts it), not only by its live times as `leg.liveArr`. `null` for
-  other steps; Kav 5.2.5 and older don't give it, nor `"alight"` events. For a walk, `reachAt` is when the rider gets to
+  other steps; Kav 5.2.5 and older don't give it, nor `"alight"` events. For a ride in a car (`car`), `alightAt` is
+  when the rider gets out, by where the phone is on the car's road: the rest of it at the plan's pace, slower by as much
+  as the car has been slower so far (Kav 5.5 and older don't give it for a car). For a walk, `reachAt` is when the rider gets to
   its end (the stop they walk to, or where the trip ends), as Kav estimates it now: at the plan's pace over what is
   left of the walk, by where they are, as its warning that a bus can't be made counts it. For a walk to a ride and for
   a wait, `boardAt` is when that bus leaves the stop, by its live time when Kav has one (the line the rider chose
@@ -2133,6 +2137,18 @@ Kav shortens the ride as its own change of destination to a stop along the ride 
 to in less than a minute by its estimate now (aboard, by where the rider is), too late to tell the rider and for them
 to ask the bus to stop. **Kav 5.5 and older ignore `off`** and would go on with your route from the ride's own end: offer
 it only when the trip event has `stops`, which those don't give.
+
+**From a car ride** (newer than Kav 5.5), while the rider is in it: `after` is the car leg's index, and `"car"` the
+car going on to another place, as `results.add`'s, its road from where the rider is now (within 500 metres) to where your
+route starts, `dep` now; plan the route from there. Kav keeps the car ride one ride, from where the rider got in, at its
+own start and time, with the road behind them and then the new one, and lays your route out from when the car lets them
+out. Refused (`false`) when the rider isn't in that car, for a trip with stops on the way, and as below.
+
+**During a car ride, New route from here** (when the driver takes another road or the bus can't be made, or the rider
+taps it) asks `results.add` with `"reason": "replan"` from where the rider is. A route of yours with `"car"` (from
+there) goes on as above; with none, Kav's own route from there is taken, and the car ride ends where the rider is.
+Kav warns the rider 3 minutes before getting out of the car (1 minute on a drive shorter than that), as before a bus
+stop.
 
 `after` is the ride's index in the trip's `legs`, `dep` and `arr` the trip's own as `kav.onTrip` gives them, so a
 trip that changed since is left as it is. `start` and `walks`, both optional, lay the route out first as for

@@ -350,6 +350,9 @@ internal fun liveArrival(
     trip: Transit.Itinerary, steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>,
     fix: Fix?, now: Long,
 ): Long {
+    // In a car with no ride after it: by where the car is on its road.
+    (steps.getOrNull(current) as? Step.Car)?.takeIf { s -> trip.legs.drop(s.legIndex + 1).none { it.kind == Transit.LegKind.RIDE } }
+        ?.let { return carOffAt(it.leg, fix, now) + (trip.arr - it.leg.arr).coerceAtLeast(0) }
     val riding = (steps.getOrNull(current) as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
     // The ride walked to or waited for next, before any ride: its wait card's bus is the one taken.
@@ -986,6 +989,16 @@ private fun Arrow(back: Boolean, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
+// A car ride's step card on the way: the minutes left by where the car is on its road, and when the rider gets out.
+@Composable
+private fun CarCard(step: Step.Car, active: Boolean, fix: Fix?, now: Long) {
+    val left = carLeft(step.leg, fix?.takeIf { active }, now)
+    Card(T("Ride in a car", "נסיעה ברכב"), active, trailing = durMinutes(if (active) minsLeft(left).toInt() else step.leg.minutes)) {
+        Text(carOffWords(step.leg), style = K.type.body)
+        LiveText(hm.format(Date((if (active) now + left else step.leg.arr) * 1000)), style = K.type.subhead.tabular)
+    }
+}
+
 @Composable
 internal fun StepCard(
     step: Step,
@@ -1017,6 +1030,8 @@ internal fun StepCard(
     // shows its own only while it isn't.
     onPayInSight: ((Boolean) -> Unit)? = null,
 ) {
+    // A car ride on the way, by where the car is on its road (CarCard).
+    if (step is Step.Car) return CarCard(step, active, fix, now)
     when (step) {
         // The place is the card's first line: a Hebrew header can't end in "from" with its place on the line under it.
         is Step.Start -> Card(T("Start from", "התחלה"), active) {

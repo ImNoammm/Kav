@@ -1,0 +1,50 @@
+package uk.noammm.kav.ui
+
+import uk.noammm.kav.data.Transit
+
+// A ride in someone's car (Transit.LegKind.CAR) while the trip is under way. A car says nothing of where it is but by the
+// phone in it, so everything here goes by the rider's own location on the car's road.
+
+// On the car's road, by a fix as good as any the trip goes by.
+internal fun onCarRoad(leg: Transit.Leg, fix: Fix): Boolean =
+    leg.shape.size >= 2 && distanceToPath(fix.lat, fix.lon, leg.shape) < CAR_ROAD_M + fix.slack
+
+private const val CAR_ROAD_M = 200.0
+
+internal fun carAlong(leg: Transit.Leg, fix: Fix): Double = WalkAlong.of(leg.shape, leg.dep, fix)
+
+// Seconds until the rider gets out of the car. With a fresh fix on its road: the rest of the road at the plan's pace, made
+// slower by as much as the car has been slower than the plan so far (once it has gone CAR_PACE_FROM_M, so a slow start
+// out of a car park doesn't count for the whole drive), never faster than the plan. Without one, by the plan's time.
+internal fun carLeft(leg: Transit.Leg, fix: Fix?, now: Long): Long {
+    val planned = (leg.arr - leg.dep).coerceAtLeast(0).toDouble()
+    val live = fix?.takeIf { it.isFresh(now) && onCarRoad(leg, it) } ?: return (leg.arr - now).coerceAtLeast(0)
+    val length = pathLength(leg.shape)
+    if (length <= 0.0) return (leg.arr - now).coerceAtLeast(0)
+    val along = carAlong(leg, live).coerceIn(0.0, length)
+    val rest = planned * (1 - along / length)
+    val gone = planned * (along / length)
+    val pace = if (along < CAR_PACE_FROM_M || gone <= 0.0) 1.0 else ((now - leg.dep) / gone).coerceIn(1.0, CAR_PACE_MOST)
+    return (rest * pace).toLong()
+}
+
+internal fun carOffAt(leg: Transit.Leg, fix: Fix?, now: Long): Long = now + carLeft(leg, fix, now)
+
+private const val CAR_PACE_FROM_M = 1_000.0
+private const val CAR_PACE_MOST = 3.0
+
+// The car ride going on to another place: the road behind the rider (from where it started to where the phone is, or
+// where it started alone when the phone isn't on the road), then the new road on, under the ride's own start and time,
+// so it stays one ride from where the rider got in. next: the new ride, from where the rider is.
+internal fun carGoingOn(was: Transit.Leg, next: Transit.Leg, at: Pair<Double, Double>): Transit.Leg {
+    val near = was.shape.size >= 2 && distanceToPath(at.first, at.second, was.shape) < OFF_ROUTE_M
+    val behind = (if (near) splitPath(was.shape, at.first, at.second).first else was.shape.take(1)) + at
+    return next.copy(dep = was.dep, meters = pathLength(behind).toInt() + next.meters, shape = behind + next.shape)
+}
+
+// The car ride ended where the rider is now: the road behind them, ending now. For a new route from here that has no car.
+internal fun carEndedHere(was: Transit.Leg, at: Pair<Double, Double>, now: Long): Transit.Leg {
+    val near = was.shape.size >= 2 && distanceToPath(at.first, at.second, was.shape) < OFF_ROUTE_M
+    val behind = (if (near) splitPath(was.shape, at.first, at.second).first else was.shape.take(1)) + at
+    return was.copy(arr = now.coerceAtLeast(was.dep), meters = pathLength(behind).toInt(), shape = behind, car = was.car?.copy(place = ""))
+}
