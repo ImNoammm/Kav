@@ -446,16 +446,18 @@ internal fun DayToggle(label: String, on: Boolean, modifier: Modifier, onClick: 
 // One end of the hours, as a field is: what it's set to, outlined in the accent while its wheels are open.
 @Composable
 private fun TimeButton(label: String, minutes: Int, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Row(
+    // The time goes under its label where a large text size leaves no room beside it.
+    FlowRow(
         modifier.heightIn(min = 52.dp).clip(K.capsule).background(K.fill)
             .border(1.5.dp, if (open) K.accent else Color.Transparent, K.capsule)
             .semantics(mergeDescendants = true) { selected = open }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = K.gap4),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.Center,
     ) {
-        Text(label, style = K.type.subhead, modifier = Modifier.weight(1f))
-        Text(hhmm(minutes * 60), style = K.type.bodyStrong.tabular, color = if (open) K.accentInk else K.text)
+        Text(label, style = K.type.subhead, maxLines = 1, modifier = Modifier.align(Alignment.CenterVertically).padding(end = K.gap2))
+        Text(hhmm(minutes * 60), style = K.type.bodyStrong.tabular, color = if (open) K.accentInk else K.text,
+            modifier = Modifier.align(Alignment.CenterVertically))
     }
 }
 
