@@ -419,9 +419,11 @@ fun NavigateScreen(
     // The trip's plan open over it: navigation stays as it is underneath, but no card of it is on screen.
     covered: Boolean = false,
 ) {
-    val now by produceState(System.currentTimeMillis() / 1000) {
-        while (true) { kotlinx.coroutines.delay(1000); value = System.currentTimeMillis() / 1000 }
-    }
+    // With Kav away it doesn't tick, and each new position still has the time as it is then: what follows the rider (a
+    // detour on a walk) goes by it with the screen off too. Under the trip's plan or the small window's card nobody sees
+    // the seconds, and what else goes by it here looks every five.
+    val unseen = covered || uk.noammm.kav.Pip.active
+    val now = maxOf(rememberNow(if (unseen) 5_000L else 1_000L), System.currentTimeMillis()) / 1000
     val journey = model.activeJourney?.takeIf { it.trip === trip }
     val steps = remember(trip, fromLabel, toLabel, journey?.cut) { journey?.steps() ?: buildSteps(trip, fromLabel, toLabel) }
     // The route with a destination changed on the way: what the map draws, the arrival counted down and the bus
@@ -611,7 +613,10 @@ fun NavigateScreen(
             val cardHeight = (contentHeight * .30f).coerceIn(160.dp, 240.dp)
             var headerHeight by remember { mutableIntStateOf(0) }
             val mapTop = with(LocalDensity.current) { headerHeight.toDp() }.coerceAtLeast(if (compact) 96.dp else 138.dp)
-            NavigateMap(shown, r, steps.getOrNull(pager.settledPage), chosen, waitingFor, here, seen, model.heading, now,
+            // Unseen, the map goes on with the rider every five seconds, not at each fix: every step had it drawn again.
+            val held = if (unseen) remember(now / 5) { Triple(here, seen, model.heading) } else null
+            NavigateMap(shown, r, steps.getOrNull(pager.settledPage), chosen, waitingFor, held?.first ?: here, held?.second ?: seen,
+                if (held != null) held.third else model.heading, if (held != null) now / 5 * 5 else now,
                 following = following, tapped = tappedBus, onTap = { tappedBus = it },
                 riding = steps.getOrNull(currentStep) is Step.Ride,
                 modifier = Modifier.fillMaxSize().glassBackdrop(liquid),

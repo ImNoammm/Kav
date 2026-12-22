@@ -1381,7 +1381,12 @@ private fun Shell(model: KavModel) {
             // A trip Kav planned has its names already, and its live times come from where live locations do; an
             // extension's from its own publisher (KavPlan.live). Any other trip keeps what it was saved with.
             if (!KavPlan.refreshes(journey.trip)) break
-            if (!first) delay(journey.resolved.pollSecs.coerceIn(15, 120) * 1000L)
+            if (!first) {
+                delay(journey.resolved.pollSecs.coerceIn(15, 120) * 1000L)
+                // Up to a minute with the screen off and the next step minutes away; at once when the screen comes on.
+                val asked = android.os.SystemClock.elapsedRealtime()
+                while (TripService.resting && android.os.SystemClock.elapsedRealtime() - asked < REST_POLL_MS) delay(5_000)
+            }
             first = false
             val current = model.activeJourney?.takeIf { it.trip == journey.trip } ?: break
             val refreshed = withContext(Dispatchers.IO) { KavPlan.live(listOf(current.trip), current.resolved, ending = true) }
@@ -1489,7 +1494,9 @@ private fun Shell(model: KavModel) {
     LaunchedEffect(mapShown) {
         if (mapShown) tripMapKept = true else { delay(MAP_SENSORS_KEPT_MS); tripMapKept = false }
     }
-    val headingWanted = model.navigating || tripMapKept || model.tab == Tab.Live || model.homeMapShown
+    // Settings lies over the whole of the tab it was opened on: no map there is seen.
+    var underSettings by remember { mutableStateOf(false) }
+    val headingWanted = !underSettings && (model.navigating || tripMapKept || model.tab == Tab.Live || model.homeMapShown)
     var headingKept by remember { mutableStateOf(false) }
     LaunchedEffect(headingWanted) {
         if (headingWanted) headingKept = true else { delay(MAP_SENSORS_KEPT_MS); headingKept = false }
@@ -1579,7 +1586,7 @@ private fun Shell(model: KavModel) {
             start = pad.calculateStartPadding(direction), top = pad.calculateTopPadding(),
             end = pad.calculateEndPadding(direction),
         ).fillMaxSize().clipUnderTopBar()) {
-        CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+        CompositionLocalProvider(LocalLiquidBackdrop provides null, uk.noammm.kav.ui.LocalMapCovered provides underSettings) {
             // Only the tabs feed the bar's glass.
             Box(Modifier.fillMaxSize()
                 .then(if (K.liquid && liquid != null && StreetViewer.open == null) Modifier.liquidSource(liquid) else Modifier)) {
@@ -1609,7 +1616,9 @@ private fun Shell(model: KavModel) {
             LaunchedEffect(Unit) { delay(500); settingsReady = true }
             val settingsSlide = remember { androidx.compose.animation.core.Animatable(1f) }
             LaunchedEffect(model.settingsOpen) {
+                underSettings = false
                 settingsSlide.animateTo(if (model.settingsOpen) 0f else 1f, tween(300))
+                underSettings = model.settingsOpen
             }
             if (settingsReady || model.settingsOpen) {
                 TabLifecycle(model.settingsOpen) {
@@ -2117,6 +2126,9 @@ fun trackLocation(
     if (!any) return {}
     return { active = false; try { LocationManagerCompat.removeUpdates(lm, listener) } catch (_: SecurityException) {} }
 }
+
+// What a trip's live times wait on top of their usual pause while it rests (TripService.resting).
+private const val REST_POLL_MS = 45_000L
 
 // place: where the rider is, for true north (the sensors give magnetic north, about 5 degrees east of it in Israel).
 private const val NORTH_WAIT_MS = 400L

@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.Transit
@@ -71,9 +70,7 @@ fun LiveLocationScreen(
     val arrival = route?.let { KavLive.followed(own, spots, it, leg.dep) } ?: own
     val info = r.line(leg.lineId)
     // Every second, for how long ago the position came.
-    val now by produceState(System.currentTimeMillis() / 1000) {
-        while (true) { delay(1000); value = System.currentTimeMillis() / 1000 }
-    }
+    val now = rememberNow() / 1000
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(bottom = LocalBottomBarInset.current)) {

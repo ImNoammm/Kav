@@ -2000,7 +2000,12 @@ fun TileMap(
     // A screen that frames its map again a frame after it opens (a line's page, once it knows its open stop) shows it
     // framed so at once, not moving there with its tiles coming in as it goes.
     var shownAt by remember { mutableLongStateOf(0L) }
-    camera.jump = { !drawn || android.os.SystemClock.uptimeMillis() - shownAt < 100 }
+    // Under the small trip window's card, or a page over it all, nobody sees the map: what moves on it is put in its new
+    // place at once, a frame drawn for each instead of a whole second of them.
+    val covered = LocalMapCovered.current
+    val hidden = covered || Pip.active
+    val hiddenNow by rememberUpdatedState(hidden)
+    camera.jump = { hiddenNow || !drawn || android.os.SystemClock.uptimeMillis() - shownAt < 100 }
     // What the screen first gives the map to draw, each taken in before the map shows, so it shows with all of them
     // instead of its road first and its marks a frame or two later.
     val awaiting = remember {
@@ -2151,8 +2156,9 @@ fun TileMap(
         LaunchedEffect(drawn, resumed) {
             if (!drawn || !resumed) return@LaunchedEffect
             val surface = mapView.findSurface() ?: return@LaunchedEffect
-            val changed = booleanArrayOf(true)
-            val frame = MapView.OnDidFinishRenderingFrameListener { _, _, _ -> changed[0] = true }
+            // Whether it has drawn since the last still, and drawn with pieces of it still to come.
+            val changed = booleanArrayOf(true, true)
+            val frame = MapView.OnDidFinishRenderingFrameListener { fully, _, _ -> changed[0] = true; if (!fully) changed[1] = true }
             mapView.addOnDidFinishRenderingFrameListener(frame)
             try {
                 // A whole still once the map rests, for what stands in for it while its page comes or goes (MapVeil) or its
@@ -2167,8 +2173,10 @@ fun TileMap(
                     val now = android.os.SystemClock.uptimeMillis()
                     if (cameraMoves.intValue != seen) { seen = cameraMoves.intValue; movedAt = now; wholeAt = -1L }
                     val resting = now - movedAt >= STILL_REST_MS && !touching.value
-                    if (resting && (wholeAt < 0 || changed[0] && now - wholeAt >= STILL_EVERY_MS)) {
-                        changed[0] = false
+                    // With only the halos' pulse moving since the last one, that one still does for a good while.
+                    val every = if (changed[1] || stirredAt + REST_AFTER_MS >= wholeAt) STILL_EVERY_MS else STILL_PULSE_MS
+                    if (resting && (wholeAt < 0 || changed[0] && now - wholeAt >= every)) {
+                        changed[0] = false; changed[1] = false
                         still.take(surface, still.size.width, still.size.height)?.let { still.image = it }
                         wholeAt = now
                     }
@@ -2299,9 +2307,9 @@ fun TileMap(
         }
     }
     val headingNow by rememberUpdatedState(riderHeading)
-    LaunchedEffect(style, rider != null, inViewport) {
+    LaunchedEffect(style, rider != null, inViewport, covered) {
         val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
-        if (rider == null || !inViewport) return@LaunchedEffect
+        if (rider == null || !inViewport || covered) return@LaunchedEffect
         s.ensureKavLayers()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
@@ -2676,8 +2684,7 @@ fun TileMap(
     val mapStarted = lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.STARTED) && inViewport
     val liveActive by rememberUpdatedState(mapStarted)
     val pace = remember(mapView) { MapPace(mapView) }
-    // Under the small trip window's card nobody sees the map.
-    LaunchedEffect(pace) { snapshotFlow { Pip.active }.collect { pace.covered = it } }
+    LaunchedEffect(pace, hidden) { pace.covered = hidden }
     // Any source's features changing is something moving (stirredAt): a glide's step, the rider, lines or marks.
     DisposableEffect(mapView) {
         val changed = MapView.OnSourceChangedListener { stirred() }
@@ -2892,7 +2899,7 @@ fun TileMap(
                     namedLast = g.images.keys.toSet()
                 } else s.addKavImages(g.images)
                 times.begin()
-                val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+                val scale = if (hiddenNow) 0f else currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
                 // Only the rider moved (a fix, about every second on Live): the update stepping goes on to its end first,
                 // as it was going, instead of starting over from where it had got, and the rider glides on after it.
                 flight?.takeIf { it.t < 1f && g.together && it.g.together && g.sameButRider(it.g) }?.let { fly(it, scale) {} }
@@ -3114,12 +3121,16 @@ fun TileMap(
     }
     if (live?.halos?.isNotEmpty() == true) {
         // The pulse goes on only while the map's screen is started, not on a tab kept behind another, where it would keep
-        // the app drawing frames and setting the halos' size. It goes on from where it stopped, so the halos don't jump.
-        val started = mapStarted
+        // the app drawing frames and setting the halos' size, nor on one nobody sees (hidden). It goes on from where it
+        // stopped, so the halos don't jump.
+        val started = mapStarted && !hidden
         val pulse = remember { PulseClock() }
         LaunchedEffect(style, started) {
             val s = style?.takeIf { it.isFullyLoaded && started } ?: return@LaunchedEffect
             var sent = 0L
+            var sentAt = 0f
+            var calm = false
+            var calmAt = -2_001L
             var seen: MapGeometry? = null
             var one: Float? = null
             var before = -1L
@@ -3139,18 +3150,27 @@ fun TileMap(
                     snapshotFlow { liveNow?.halos.isNullOrEmpty() }.first { !it }
                     before = -1L
                 }
+                // With the phone's power saver on or its animations off, the halos stay the size they are.
+                if (android.os.SystemClock.uptimeMillis() - calmAt > 2_000) {
+                    calmAt = android.os.SystemClock.uptimeMillis()
+                    calm = currentCoroutineContext()[MotionDurationScale]?.scaleFactor == 0f || savingPower(ctx)
+                }
                 withFrameMillis { t ->
                     // At rest once the pulse is all that's moved for a while (MapPace): nothing under a finger, turning
                     // or changing around the map.
                     pace.rest = !touching.value && !turning.value && !settling &&
                         android.os.SystemClock.uptimeMillis() - stirredAt > REST_AFTER_MS
-                    if (before >= 0) pulse.ms += t - before
+                    if (before >= 0 && !calm) pulse.ms += t - before
                     before = t
                     val p = pulse.value()
                     // Halos all one size (the Live tab's) get that size as a plain number: a radius read from each feature
                     // makes the map lay out every halo again at each step, one plain number only draws them again.
                     val g = liveNow
-                    if (g !== seen) { seen = g; one = g?.halos?.map { it.radius }?.distinct()?.singleOrNull() }
+                    if (g !== seen) {
+                        val was = one
+                        seen = g; one = g?.halos?.map { it.radius }?.distinct()?.singleOrNull()
+                        if (one != was) sentAt = 0f
+                    }
                     // A crowd of vehicles (a city centre's hundreds) holds still once its halos are near their
                     // smallest: the map then draws them once, not sixty times a second, which on a slower phone took
                     // the frames a pan or a zoom needed. Held where they are, they don't jump, and the pulse goes on
@@ -3160,11 +3180,17 @@ fun TileMap(
                     // the whole screen over it drawn again, so at sixty a still screen kept over a core busy.
                     val now = android.os.SystemClock.uptimeMillis()
                     if (!s.isFullyLoaded || now - sent < 33) return@withFrameMillis
+                    // Near its ends the pulse goes slowly: a step under half a pixel shows nothing, and still had the
+                    // whole map drawn again.
+                    if (!pulseShows(sentAt, p, one ?: g?.halos?.maxOfOrNull { it.radius } ?: 0f, density.density)) return@withFrameMillis
                     sent = now
+                    sentAt = p
                     val radius = one?.let { PropertyFactory.circleRadius((it.toDouble() * p.toDouble()).toFloat()) }
                         ?: PropertyFactory.circleRadius(Expression.product(Expression.toNumber(Expression.get("r")), Expression.literal(p)))
                     for (id in HALO_LAYERS) s.getLayer(id)?.setProperties(radius)
                 }
+                // The next step is a frame or more away: no frame is asked for only to wait for it.
+                kotlinx.coroutines.delay(if (calm) 500 else 20)
             } } finally { pace.rest = false }
         }
     }
@@ -3548,9 +3574,11 @@ fun TileMap(
     }
 }
 
-// How long a map on its own surface rests before its still is taken, and how often it's taken again at rest.
+// How long a map on its own surface rests before its still is taken, and how often it's taken again at rest: while
+// something on it changes, and while only its halos pulse.
 private const val STILL_REST_MS = 250L
 private const val STILL_EVERY_MS = 1_000L
+private const val STILL_PULSE_MS = 10_000L
 
 // The halos' pulse, rememberLivePulse's curve (0.85 to 1.35 and back, 1.4 s each way), by the time it has run.
 // More halos than this on a map and they stop pulsing (TileMap).
@@ -3585,6 +3613,9 @@ internal const val GROUP_ID = "grp."
 private const val PICKED_ID = "kav-picked-stop"
 // How long the camera rests before its zoom is told (onZoom): a move or a glide in between changes nothing.
 private const val ZOOM_TOLD_AFTER_MS = 150L
+
+// Whether the pulse at p looks any different from the one last sent, for halos of this radius (dp).
+internal fun pulseShows(sent: Float, p: Float, radius: Float, density: Float): Boolean = abs(p - sent) * radius * density >= .5f
 
 private class PulseClock {
     var ms = 0L

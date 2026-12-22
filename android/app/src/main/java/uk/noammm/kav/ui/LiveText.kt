@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -58,8 +59,10 @@ fun LiveText(
     morph.ids = inlineContent.keys
     // Each new text starts its change at once, so its first frame still shows the old one.
     val change = remember(text) { Animatable(if (morph.now == null) 1f else 0f) }
+    val ctx = LocalContext.current
     LaunchedEffect(change) {
-        change.animateTo(1f, tween(MORPH_MS, easing = LinearEasing))
+        // With the phone's power saver on, the new words are simply there.
+        if (savingPower(ctx)) change.snapTo(1f) else change.animateTo(1f, tween(MORPH_MS, easing = LinearEasing))
         morph.was = null
         morph.plan = null
     }
