@@ -93,6 +93,10 @@ internal object TripShare {
         val o = JourneyFile.routesJson(listOf(trip), details, emptyList()).put("v", 1).put("colors", JSONArray(colors))
         // Its start as Kav says it, the time to leave: the link's page and a chat's preview show this one.
         o.getJSONArray("trips").getJSONObject(0).put("dep", uk.noammm.kav.ui.plannedLeave(trip))
+        // Of a ride in someone's car, its road, its times and where it lets the rider out: not which extension added it.
+        o.getJSONArray("trips").getJSONObject(0).getJSONArray("legs").let { a ->
+            for (i in 0 until a.length()) a.getJSONObject(i).optJSONObject("car")?.remove("by")
+        }
         if (stopNamesEnglish != null) {
             val net = uk.noammm.kav.Loaded.net
             details.stops.forEach { (id, stop) ->
