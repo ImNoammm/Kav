@@ -541,14 +541,15 @@ LATE_OUT = (60, 900)  # seconds past its first departure a bus just set out last
 AT_START = 150  # meters along its route within which it is still at its first stop
 SOONER_THAN_PLACE = (45, 180)  # how many seconds sooner than its place says a late bus's times are, at least and at most
 FAR_SOONER = (1200, 0.1)  # and past this many seconds of its way left, at most this share of the rest sooner still
+TOO_FAR_ON = 480  # seconds ahead of its usual times past which its place isn't believed: such buses came at the usual times
 
 
 def late_out(times, day, where, now):
     """set_out()'s times for the buses that set out late, by where each last reported (places()): from there it has the
     share of the usual time that is left of its road, and its time by the first departure is moved only as far as to come
     SOONER_THAN_PLACE. Not to the place's own time: a late bus makes some of it up, and a
-    rider who comes a minute too late waits for the next bus. Never before now for a stop still ahead of it. Later than
-    LATE_OUT most such buses never run the trip, and their times stay as they were."""
+    rider who comes a minute too late waits for the next bus. Never before now for a stop still ahead of it. The times
+    stay as they were for a bus whose place is TOO_FAR_ON, and later than LATE_OUT, as most such buses never run the trip."""
     # only the runs asked about, not the day's every stop
     runs = times.select("route", pl.col("start_sec").cast(pl.Int64)).unique()
     stops = (day.road[0].join(runs, on=["route", "start_sec"], how="semi")
@@ -561,6 +562,7 @@ def late_out(times, day, where, now):
     least, most = SOONER_THAN_PLACE
     most += (left - FAR_SOONER[0]).clip(0) * FAR_SOONER[1]
     place = pl.col("recorded") + left
+    late &= pl.when(late).then(place - pl.col("eta")).min().over("route", "first") >= -TOO_FAR_ON
     by_place = pl.max_horizontal(pl.col("eta").clip(place - most, place - least), pl.lit(now + 1))
     return x.with_columns(pl.when(late).then(by_place).otherwise(pl.col("eta")).round().cast(pl.Int64).alias("eta")).select(times.columns)
 
