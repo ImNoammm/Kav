@@ -2160,7 +2160,7 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
   places' times are then at most 4 hours apart. Kav's server plans from
   every place in one turn, as one trip, and the answer has the best route on from each, weighed as Kav's list weighs
   them, leaving its place no sooner than its `at`, with `"start"` its place's index in `starts`; a place with none, or
-  one Kav's server had no time for, has no route. The rider's own "Marked wheelchair accessible" always holds. Much
+  one Kav's server had no time for, has no route. The rider's own "Only wheelchair accessible lines" always holds. Much
   lighter on Kav's server than a `kav.plan` for each place, which would soon be answered busy. `null` when the server
   can't be reached or is from before it (a rider's own server not yet updated). **Kav 5.5 and older** take
   no `starts` and throw, as for a query without `from`.

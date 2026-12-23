@@ -839,7 +839,7 @@ internal fun PlanChoices(model: KavModel) {
             row {
                 val marked = KavPlan.settings.marked
                 ToggleRow(
-                    T("Only lines marked wheelchair accessible", "רק קווים שמסומנים כנגישים לכיסא גלגלים"), marked,
+                    T("Only wheelchair accessible lines", "רק קווים נגישים לכיסא גלגלים"), marked,
                     { AccessibleGlyph(toggleInk(marked), 18.dp) }, titleMaxLines = 2, info = markedInfo(),
                 ) { on -> KavPlan.settings.copy(marked = on).let { KavPlan.settings = it; Prefs.setPlanSettings(ctx, it) } }
             }

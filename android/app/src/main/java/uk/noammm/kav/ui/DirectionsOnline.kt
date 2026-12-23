@@ -1563,6 +1563,6 @@ private fun PlanFailed(
 
 // Nothing found for a rider who takes only lines marked wheelchair accessible (PlanSettings.marked).
 private fun noMarkedRoutes() = T(
-    "No routes found with only lines marked wheelchair accessible.",
-    "לא נמצאו מסלולים שכל הקווים בהם מסומנים כנגישים לכיסא גלגלים.",
+    "No routes found with only wheelchair accessible lines.",
+    "לא נמצאו מסלולים שכל הקווים בהם נגישים לכיסא גלגלים.",
 )

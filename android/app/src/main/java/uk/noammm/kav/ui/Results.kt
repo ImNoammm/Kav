@@ -703,10 +703,11 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
     }
 }
 
-// What a route's card and page say of a wheelchair, in the timetable's name: every line is marked accessible, which says
-// nothing of the stops and walks. For a rider who takes only marked lines, a route with a train says trains have no mark.
+// What a route's card and page say of a wheelchair: every line is marked accessible in the timetable, which says nothing
+// of the stops and walks (markedInfo() tells so). For a rider who takes only marked lines, a route with a train says trains
+// have no mark.
 internal fun accessWord(trip: Transit.Itinerary, r: Transit.Resolved): String? = when {
-    trip.accessible -> if (Shown.accessibility) T("Marked wheelchair accessible", "מסומן כנגיש לכיסא גלגלים") else null
+    trip.accessible -> if (Shown.accessibility) T("Wheelchair accessible", "נגיש לכיסא גלגלים") else null
     KavPlan.settings.marked && trip.rides.any(r::isTrain) -> T("Train: no accessibility info", "רכבת: אין מידע על נגישות")
     else -> null
 }
