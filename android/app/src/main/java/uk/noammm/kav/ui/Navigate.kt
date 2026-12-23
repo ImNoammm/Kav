@@ -711,7 +711,7 @@ fun NavigateScreen(
                 } }
                 if (!compact) {
                     StepStrip(pager, steps.size, currentStep, ::stepTapped)
-                    KavPart("nav.banner", listOf(trip, currentStep, chosen, pager.settledPage), ::bannerArgs, inset = K.gap3,
+                    KavPart("nav.banner", listOf(trip, currentStep, chosen, pager.settledPage), ::bannerArgs, inset = K.gap4,
                         surface = Modifier.padding(top = K.gap2).glassSurface(K.rCard)) {}
                 }
                 // At the top: the step cards' pager reaches up over what's just above it, and would take its taps.
@@ -738,7 +738,7 @@ fun NavigateScreen(
             ) {
                 if (compact) {
                     StepStrip(pager, steps.size, currentStep, ::stepTapped)
-                    KavPart("nav.banner", listOf(trip, currentStep, chosen, pager.settledPage), ::bannerArgs, inset = K.gap3,
+                    KavPart("nav.banner", listOf(trip, currentStep, chosen, pager.settledPage), ::bannerArgs, inset = K.gap4,
                         surface = Modifier.padding(top = K.gap2).glassSurface(K.rCard)) {}
                     Spacer(Modifier.height(K.gap2))
                 } else {
