@@ -50,6 +50,20 @@ import uk.noammm.kav.ext.Actions
 import uk.noammm.kav.ext.ResultsButtons
 import uk.noammm.kav.ext.SafeMode
 
+// How many times extensions may have the search on screen asked again ("results.refresh") before the rider asks for it
+// again or for another: one that asks after every answer it's given would otherwise keep Kav's server searching for as
+// long as the results are open.
+internal class RefreshLimit {
+    private var search: Any? = null
+    private var asked = 0
+    fun allows(search: Any): Boolean {
+        if (search != this.search) { this.search = search; asked = 0 }
+        return asked++ < MOST
+    }
+    fun clear() { asked = 0 }
+    companion object { const val MOST = 3 }
+}
+
 // A route an extension pinned on top of its tab: its title, and the route as Kav read it.
 private class PinnedRoute(val title: String, val trip: Transit.Itinerary, val resolved: Transit.Resolved)
 
@@ -191,7 +205,8 @@ fun DirectionsOnline(model: KavModel) {
     // what is said above them.
     var refreshing by remember { mutableStateOf(false) }
     // Asked by an extension (Kav's own "results.refresh"): the routes asked for again, as a pull does.
-    var refreshAsked by remember { mutableIntStateOf(0) }
+    var refreshAsked by remember { mutableStateOf(false) }
+    val refreshLimit = remember { RefreshLimit() }
     var refreshFailed by remember { mutableStateOf<(() -> String)?>(null) }
     // What the route cards' coming in follows (popIn): the routes, except those a pull brought in place of others, where
     // only a new card comes in and the rest stay as they are.
@@ -300,7 +315,7 @@ fun DirectionsOnline(model: KavModel) {
         }
         onResults("results.place.pick") { pickPlace(it.optString("end"), it.optInt("index", -1)) }
         onResults("results.endpoints.swap") { swapEnds() }
-        onResults("results.refresh") { refreshAsked++ }
+        onResults("results.refresh") { refreshAsked = true }
         onResults("results.stop.remove") { removeStop(it.optInt("index", -1)) }
         onResults("results.stop.stay") { stayAtStop(it.optInt("index", -1), it.optInt("minutes", -1)) }
         onResults("results.time.select") { a ->
@@ -919,9 +934,13 @@ fun DirectionsOnline(model: KavModel) {
     val canRefresh = error == null && ruleFailure == null && toLL != null && fromLL != null && !planning && !checking &&
         plannedFor == planKey
     fun refresh() { if (canRefresh && !refreshing) { refreshing = true; planAgain++ } }
-    LaunchedEffect(refreshAsked) { if (refreshAsked > 0) refresh() }
+    LaunchedEffect(refreshAsked) {
+        if (!refreshAsked) return@LaunchedEffect
+        refreshAsked = false
+        if (canRefresh && !refreshing && refreshLimit.allows(planKey)) refresh()
+    }
     // A pull, or TalkBack's action: an extension holding "results.refresh" goes first.
-    fun pulled() = resultAction("results.refresh") { refresh() }
+    fun pulled() { refreshLimit.clear(); resultAction("results.refresh") { refresh() } }
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     val refreshWords = T("Refresh", "רענון")
     Box(Modifier.fillMaxSize().clipToBounds().pullToRefresh(refreshing, pull, canRefresh, PULL_REACH) { pulled() }) {
@@ -970,7 +989,7 @@ fun DirectionsOnline(model: KavModel) {
                         onSwap = { resultAction("results.endpoints.swap") { swapEnds() } },
                         onBack = { leaveResults() },
                         button = resultsButton,
-                        onButton = { resultsButton?.let { ResultsButtons.tap(ctx, it.identity, buttonSearch()) } },
+                        onButton = { refreshLimit.clear(); resultsButton?.let { ResultsButtons.tap(ctx, it.identity, buttonSearch()) } },
                     )
                 }
             }
