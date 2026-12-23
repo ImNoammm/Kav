@@ -207,6 +207,9 @@ fun DirectionsOnline(model: KavModel) {
     // Asked by an extension (Kav's own "results.refresh"): the routes asked for again, as a pull does.
     var refreshAsked by remember { mutableStateOf(false) }
     val refreshLimit = remember { RefreshLimit() }
+    // Whether it was a pull that asked: only then does the list hold the room the pull opened. Asked by an extension it
+    // stays where it is, so a second tap on its round button can't land on the swap button.
+    var pulledDown by remember { mutableStateOf(false) }
     var refreshFailed by remember { mutableStateOf<(() -> String)?>(null) }
     // What the route cards' coming in follows (popIn): the routes, except those a pull brought in place of others, where
     // only a new card comes in and the rest stay as they are.
@@ -937,13 +940,13 @@ fun DirectionsOnline(model: KavModel) {
     LaunchedEffect(refreshAsked) {
         if (!refreshAsked) return@LaunchedEffect
         refreshAsked = false
-        if (canRefresh && !refreshing && refreshLimit.allows(planKey)) refresh()
+        if (canRefresh && !refreshing && refreshLimit.allows(planKey)) { pulledDown = false; refresh() }
     }
     // A pull, or TalkBack's action: an extension holding "results.refresh" goes first.
-    fun pulled() { refreshLimit.clear(); resultAction("results.refresh") { refresh() } }
+    fun pulled() { pulledDown = true; refreshLimit.clear(); resultAction("results.refresh") { refresh() } }
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     val refreshWords = T("Refresh", "רענון")
-    Box(Modifier.fillMaxSize().clipToBounds().pullToRefresh(refreshing, pull, canRefresh, PULL_REACH) { pulled() }) {
+    Box(Modifier.fillMaxSize().clipToBounds().pullToRefresh(refreshing && pulledDown, pull, canRefresh, PULL_REACH) { pulled() }) {
         LazyColumn(
             // The list follows the finger down, and holds the room for Kav's track while it asks.
             Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PULL_REACH.toPx() }
@@ -1297,7 +1300,13 @@ fun DirectionsOnline(model: KavModel) {
                 }
             }
         }
-        PullTrack({ pull.distanceFraction }, refreshing, PULL_REACH, Modifier.align(Alignment.TopCenter))
+        PullTrack({ pull.distanceFraction }, refreshing && pulledDown, PULL_REACH, Modifier.align(Alignment.TopCenter))
+        // In the gap above the way card.
+        AnimatedVisibility(
+            refreshing && !pulledDown, Modifier.align(Alignment.TopCenter).padding(top = K.gap1),
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)),
+        ) { LoadingTrack() }
         ScrollEdge(resultsState.canScrollBackward)
     }
 
