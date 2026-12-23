@@ -243,7 +243,7 @@ private fun nextDeparture(options: List<Pair<Transit.Leg, Transit.Leg?>>, r: Tra
         .minOfOrNull { it.timeUtc } ?: 0L
 
 // The plan's own walk from one ride to the next.
-private fun walkBetween(trip: Transit.Itinerary, from: Int, to: Int): Long {
+internal fun walkBetween(trip: Transit.Itinerary, from: Int, to: Int): Long {
     val after = (from + 1).coerceIn(0, trip.legs.size)
     return trip.legs.subList(after, to.coerceIn(after, trip.legs.size)).filter { it.kind == Transit.LegKind.WALK }.sumOf { it.arr - it.dep }
 }

@@ -379,9 +379,15 @@ internal fun liveArrival(
     val waiting = if (riding != null) null else steps.drop(current.coerceAtLeast(0))
         .takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait } as? Step.Wait
     val boarding = waiting?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
-    // On the walk to it, when the rider gets to its stop: a bus gone by then isn't theirs. Not known without a fix.
-    val reach = (step as? Step.Walk)?.takeIf { waiting != null && it.toLeg == waiting.legIndex }
-        ?.let { walk -> here?.let { walkEnds(walk.leg, it, now) } } ?: 0L
+    // On the way to it, on foot or in a car, when the rider gets to its stop: a bus gone by then isn't theirs. At a change, as
+    // on board (changeArrival), off a car (carFailure) and for a train, which stands a while, only by more than CHANGE_LATE_S.
+    // Not known without a fix.
+    val reach = if (here == null || waiting == null || boarding == null) 0L else when {
+        step is Step.Car -> carOffAt(step.leg, here, now) + walkBetween(trip, step.legIndex, waiting.legIndex) - CHANGE_LATE_S
+        step is Step.Walk && step.toLeg == waiting.legIndex -> walkEnds(step.leg, here, now) -
+            if (r.isTrain(boarding.first) || steps.take(current).any { it is Step.Ride || it is Step.Car }) CHANGE_LATE_S else 0L
+        else -> 0L
+    }
     val arrive = tripArrival(trip, r, chosen, riding, fix, now, boarding,
         waiting?.let { Transit.boardingOptions(it.ride, it.wait) }.orEmpty(), gone,
         waiting?.let { w -> trip.legs.drop(w.legIndex + 1).filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep } } ?: 0L, reach)
