@@ -561,7 +561,7 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
             val where = listOfNotNull(r.stopName(ride.fromStop), whenLabel(at, now)).joinToString(" · ")
             val late = dep.delayed
             when {
-                line.isBlank() -> null
+                line.isBlank() || dep.status == 3 -> null
                 // A line picked after the plan's own was told is told too.
                 at - now in 0..90 -> arriving("wait-${step.legIndex}" + if (ride.tripId == step.ride.tripId) "" else "-${dep.tripId}", ride, at, r, now)
                 // Once per ride, while there is still time to change plans.
