@@ -537,11 +537,40 @@ def quicker(day, rows, now, below=QUICKER_BELOW):
             .select("route", pl.col("share").clip(QUICKER_MOST, None)))
 
 
-def set_out(day, rows, on_road, now):
+LATE_OUT = (60, 900)  # seconds past its first departure a bus just set out last reported, for its place to time it
+AT_START = 150  # meters along its route within which it is still at its first stop
+SOONER_THAN_PLACE = (45, 180)  # how many seconds sooner than its place says a late bus's times are, at least and at most
+FAR_SOONER = (1200, 0.1)  # and past this many seconds of its way left, at most this share of the rest sooner still
+
+
+def late_out(times, day, where, now):
+    """set_out()'s times for the buses that set out late, by where each last reported (places()): from there it has the
+    share of the usual time that is left of its road, and its time by the first departure is moved only as far as to come
+    SOONER_THAN_PLACE. Not to the place's own time: a late bus makes some of it up, and a
+    rider who comes a minute too late waits for the next bus. Never before now for a stop still ahead of it. Later than
+    LATE_OUT most such buses never run the trip, and their times stay as they were."""
+    # only the runs asked about, not the day's every stop
+    runs = times.select("route", pl.col("start_sec").cast(pl.Int64)).unique()
+    stops = (day.road[0].join(runs, on=["route", "start_sec"], how="semi")
+             .select("route", pl.col("start_sec").cast(times.schema["start_sec"]), pl.col("order").alias("order_j"), pl.col("dist").alias("to")))
+    x = (times.join(where.select("route", "first", pl.col("dist").alias("at"), "recorded"), on=["route", "first"], how="left")
+         .join(stops, on=["route", "start_sec", "order_j"], how="left"))
+    late = ((pl.col("recorded") - pl.col("first")).is_between(*LATE_OUT) & (now - pl.col("recorded")).is_between(0, POSITION_OLD)
+            & (pl.col("at") >= AT_START) & (pl.col("at") < pl.col("to")))
+    left = (pl.col("eta") - pl.col("first")) * (1 - pl.col("at") / pl.col("to"))
+    least, most = SOONER_THAN_PLACE
+    most += (left - FAR_SOONER[0]).clip(0) * FAR_SOONER[1]
+    place = pl.col("recorded") + left
+    by_place = pl.max_horizontal(pl.col("eta").clip(place - most, place - least), pl.lit(now + 1))
+    return x.with_columns(pl.when(late).then(by_place).otherwise(pl.col("eta")).round().cast(pl.Int64).alias("eta")).select(times.columns)
+
+
+def set_out(day, rows, on_road, now, where=None):
     """The buses on the road that haven't reached a stop in Kav's history yet, just set out, which the model can't
     time: each stop ahead within the hour at the timetable's first departure plus the usual time to it (the history
     medians), less on a day the route runs quicker (quicker()). For them that beats the ministry's own times at every
-    distance. A stop whose time has gone by gets none: the bus is late setting out, and the ministry's time stays."""
+    distance. A stop whose time has gone by gets none: the bus is late setting out, and the ministry's time stays. With
+    where (places()), one that set out late goes by where it is (late_out())."""
     if on_road is None:
         return None
     first = day.plan.filter(pl.col("route").is_in(sorted(day.buses)) & (pl.col("order") == 1)).select(I.RUN)
@@ -550,12 +579,18 @@ def set_out(day, rows, on_road, now):
             .join(on_road, on=["route", "first"], how="semi").join(rows.select(I.RUN).unique(), on=I.RUN, how="anti"))
     if runs.height == 0:
         return None
-    return (day.plan.join(runs, on=I.RUN).filter((pl.col("order") > 1) & (pl.col("sched") <= 3600))
+    times = (day.plan.join(runs, on=I.RUN).filter((pl.col("order") > 1) & (pl.col("sched") <= 3600))
             .join(quicker(day, rows, now), on="route", how="left")
             .with_columns((pl.col("first") + (pl.coalesce(I.HIST) * pl.col("share").fill_null(1.0)).round().cast(pl.Int64)).alias("eta"))
             .filter(pl.col("eta") > now)
             .select(I.RUN + ["first", pl.col("order").alias("order_j"), pl.col("code").alias("code_j"),
                              pl.lit(now).cast(pl.Int64).alias("t"), "eta"]))
+    if where is not None:
+        try:
+            times = late_out(times, day, where, now)
+        except Exception:  # the times by the first departure rather than none
+            log("late setting out failing:", traceback.format_exc())
+    return times
 
 
 def special_days(path=SPECIAL_DAYS):
@@ -957,7 +992,7 @@ def main():
                         made.append(part)
                     # On a special day the buses just set out keep the ministry's own times, which beat set_out()'s
                     # there.
-                    part = None if day in special else set_out(days[day], of_day, on_road, int(start))
+                    part = None if day in special else set_out(days[day], of_day, on_road, int(start), where)
                     if part is not None:
                         started.append(part)
                     for agency, rm in rail.items():
