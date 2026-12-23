@@ -3543,6 +3543,19 @@ def kav_times(row, now, ministry=True, trips=None, reached=None):
     return row[:6] + [row[6] if kav is None else max(kav, int(now))] + row[7:] + [row[6] if ministry else None]
 
 
+# A bus at Kav's own time goes out this many seconds sooner: a rider who comes a little too late waits for the next one.
+# Measured on 8 to 22 December 2026, buses due within 20 minutes: gone when the rider comes by the time shown 31.6% ->
+# 20.9%, three minutes late or more 8.0% -> 10.3%, within a minute 53.9% -> 50.4%.
+SOONER = 30
+
+
+def sooner(rows, now):
+    """A stop's rows as they go out, each bus Kav has a time for SOONER, and never before now. Last of all: what goes by
+    a bus's time (board()'s other steps, the planner's updates) goes by Kav's own."""
+    return [r if r[6] <= now or (catalog["lines"].get(r[1]) or [None] * 7)[6] not in BUSES
+            or predictions.at_stop(r[1], r[4], r[0], now) is None else r[:6] + [max(r[6] - SOONER, int(now))] + r[7:] for r in rows]
+
+
 def since_kav(row, now, trips=None, reached=None):
     """How much earlier (less than 0) or later than Kav's time the bus got to the stop it names now, where Kav's times
     have that stop ahead of it and before the row's: they're worked out every half minute from the stops reached as
@@ -9568,7 +9581,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = placed([kav_times(r, now, i < len(ministry)) for i, r in enumerate(rows)], now, buses=buses)
             rows = standing(gone_by(running(timetabled(rows, codes, now)), now, buses=buses), now)
             rows = one_run_a_bus(trains_on_board(with_later(named_trains(quiet(rows, now)), codes, now, buses=buses), now))
-            rows = sababus_board(rows, now)
+            rows = sooner(sababus_board(rows, now), now)
         except Exception as e:
             # Kav's own share of requests spent (board()) isn't the ministry going quiet: the app asks again, and says nothing.
             return self.answer(503, {"error": "busy" if str(e) == "busy" else "the ministry didn't answer"})

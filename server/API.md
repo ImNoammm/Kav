@@ -152,6 +152,9 @@ Each arrival in `a` starts with these, in this order:
 Times are unix seconds, 0 when unknown. The position is null when the vehicle isn't reporting one. The platform is a
 train's, once the operator has given it. More fields can follow these; a client reads the ones it knows.
 
+A bus on its way that Kav times itself is given half a minute sooner than Kav expects it, so that a rider who goes by the
+time shown misses fewer buses.
+
 ### bus
 
 `{"made": "2026-11-14", "bus": {"size": "articulated", "seats": 49, "year": 2020, "power": "diesel"}}`
