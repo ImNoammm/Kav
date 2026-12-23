@@ -187,22 +187,28 @@ internal object SavedTripDeparture {
         ?.let { d -> d.statisticalUtc.takeIf { it > 0 } ?: minOf(d.rtUtc, ministryTime(ride)) } ?: ride.dep
 
     // A kept trip that sets out in someone's car (LegKind.CAR, added by an extension): the car ride is kept as it was, to
-    // the same place and as long on the road, and only the way on from where it lets the rider out is planned again, so
-    // a reminder works with Kav closed and whether or not that extension is on. legs: the trip's legs up to the car's
-    // end; at: where it lets the rider out; seconds: from setting out to there.
-    internal class CarStart(val legs: List<Transit.Leg>, val at: Pair<Double, Double>, val seconds: Long)
+    // the same place, as long on the road and as long before its first bus, and only the way on from where it lets the
+    // rider out is planned again, so a reminder works with Kav closed and whether or not that extension is on. legs: the
+    // trip's legs up to the car's end; at: where it lets the rider out; boards: when the first bus leaves; seconds: from
+    // setting out to when the rider has to leave there for it.
+    internal class CarStart(val legs: List<Transit.Leg>, val at: Pair<Double, Double>, val boards: Long, val seconds: Long)
 
     internal fun carStart(trip: Transit.Itinerary): CarStart? {
         val i = trip.legs.indexOfFirst { it.kind == Transit.LegKind.CAR }
         if (i < 0 || trip.legs.take(i).any { it.kind == Transit.LegKind.RIDE }) return null
         val at = trip.legs[i].shape.lastOrNull() ?: return null
-        return CarStart(trip.legs.take(i + 1), at, trip.legs[i].arr - trip.dep)
+        val ride = trip.rides.firstOrNull() ?: return null
+        val leave = uk.noammm.kav.ui.plannedLeave(trip.with(legs = trip.legs.drop(i + 1), dep = trip.legs[i].arr))
+        return CarStart(trip.legs.take(i + 1), at, ride.dep, maxOf(leave, trip.legs[i].arr) - trip.dep)
     }
 
-    // A route on from where the car lets the rider out, with the kept car ride before it, moved to end as it sets out.
+    // A route on from where the car lets the rider out, with the kept car ride before it: as long before its first bus as
+    // it was kept, or sooner where the walk to it needs that.
     internal fun withCar(car: CarStart, on: Transit.Itinerary): Transit.Itinerary {
-        val by = on.dep - car.legs.last().arr
-        return on.with(legs = car.legs.map { it.copy(dep = it.dep + by, arr = it.arr + by) } + on.legs, dep = on.dep - car.seconds)
+        val ride = on.rides.firstOrNull() ?: return on
+        val walk = on.legs.takeWhile { it !== ride }.filter { it.kind == Transit.LegKind.WALK }.sumOf { it.arr - it.dep }
+        val by = minOf(ride.dep - car.boards, ride.dep - walk - car.legs.last().arr)
+        return on.with(legs = car.legs.map { it.copy(dep = it.dep + by, arr = it.arr + by) } + on.legs, dep = car.legs.first().dep + by)
     }
 
     fun search(journey: ActiveJourney, from: Long, server: String = ""): Result {
