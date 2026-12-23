@@ -156,12 +156,13 @@ def text(rows):
 
 
 def special_days(calendar, trips_of, today):
-    """The dates from the day before today to 15 days on that the ministry runs clearly fewer of these trips on than
-    on its other days of that kind."""
+    """The dates from today to 15 days on that the ministry runs clearly fewer of these trips on than on its other days
+    of that kind. Never a day that is over: the ministry's file drops a day's trips once it has gone by, and a usual
+    Friday counted the night after it looks like a holiday."""
     ch = calendar[0]
     count = {}
-    for back in range(-1, 16):
-        d = today + datetime.timedelta(days=back)
+    for ahead in range(16):
+        d = today + datetime.timedelta(days=ahead)
         ds, name = d.strftime("%Y%m%d"), DAY_NAMES[d.weekday()]
         count[d] = sum(trips_of.get(r[ch.index("service_id")], 0) for r in calendar[1:]
                        if r[ch.index("start_date")] <= ds <= r[ch.index("end_date")] and r[ch.index(name)] == "1")
@@ -211,7 +212,7 @@ def predict(where, folder, today, kept=None):
             runs = {d for d in (today + datetime.timedelta(days=b) for b in range(-1, 16))
                     if r[ch.index("start_date")] <= d.strftime("%Y%m%d") <= r[ch.index("end_date")]
                     and r[ch.index(DAY_NAMES[d.weekday()])] == "1"}
-            if runs and runs <= special:
+            if runs and {d.isoformat() for d in runs} <= known:
                 continue
             kinds[r[ch.index("service_id")]] = [k for k, days in KINDS.items() if any(r[ch.index(d)] == "1" for d in days)]
         stops = table(src, "stops.txt")
