@@ -365,7 +365,12 @@ internal fun liveArrival(
 ): Long {
     val here = fix?.takeIf { it.isFresh(now) }
     val step = steps.getOrNull(current)
-    if (here != null && step is Step.Walk && steps.drop(current + 1).all { it is Step.Arrive }) return walkEnds(step.leg, here, now)
+    if (step is Step.Walk && steps.drop(current + 1).all { it is Step.Arrive }) {
+        if (here != null) return walkEnds(step.leg, here, now)
+        // The position lost on the way, as indoors: as it was when last seen on that walk.
+        fix?.takeIf { distanceToPath(it.lat, it.lon, step.leg.shape) < ON_WALK_M + it.slack }
+            ?.let { return maxOf(now, walkEnds(step.leg, it, it.at)) }
+    }
     if (here != null && step is Step.Arrive && step.focus.lastOrNull()?.let { here.distanceTo(it) < THERE_M } == true) return now
     val riding = (step as? Step.Ride)
         ?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0).first }
