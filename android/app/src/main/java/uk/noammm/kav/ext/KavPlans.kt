@@ -17,7 +17,7 @@ import uk.noammm.kav.ui.isFresh
 // can give it back (results.add, Kav.switchTrip); a ref of another extension's is unknown to it.
 //
 // results.add: once Kav's own planner has answered a search (not an extension's planner, a recent trip an extension
-// planned or a shared trip) and its routes are on screen, each extension that provides it is asked, on a search or trip
+// planned or a shared trip) and its routes are on screen, or it found none, each extension that provides it is asked, on a search or trip
 // with stops on the way only one whose contribution says "stops": true (one made before Kav gave them would answer routes
 // that skip them):
 //   asked:    {"query": {"from": [lat, lon], "to", "at", "way", "now", "settings", "modes", "stops", "reason"}, "routes":
