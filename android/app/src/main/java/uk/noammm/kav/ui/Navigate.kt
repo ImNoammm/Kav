@@ -345,12 +345,17 @@ internal fun tripArrival(
     // reach: when a rider on the walk to that bus gets to its stop; 0 when not known, or there.
     gone: Long = 0, spare: Long = 0, reach: Long = 0,
 ): Long {
-    if (riding != null) return now + secondsToAlight(riding, r, fix, now) + (trip.arr - riding.arr)
+    if (riding != null) return now + secondsToAlight(riding, r, fix, now) + (trip.arr - planArr(trip, riding))
     val last = chosenLegs(trip, chosen).lastOrNull { it.kind == Transit.LegKind.RIDE }
-    val planned = if (last == null) trip.arr else trip.arr + (r.alightAt(last) - last.arr)
-    val later = ((boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now, gone, reach) } ?: 0L) - spare).coerceAtLeast(0)
+    val planned = if (last == null) trip.arr else trip.arr + (r.alightAt(last) - planArr(trip, last))
+    val later = ((boarding?.let { (ride, wait) -> waitedOn(ride, wait, lines, r, now, gone, reach, planArr(trip, ride)) } ?: 0L) - spare).coerceAtLeast(0)
     return if (later == 0L) planned else maxOf(planned, trip.arr + later)
 }
+
+// When the plan has the rider off a ride, which the trip's own arrival goes by: another of its lines, picked in its place, gets
+// there at a time of its own. A ride the trip ends with ends when the trip does.
+private fun planArr(trip: Transit.Itinerary, ride: Transit.Leg): Long =
+    trip.legs.firstOrNull { it.kind == Transit.LegKind.RIDE && ride in it.options }?.let { if (it === trip.legs.last()) trip.arr else it.arr } ?: ride.arr
 
 // When the trip gets there now, as the top bar shows it: from the bus ridden, else from the bus waited for next, and on
 // the walk that ends it from what is left of that walk, whichever bus brought the rider there.
@@ -385,11 +390,11 @@ private const val THERE_M = 40.0
 
 // Waiting for a bus over a minute past its time with nothing saying it's still coming (its own live time at the stop,
 // as busGone() reads it), the wait card has left it for the next one it shows, of any line it offers, as the missed
-// ride's card counts its next one: how much later that one gets off than the plan's bus (leaving now when none is
+// ride's card counts its next one: how much later that one gets off than the plan has it (planned; leaving now when none is
 // known), else 0. A bus seen leaving without the rider (gone), or off its stop's board (offBoard), is left at once, whatever
 // time it still has, and so is one that leaves before the rider can be at the stop (reach).
 private fun waitedOn(
-    ride: Transit.Leg, wait: Transit.Leg?, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, gone: Long, reach: Long,
+    ride: Transit.Leg, wait: Transit.Leg?, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, gone: Long, reach: Long, planned: Long,
 ): Long {
     val left = gone != 0L && ride.tripId == gone || r.offBoard(ride, wait, now)
     val own = r.live[Transit.ArrivalKey(ride.fromStop, ride.tripId)]?.departure()
@@ -398,8 +403,8 @@ private fun waitedOn(
     if (!left && own.timeUtc >= reach && (own.timeUtc >= now - 60 || r.trainMayStand(ride, now))) return 0L
     val (line, next) = lines.flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
         .filter { (_, d) -> (!left || d.tripId != gone) && d.timeUtc >= maxOf(now - 60, reach) && d.state != Transit.TimeState.CANCELED }
-        .minByOrNull { it.second.timeUtc } ?: return maxOf(now, reach) - ride.dep
-    return next.timeUtc + (line.arr - line.dep) - ride.arr
+        .minByOrNull { it.second.timeUtc } ?: return maxOf(now, reach) + (ride.arr - ride.dep) - planned
+    return next.timeUtc + (line.arr - line.dep) - planned
 }
 
 @Composable
