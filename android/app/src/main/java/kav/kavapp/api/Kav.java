@@ -377,7 +377,7 @@ public interface Kav {
     }
 
     /** API 5. The results' round button (resultsButton). look: how it looks for this search, as JSON text, {"icon": one of
-     *  Kav's icon names, "label": its words for screen readers, "on": true to fill it in the accent}, or null for no button
+     *  Kav's icon names, "label": its words for screen readers, "on": true for its icon in the accent color}, or null for no button
      *  on this search; asked on the main thread each time the search changes or resultsButton is called again, so keep it
      *  quick. tapped: a tap on it, on the main thread with the screen's Activity. */
     interface ResultsButton {

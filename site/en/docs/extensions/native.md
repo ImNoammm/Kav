@@ -746,7 +746,7 @@ kav.resultsButton(object : Kav.ResultsButton {
     override fun look(search: String) = """{"icon": "car", "label": "I have a ride", "on": $haveRide}"""
     override fun tapped(activity: Context, search: String) { openRideSheet(activity, JSONObject(search)) }
 })
-// Later, once the rider set up a ride: the button is asked again, and fills in the accent.
+// Later, once the rider set up a ride: the button is asked again, and its icon turns to the accent color.
 haveRide = true; kav.resultsButton(button)
 ```
 
@@ -756,8 +756,8 @@ extensions that set a button, the one the rider switched on last has it, and the
 
 Kav asks `look` on the main thread each time the search changes (a place, the time, a stop on the way) and when you call
 `kav.resultsButton` again, so keep it quick. Answer `{"icon", "label", "on"}`: `icon` one of Kav's icon names (as for
-`row`, `car` among them), `label` the words screen readers say for it, and `on` `true` to fill it in the accent, the way
-a setting that's on looks. `null`, or an answer with no label or an icon Kav doesn't have, shows no button on that
+`row`, `car` among them), `label` the words screen readers say for it, and `on` `true` for its icon in the accent
+color, as a saved line's star. `null`, or an answer with no label or an icon Kav doesn't have, shows no button on that
 search. `tapped` is told a tap, on the main thread, with the screen's `Activity` to open a sheet or a screen of yours.
 
 Both are told the search on screen: `from` and `to` each `{"name", "lat", "lon"}` (`from` is where the rider is when they

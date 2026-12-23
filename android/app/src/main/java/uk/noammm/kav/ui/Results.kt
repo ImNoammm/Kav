@@ -2,9 +2,14 @@
 
 package uk.noammm.kav.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -294,37 +299,42 @@ fun PlanHeader(
                     }
                 }
             }
-            if (stops.isEmpty() || button != null) Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
-            if (stops.isEmpty()) {
-                // The button turns as the two ends trade places.
-                var turned by remember { mutableFloatStateOf(0f) }
-                val spin by androidx.compose.animation.core.animateFloatAsState(
-                    turned, spring(dampingRatio = .8f, stiffness = 400f), label = "swap",
-                )
-                Box(Modifier.graphicsLayer { rotationZ = spin }) {
-                    KavIconButton(
-                        Icons.Rounded.SwapVert, T("Swap start and destination", "החלפת התחלה ויעד"),
-                        { turned += 180f; onSwap() }, floating = true, tint = K.text,
+            // An extension's button takes the swap button's place in its column alone, with stops on the way.
+            var held by remember { mutableStateOf(button) }
+            if (button != null) held = button
+            if (stops.isEmpty() || button != null) Column {
+                if (stops.isEmpty()) {
+                    // The button turns as the two ends trade places.
+                    var turned by remember { mutableFloatStateOf(0f) }
+                    val spin by androidx.compose.animation.core.animateFloatAsState(
+                        turned, spring(dampingRatio = .8f, stiffness = 400f), label = "swap",
                     )
+                    Box(Modifier.graphicsLayer { rotationZ = spin }) {
+                        KavIconButton(
+                            Icons.Rounded.SwapVert, T("Swap start and destination", "החלפת התחלה ויעד"),
+                            { turned += 180f; onSwap() }, floating = true, tint = K.text,
+                        )
+                    }
                 }
-            }
-            if (button != null) ResultsButton(button, onButton)
+                AnimatedVisibility(
+                    button != null,
+                    enter = expandVertically(spring(1f, 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                    exit = shrinkVertically(spring(1f, 500f)) + fadeOut(tween(120)),
+                ) {
+                    held?.let { ResultsButton(it, onButton, Modifier.padding(top = if (stops.isEmpty()) K.gap2 else 0.dp)) }
+                }
             }
         }
     }
 }
 
-// An extension's round button on the results (ResultsButtons): filled in the accent while it's on.
+// An extension's round button on the results (ResultsButtons), as the swap button above it; its icon is in the accent
+// while it's on, as a kept line's or stop's star.
 @Composable
-private fun ResultsButton(look: ResultsButtons.Look, onClick: () -> Unit) {
-    val icon = iconOf(look.icon) ?: return
-    if (!look.on) return KavIconButton(icon, look.label, onClick, floating = true, tint = K.text)
-    Box(
-        Modifier.size(48.dp).clip(CircleShape).background(K.accent)
-            .semantics { contentDescription = look.label; stateDescription = T("On", "פועל") }
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = null, tint = K.onAccent, modifier = Modifier.size(24.dp)) }
+private fun ResultsButton(look: ResultsButtons.Look, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tint by androidx.compose.animation.animateColorAsState(if (look.on) K.accentInk else K.text, tween(200), label = "resultsButton")
+    KavIconButton(iconOf(look.icon) ?: return, look.label, onClick,
+        modifier.semantics { if (look.on) stateDescription = T("On", "פועל") }, floating = true, tint = tint)
 }
 
 const val MAX_STOPOVERS = 3

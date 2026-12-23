@@ -9,7 +9,7 @@ import org.json.JSONObject
 object ResultsButtons {
     const val CAPABILITY = "results.button"
 
-    // How the button looks: one of Kav's icon names, its words for screen readers, and whether it's filled in the accent.
+    // How the button looks: one of Kav's icon names, its words for screen readers, and whether its icon is in the accent.
     class Look(val identity: String, val icon: String, val label: String, val on: Boolean)
 
     // An extension calling Kav.resultsButton again (its look changed): the button is asked again. Read by DirectionsOnline.
