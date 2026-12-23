@@ -4584,7 +4584,7 @@ NIGHT, MORNING, MORNING_WINDOW = 20, 4, "PT3H"
 WALK_RELUCTANCE_AGAIN = 4
 # And at every night search the next morning's question goes out too (over MORNING_TOO_WINDOW), beside the routes list's
 # own: its routes join the others found, the next morning's first routes beside tonight's thin ones, if
-# they come within WEIGHED_BY seconds of the trip being asked for.
+# they come by the time the weighed questions have to (WEIGHED_SPARE).
 MORNING_TOO, MORNING_TOO_WINDOW = True, "PT2H"
 
 
@@ -6990,10 +6990,14 @@ def recipe_list(pool, when, lines, stops):
 # costing WEIGHED_WALK, one on a train or the light rail WEIGHED_RAIL), and, as soon as the routes list's own
 # answer comes, the same again without the first line of each of that answer's WEIGHED_BANS best routes, all at
 # once, each over WEIGHED_WINDOW. Their routes join the others found (plan_answer()), asked beside the routes list's
-# own questions and taken if they come within WEIGHED_BY seconds of the trip being asked for. Asked any later, they
-# would keep long trips' answers waiting to the cap. Two bans: each is a ninth of what a trip costs the planner, and
-# a third one's routes changed one list in thirty, none of them for the worse on the buses' real passings.
-WEIGHED, WEIGHED_WALK, WEIGHED_RAIL, WEIGHED_BANS, WEIGHED_BY = True, 5, 0.6, 2, 6
+# own questions and taken if they come by WEIGHED_SPARE seconds before the other lines' questions are given up (PLAN_BY),
+# which those still need, or within WEIGHED_BY seconds of the trip's turn when that is later. The bans bring the most
+# train routes and are asked last, so on a slow planner they are the first to come late: with six seconds for all, one
+# three times slower lost a train route in a third of the searches that had one. The planner works them out whether they
+# are waited for or not, so after WEIGHED_BY the next trip has the turn (turn_over()) while this one still waits. Two
+# bans: each is a fifth of what a trip's questions cost the planner, and a third one's routes changed one list in
+# thirty, none of them for the worse on the buses' real passings.
+WEIGHED, WEIGHED_WALK, WEIGHED_RAIL, WEIGHED_BANS, WEIGHED_BY, WEIGHED_SPARE = True, 5, 0.6, 2, 6, 3
 WEIGHED_WINDOW = "PT40M"
 # Beside them, the routes list's own question with WEIGHED_SLACK at every change instead of half a minute: the
 # connections with time to spare, which the planner drops beside a tight one setting out later or arriving sooner.
@@ -7019,13 +7023,14 @@ def same_line(route, lines):
     return out
 
 
-def weighed_answers(frm, to, when, modes, at, ask=None, bans=WEIGHED_BANS, by=WEIGHED_BY, main=None):
+def weighed_answers(frm, to, when, modes, at, ask=None, bans=WEIGHED_BANS, by=WEIGHED_BY, main=None, missed=None):
     """The planner's answers weighing routes as the recipe does (WEIGHED_WALK, WEIGHED_RAIL, WEIGHED_WINDOW): the
     question as asked, and the same without the first line of each of the best bans routes (rank(), a line once) of
     main(wait)'s answer, the routes list's own, or without main of the first answer; and, asked with the first, the
     routes list's own question with WEIGHED_SLACK at every change; all within by seconds, an answer that fails or
-    comes too late left out."""
+    comes too late left out and named in missed."""
     ask = ask or ask_planner
+    missed = [] if missed is None else missed
     until = time.time() + by
     question = lambda exclude=(): plan_variables(frm, to, when, False, modes, "main", (), WEIGHED_WINDOW, exclude, at,
                                                  WEIGHED_WALK, rail=WEIGHED_RAIL)
@@ -7033,11 +7038,11 @@ def weighed_answers(frm, to, when, modes, at, ask=None, bans=WEIGHED_BANS, by=WE
     spared["prefs"]["transit"]["transfer"]["slack"] = WEIGHED_SLACK
     asking = ThreadPoolExecutor(2 + bans)
     try:
-        asked = [asking.submit(ask, question(), by), asking.submit(ask, spared, by)]
+        asked = [("weighed", asking.submit(ask, question(), by)), ("time to change", asking.submit(ask, spared, by))]
         try:
-            base = main(max(0.1, until - time.time())) if main else asked[0].result(timeout=max(0.1, until - time.time()))
+            base = main(max(0.1, until - time.time())) if main else asked[0][1].result(timeout=max(0.1, until - time.time()))
         except Exception as e:
-            log("planner failed on a weighed question:", repr(e))
+            missed.append("what to leave out: " + repr(e))
             base = {}
         stops, lines = {}, {}
         firsts = []
@@ -7047,13 +7052,15 @@ def weighed_answers(frm, to, when, modes, at, ask=None, bans=WEIGHED_BANS, by=WE
                 firsts.append(first)
         left = until - time.time()
         if left >= 0.5:
-            asked += [asking.submit(ask, question(sorted(same_line(f, lines))), left) for f in firsts]
+            asked += [("without line %d" % n, asking.submit(ask, question(sorted(same_line(f, lines))), left)) for n, f in enumerate(firsts, 1)]
+        elif firsts:
+            missed.append("without a line: no time left")
         docs = []
-        for f in asked:
+        for name, f in asked:
             try:
                 docs.append(f.result(timeout=max(0.1, until - time.time())))
             except Exception as e:
-                log("planner failed on a weighed question:", repr(e))
+                missed.append(name + ": " + repr(e))
     finally:
         asking.shutdown(wait=False)
     return docs
@@ -9624,12 +9631,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not planning.acquire(timeout=PLAN_QUEUE):
                 return self.answer(503, {"error": "busy"})
+            self.has_turn = True
             try:
                 self.plan(asked)
             finally:
-                planning.release()
+                self.turn_over()
         finally:
             planning_or_waiting.release()
+
+    has_turn = False
+
+    def turn_over(self):
+        """The trip's turn (in_turn()) left to the next one, once."""
+        if self.has_turn:
+            self.has_turn = False
+            planning.release()
 
     def plan(self, asked):
         """planned() for the rider's settings, its path's last part (asked_as())."""
@@ -9694,7 +9710,8 @@ class Handler(BaseHTTPRequestHandler):
             at = tuple(both.map(station_at, (frm, to)))
         window = {"l": LAST_WINDOW, "a": ARRIVE_WINDOW}.get(way)
         # Asked beside the routes list's own questions, to be ready when plan_answer() takes them.
-        like, main_answer, dawning = None, Future(), None
+        like, main_answer, dawning, missed = None, Future(), None, []
+        weighed_by = max(started + WEIGHED_BY, until - WEIGHED_SPARE)
         dawn = morning_after(when) if way in "nd" else None
         rest, resting = (rest_end(when, frm) if way in "nda" and not via else None), []
         off = rest_end(asked, frm)
@@ -9723,8 +9740,8 @@ class Handler(BaseHTTPRequestHandler):
         if WEIGHED and way in "nd" and not via:
             asking = ThreadPoolExecutor(1)
             # half a second inside the wait below, so the answers that came in time are taken when one hasn't
-            like = asking.submit(as_rider, rider()[0] + "nn" + rider()[3:], weighed_answers, frm, to, when, allowed, at, by=WEIGHED_BY - 0.5,
-                                 main=lambda wait: main_answer.result(timeout=wait))
+            like = asking.submit(as_rider, rider()[0] + "nn" + rider()[3:], weighed_answers, frm, to, when, allowed, at,
+                                 by=weighed_by - 0.5 - time.time(), main=lambda wait: main_answer.result(timeout=wait), missed=missed)
             asking.shutdown(wait=False)
         sparing = None
         if SPARED and arrive:
@@ -9797,20 +9814,30 @@ class Handler(BaseHTTPRequestHandler):
                 if asked_too is None:
                     continue
                 try:
-                    answer = asked_too.result(timeout=max(0.1, WEIGHED_BY - (time.time() - started)))
+                    try:
+                        answer = asked_too.result(timeout=max(0.1, started + WEIGHED_BY - time.time()))
+                    except TimeoutError:
+                        self.turn_over()
+                        answer = asked_too.result(timeout=max(0.1, weighed_by - time.time()))
                     got += answer if asked_too is like else [answer]
                 except Exception as e:
-                    log("planner failed on an extra question:", repr(e))
+                    missed.append(("all the weighed: " if asked_too is like else "the next morning: ") + repr(e))
             return got
-        self.answer(200, plan_answer(doc, when, arrive, ask_graphql, more, frm, to, again, asked if way == "l" else None,
-                                     morning, earlier if way == "l" else None, reluctant,
-                                     (lambda: earlier((), "PT%dM" % (wide // 60))) if way in "nd" and wide >= 600 else None,
-                                     officially.result if officially else None,
-                                     (lambda: ask_planner(plan_variables(frm, to, when, arrive, allowed, "main", via, DIRECT_WINDOW, (),
-                                                                         at, transfers=0))) if way in "nd" and not via else None,
-                                     found_too if like or dawning else None, rested=rested if rest else None, off=off,
-                                     now=started if arrive else None, until=until, soonest=soonest if way == "a" else None,
-                                     further=further if way == "a" else None))
+        found = plan_answer(doc, when, arrive, ask_graphql, more, frm, to, again, asked if way == "l" else None,
+                            morning, earlier if way == "l" else None, reluctant,
+                            (lambda: earlier((), "PT%dM" % (wide // 60))) if way in "nd" and wide >= 600 else None,
+                            officially.result if officially else None,
+                            (lambda: ask_planner(plan_variables(frm, to, when, arrive, allowed, "main", via, DIRECT_WINDOW, (),
+                                                                at, transfers=0))) if way in "nd" and not via else None,
+                            found_too if like or dawning else None, rested=rested if rest else None, off=off,
+                            now=started if arrive else None, until=until, soonest=soonest if way == "a" else None,
+                            further=further if way == "a" else None)
+        if missed:
+            listed = [it for it in found["it"] if "sec" not in it]
+            trains = sum(any(l["k"] == "r" and found["lines"][l["line"]][6] == 2 for l in it["legs"]) for it in listed)
+            log("planner failed on a weighed question: %s; %d routes listed, %d by train, %.1f s after %.1f s in the queue"
+                % (", ".join(missed), len(listed), trains, time.time() - started, started - until + PLAN_BY))
+        self.answer(200, found)
 
     def line(self, number, fresh, now):
         """Every bus on the routes that carry this number, and those routes."""
