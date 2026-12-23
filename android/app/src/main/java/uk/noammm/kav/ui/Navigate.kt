@@ -207,7 +207,7 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
 // its route line ends at the stop, so what follows it, the camera's focus and where "arrived" is measured from
 // (stepTarget) all mean the new end. A stop a line of the ride doesn't stop at leaves that line as it was.
 internal fun Transit.Leg.cutAt(stop: Int, r: Transit.Resolved): Transit.Leg {
-    val plan = Transit.Resolved(stops = r.stops)
+    val plan = Transit.Resolved(r.lines, r.stops, r.routeTypes)
     fun shorter(l: Transit.Leg): Transit.Leg {
         val i = l.stops.indexOf(stop)
         if (i < 1 || i == l.stops.lastIndex) return l
