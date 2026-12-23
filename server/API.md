@@ -376,12 +376,13 @@ each with the soonest the rider can set out from it, and one destination. `<way>
 own time (the path's time isn't used), `a` arrive by the time, `l` the last way there that night. `<modes>` and `as`
 and `via` (up to 3 places on the way, each with the minutes to stay there) as for [Plan](#plan). Planned in one trip's
 turn, a planner question for each place, at most four at once; with places on the way, only the way to the first of
-them is asked for each place, and the rest of the way once for all of them.
+them is asked for each place, and the rest of the way once for all of them; leaving at a time (`d`), the places' times
+are then at most 4 hours apart.
 
 `{"from": [<answer>, null, ...]}`, one for each place in order: a [Plan](#plan) answer with that place's best route,
 the cheapest as Kav's list weighs routes (a sixth of the wait for its first line's next bus added), leaving the place no
 sooner than its time, or `null` where there is none or the planner didn't answer for it in time. Only routes that ride.
-400 for a place outside the timetable's area, 404 on a server with no planner of its own, 503 `busy` as for a trip, or
+400 for a place outside the timetable's area or times too far apart, 404 on a server with no planner of its own, 503 `busy` as for a trip, or
 when the planner answered for no place.
 
 ## Trip links

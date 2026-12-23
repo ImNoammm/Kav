@@ -4334,8 +4334,9 @@ PLAN = re.compile(r"^/live/v1/plan/(\d\d\.\d{1,6}),(\d\d\.\d{1,6}),(\d\d\.\d{1,6
                   r"(?:/([0-7](?:,[0-7]){0,7}))?(?:/via/(\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?(?:;\d\d\.\d{1,6},\d\d\.\d{1,6}(?:,\d{1,3})?){0,2}))?"
                   r"(?:/as/([0-9A-Za-z]{1,8}))?$")
 # A trip from several places at once (planned_from()): up to FROM_MOST, each asked of the planner on its own, at most
-# FROM_PARTS at once, in one trip's turn.
-FROM_MOST, FROM_PARTS = 8, 4
+# FROM_PARTS at once, in one trip's turn. By places on the way, the rest of the way is one question over the times the
+# rider can be at the first of them, so the places' own times are at most FROM_APART seconds apart.
+FROM_MOST, FROM_PARTS, FROM_APART = 8, 4, 4 * 3600
 # From several places: "<lat>,<lon>,<unix seconds>" each (the soonest the rider can set out from it), ";" between them;
 # then where to, and the time and way as a plan's path has them (way d, a or l).
 FROM_PLACE = r"\d\d\.\d{1,6},\d\d\.\d{1,6},\d{10}"
@@ -9656,6 +9657,8 @@ class Handler(BaseHTTPRequestHandler):
                for lat, lon, *stay in (p.split(",") for p in via.split(";"))] if via else []
         if not all(inside(*p[:2]) for p in [s[:2] for s in starts] + [to] + via):
             return self.answer(400, {"error": "outside the timetable's area"})
+        if via and way == "d" and max(s[2] for s in starts) - min(s[2] for s in starts) > FROM_APART:
+            return self.answer(400, {"error": "the places' times are too far apart"})
         allowed = [int(m) for m in modes.split(",")] if modes else []
         try:
             found = as_rider(asked_as(letters), planned_from, starts, to, int(when), way, allowed, self.came + PLAN_BY, via=via)

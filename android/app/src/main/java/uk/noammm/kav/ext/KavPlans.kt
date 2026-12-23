@@ -70,6 +70,8 @@ object KavPlans {
 
     // The most places a query's starts may have.
     const val STARTS_MOST = 8
+    // How far apart their times may be with stops on the way, as the server has it (live.py FROM_APART).
+    private const val STARTS_APART_S = 4 * 3600L
 
     // Its query: {"from": [lat, lon], "to": [lat, lon], "at", "way", "settings", "modes", "stops"}, stops the stops on the
     // way, each {"name", "lat", "lon", "stay"}: stay the minutes there, 0 to 60, 0 to pass by. A query that isn't right
@@ -131,11 +133,15 @@ object KavPlans {
         require(way == "d" || way == "a" || way == "l") { "way is \"d\", \"a\" or \"l\"" }
         val atS = o.optLong("at", 0)
         require(way == "d" || atS > 0) { "at is the time to get there by" }
+        val stops = stops(o)
+        require(stops.isEmpty() || way != "d" || starts.maxOf { it.third } - starts.minOf { it.third } <= STARTS_APART_S) {
+            "with stops, the starts are at most 4 hours apart"
+        }
         val modes = o.optJSONArray("modes")?.let { m -> (0 until m.length()).map { m.getInt(it) } } ?: ALL_MODES
         val letters = o.optString("settings").takeIf { it.isNotEmpty() }
         return Query(starts[0].first to starts[0].second, point(o.optJSONArray("to"), "to"),
             if (way == "d") starts.minOf { it.third } else atS, way[0],
-            letters?.let(PlanSettings::of)?.copy(marked = KavPlan.settings.marked) ?: KavPlan.settings, modes, stops(o), starts)
+            letters?.let(PlanSettings::of)?.copy(marked = KavPlan.settings.marked) ?: KavPlan.settings, modes, stops, starts)
     }
 
     // A query's stops on the way as JSON, as Kav.plan takes them.
