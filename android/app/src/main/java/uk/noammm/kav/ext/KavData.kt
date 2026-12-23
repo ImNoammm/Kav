@@ -158,16 +158,31 @@ object KavData {
         return out
     }
 
-    // A bundle file never updates (Hub.previewFile): a newer file of an extension installs it under an identity of its
-    // own, "file.<digest>/<name>". Its rides are the same rides, so a ride of an extension from a bundle file is the same
-    // ride as that key of an extension of that name from any bundle file ("ext:file.*/<name>:<key>"). Every other key is
-    // only itself.
+    // An extension is the same extension whichever source it came from: a bundle file installs it under an identity of
+    // its own with each file ("file.<digest>/<name>", Hub.previewFile), and the same extension can come from a bundle
+    // file and from its GitHub source ("github.<owner>.<repo>/<name>"). Its rides and tickets are the same ones, so a key
+    // of an extension's is the same as that key of an extension of that name from any source ("ext:*/<name>:<key>").
+    // Every other key (Kav's own) is only itself.
     internal fun family(key: String): String {
-        if (!key.startsWith(FILE_RIDE)) return key
+        if (!key.startsWith(uk.noammm.kav.ExtTickets.PREFIX)) return key
         val identity = key.removePrefix(uk.noammm.kav.ExtTickets.PREFIX).substringBefore(':', "")
         val name = identity.substringAfter('/', "").takeIf { it.isNotEmpty() } ?: return key
-        return "$FILE_RIDE*/$name:" + key.removePrefix("${uk.noammm.kav.ExtTickets.PREFIX}$identity:")
+        return "${uk.noammm.kav.ExtTickets.PREFIX}*/$name:" + key.removePrefix("${uk.noammm.kav.ExtTickets.PREFIX}$identity:")
     }
 
-    private const val FILE_RIDE = "ext:file."
+    // The history with each extension's ride kept once (by family): Kav before a ride was the same from every source kept
+    // one copy per install. Each where its first copy was, as the newest copy has it, with the fare's reach and price an
+    // older copy had when the newest has none. Kav's own rides are left as they are.
+    internal fun oneEach(history: List<Ride>): List<Ride> {
+        val out = ArrayList<Ride>(history.size)
+        val families = ArrayList<String?>(history.size)
+        for (h in history) {
+            val f = family(h.key).takeIf { h.key.startsWith(uk.noammm.kav.ExtTickets.PREFIX) }
+            val at = if (f == null) -1 else families.indexOf(f)
+            if (at < 0) { out.add(h); families.add(f); continue }
+            val old = out[at]
+            out[at] = h.copy(band = h.band ?: old.band, price = h.price ?: old.price)
+        }
+        return out
+    }
 }
