@@ -1165,7 +1165,12 @@ internal fun StepCard(
             val pick = boardingIndex(chosen[step.legIndex] ?: 0, options.size)
             val order = boardingOrder(depsOf)
             val choice = order.size > 1
-            Card(if (choice) T("Select a line", "בחרו קו") else T("Wait for", "המתנה ל-"), active) {
+            // The stop's number, as on its sign: the walk's card that has it is gone once the rider is there. A train's is on no sign.
+            val code = options[pick].first.takeUnless { r.isTrain(it) }?.let { r.stop(it.fromStop)?.code }?.ifBlank { null }
+            Card(
+                if (choice) T("Select a line", "בחרו קו") else T("Wait for", "המתנה ל-"), active,
+                trailing = code?.let { T("Stop $it", "תחנה $it") },
+            ) {
                 // A missed ride the plan goes on without, said first: under the lines it sat below the card's edge when
                 // there were two lines to choose from, or one with a notice. It opens and closes in its place, saying
                 // what it said to the end.
