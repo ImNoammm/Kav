@@ -1993,17 +1993,17 @@ private fun VehicleCard(
 internal fun ReportButton(onClick: () -> Unit) =
     KavIconButton(Icons.Rounded.OutlinedFlag, T("Report a problem on this ride", "דיווח על בעיה בנסיעה הזו"), onClick, size = 36.dp)
 
-// Getting off a train: the platform it comes in at, whether or not the rider changes there, once it is known (the live
-// times where the rider gets off have it, often not yet). Changing trains at that station: whether the next one leaves
-// from the same platform, and which, as the trip's details show it. On to a light rail, which has no platform numbers,
-// the way it goes; on to a bus, its platform where the station numbers them. Null when none of it is known, and for a
-// ride that isn't a train.
+// Changing from a train: the platform it comes in at, once it is known (the live times where the rider gets off have it,
+// often not yet). On to a train at that station: whether it leaves from the same platform, and which, as the trip's details
+// show it. On to a light rail, which has no platform numbers, the way it goes; on to a bus, its platform where the station
+// numbers them. Null when none of it is known, for a ride that isn't a train, and where the platform it comes in at would be
+// all there is to say to a rider leaving the trains: the trip ends there, or nothing is known of the bus or light rail.
 internal fun platformChange(step: Step.Ride, ride: Transit.Leg, r: Transit.Resolved, chosen: Map<Int, Int>): String? {
     if (!r.isTrain(ride)) return null
     val inAt = r.alightPlatform(ride)
     val arrives = inAt.takeIf { it.isNotBlank() }?.let { T("You arrive on platform $it", "מגיעים לרציף $it") }
-    val (next, nextWait) = step.change?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) } ?: return arrives
-    if (!r.isTrain(next)) return listOfNotNull(arrives, onwardFromTrain(next, nextWait, r)).joinToString(" · ").ifBlank { null }
+    val (next, nextWait) = step.change?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) } ?: return null
+    if (!r.isTrain(next)) return onwardFromTrain(next, nextWait, r)?.let { listOfNotNull(arrives, it).joinToString(" · ") }
     // The same station by the ministry's code; an extension's stops only by their own ids.
     val code = r.stop(next.fromStop)?.ministryCode()?.toString()
     val alight = r.stop(ride.toStop)?.ministryCode()?.toString()
