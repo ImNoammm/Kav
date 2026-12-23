@@ -473,7 +473,7 @@ internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, no
             else Transit.boardingOptions(step.ride, step.wait).firstNotNullOfOrNull { (o, w) ->
                 journey.resolved.departures(o, w, now).firstOrNull { it.tripId == next }
             }?.timeUtc ?: 0L
-        now - at <= LEFT_AFTER_S && !(key == "wait-$leg" && journey.resolved.offBoard(ride, wait, now))
+        now - at <= LEFT_AFTER_S && !(next == null && journey.resolved.offBoard(ride, wait, now))
     }
     fun riding() = step is Step.Ride && step.legIndex == leg
     return when {
