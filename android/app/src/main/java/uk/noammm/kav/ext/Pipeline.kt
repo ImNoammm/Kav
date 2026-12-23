@@ -441,6 +441,7 @@ object Pipeline {
             .put("lineNumber", if (ride) l.shortName.ifBlank { r.line(l.lineId)?.number.orEmpty() } else JSONObject.NULL)
             .put("mode", if (ride) mode(l, r) else -1).put("trip", if (ride) tripRef(l.tripId) ?: JSONObject.NULL else JSONObject.NULL)
             .put("stops", l.stops.size).put("liveDep", liveDep(l, r) ?: JSONObject.NULL).put("liveArr", liveArr(l, r) ?: JSONObject.NULL)
+            .put("plate", plate(l, r) ?: JSONObject.NULL)
             // The leg's road as an encoded polyline (a ride's is from the stop it's boarded at to the one it's left at), and
             // for a ride the stops it calls at on the way, the first and the last too: what "stops" counts.
             .put("shape", uk.noammm.kav.data.KavLive.encodePolyline(l.shape))
@@ -460,6 +461,11 @@ object Pipeline {
         if (l.kind == Transit.LegKind.RIDE) r.arrival(l)?.rtUtc?.takeIf { it > 0 } else null
     internal fun liveArr(l: Transit.Leg, r: Transit.Resolved): Long? =
         if (l.kind == Transit.LegKind.RIDE) r.alightLiveAt(l) else null
+
+    // The plate of the bus Kav's live times have for a ride, the one coming to the stop it's boarded at (as its ticket is
+    // matched by); null when Kav doesn't know which bus it is.
+    internal fun plate(l: Transit.Leg, r: Transit.Resolved): String? =
+        if (l.kind == Transit.LegKind.RIDE) r.arrival(l)?.vehicleId?.let(uk.noammm.kav.data.KavLive::plateOf) else null
 
     // A search as route rules are sent it (Bridge), which NativeRules turns into their JSON.
     internal fun encode(q: Query, routes: List<Transit.Itinerary>, r: Transit.Resolved, walks: List<Walk>, changes: List<Change>): ByteArray {
@@ -489,10 +495,10 @@ object Pipeline {
         w.int(changes.size)
         for (c in changes) w.int(c.route).int(c.fromLeg).int(c.toLeg).int(c.fromMode).int(c.toMode).int(c.walkM).int(c.walkS)
             .int(c.gapS).int(if (c.same) 1 else 0).str(c.fromStop).str(c.toStop)
-        // Each leg's live times and turns, in the order of the legs above, after the rest; then its road and a ride's stops;
+        // Each leg's live times, bus plate and turns, in the order of the legs above, after the rest; then its road and a ride's stops;
         // then a walk's seconds inside a station.
         for (t in routes) for (l in t.legs) {
-            w.long(liveDep(l, r) ?: -1).long(liveArr(l, r) ?: -1).int(l.turns.size)
+            w.long(liveDep(l, r) ?: -1).long(liveArr(l, r) ?: -1).str(plate(l, r)).int(l.turns.size)
             for (u in l.turns) w.str(u.way).str(u.street).int(u.metres).int(e6(u.lat)).int(e6(u.lon))
         }
         for (t in routes) for (l in t.legs) {
