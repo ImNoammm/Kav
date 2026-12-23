@@ -91,10 +91,13 @@ class Registry(val dir: File) {
     @Synchronized private fun open() {
         tmp.delete()
         stage.deleteRecursively()
-        if (file.exists()) {
+        if (file.exists()) try {
             val o = JSONObject(file.readText())
+            val packages = if (o.optInt("format") == FORMAT) o.getJSONArray("packages").objects().map(Installed::of) else emptyList()
             revision = o.getLong("revision")
-            list = if (o.optInt("format") == FORMAT) o.getJSONArray("packages").objects().map(Installed::of) else emptyList()
+            list = packages
+        } catch (_: org.json.JSONException) {
+            // A damaged record is no record: without this Kav closed each time Settings opened.
         }
         collect()
     }
