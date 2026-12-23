@@ -97,8 +97,8 @@ public interface Kav {
      *  array of {"key", "kind", "line", "from", "to", "at", "riders", "band", "price"}, kind "BUS", "TRAIN" or
      *  "LIGHT_RAIL", at in milliseconds, band the fare's reach in km, price in agorot. The same key again updates that ride;
      *  {"key", "removed": true} takes that ride of this extension out (one its pay service cancelled). Kav keeps the key as
-     *  "ext:<id()>:<key>", as with addTicket. An extension installed from a bundle file gets a new id() with each file, so
-     *  for it a key also covers the rides an earlier bundle file of the same name left under that key. A ride that isn't
+     *  "ext:<id()>:<key>", as with addTicket. A key also covers the rides and tickets an extension of the same name left
+     *  under that key from another source (a new id() with each bundle file, or a bundle file and then its GitHub source). A ride that isn't
      *  right throws. From any thread. */
     default void addRides(String rides) {}
 

@@ -37,14 +37,18 @@ internal data class Ride(
 }
 
 internal object RideHistory {
-    // A ticket kept, as its ride: added, or the same ride (by its ticket's key) brought up to date with what was read since,
+    // A ticket kept, as its ride: added, or the same ride (by its ticket's key, an extension's from any source:
+    // KavData.family) brought up to date with what was read since,
     // keeping when it was first paid or validated.
     fun record(rides: List<Ride>, t: Ticket): List<Ride> {
         val r = Ride.of(t)
-        val old = rides.firstOrNull { it.key == r.key } ?: return rides + r
+        val family = uk.noammm.kav.ext.KavData.family(r.key)
+        val at = rides.indexOfFirst { uk.noammm.kav.ext.KavData.family(it.key) == family }
+        if (at < 0) return rides + r
+        val old = rides[at]
         val merged = r.copy(at = minOf(old.at, r.at), line = r.line ?: old.line, from = r.from ?: old.from, to = r.to ?: old.to,
             riders = maxOf(old.riders, r.riders), band = r.band ?: old.band, price = r.price ?: old.price)
-        return rides.map { if (it.key == r.key) merged else it }
+        return rides.mapIndexedNotNull { i, it -> if (i == at) merged else it.takeIf { uk.noammm.kav.ext.KavData.family(it.key) != family } }
     }
 
     // The rides' quoted prices added up, in agorot, only when every one has its price: a total of some would read as

@@ -423,9 +423,9 @@ kav.addRides("""[{"key": "r1", "removed": true}]""")
 - `addRides` takes `kind` `BUS`, `TRAIN` or `LIGHT_RAIL`, `at` in milliseconds, `band` the fare's reach in km and
   `price` in agorot, the same fields its ride history shows; Kav keeps each
   key as `"ext:<your id()>:<key>"`, as with tickets, so you never touch another's rides or the ones Kav read.
-  `{"key", "removed": true}` takes your ride with that key out, for one your pay service cancelled. An extension
-  installed from a bundle file gets a new `id()` with each file, so for it a key also covers the rides an earlier bundle
-  file of the same name left under that key: adding replaces them, removing takes them out. A ride that isn't right (no
+  `{"key", "removed": true}` takes your ride with that key out, for one your pay service cancelled. A key also
+  covers the rides and tickets an extension of the same name left under that key from another source (a new `id()` with
+  each bundle file, or a bundle file and then its GitHub source): adding replaces them, and removing takes such a ride out. A ride that isn't right (no
   key, another kind, no `at`) throws, and none of the list is added.
 
 #### Alarms and files
@@ -1059,8 +1059,8 @@ public interface Kav {
      *  array of {"key", "kind", "line", "from", "to", "at", "riders", "band", "price"}, kind "BUS", "TRAIN" or
      *  "LIGHT_RAIL", at in milliseconds, band the fare's reach in km, price in agorot. The same key again updates that ride;
      *  {"key", "removed": true} takes that ride of this extension out (one its pay service cancelled). Kav keeps the key as
-     *  "ext:<id()>:<key>", as with addTicket. An extension installed from a bundle file gets a new id() with each file, so
-     *  for it a key also covers the rides an earlier bundle file of the same name left under that key. A ride that isn't
+     *  "ext:<id()>:<key>", as with addTicket. A key also covers the rides and tickets an extension of the same name left
+     *  under that key from another source (a new id() with each bundle file, or a bundle file and then its GitHub source). A ride that isn't
      *  right throws. From any thread. */
     default void addRides(String rides) {}
 

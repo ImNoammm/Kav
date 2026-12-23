@@ -51,6 +51,13 @@ internal object TicketStore {
         val read = Tickets.list(text)
         kept = Tickets.current(Tickets.fold(Tickets.live(read, System.currentTimeMillis())))
         history = RideHistory.list(runCatching { historyFile(ctx).readText() }.getOrNull())
+        // Once: the copies of one ride that Kav kept before an extension's rides were the same from every source (a bundle
+        // file, then its GitHub source) made one.
+        val merged = File(ctx.noBackupFilesDir, "ride-history-merged")
+        if (!merged.exists()) {
+            val once = uk.noammm.kav.ext.KavData.oneEach(history)
+            if (once.size == history.size || runCatching { history = once; saveHistory(ctx) }.isSuccess) runCatching { merged.createNewFile() }
+        }
         // Tickets kept before there was a history: their rides begin it.
         if (!historyFile(ctx).exists() && kept.isNotEmpty()) { history = kept.fold(history, RideHistory::record); runCatching { saveHistory(ctx) } }
         // A file that doesn't read is left as it is, never replaced by nothing at once.
@@ -77,12 +84,14 @@ internal object TicketStore {
     }
 
     // A ticket an extension sold (ExtTickets): kept as a read one is, with or without the reader, and its ride in the
-    // history. The same key again replaces it. One already over isn't kept.
+    // history. The same key again replaces it, from an extension of the same name from any source too (KavData.family).
+    // One already over isn't kept.
     fun put(ctx: Context, t: Ticket) {
         load(ctx)
         val now = System.currentTimeMillis()
         if (t.overAt <= now) return
-        kept = Tickets.current(Tickets.live(kept.filter { it.key != t.key }, now) + t)
+        val family = uk.noammm.kav.ext.KavData.family(t.key)
+        kept = Tickets.current(Tickets.live(kept.filter { uk.noammm.kav.ext.KavData.family(it.key) != family }, now) + t)
         runCatching { save(ctx) }
         history = RideHistory.record(history, t)
         runCatching { saveHistory(ctx) }
