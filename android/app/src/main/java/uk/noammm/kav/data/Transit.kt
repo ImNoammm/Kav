@@ -331,6 +331,8 @@ object Transit {
         // How far each ride runs from the plan, in seconds, by the last stop with a live time for it.
         delays: Map<Long, Long> = emptyMap(),
         boarding: Map<ArrivalKey, Arrival> = emptyMap(),
+        // Live times given up as too old while nothing newer came (aged()): their buses go by the plan again, not as gone.
+        private val lost: Set<ArrivalKey> = emptySet(),
     ) {
         private val origin = KavLive.origin
         private val boardingLocations = boarding
@@ -344,8 +346,8 @@ object Transit {
 
         fun arrival(ride: Leg): Arrival? = live[ArrivalKey(ride.fromStop, ride.tripId)]
 
-        fun withLive(live: Map<ArrivalKey, Arrival>, boarding: Map<ArrivalKey, Arrival> = emptyMap()) =
-            Resolved(lines, stops, routeTypes, live, shapes, pollSecs, patterns, delays, boarding)
+        fun withLive(live: Map<ArrivalKey, Arrival>, boarding: Map<ArrivalKey, Arrival> = emptyMap(), lost: Set<ArrivalKey> = this.lost) =
+            Resolved(lines, stops, routeTypes, live, shapes, pollSecs, patterns, delays, boarding, lost)
 
         // After live times that couldn't be refreshed: only those a vehicle reported in the last two minutes stay live.
         // Kept as they were, a minutes-old time would go on showing as live. The timetable's times, of buses not out
@@ -353,7 +355,7 @@ object Transit {
         // A report older than that but under ESTIMATE_S stays as an estimate (statistical, not live) at the time its last
         // report gave, moved on (estimateFrom), instead of falling back to the timetable's.
         fun aged(now: Long = System.currentTimeMillis() / 1000) =
-            withLive(live.mapNotNull { (k, a) ->
+            live.mapNotNull { (k, a) ->
                 when {
                     // Aged again while the refreshes keep failing: kept as it was made, until its report is too old.
                     a.estimatedFrom > 0 -> (k to a).takeIf { now - a.estimatedFrom <= ESTIMATE_S }
@@ -362,7 +364,7 @@ object Transit {
                         k to a.asEstimate(spotEstimateOf(a, now)?.let { heldEstimate(a, now, it) } ?: estimateFrom(a, now))
                     else -> null
                 }
-            }.toMap())
+            }.toMap().let { withLive(it, lost = lost + (live.keys - it.keys)) }
 
         // A bus that was still moving at its last report: how long its ride takes from where that pace has brought
         // it by now, on the timetable's own times (KavLive.spotEstimate), which aged() holds to what is sure
@@ -501,16 +503,16 @@ object Transit {
                 }).sortedBy { it.timeUtc })
             }
             if (current.any { mine(it) || it.timeUtc >= selected.timeUtc }) {
-                // Past what the stop's live times cover, the plan's own later ones. Kav's own timetable rows on a stop's
-                // board, no bus in their key, cover nothing: beside them come the plan's, but one at the same time as a
-                // row, both being Kav's planner's.
+                // Past what the stop's live times cover, the plan's own later ones, and those Kav lost touch with. Kav's own
+                // timetable rows on a stop's board, no bus in their key, cover nothing: beside them come the plan's, but one
+                // at the same time as a row, both being Kav's planner's.
                 val known = current.map { it.tripId }.toSet()
                 val covered = arrivals.filter { !it.vehicleId.endsWith("_") }.maxOfOrNull { it.departure(alert).timeUtc }
                     ?.let { maxOf(now + LIVE_AHEAD_S, it) }
                 val times = current.map { it.timeUtc }
                 return out((current + planned.filter { p ->
                     p.tripId !in known && times.none { kotlin.math.abs(it - p.timeUtc) <= 60 } &&
-                        (if (covered != null) p.timeUtc > covered else mine(p) || p.timeUtc >= from)
+                        (if (covered != null && ArrivalKey(ride.fromStop, p.tripId) !in lost) p.timeUtc > covered else mine(p) || p.timeUtc >= from)
                 }).sortedBy { it.timeUtc })
             }
             // A line's departures before its ride's stay off for a ride over an hour away: a later route's list starts
