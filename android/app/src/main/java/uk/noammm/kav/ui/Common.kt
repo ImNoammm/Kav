@@ -21,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Groups
@@ -36,6 +35,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -535,7 +535,7 @@ fun WithTimetable(model: uk.noammm.kav.KavModel, header: @Composable () -> Unit,
         WeekShown.CONTENT -> model.net?.let { content(it) }
         WeekShown.ARRIVING -> Column(Modifier.fillMaxSize()) {
             header()
-            WeekArrivingCard(Modifier.padding(horizontal = K.gap4))
+            WeekArriving()
         }
         WeekShown.FAILED -> Column(Modifier.padding(K.gap4)) {
             Note(T("Could not open the offline timetable.", "לא ניתן היה לפתוח את לוח הזמנים הלא מקוון."))
@@ -549,13 +549,47 @@ fun WithTimetable(model: uk.noammm.kav.KavModel, header: @Composable () -> Unit,
     }
 }
 
-// The week on its way, in place of what needs it: what's arriving and how far, or why it's held up and that it goes on
-// by itself. It comes by itself (Timetable.fetch), so nothing here asks for a tap. A row's look: an icon at the start,
-// the title, and under it the bar while bytes come, or a line saying what happens next. Read as one by TalkBack.
+// The week on its way, in the middle of a screen that needs it, under its header: Kav's loading, its capsule filling as
+// the week comes, or why it's held up and that it goes on by itself. It comes by itself (Timetable.fetch), so nothing
+// here asks for a tap. TalkBack is told what comes and how far.
 @Composable
-internal fun WeekArriving(modifier: Modifier = Modifier) {
-    val week = Timetable.state
-    // While it shows with Kav in front, a failed try is tried again soon (Timetable.watched).
+internal fun WeekArriving() = Box(
+    Modifier.fillMaxSize().padding(horizontal = K.gap4).padding(bottom = LocalBottomBarInset.current), contentAlignment = Alignment.Center,
+) {
+    WatchWeek()
+    androidx.compose.animation.AnimatedContent(rememberHeldUp(), Modifier.fillMaxWidth(),
+        transitionSpec = { swap() }, contentAlignment = Alignment.Center, label = "week") { why ->
+        if (why == null) {
+            val words = arrivingWords(null).first
+            val share = arrivingShare(Timetable.state)
+            Column(Modifier.fillMaxWidth().clearAndSetSemantics {
+                contentDescription = words
+                if (share != null) stateDescription = "${(share * 100).toInt()}%"
+            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(K.gap3)) {
+                FillingTrack(share)
+                Text(T("Timetable", "לוח הזמנים"), style = K.type.subhead)
+            }
+        } else KavCard { WeekHeldUp(why) }
+    }
+}
+
+// Why the week isn't here, in a row: an icon, what's wrong, and that it comes by itself. Read as one.
+@Composable
+internal fun WeekHeldUp(why: Timetable.Why, modifier: Modifier = Modifier) {
+    val (title, more) = arrivingWords(why)
+    Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+        Icon(arrivingIcon(why), null, tint = K.dim, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = K.type.headline)
+            if (more != null) Text(more, style = K.type.subhead, color = K.textSecondary)
+        }
+    }
+}
+
+// While it's here with Kav in front, a failed try is tried again soon (Timetable.watched).
+@Composable
+internal fun WatchWeek() {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -563,40 +597,35 @@ internal fun WeekArriving(modifier: Modifier = Modifier) {
             try { kotlinx.coroutines.awaitCancellation() } finally { Timetable.watched(false) }
         }
     }
-    val progress = when (week) {
-        is Timetable.State.Downloading -> week.progress
-        Timetable.State.Missing -> 0f
-        Timetable.State.Ready -> 1f
-        is Timetable.State.Failed -> null
-    }
-    val (title, more) = arrivingWords(week)
-    Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(K.gap3)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-            Icon(arrivingIcon(week), null, tint = K.dim, modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = K.type.headline)
-                if (more != null) Text(more, style = K.type.subhead, color = K.textSecondary)
-            }
-            if (progress != null) LiveText("${(progress * 100).toInt()}%", style = K.type.subhead.tabular, color = K.textSecondary)
-        }
-        if (progress != null) DownloadTrack(progress)
-    }
 }
 
-// The same in a card of its own, at the top of a screen's content where the week is waited for.
+// Why the week is held up, or null while it comes. Each new try starts with no bytes, so what the last one said stays
+// until some come, rather than blinking away and back with every try.
 @Composable
-internal fun WeekArrivingCard(modifier: Modifier = Modifier) = KavCard(modifier) { WeekArriving() }
+internal fun rememberHeldUp(): Timetable.Why? {
+    val last = remember { arrayOfNulls<Timetable.Why>(1) }
+    return heldUp(Timetable.state, last[0]).also { last[0] = it }
+}
 
-private fun arrivingIcon(week: Timetable.State) = when ((week as? Timetable.State.Failed)?.why) {
+internal fun heldUp(week: Timetable.State, last: Timetable.Why?): Timetable.Why? = when (week) {
+    is Timetable.State.Failed -> week.why
+    is Timetable.State.Downloading -> last.takeIf { week.progress <= 0f }
+    Timetable.State.Missing -> last
+    Timetable.State.Ready -> null
+}
+
+// How much of the week is here, or null when that's nothing to go by: no bytes yet, or all of them and it's being read.
+internal fun arrivingShare(week: Timetable.State): Float? = (week as? Timetable.State.Downloading)?.progress?.takeIf { it > 0f && it < 1f }
+
+private fun arrivingIcon(why: Timetable.Why) = when (why) {
     Timetable.Why.OFFLINE -> Icons.Rounded.CloudOff
     Timetable.Why.SPACE -> Icons.Rounded.Storage
     Timetable.Why.FAILED -> Icons.Rounded.Sync
-    null -> Icons.Rounded.Download
 }
 
 // What the week arriving says, its title and the line under it where there is one, made where it's shown, so it's whole
-// in the language Kav shows now.
-internal fun arrivingWords(week: Timetable.State): Pair<String, String?> = when ((week as? Timetable.State.Failed)?.why) {
+// in the language Kav shows now. While it comes, only TalkBack says it.
+internal fun arrivingWords(why: Timetable.Why?): Pair<String, String?> = when (why) {
     Timetable.Why.OFFLINE -> T("No connection", "אין חיבור לאינטרנט") to
         T("The timetable downloads by itself once you're online.", "לוח הזמנים יירד מעצמו כשתתחברו.")
     Timetable.Why.SPACE -> T("Not enough space on the phone", "אין מספיק מקום בטלפון") to

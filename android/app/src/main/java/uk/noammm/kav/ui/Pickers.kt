@@ -572,7 +572,7 @@ private fun MapPickerScreen(
     }
     var loaded by remember { mutableStateOf(net) }
     var loadError by remember { mutableStateOf(false) }
-    // A week still on its way shows arriving, full once it's in, until it's read.
+    // A week still on its way shows arriving until it's read.
     val week = uk.noammm.kav.data.Timetable.state
     var arrived by remember { mutableStateOf(false) }
     SideEffect { if (week != uk.noammm.kav.data.Timetable.State.Ready) arrived = true }
@@ -592,7 +592,7 @@ private fun MapPickerScreen(
         Column(Modifier.fillMaxSize().background(K.bg)) {
             StopMapHeader(allowPin, onDismiss)
             if (week != uk.noammm.kav.data.Timetable.State.Ready || arrived && !loadError)
-                WeekArrivingCard(Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap3))
+                WeekArriving()
             else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (!loadError) LoadingPulse(T("Opening the map", "פותחים את המפה"))
                 else Note(

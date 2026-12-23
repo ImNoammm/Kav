@@ -215,7 +215,7 @@ internal object Timetable {
     // watches for (MapFile.watch), or Kav came to the front.
     fun tryNow() { fetching?.wake() }
 
-    // The week shown arriving with Kav in front (WeekArriving), by how many screens. While one is, a failed try is tried
+    // The week waited for with Kav in front (WatchWeek), by how many screens. While one is, a failed try is tried
     // again soon (WeekFetch.WATCHED_PAUSE_MS), and the first coming on screen tries now.
     @Volatile private var watchers = 0
 

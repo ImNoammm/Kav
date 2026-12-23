@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -64,6 +65,26 @@ fun LoadingTrack() {
         val x = mirrorX(travel) * (size.width - run)
         drawRoundRect(track, cornerRadius = CornerRadius(h / 2))
         drawRoundRect(ink, Offset(x, 0f), Size(run, h), CornerRadius(h / 2))
+    }
+}
+
+// The same track for something whose size is known: its capsule grows from the start as it comes, and with nothing to
+// measure (share null: before the first bytes, or all of them here and being opened) it glides as LoadingTrack's does.
+@Composable
+fun FillingTrack(share: Float?) {
+    val travel by rememberInfiniteTransition(label = "loading").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "travel",
+    )
+    val length by animateFloatAsState(share ?: .32f, tween(300), label = "length")
+    val glide by animateFloatAsState(if (share == null) 1f else 0f, tween(300), label = "glide")
+    val track = K.fillStrong
+    val ink = K.accentInk
+    Canvas(Modifier.width(120.dp).height(4.dp)) {
+        val h = size.height
+        val run = (size.width * length).coerceAtLeast(h)
+        val x = travel * glide * (size.width - run)
+        drawRoundRect(track, cornerRadius = CornerRadius(h / 2))
+        drawRoundRect(ink, Offset(if (T.rtl) size.width - run - x else x, 0f), Size(run, h), CornerRadius(h / 2))
     }
 }
 
@@ -173,7 +194,10 @@ internal fun MapLoading(visible: Boolean, failing: Boolean, modifier: Modifier =
         Crossfade(failing, Modifier.fillMaxSize().graphicsLayer { alpha = MapReveal.loading(revealed()) }, animationSpec = tween(200), label = "mapFailing") {
             // Each in the middle by itself, so the track stays where it was while the wider card comes in.
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (it) MapNotLoading() else if (label != null) LoadingPulse(label) else LoadingTrack()
+                if (label == null) { if (it) MapNotLoading() else LoadingTrack() }
+                // Home's round buttons reach into this room, so there it's the words alone, as its pulse is.
+                else if (it) Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) { MapNotLoadingWords() }
+                else LoadingPulse(label)
             }
         }
     }
@@ -186,10 +210,13 @@ fun MapNotLoading(modifier: Modifier = Modifier) {
     KavCard(modifier.padding(horizontal = K.gap4).widthIn(max = 420.dp).semantics(mergeDescendants = true) {}) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
             Icon(Icons.Rounded.Map, null, tint = K.dim, modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f)) {
-                Text(T("Couldn't load the map", "המפה לא נטענה"), style = K.type.headline)
-                Text(T("Kav tries again by itself.", "Kav תנסה שוב בעצמה."), style = K.type.subhead, color = K.textSecondary)
-            }
+            Column(Modifier.weight(1f)) { MapNotLoadingWords() }
         }
     }
+}
+
+@Composable
+private fun MapNotLoadingWords() {
+    Text(T("Couldn't load the map", "המפה לא נטענה"), style = K.type.headline)
+    Text(T("Kav tries again by itself.", "Kav תנסה שוב בעצמה."), style = K.type.subhead, color = K.textSecondary)
 }

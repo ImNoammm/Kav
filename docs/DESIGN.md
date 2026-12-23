@@ -294,10 +294,11 @@ No line of text whose job is to say that Kav is working ("Checking times...", "P
 
 In order of choice:
 
-1. Nothing: the content is simply there (5.1).
+1. Nothing: the content is simply there (5.1). A card on a page that works without it isn't shown until it has
+   something to say, and then fades in (Home's nearest station while the timetable downloads): no loading in a card.
 2. The control's own state: `KavButton(busy = true)`, a `Spinner` on the tile that is loading, the meter that waves
    (`CrowdLevel`).
-3. A whole screen or a whole card with nothing yet: `LoadingPulse` / `LoadingBlock` / `LoadingScreen`, centered,
+3. A whole screen with nothing yet: `LoadingPulse` / `LoadingBlock` / `LoadingScreen`, centered,
    with one short label.
 
 **The test.** Search the screen for words like loading, checking, asking, preparing, looking, with or without "...".

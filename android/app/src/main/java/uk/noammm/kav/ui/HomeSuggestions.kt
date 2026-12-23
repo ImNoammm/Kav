@@ -117,7 +117,7 @@ internal fun HomeSuggestions(model: KavModel, onLatest: (ActiveJourney) -> Unit,
 private enum class Near { ASK, FINDING, NO_TIMETABLE, NONE, STATION }
 
 // What the station's page shows, with the station and timetable it was worked out from.
-private data class NearPage(val near: Near, val found: Found?, val net: Net?)
+private data class NearPage(val near: Near, val found: Found?, val net: Net?, val heldUp: uk.noammm.kav.data.Timetable.Why?)
 
 // The nearest station once worked out, with its lines from the timetable on the phone: null inside when there is no stop
 // within 2.5 km.
@@ -163,14 +163,18 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
     }
     LaunchedEffect(Unit) { if (model.here == null && hasLocationPermission(ctx)) locate() }
     val permission = rememberLocationTap({ locate() })
-    // The week arriving shows so here until it's read, so its full bar doesn't flash the row meant for one not opened.
+    // A week still on its way, until it's read: nothing shows for it here, and the station fades in once it's worked out.
+    // Only what holds the week up is said.
     val arriving = uk.noammm.kav.data.Timetable.state != uk.noammm.kav.data.Timetable.State.Ready
     var arrived by remember { mutableStateOf(false) }
     SideEffect { if (arriving) arrived = true }
+    if (arriving) WatchWeek()
+    val heldUp = rememberHeldUp()
+    val coming = net == null && (arriving || arrived) && heldUp == null
     val result = found
     val near = when {
         here == null -> if (locating) Near.FINDING else Near.ASK
-        model.netLoading -> Near.FINDING
+        model.netLoading || coming -> Near.FINDING
         net == null -> Near.NO_TIMETABLE
         result == null -> Near.FINDING
         result.station == null -> Near.NONE
@@ -180,10 +184,11 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
     // a new position), so a refresh never takes the page or its dot away; and Kav remembers it had the page, and how tall,
     // so the next start has the page and its dot from the first frame, empty out of sight until it's worked out.
     val shownNear = remember { mutableStateOf<NearPage?>(null) }
-    if (near != Near.FINDING) shownNear.value = NearPage(near, result, net)
+    if (near == Near.FINDING && coming) shownNear.value = null
+    else if (near != Near.FINDING) shownNear.value = NearPage(near, result, net, heldUp)
     val shown = shownNear.value
     val kept = remember { Prefs.nearPage(ctx) }
-    val count = routePages + if (shown != null || kept > 0) 1 else 0
+    val count = routePages + if (shown != null || kept > 0 && !coming) 1 else 0
     val pager = rememberPagerState { count }
     val heights = remember { mutableStateMapOf<Int, Int>() }
     val ceiling = with(LocalDensity.current) { (440.dp * fontScale).roundToPx() }
@@ -215,7 +220,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                     ) { KavPart("home.latest", it, { org.json.JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(it.trip, it.resolved)) }) { LatestRouteRow(it, onLatest) } }
                 } else {
                     Caption(T("Nearest station", "התחנה הקרובה"))
-                    if (shown != null) AnimatedContent(shown, contentKey = { it.near }, transitionSpec = { swap() }, label = "nearest") { now ->
+                    if (shown != null) AnimatedContent(shown, contentKey = { it.near to it.heldUp }, transitionSpec = { swap() }, label = "nearest") { now ->
                         when (now.near) {
                             Near.ASK -> Column(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap4),
                                 verticalArrangement = Arrangement.spacedBy(K.gap3)) {
@@ -227,8 +232,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                                 }, Modifier.fillMaxWidth(), busy = locating)
                             }
                             Near.FINDING -> {}
-                            // The week still on its way: it arriving, and the station once it's in.
-                            Near.NO_TIMETABLE -> if (arriving || arrived) WeekArriving(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap4))
+                            Near.NO_TIMETABLE -> if (now.heldUp != null) WeekHeldUp(now.heldUp, Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap2, bottom = K.gap4))
                             else ListRow(T("Open the timetable to find nearby stops", "פתחו את לוח הזמנים כדי למצוא תחנות קרובות"),
                                 onClick = { model.tab = Tab.Stations })
                             Near.NONE -> ListRow(T("No stops within 2.5 km", "אין תחנות בטווח 2.5 ק״מ"),
@@ -262,7 +266,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
 }
 
 // One state of a page fading into the next while the card eases to its height.
-private fun swap() = ContentTransform(
+internal fun swap() = ContentTransform(
     fadeIn(tween(220, delayMillis = 60)), fadeOut(tween(150)),
     sizeTransform = SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) },
 )
