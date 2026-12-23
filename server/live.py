@@ -7472,16 +7472,16 @@ def planned_from(starts, to, when, way, modes, until, ask=None, via=()):
 
     def one(start, doc=None):
         lat, lon, ready = start
-        left = until - time.time()
-        if left < 1:
-            return None
         stops, lines, agencies = {}, {}, {}
-        try:
-            if not via:
+        if not via:
+            left = until - time.time()
+            if left < 1:
+                return None
+            try:
                 doc = ask(plan_variables((lat, lon), to, by if arrive else ready, arrive, modes, "main", (), window, at=ends), left)
-        except Exception as e:
-            log("planner failed from a place:", repr(e))
-            return None
+            except Exception as e:
+                log("planner failed from a place:", repr(e))
+                return None
         if doc is None:
             return None
         answered.append(start)
@@ -7501,15 +7501,15 @@ def planned_from(starts, to, when, way, modes, until, ask=None, via=()):
                 "agencies": {str(lines[k][5]): agencies.get(str(lines[k][5]), "") for k in used_lines}, "errors": [],
                 **({"marked": True} if marked_only() else {})}
 
+    docs = [None] * len(starts)
     if via:
         try:
-            docs = as_rider(me, from_parts, starts, to, via, by, arrive, modes, window, ends, ask, until)
+            docs = from_parts(starts, to, via, by, arrive, modes, window, ends, ask, until)
         except Exception as e:
-            log("planner failed from places by places on the way:", repr(e))
-            docs = [None] * len(starts)
-        return {"from": [as_rider(me, one, s, d) for s, d in zip(starts, docs)]}
+            log("planner failed on the rest of the way from several places:", repr(e))
+            raise OSError("no answer for the rest of the way") from e
     with ThreadPoolExecutor(FROM_PARTS) as asking:
-        found = list(asking.map(lambda s: as_rider(me, one, s), starts))
+        found = list(asking.map(lambda s, d: as_rider(me, one, s, d), starts, docs))
     if not answered:
         raise OSError("no answer from any place")
     return {"from": found}
@@ -7520,15 +7520,18 @@ def from_parts(starts, to, via, when, arrive, modes, window, ends, ask, until):
     first place on the way, on its own, and the rest of the way (the places after it, through()) once for all of them,
     over the times the riders are at the first place, and VIA_WINDOW more. Each place's routes go on with those of the
     rest that set out after the rider arrives (joined()), and those no other beats are kept (pareto()). One answer for
-    each place in order, None where there's no route; leaving at a time, each from the soonest the rider can set out
-    from its place."""
+    each place in order, None where the planner gave none in time; leaving at a time, each from the soonest the rider
+    can set out from its place."""
     me = rider()
     first, stay = via[0][:2], (via[0][2] if len(via[0]) > 2 else 0)
     before = lambda there, on: (walk_only(on) or arrive and walk_only(there)
                                 or epoch(there["end"]) + stay <= epoch(on["start"]) - FIRST_LEAN)
 
     def routes(variables):
-        plan = (ask(variables, max(1, until - time.time())).get("data") or {}).get("planConnection") or {}
+        left = until - time.time()
+        if left < 1:
+            raise TimeoutError("no time left")
+        plan = (ask(variables, left).get("data") or {}).get("planConnection") or {}
         got = [e["node"] for e in plan.get("edges") or []
                if not {n.get("tag") for n in e["node"].get("systemNotices") or []} - {WALK_FILTER}]
         return got or [dict(e["node"], systemNotices=[]) for e in plan.get("edges") or [] if walk_only(e["node"])][:1]
@@ -7538,7 +7541,7 @@ def from_parts(starts, to, via, when, arrive, modes, window, ends, ask, until):
             return as_rider(me, routes, plan_variables(start[:2], first, t, arrive, modes, "main", (), win))
         except Exception as e:
             log("planner failed from a place to the first place on the way:", repr(e))
-            return []
+            return None
 
     def rest(t, win):
         return routes(plan_variables(first, to, t, arrive, modes, "main", tuple(via[1:]), win, at=(None, ends[1])))
@@ -7553,14 +7556,14 @@ def from_parts(starts, to, via, when, arrive, modes, window, ends, ask, until):
             heads = list(asking.map(lambda s: head(s, at[-1], spread(at)), starts)) if at else [[] for _ in starts]
         else:
             heads = list(asking.map(lambda s: head(s, s[2], None), starts))
-            at = sorted(epoch(r["end"]) + FIRST_LEAN + stay for h in heads for r in h)
+            at = sorted(epoch(r["end"]) + FIRST_LEAN + stay for h in heads for r in h or [])
             tail = rest(at[0], spread(at)) if at else []
     # The rest's places on the way count from the first place on the way, as the trip's from where it starts.
     tail = [dict(r, legs=[dict(l, via=l["via"] + 1) if l.get("via") else l for l in r["legs"]]) for r in tail]
     out = []
     for h in heads:
-        found = pareto([joined(a, b, stay, 1) for a in h for b in tail if before(a, b)])
-        out.append({"data": {"planConnection": {"routingErrors": [], "edges": [{"node": r} for r in found]}}} if found else None)
+        found = pareto([joined(a, b, stay, 1) for a in h or [] for b in tail if before(a, b)])
+        out.append(None if h is None else {"data": {"planConnection": {"routingErrors": [], "edges": [{"node": r} for r in found]}}})
     return out
 
 
