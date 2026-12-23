@@ -937,10 +937,12 @@ fun DirectionsOnline(model: KavModel) {
     val canRefresh = error == null && ruleFailure == null && toLL != null && fromLL != null && !planning && !checking &&
         plannedFor == planKey
     fun refresh() { if (canRefresh && !refreshing) { refreshing = true; planAgain++ } }
-    LaunchedEffect(refreshAsked) {
-        if (!refreshAsked) return@LaunchedEffect
+    // Asked while the routes are being found, it waits for them: they may hold what the extension has changed since.
+    val finding = refreshing || planning || checking
+    LaunchedEffect(refreshAsked, finding) {
+        if (!refreshAsked || finding) return@LaunchedEffect
         refreshAsked = false
-        if (canRefresh && !refreshing && refreshLimit.allows(planKey)) { pulledDown = false; refresh() }
+        if (canRefresh && refreshLimit.allows(planKey)) { pulledDown = false; refresh() }
     }
     // A pull, or TalkBack's action: an extension holding "results.refresh" goes first.
     fun pulled() { pulledDown = true; refreshLimit.clear(); resultAction("results.refresh") { refresh() } }
