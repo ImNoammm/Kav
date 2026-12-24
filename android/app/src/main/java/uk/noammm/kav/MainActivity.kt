@@ -396,8 +396,10 @@ class MainActivity : ComponentActivity() {
         uk.noammm.kav.data.Addresses.checkHouse = Prefs.houseCheck(this)
         Prefs.loadSources(this)
         StopNames.english = Prefs.stopNamesEnglish(this)
+        StopNames.wanted = Prefs.stopNamesAdded(this)
         MapFile.type = Prefs.mapType(this)
         MapFile.labels = Prefs.mapLabels(this)
+        MapFile.labelsAdded = Prefs.mapLabelsAdded(this)
         MapFile.buildings3d = Prefs.buildings3d(this)
         MapFile.ghostBuses = Prefs.ghostBuses(this)
         MapFile.keep = Prefs.keepMap(this)
@@ -849,13 +851,16 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         uk.noammm.kav.data.Addresses.checkHouse = Prefs.houseCheck(ctx)
         Prefs.loadSources(ctx)
         StopNames.english = Prefs.stopNamesEnglish(ctx)
+        StopNames.wanted = Prefs.stopNamesAdded(ctx)
         MapFile.type = Prefs.mapType(ctx)
         MapFile.labels = Prefs.mapLabels(ctx)
+        MapFile.labelsAdded = Prefs.mapLabelsAdded(ctx)
+        uk.noammm.kav.data.NameFiles.want(ctx)
         MapFile.buildings3d = Prefs.buildings3d(ctx)
         MapFile.ghostBuses = Prefs.ghostBuses(ctx)
         seen = Prefs.seen(ctx)
         seenPlace = Prefs.seenPlace(ctx)
-        T.switchTo(Prefs.lang(ctx))
+        uk.noammm.kav.ui.languageRestored(ctx)
     }
 
     // One-off positions for maps and planning; only tracked fixes move a trip's steps on.
@@ -1013,6 +1018,8 @@ suspend fun loadNet(ctx: Context): Net = withContext(Dispatchers.Default) {
             // The seven days from today as last downloaded. Kav doesn't come with a week: there's none before the first
             // download (Timetable.fetch).
             val n = uk.noammm.kav.data.Timetable.load(ctx) ?: throw java.io.IOException("No timetable on the phone yet")
+            // With it, so no name is first shown in another language.
+            uk.noammm.kav.data.NameFiles.open(ctx)
             Loaded.store(n)
             n
         }
@@ -1033,7 +1040,10 @@ private fun Root() {
     val week = uk.noammm.kav.data.Timetable.state
     // Kav back in front: a week still on its way is tried for now rather than after a failed try's pause.
     val front = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(front) { front.repeatOnLifecycle(Lifecycle.State.STARTED) { uk.noammm.kav.data.Timetable.tryNow() } }
+    LaunchedEffect(front) { front.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        uk.noammm.kav.data.Timetable.tryNow()
+        uk.noammm.kav.data.NameFiles.want(app)
+    } }
     LaunchedEffect(week) {
         if (week == uk.noammm.kav.data.Timetable.State.Missing) uk.noammm.kav.data.Timetable.fetch(app)
         if (week == uk.noammm.kav.data.Timetable.State.Ready) runCatching { loadNet(app) }.onSuccess { if (model.net == null) model.net = it }
@@ -1200,6 +1210,7 @@ private fun Shell(model: KavModel) {
         val net = snapshotFlow { Loaded.net }.first { it != null }!!
         launch(Dispatchers.Default) { net.stopType.size }
         launch(Dispatchers.Default) { net.stopWords.size }
+        launch(Dispatchers.Default) { snapshotFlow { StopNames.added }.collect { it?.sought(net) } }
         launch { uk.noammm.kav.ui.warmStops(net, snapshotFlow { model.here }.first { it != null }) }
         launch { uk.noammm.kav.ui.warmLines(ctx, net, model.here) }
     }
@@ -1727,7 +1738,7 @@ internal fun ImportPrompt(model: KavModel) {
                                         T.count(r.favourites, "1 place", "מקום אחד", "places", "מקומות"),
                                         T.count(r.trips, "1 trip", "נסיעה אחת", "trips", "נסיעות"),
                                         T.count(r.recents, "1 search", "חיפוש אחד", "searches", "חיפושים"),
-                                    ).joinToString(", "),
+                                    ).joinToString(T.comma),
                                     android.widget.Toast.LENGTH_LONG,
                                 ).show()
                             }
@@ -2380,9 +2391,20 @@ object Prefs {
     }
     fun setLang(ctx: Context, lang: Lang) = store(ctx).edit().putString("lang", lang.code).apply()
 
+    // The language Kav is in over that one, of those in the app itself (Languages.BUILT_IN); null with none. One a rider
+    // installed is with the extensions' choices (Screens.language), and only one of the two is ever on.
+    fun addedLanguage(ctx: Context): uk.noammm.kav.ext.Screens.Language? = uk.noammm.kav.ext.Languages.builtIn(store(ctx).getString("addedLang", null))
+    fun setAddedLanguage(ctx: Context, l: uk.noammm.kav.ext.Screens.Language?) = store(ctx).edit().putString("addedLang", l?.code).apply()
+
     // Stops', stations' and towns' names in English rather than the ministry's Hebrew (StopNames), Hebrew until chosen.
     fun stopNamesEnglish(ctx: Context): Boolean = store(ctx).getString("stopNames", null) == "en"
     fun setStopNamesEnglish(ctx: Context, on: Boolean) = store(ctx).edit().putString("stopNames", if (on) "en" else "he").apply()
+
+    // The added language names are in, over that (StopNames.added), null with none; the map's own, the same way.
+    fun stopNamesAdded(ctx: Context) = uk.noammm.kav.data.NameLanguage.of(store(ctx).getString("stopNamesAdded", null))
+    fun setStopNamesAdded(ctx: Context, l: uk.noammm.kav.data.NameLanguage?) = store(ctx).edit().putString("stopNamesAdded", l?.code).apply()
+    fun mapLabelsAdded(ctx: Context) = uk.noammm.kav.data.NameLanguage.of(store(ctx).getString("mapLabelsAdded", null))
+    fun setMapLabelsAdded(ctx: Context, l: uk.noammm.kav.data.NameLanguage?) = store(ctx).edit().putString("mapLabelsAdded", l?.code).apply()
 
     // The language of the map's own names (MapFile.labels), Hebrew until chosen: the map as it was before the choice.
     fun buildings3d(ctx: Context): Boolean = store(ctx).getBoolean("buildings3d", false)
@@ -2800,7 +2822,9 @@ object Prefs {
             .put("savedLines", arr("savedLines"))
             .put("lineAlerts", arr("lineAlerts"))
             .put("lang", lang(ctx).code)
+            .put("addedLang", addedLanguage(ctx)?.code.orEmpty())
             .put("stopNames", if (stopNamesEnglish(ctx)) "en" else "he")
+            .put("stopNamesAdded", stopNamesAdded(ctx)?.code.orEmpty())
             .put("accent", accent(ctx))
             .put("look", if (followsSystem(ctx)) SYSTEM_LOOK else look(ctx).name.lowercase())
             .put("liquidGlass", s.getBoolean("liquidGlass", true))
@@ -2856,6 +2880,7 @@ object Prefs {
             .put("confirmEndTrip", confirmEndTrip(ctx))
             .put("usualLate", usualLate(ctx))
             .put("mapLabels", mapLabels(ctx).code)
+            .put("mapLabelsAdded", mapLabelsAdded(ctx)?.code.orEmpty())
             .put("lineBadgeAppearance", lineBadges(ctx).name)
             .put("suggestBus", uk.noammm.kav.ui.OnBus.suggest(ctx))
             .put("oldHome", uk.noammm.kav.ui.OldHome.run { load(ctx); on })
@@ -2872,7 +2897,10 @@ object Prefs {
         }
         uk.noammm.kav.data.SavedStopNames.restored(o)?.let { e.putString(uk.noammm.kav.data.SavedStopNames.KEY, it) }
         if (o.has("lang")) e.putString("lang", o.optString("lang"))
+        if (o.has("addedLang")) e.putString("addedLang", o.optString("addedLang").takeIf { uk.noammm.kav.ext.Languages.builtIn(it) != null })
         o.optString("stopNames").takeIf { it == "en" || it == "he" }?.let { e.putString("stopNames", it) }
+        // A backup from before added languages says nothing of them, and the names are then in the one it does say.
+        for (key in listOf("stopNamesAdded", "mapLabelsAdded")) e.putString(key, uk.noammm.kav.data.NameLanguage.of(o.optString(key))?.code)
         if (o.has("accent")) e.putInt("accent", o.optInt("accent"))
         o.optString("look").takeIf { it in looks }?.let { e.putString("look", it) }
         if (o.has("liquidGlass")) e.putBoolean("liquidGlass", o.optBoolean("liquidGlass"))

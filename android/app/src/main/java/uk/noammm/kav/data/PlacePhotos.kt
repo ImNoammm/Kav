@@ -43,7 +43,7 @@ object PlacePhotos {
     // A pinned spot or typed coordinates name no place Google could show.
     fun worthAsking(p: Transit.Place): Boolean {
         val name = p.name.trim()
-        return name.isNotEmpty() && !COORDINATES.matches(name) && name !in UNNAMED
+        return name.isNotEmpty() && !COORDINATES.matches(name) && name !in UNNAMED && name != uk.noammm.kav.ui.T("Pinned location", "מיקום מסומן")
     }
 
     // One file per place: Google's id for it where known, else its name and where it is to about 10 m.

@@ -22,6 +22,10 @@ object MapFile {
     // The language of the map's own names, apart from Kav's.
     var labels by mutableStateOf(Lang.HE)
 
+    // An added language for them, over that one: a name the map doesn't have in it is in that.
+    var labelsAdded by mutableStateOf<NameLanguage?>(null)
+    val names: MapNames get() = MapNames(labels, labelsAdded)
+
     // Buildings standing up in 3D on the standard map, close in (Settings, Map).
     var buildings3d by mutableStateOf(false)
     var ghostBuses by mutableStateOf(false)
@@ -99,6 +103,7 @@ object MapFile {
                 back = false
                 fetch(app)
                 Timetable.tryNow()
+                NameFiles.want(app)
             }
         })
     }
@@ -110,7 +115,7 @@ object MapFile {
     }
 
     // tone: a theme's colors for Kav's own map (K.mapTone); every other map type is drawn as it is.
-    suspend fun styleJson(ctx: Context, t: Type, look: Look, labels: Lang, tone: Looks.MapTone? = null): String {
+    suspend fun styleJson(ctx: Context, t: Type, look: Look, labels: MapNames, tone: Looks.MapTone? = null): String {
         val p = provider(t)
         val toned = tone?.takeIf { t == Type.STANDARD }
         val key = "$t|$look|$labels|${p.pack.state is MapPack.State.Ready}|$buildings3d|${ctx.resources.displayMetrics.density}|$toned"

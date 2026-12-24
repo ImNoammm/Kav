@@ -19,7 +19,7 @@ internal fun bugDetails(ctx: Context): List<Pair<String, String>> = listOf(
     "version" to Updates.installedVersion(ctx),
     "android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
     "device" to deviceName(Build.MANUFACTURER.orEmpty(), Build.MODEL.orEmpty()),
-    "setup" to setupLine(KavLive.source, KavPlan.source, T.lang, StopNames.english, uk.noammm.kav.data.Schedules.source),
+    "setup" to setupLine(KavLive.source, KavPlan.source, T.lang, StopNames.english, uk.noammm.kav.data.Schedules.source, T.words?.of?.code, StopNames.wanted?.code),
 )
 
 // The bug form, with the details only when the rider chose to add them.
@@ -41,10 +41,10 @@ internal fun deviceName(maker: String, model: String): String {
 }
 
 // In English, for whoever reads the issue: where live times and trips are set to come from, each its own choice.
-internal fun setupLine(live: Source, plan: Source, lang: Lang, englishNames: Boolean, timetable: Source = Source.KAV): String {
+internal fun setupLine(live: Source, plan: Source, lang: Lang, englishNames: Boolean, timetable: Source = Source.KAV, added: String? = null, addedNames: String? = null): String {
     fun from(s: Source, server: String, own: String) = when (s) { Source.KAV -> server; Source.OWN -> own; Source.GOOGLE -> "Google" }
     return "Live: ${from(live, "Kav's server", "own server")}. " +
         "Trips: ${from(plan, "Kav's planner", "own server's planner")}. " +
         "Timetable: ${from(timetable, "Kav's week", "own server's week")}. " +
-        "Language: ${if (lang == Lang.HE) "Hebrew" else "English"}, stop names in ${if (englishNames) "English" else "Hebrew"}."
+        "Language: ${added?.let { "$it over " }.orEmpty()}${if (lang == Lang.HE) "Hebrew" else "English"}, stop names in ${addedNames?.let { "$it over " }.orEmpty()}${if (englishNames) "English" else "Hebrew"}."
 }

@@ -80,6 +80,10 @@ jobs:
           base64 -d out/manifest.json.sig > sig.der
           openssl dgst -sha256 -verify pub.pem -signature sig.der out/manifest.json
           cat out/manifest.json
+          # The names in Arabic and Russian, which only phones set to one of them fetch.
+          if [ -f out/names.json ]; then
+            openssl dgst -sha256 -sign key.pem out/names.json | base64 -w0 > out/names.json.sig
+          fi
 
       - name: Publish
         env:
@@ -88,6 +92,10 @@ jobs:
           gh release view timetable > /dev/null 2>&1 || gh release create timetable --latest=false --title "Timetable" \
             --notes "The week of scheduled departures Kav downloads, built each night from the Ministry of Transport's timetable."
           gh release upload timetable out/il.kav.gz out/manifest.json.sig out/manifest.json --clobber
+          if [ -f out/names.json.sig ]; then
+            gh release upload timetable out/names-*.gz out/names.json.sig out/names.json --clobber ||
+              echo "::warning::The names in Arabic and Russian were not published; phones keep the ones they have"
+          fi
 
       - uses: actions/cache/save@v6
         with:

@@ -33,6 +33,9 @@ internal class TimetableStore(private val dir: File, key: String) {
     private val check = SignedFile("kav-timetable", "", key)
     private val next = File(dir, "next")
 
+    // Names in added languages from the same source (NameFiles).
+    val names = File(dir, "names")
+
     // The manifest, when its signature checks out and it says what it should.
     fun manifest(bytes: ByteArray, signature: String): Manifest? {
         if (!check.verify(bytes, signature)) return null
@@ -42,6 +45,8 @@ internal class TimetableStore(private val dir: File, key: String) {
                 .takeIf { o.getString("format") == "KAV6" }
         }.getOrNull()
     }
+
+    fun verify(bytes: ByteArray, signature: String): Boolean = check.verify(bytes, signature)
 
     private fun matches(m: Manifest, body: ByteArray) = body.size.toLong() == m.size && sha256(body) == m.sha256
 
@@ -280,6 +285,19 @@ internal object Timetable {
         if (!s.stage(manifest, signature, body)) return false
         s.markChecked()
         return true
+    }
+
+    // A file beside the week's, from the source chosen now (NameFiles); null when it isn't there or didn't come whole.
+    // signed: one with its signature beside it, and only when that checks out.
+    internal fun file(ctx: Context, name: String): ByteArray? {
+        val at = source(ctx)
+        return fetch(at, if (at == null) "" else Prefs.kavServerKey(ctx), name)?.takeIf { it.isNotEmpty() }
+    }
+
+    internal fun signed(ctx: Context, name: String): ByteArray? {
+        val body = file(ctx, name) ?: return null
+        val signature = file(ctx, "$name.sig")?.toString(Charsets.UTF_8)?.trim() ?: return null
+        return body.takeIf { store(ctx).verify(it, signature) }
     }
 
     internal fun metered(ctx: Context): Boolean =

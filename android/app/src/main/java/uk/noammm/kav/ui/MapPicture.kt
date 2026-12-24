@@ -333,7 +333,7 @@ internal object MapPreviews {
         val kept = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(file(ctx, key).path)?.asImageBitmap() }.getOrNull() }
         if (kept != null) return kept.also { shots[key] = it }
         uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
-        val map = MapFile.styleJson(ctx, type, look, MapFile.labels)
+        val map = MapFile.styleJson(ctx, type, look, MapFile.names)
         val camera = CameraPosition.Builder().target(LatLng(32.0756, 34.7752)).zoom(15.3).build()
         val image = snapshot(ctx, { named -> RouteShots.labelled(map, rtl, named) }, camera, w, h, scale, wait = 20_000) ?: return null
         withContext(Dispatchers.IO) {
@@ -353,7 +353,7 @@ internal fun MapPreview(height: Dp, modifier: Modifier = Modifier) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val type = MapFile.type
     val look = K.look
-    val labels = MapFile.labels
+    val labels = MapFile.names
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().height(height).panel(K.rCard)) {
         val w = maxWidth.value.roundToInt()
         val h = height.value.roundToInt()

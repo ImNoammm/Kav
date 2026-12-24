@@ -77,6 +77,7 @@ internal fun transferAlert(journey: ActiveJourney, current: Int, kept: List<Tick
     return TripAlert(
         "transfer-$ends", T("Free transfer ends in $left min", "המעבר בחינם מסתיים בעוד $left דק׳"),
         T("A ride you board after that may be paid again (Kav's estimate)", "ייתכן שנסיעה שתעלו אליה אחרי זה תשולם מחדש (הערכה של Kav)"),
-        T("Your free transfer ends in ", "המעבר בחינם מסתיים בעוד ") + T.count(left, "1 minute", "דקה אחת", "minutes", "דקות"),
+        if (left == 1L) T("Your free transfer ends in 1 minute", "המעבר בחינם מסתיים בעוד דקה אחת")
+        else T("Your free transfer ends in $left minutes", "המעבר בחינם מסתיים בעוד $left דקות"),
     )
 }

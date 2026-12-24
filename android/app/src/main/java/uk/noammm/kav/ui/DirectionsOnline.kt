@@ -105,9 +105,16 @@ private fun timeWay(type: Int) = when (type) {
 
 private fun hereName() = T(HERE[0], HERE[1])
 
-// A trip's start as shown: where the rider was, in Kav's language now, whichever language it was named in when the trip
-// was made.
-internal fun placeLabel(label: String): String = if (label in HERE) hereName() else label
+// The same as it's kept with a trip: always one of HERE, whatever language is added, so it's known again later (placeLabel).
+private fun hereKept() = T.own(HERE[0], HERE[1])
+
+// A trip's start as shown: where the rider was or is, in Kav's language now, whichever language it was named in when the
+// trip was made.
+internal fun placeLabel(label: String): String = when (label) {
+    in HERE -> hereName()
+    in SAVED_STARTS -> T("Saved start", "נקודת ההתחלה השמורה")
+    else -> label
+}
 
 // "From" a trip's start in Hebrew. Kav's own words for it take the prefix straight on, as any Hebrew word does
 // ("מהמיקום הנוכחי"); a place's name takes it after a maqaf, and a Latin one straight on (heJoin).
@@ -117,7 +124,7 @@ internal fun fromPlaceHe(label: String): String = when (label) {
     else -> heJoin("מ", label, "־")
 }
 
-private fun herePlace(at: Pair<Double, Double>) = Place(hereName(), "", at.first, at.second)
+private fun herePlace(at: Pair<Double, Double>) = Place(hereKept(), "", at.first, at.second)
 
 private fun isHere(p: Place?) = p != null && p.name in HERE
 
@@ -139,7 +146,7 @@ internal fun startedNow(trip: Transit.Itinerary, now: Long): Transit.Itinerary {
     )
 }
 
-private fun endpointName(p: Place?) = if (isHere(p)) hereName() else p?.name
+private fun endpointName(p: Place?) = p?.let { placeLabel(it.name) }
 
 // Whether the rider is where the trip starts as they begin it: by a fresh position when there is one, else by the trip
 // being planned from where they are.
@@ -668,7 +675,7 @@ fun DirectionsOnline(model: KavModel) {
             val found = raw.filterNot(res::isTaxiCard)
             if (dest != null && !isHere(dest) && found.isNotEmpty()) {
                 val start = fromPlace?.takeUnless(::isHere)
-                    ?: Place(T("Saved start", "נקודת ההתחלה השמורה"), "", fromLL.first, fromLL.second)
+                    ?: Place(T.own("Saved start", "נקודת ההתחלה השמורה"), "", fromLL.first, fromLL.second)
                 val trip = RecentTrip(start, dest, System.currentTimeMillis(), stopovers, found.first().provider)
                 withContext(Dispatchers.IO) {
                     // Where it started, as the planner had it: the rider's own position for a trip from here. At the hour the
@@ -685,7 +692,7 @@ fun DirectionsOnline(model: KavModel) {
             val again = againTrip
             val match = named?.let { raw.firstOrNull { exactTrip(it, named) } ?: raw.firstOrNull { sameLines(it, named) } }
                 ?: again?.let { raw.filter { sharesLines(it, again) }.minByOrNull { it.dep } }
-            val fromName = fromPlace?.name ?: hereName()
+            val fromName = fromPlace?.name ?: hereKept()
             val toName = toPlace?.name ?: T("Destination", "יעד")
             if (match != null) {
                 open = OpenTrip(match, resolved, fromName, toName, stopovers = stopovers)
@@ -1075,7 +1082,7 @@ fun DirectionsOnline(model: KavModel) {
                         Column(listMotion().padding(horizontal = K.gap4)) {
                             ItineraryCard(p.trip, p.resolved, footer = resultFooter(model, null, p.trip, p.resolved),
                                 pinned = p.title.ifEmpty { T("Pinned route", "מסלול מוצמד") }) {
-                                openTrip(OpenTrip(p.trip, p.resolved, fromPlace?.name ?: hereName(), toPlace?.name ?: T("Destination", "יעד")))
+                                openTrip(OpenTrip(p.trip, p.resolved, fromPlace?.name ?: hereKept(), toPlace?.name ?: T("Destination", "יעד")))
                             }
                             Spacer(Modifier.height(K.gap3))
                         }
@@ -1277,7 +1284,7 @@ fun DirectionsOnline(model: KavModel) {
                                     // Not before the rider's required rules have judged it.
                                     if (checking) return@ItineraryCard
                                     openTrip(OpenTrip(
-                                        shown[i], resolved, fromPlace?.name ?: T("Current location", "המיקום הנוכחי"),
+                                        shown[i], resolved, fromPlace?.name ?: hereKept(),
                                         toPlace?.name ?: T("Destination", "יעד"), stopovers = stopovers,
                                         asked = if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L,
                                     ))
@@ -1445,8 +1452,8 @@ private fun whenLabel(departAt: Long, timeType: Int): String {
     val stamp = if (sameDay) time
         else T.dates("EEE").apply { timeZone = ISRAEL }.format(java.util.Date(departAt)) + " " + time
     return when (timeType) {
-        Transit.TIME_ARRIVAL -> T("Arrive by ", "הגעה עד ") + stamp
-        else -> T("Depart ", "יציאה ") + stamp
+        Transit.TIME_ARRIVAL -> T("Arrive by $stamp", "הגעה עד $stamp")
+        else -> T("Depart $stamp", "יציאה $stamp")
     }
 }
 
@@ -1503,13 +1510,13 @@ private fun rulesSaid(c: uk.noammm.kav.ext.Pipeline.Checked): String? {
                 }.orEmpty()
         },
         c.skipped.filter { it !in c.unsent }.takeIf { it.isNotEmpty() }?.let { s ->
-            val it = s.joinToString(", ") { x -> x.label }
+            val it = s.joinToString(T.comma) { x -> x.label }
             if (s.size == 1) T("Shown without \u2068$it\u2069: it didn't answer in time.", "המסלולים מוצגים בלי \u2068$it\u2069, כי הוא לא ענה בזמן.")
             else T("Shown without \u2068$it\u2069: they didn't answer in time.", "המסלולים מוצגים בלי \u2068$it\u2069, כי הם לא ענו בזמן.")
         },
         // Not theirs to answer: Kav's message about these routes was too large to send.
         c.unsent.takeIf { it.isNotEmpty() }?.let { s ->
-            val it = s.joinToString(", ") { x -> x.label }
+            val it = s.joinToString(T.comma) { x -> x.label }
             if (s.size == 1) T("Shown without \u2068$it\u2069: Kav couldn't ask it about these routes.", "המסלולים מוצגים בלי \u2068$it\u2069, כי Kav לא הצליחה לשאול אותו על המסלולים האלה.")
             else T("Shown without \u2068$it\u2069: Kav couldn't ask them about these routes.", "המסלולים מוצגים בלי \u2068$it\u2069, כי Kav לא הצליחה לשאול אותם על המסלולים האלה.")
         },

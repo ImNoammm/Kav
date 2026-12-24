@@ -11,7 +11,7 @@ COPY --from=otp /opt/java/openjdk /opt/java/openjdk
 COPY --from=otp /app /app
 ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:$PATH PYTHONDONTWRITEBYTECODE=1
 COPY server/otp /kav/server/otp
-COPY tools/export_web_bundle.py /kav/tools/export_web_bundle.py
+COPY tools/export_web_bundle.py tools/names_ru.json /kav/tools/
 COPY server/selfhost/build/build.py /kav/build.py
 USER 1000:1000
 CMD ["python3", "-u", "/kav/build.py"]

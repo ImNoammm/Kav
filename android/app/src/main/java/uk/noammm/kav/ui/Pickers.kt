@@ -637,7 +637,7 @@ private sealed class MapPick {
 
 private fun nearestLabel(net: Net, lat: Double, lon: Double): String =
     net.nearestStops(lat, lon, k = 1, radius = 400.0).firstOrNull()?.let { (i, d) ->
-        T("near ", "ליד ") + net.stopName(i) + " · " + distanceLabel(d)
+        T("near ${net.stopName(i)}", "ליד ${net.stopName(i)}") + " · " + distanceLabel(d)
     } ?: ""
 
 // Full-screen stop picker thresholds: larger than Live Map's half-screen box so panning at the

@@ -656,7 +656,7 @@ private fun addWord(a: String): String = when (a) {
 
 // Kav's words for a line: all from the signed manifest, none of them the publisher's.
 internal fun lineWords(l: ExtUses.Line): String {
-    val list = ", "
+    val list = T.comma
     return when (l.what) {
         ExtUses.What.KIND -> kindWords(l.detail.first())
         ExtUses.What.SEES_SEARCHES -> T("Sees your trip searches", "רואה את חיפושי המסלולים שלכם")

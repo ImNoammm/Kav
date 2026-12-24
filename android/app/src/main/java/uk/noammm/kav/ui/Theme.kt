@@ -313,10 +313,13 @@ fun readable(c: Color, on: Color): Color {
 // The type roles, seven in all. Weight carries hierarchy before size; nothing in the interface is under 12 sp. All in
 // Kav's own type, or a theme's font.
 object KType {
+    // None between Arabic letters, Kav's own or a stop's name (T.joined).
+    private fun spaced(by: Float) = if (T.joined || uk.noammm.kav.data.StopNames.wanted == uk.noammm.kav.data.NameLanguage.ARABIC) 0.sp else by.sp
+
     // Top-level titles, and a trip's duration.
-    val largeTitle get() = TextStyle(fontFamily = K.font, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp, color = K.text)
+    val largeTitle get() = TextStyle(fontFamily = K.font, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = spaced(-.4f), color = K.text)
     // Pushed screens' and sheets' titles.
-    val title get() = TextStyle(fontFamily = K.font, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, color = K.text)
+    val title get() = TextStyle(fontFamily = K.font, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = spaced(-.2f), color = K.text)
     // A card's title, the key line of a card.
     val headline get() = TextStyle(fontFamily = K.font, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = K.text)
     // Row titles, paragraphs, field text.
@@ -326,7 +329,7 @@ object KType {
     // A row's second line, chips, notes, footers.
     val subhead get() = TextStyle(fontFamily = K.font, fontSize = 14.sp, lineHeight = 20.sp, color = K.textSecondary)
     // Section headers, tab labels, captions under icons.
-    val caption get() = TextStyle(fontFamily = K.font, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = .2.sp, color = K.textSecondary)
+    val caption get() = TextStyle(fontFamily = K.font, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = spaced(.2f), color = K.textSecondary)
     // A section's title over its card (SectionHeader, InfoHeader): read as a title, not a footnote.
     val header get() = TextStyle(fontFamily = K.font, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = K.textSecondary)
 }

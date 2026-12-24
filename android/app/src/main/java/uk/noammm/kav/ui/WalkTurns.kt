@@ -11,15 +11,14 @@ import uk.noammm.kav.data.Transit
 internal fun turnText(t: Transit.Turn, walk: Transit.Leg? = null): String {
     // A street in the other language's script kept whole, so it doesn't turn the sentence round it.
     val named = t.street.takeIf { it.isNotBlank() }?.let { "\u2068$it\u2069" }
-    fun onto(en: String, he: String) = if (named == null) T(en, he) else T("$en onto $named", "$he ל$named")
     return when (t.way) {
         "DEPART" -> if (named == null) T("Start walking", "התחילו ללכת") else T("Head along $named", "התחילו ללכת ב$named")
-        "LEFT" -> onto("Turn left", "פנו שמאלה")
-        "RIGHT" -> onto("Turn right", "פנו ימינה")
-        "SLIGHTLY_LEFT" -> onto("Bear left", "המשיכו קלות שמאלה")
-        "SLIGHTLY_RIGHT" -> onto("Bear right", "המשיכו קלות ימינה")
-        "HARD_LEFT" -> onto("Turn sharp left", "פנו חדות שמאלה")
-        "HARD_RIGHT" -> onto("Turn sharp right", "פנו חדות ימינה")
+        "LEFT" -> if (named == null) T("Turn left", "פנו שמאלה") else T("Turn left onto $named", "פנו שמאלה ל$named")
+        "RIGHT" -> if (named == null) T("Turn right", "פנו ימינה") else T("Turn right onto $named", "פנו ימינה ל$named")
+        "SLIGHTLY_LEFT" -> if (named == null) T("Bear left", "המשיכו קלות שמאלה") else T("Bear left onto $named", "המשיכו קלות שמאלה ל$named")
+        "SLIGHTLY_RIGHT" -> if (named == null) T("Bear right", "המשיכו קלות ימינה") else T("Bear right onto $named", "המשיכו קלות ימינה ל$named")
+        "HARD_LEFT" -> if (named == null) T("Turn sharp left", "פנו חדות שמאלה") else T("Turn sharp left onto $named", "פנו חדות שמאלה ל$named")
+        "HARD_RIGHT" -> if (named == null) T("Turn sharp right", "פנו חדות ימינה") else T("Turn sharp right onto $named", "פנו חדות ימינה ל$named")
         "UTURN_LEFT", "UTURN_RIGHT" -> if (named == null) T("Turn back", "הסתובבו לאחור") else T("Turn back along $named", "חזרו לאחור ב$named")
         "CIRCLE_CLOCKWISE", "CIRCLE_COUNTERCLOCKWISE" -> when {
             named != null -> T("At the roundabout, take $named", "בכיכר, המשיכו ל$named")

@@ -144,8 +144,8 @@ object LineAlerts {
                 ))
                 .build(),
         )
-        val lines = if (a.toward.isNotEmpty()) T("Trains to ", "רכבות אל ") + a.stations.joinToString(", ") { shownName(it.name) }
-            else a.lines.joinToString(", ")
+        val lines = if (a.toward.isNotEmpty()) a.stations.joinToString(T.comma) { shownName(it.name) }.let { T("Trains to $it", "רכבות אל $it") }
+            else a.lines.joinToString(T.comma)
         val text = coming?.let { comingText(it, now) { at -> clockFormat().format(Date(at * 1000)) } }
             ?: T("Couldn't get the times. Trying again in a minute.", "לא הצלחנו לקבל את הזמנים. ננסה שוב בעוד דקה.")
         val open = PendingIntent.getActivity(

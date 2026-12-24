@@ -199,8 +199,8 @@ object LastBus {
             "By the timetable the last one leaves at $time. No live time for it.",
             "לפי לוח הזמנים האחרון יוצא ב-$time. אין זמן אמת עבורו.",
         )
-        val lines = if (a.toward.isNotEmpty()) T("Trains to ", "רכבות אל ") + a.stations.joinToString(", ") { shownName(it.name) }
-            else a.lines.joinToString(", ")
+        val lines = if (a.toward.isNotEmpty()) a.stations.joinToString(T.comma) { shownName(it.name) }.let { T("Trains to $it", "רכבות אל $it") }
+            else a.lines.joinToString(T.comma)
         val open = PendingIntent.getActivity(
             ctx, notificationId(a),
             Intent(ctx, MainActivity::class.java).putExtra(EXTRA_STOP, a.stop).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

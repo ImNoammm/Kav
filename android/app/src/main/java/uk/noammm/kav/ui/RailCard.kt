@@ -264,8 +264,7 @@ private fun RailJourney(net: Net?, j: IsraelRail.Journey, wait: Boolean = false,
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                T("${clock.format(Date(j.dep * 1000))} → ${clock.format(Date(j.arr * 1000))}",
-                    "${clock.format(Date(j.dep * 1000))} ← ${clock.format(Date(j.arr * 1000))}"),
+                "${clock.format(Date(j.dep * 1000))} ${T.arrow} ${clock.format(Date(j.arr * 1000))}",
                 style = Mono, fontSize = 17.sp, color = K.text, fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.weight(1f))

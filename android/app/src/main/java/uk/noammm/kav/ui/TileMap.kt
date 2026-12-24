@@ -2220,7 +2220,7 @@ fun TileMap(
     val type = MapFile.type
     val provider = MapFile.provider(type)
     val onPhone = provider.pack.state is MapPack.State.Ready
-    val labels = MapFile.labels
+    val labels = MapFile.names
     // Another map type, or its names in another language, is a new picture: the map fades out, and in again once the
     // new one is drawn whole.
     var drawnAs by remember { mutableStateOf(type to labels) }

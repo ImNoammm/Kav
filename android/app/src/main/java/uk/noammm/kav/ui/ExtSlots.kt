@@ -69,8 +69,8 @@ internal fun plannerProblemWords(ctx: android.content.Context, e: uk.noammm.kav.
         is uk.noammm.kav.ext.Outcome.Unsupported -> T("$n couldn't plan this trip.", "$n לא הצליח לתכנן את הנסיעה הזו.")
         is uk.noammm.kav.ext.Outcome.Unavailable -> T("$n didn't answer, or is busy. Your trip wasn't planned with anyone else. Try again in a moment.",
             "$n לא ענה, או שהוא עמוס. הנסיעה לא תוכננה עם אף מתכנן אחר. נסו שוב בעוד רגע.")
-        is uk.noammm.kav.ext.Outcome.Failed -> T("$n couldn't plan this trip (", "$n לא הצליח לתכנן את הנסיעה הזו (") + T.ltr(o.code) +
-            T("). Your trip wasn't planned with anyone else.", "). הנסיעה לא תוכננה עם אף מתכנן אחר.")
+        is uk.noammm.kav.ext.Outcome.Failed -> T("$n couldn't plan this trip (${T.ltr(o.code)}). Your trip wasn't planned with anyone else.",
+            "$n לא הצליח לתכנן את הנסיעה הזו (${T.ltr(o.code)}). הנסיעה לא תוכננה עם אף מתכנן אחר.")
         is uk.noammm.kav.ext.Outcome.Malformed -> if (o.reason == "infeasible") T("$n answered only routes that can't be ridden as given, so none are shown.",
             "$n החזיר רק מסלולים שאי אפשר לנסוע בהם כמו שהם, ולכן לא מוצג אף אחד מהם.")
         else if (o.reason == "too large") T("$n answered more than Kav takes from a planner, so no routes are shown.",

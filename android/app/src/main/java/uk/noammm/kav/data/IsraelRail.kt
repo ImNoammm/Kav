@@ -101,13 +101,20 @@ object IsraelRail {
         Notice(if (title == null || text.startsWith(title)) text else "$title: $text", trains, m.optInt("sevirity") >= 2)
     }.distinctBy { it.text }
 
+    // The languages the railway answers in.
+    private fun language(): String = when (uk.noammm.kav.ui.T.words?.of?.code?.substringBefore('-')) {
+        "ar" -> "Arabic"
+        "ru" -> "Russian"
+        else -> if (uk.noammm.kav.ui.T.hebrew) "Hebrew" else "English"
+    }
+
     // The journeys between two stations on the day of `atMs`, Israel time, with their notices in Kav's language.
     fun search(from: Int, to: Int, atMs: Long): List<Journey> {
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = ISRAEL_TIME }.format(Date(atMs))
         val hour = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = ISRAEL_TIME }.format(Date(atMs))
         val ask = JSONObject().put("fromStation", from.toString()).put("toStation", to.toString()).put("date", day)
             .put("hour", hour).put("scheduleType", "ByDeparture").put("systemType", "2")
-            .put("languageId", if (uk.noammm.kav.ui.T.hebrew) "Hebrew" else "English")
+            .put("languageId", language())
         val c = (RiderProxy.open(URL(SEARCH)) as HttpURLConnection).apply {
             connectTimeout = 10_000; readTimeout = 15_000
             requestMethod = "POST"; doOutput = true

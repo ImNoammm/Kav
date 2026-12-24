@@ -79,7 +79,7 @@ kav://server?address=<host>&invite=<code>
 | `from/...` | המסלול הטוב ביותר מכל אחד מכמה מקומות: ראו [מכמה מקומות](#from-several-places) |
 | `plan/...` | מסלולים לנסיעה: ראו [תכנון מסלולים](#plan) |
 | `drive/...` | כמה זמן לוקחות נסיעות ברכב, עד 50 בבת אחת: ראו [נסיעות ברכב](#drive) |
-| `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz` | לוח הזמנים לשבוע, שהאפליקציה מורידה |
+| `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz`, `bundle/names...` | לוח הזמנים לשבוע, שהאפליקציה מורידה, ושמות בערבית וברוסית: ראו [לוח הזמנים](#bundle) |
 | `alerts/he`, `alerts/en` | ההתראות על קווים בכל ישראל, עם כל ההודעות, בעברית או באנגלית: ראו [התראות](#alerts) |
 | `translate` (`POST`) | הודעות שהטלפון קיבל מGoogle, מתורגמות לאנגלית: ראו [תרגום](#translate) |
 | `auth/login`, `auth/logout` (`POST`) | חיבור וניתוק של טלפון, בשרת עם חשבונות |
@@ -161,6 +161,11 @@ kav://server?address=<host>&invite=<code>
 `manifest.json` הוא `{"format": "KAV6", "from": "<first day>", "days": 7, "sha256": "<of il.kav.gz>", "size": <bytes>}`.
 `manifest.json.sig` היא חתימת ECDSA P-256 SHA-256 שלו, בbase64, במפתח של השרת עצמו (המפתח הציבורי מופיע בשדה
 `bundleKey` ב-`status`). הETag של `il.kav.gz` הוא הsha256 שבmanifest, ולטלפון שכבר יש לו אותו הוא עונה 304.
+
+לידו נמצאים שמות התחנות, היישובים וקצות הקווים בערבית (של משרד התחבורה) וברוסית (רק תחנות רכבת ויישובים), ורק טלפון
+שנבחרה בו אחת מהשפות האלה מוריד אותם: `names-ar.gz` ו-`names-ru.gz`, שם בכל שורה, קודם בעברית, אחריו טאב ואז השם בשפה
+השנייה. `names.json` הוא `{"format": "KAVNAMES1", "names": {"ar": {"sha256": "...", "size": <bytes>}}}`, ו-`names.json.sig`
+היא החתימה שלו, כמו זו של הmanifest. שרת שנבנה לפני שהם נוספו עונה 404.
 
 ### התראות (alerts) {#alerts}
 

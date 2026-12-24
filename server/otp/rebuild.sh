@@ -18,6 +18,8 @@ if rm -rf realtime/bundle-new realtime/bundle-old && mkdir -p realtime/bundle-ne
    rm -f realtime/bundle-new/il.kav &&
    openssl dgst -sha256 -sign .signing/bundle.key realtime/bundle-new/manifest.json | base64 -w0 > realtime/bundle-new/manifest.json.sig &&
    [ -s realtime/bundle-new/manifest.json.sig ] &&
+   { [ ! -f realtime/bundle-new/names.json ] ||
+     openssl dgst -sha256 -sign .signing/bundle.key realtime/bundle-new/names.json | base64 -w0 > realtime/bundle-new/names.json.sig; } &&
    { [ ! -d realtime/bundle ] || mv realtime/bundle realtime/bundle-old; } && mv realtime/bundle-new realtime/bundle; then
   echo "app timetable from $today: $(cat realtime/bundle/manifest.json)"
 else

@@ -479,7 +479,7 @@ private fun DepartureBoard(model: KavModel, net: Net, stop: Int, onBack: () -> U
             if (said != null) NoteCard(said, Modifier.padding(horizontal = K.gap4, vertical = K.gap2))
         }
         val clock = rememberClockSec()
-        val lines = remember(rows, trains, T.lang, clock) { rows.map { boardLine(net, stop, it, live, trains, shownAt, clock) } }
+        val lines = remember(rows, trains, T.said, clock) { rows.map { boardLine(net, stop, it, live, trains, shownAt, clock) } }
         // The midnight the rows' times count from, for what their parts are told.
         val base = System.currentTimeMillis() / 1000 - secOfDay(System.currentTimeMillis())
         val columns = boardColumns(net, lines)
@@ -613,7 +613,7 @@ private fun ExtStopBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Uni
         Spacer(Modifier.height(K.gap3))
         val a = answer
         val clock = rememberClockSec()
-        val rows = remember(a, lines, shownAt, clock, T.lang) {
+        val rows = remember(a, lines, shownAt, clock, T.said) {
             ((a as? Outcome.Ok)?.value.orEmpty()).mapNotNull { d ->
                 val at = if (d.estimatedS > 0) d.estimatedS else d.scheduledS
                 val shown = (at - midnight).toInt()

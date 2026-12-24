@@ -160,9 +160,13 @@ def bundle(key):
             KAV_NAIM=os.path.join(OFFICIAL, "naim-gtfs.zip"),
             KAV_SABABUS=os.path.join(OFFICIAL, "sababus-gtfs.zip"), KAV_OUT=new)
         os.remove(os.path.join(new, "il.kav"))
-        signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, os.path.join(new, "manifest.json")],
-                                   check=True, capture_output=True).stdout
-        put(os.path.join(new, "manifest.json.sig"), base64.b64encode(signature))
+        # names.json: the names in Arabic and Russian, for phones set to one of them.
+        for name in ("manifest.json", "names.json"):
+            if name == "names.json" and not os.path.exists(os.path.join(new, name)):
+                continue
+            signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, os.path.join(new, name)],
+                                       check=True, capture_output=True).stdout
+            put(os.path.join(new, name + ".sig"), base64.b64encode(signature))
         if os.path.isdir(served):
             os.rename(served, old)
         os.rename(new, served)

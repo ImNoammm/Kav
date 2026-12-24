@@ -39,7 +39,7 @@ object RailTrip {
         val delays = HashMap<Long, Long>()
         val asked = System.currentTimeMillis() / 1000
         fun stop(s: Int): Int = (STOPS + s).also { id ->
-            stops.getOrPut(id) { Transit.StopInfo(id, net.stopName(s), net.code[s].toString(), net.lat[s], net.lon[s]) }
+            stops.getOrPut(id) { Transit.StopInfo(id, net.name[s], net.code[s].toString(), net.lat[s], net.lon[s]) }
         }
         var lastArr = journey.dep
         journey.trains.forEachIndexed { k, train ->
@@ -54,7 +54,7 @@ object RailTrip {
             val last = run?.let { (t, _, _) -> net.stStop[net.tripStart[t + 1] - 1] } ?: to.first()
             val first = run?.let { (t, _, _) -> net.stStop[net.tripStart[t]] } ?: from.first()
             // No group: the railway's notices are shown whole.
-            lines[line] = Transit.LineInfo(0, train.number.toString(), agency, net.stopName(first), net.stopName(last), "")
+            lines[line] = Transit.LineInfo(0, train.number.toString(), agency, net.name[first], net.name[last], "")
             val leaves = train.late?.let { train.dep + it * 60L } ?: 0L
             val reaches = (train.lateAtEnd ?: train.late)?.let { train.arr + it * 60L } ?: 0L
             val late = train.late ?: 0

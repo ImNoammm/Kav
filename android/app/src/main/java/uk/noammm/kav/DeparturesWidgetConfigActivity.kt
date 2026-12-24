@@ -92,6 +92,7 @@ class DeparturesWidgetConfigActivity : ComponentActivity() {
         val keys = Prefs.savedStops(this)
         if (keys.isEmpty()) return emptyList()
         val net = Loaded.net ?: runCatching { kotlinx.coroutines.runBlocking { loadNet(this@DeparturesWidgetConfigActivity) } }.getOrNull()
+        uk.noammm.kav.data.NameFiles.open(this)
         val names = Prefs.savedStopNames(this)
         return keys.map { key ->
             val stop = net?.stopOfKey(key)?.takeIf { it >= 0 }

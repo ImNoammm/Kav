@@ -486,13 +486,20 @@ private fun BlockedAsk(onClose: () -> Unit, onBlocked: () -> Unit, onChose: () -
     }
 }
 
-// Android's and Play Protect's own labels, quoted as the phone shows them: in the phone's language (Hebrew, else
-// English, Google's words as Android 16 shows them), whatever Kav's own language is. Isolated so each sits whole in
+// Android's and Play Protect's own labels, quoted as the phone shows them: in the phone's language (Hebrew, one of those in
+// the app itself, else English, Google's words as Android 16 shows them), whatever Kav's own language is. Isolated so each sits whole in
 // a sentence of either direction, and a short one kept on one line.
 internal fun systemHebrew(language: String) = language == "iw" || language == "he"
 internal fun unbroken(label: String) = if (label.length <= 25) label.replace(' ', '\u00A0') else label
-private fun said(en: String, he: String) =
-    "\"\u2068" + unbroken(if (systemHebrew(android.content.res.Resources.getSystem().configuration.locales[0].language)) he else en) + "\u2069\""
+private fun said(en: String, he: String): String {
+    val (open, close) = if (T.words?.of?.let(uk.noammm.kav.ext.Languages::isBuiltIn) == true) "«" to "»" else "\"" to "\""
+    return "$open\u2068" + unbroken(if (systemHebrew(phoneLanguage)) he else phoneWords?.say(en, he) ?: en) + "\u2069$close"
+}
+private val phoneLanguage get() = android.content.res.Resources.getSystem().configuration.locales[0].language
+private val phoneWords: uk.noammm.kav.ext.Languages.Words? get() = uk.noammm.kav.ext.Languages.builtIn(phoneLanguage)?.let { l ->
+    T.words?.takeIf { it.of == l } ?: readWords?.takeIf { it.of == l } ?: uk.noammm.kav.ext.Languages.load(l)?.also { readWords = it }
+}
+@Volatile private var readWords: uk.noammm.kav.ext.Languages.Words? = null
 private val scanLabel get() = said("Scan apps with Play\u00A0Protect", "סריקת אפליקציות באמצעות Play\u00A0Protect")
 private val pauseLabel get() = said("Pause", "השהיה")
 private val payLabel get() = said("Kav payments", "תשלומי Kav")

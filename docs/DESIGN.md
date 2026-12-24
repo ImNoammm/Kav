@@ -539,7 +539,7 @@ map stay as they are.
 
 ### 11.3 Words
 
-- Every text is written in both languages: `T("English", "עברית")`. A count: `T.count(...)`.
+- Every text is written in English and Hebrew: `T("English", "עברית")`. A count: `T.count(...)`.
 - Hebrew is written as Hebrew, not translated: everyday words, short, the way an Israeli would write it from scratch.
   Actions as a noun or an infinitive ("הורדה", "מחיקה"), the rider addressed in the plural ("אתם"). Kav takes
   feminine verbs ("Kav שומרת").
@@ -551,6 +551,13 @@ map stay as they are.
 - Hebrew abbreviations use the Hebrew marks: "דק׳", "ק״מ".
 - The names of stops, the map's names and alerts each follow their own language setting, not Kav's.
 - Check the Hebrew on a screenshot, not in the code: it is where text gets cut and where order goes wrong.
+- Arabic and Russian come from `android/app/src/main/assets/lang`, by the English text. Whoever adds a text writes only
+  the English and the Hebrew; until it's translated a rider sees it in one of those. `tools/texts.py check` lists what is
+  missing, left over or wrong there, and it is empty before a release.
+- Say a sentence whole, with what's filled in inside it: `T("From $a to $b", "מ$a אל $b")`, never pieces added together.
+  Another language puts them in another order. One text for both of two meanings in English needs different Hebrew.
+- `T.rtl` is the direction of the screen (Hebrew and Arabic). `T.hebrew` is Kav's own language, for what exists only in
+  Hebrew and in English.
 
 ## 12. The map
 

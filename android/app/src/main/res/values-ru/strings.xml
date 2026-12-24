@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kav</string>
+    <string name="widget_next_buses">Ближайшие автобусы</string>
+    <string name="widget_departures_description">Ближайшие автобусы на сохранённой остановке</string>
+    <string name="widget_small">Расширение Kav</string>
+    <string name="widget_wide">Расширение Kav, широкое</string>
+    <string name="widget_description">Показывает виджет одного из ваших расширений Kav</string>
+</resources>

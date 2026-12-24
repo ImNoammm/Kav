@@ -1288,7 +1288,8 @@ internal fun StepCard(
             val header = when {
                 active && progress >= 1f && left <= 1 -> T("Get off at the next stop", "רדו בתחנה הבאה")
                 active && progress >= 1f -> T("Get off in $left stops", "ירידה בעוד $left תחנות")
-                stops.size > 1 -> T("Ride ", "נסיעה ") + T.count(stops.size - 1, "1 stop", "תחנה אחת", "stops", "תחנות") + T(" to", "")
+                stops.size == 2 -> T("Ride 1 stop to", "נסיעה תחנה אחת")
+                stops.size > 2 -> T("Ride ${stops.size - 1} stops to", "נסיעה ${stops.size - 1} תחנות")
                 else -> T("Ride to", "נסיעה")
             }
             val scroll = rememberScrollState()
@@ -1396,7 +1397,7 @@ private fun StopLine(
         val lines: @Composable () -> Unit = {
             Column {
                 Text(name, style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (!code.isNullOrBlank()) Text(T("Stop ", "תחנה ") + code, fontSize = 12.sp, color = K.dim)
+                if (!code.isNullOrBlank()) Text(T("Stop $code", "תחנה $code"), fontSize = 12.sp, color = K.dim)
             }
         }
         if (mode != null || stopId > 0) MarkedLines(

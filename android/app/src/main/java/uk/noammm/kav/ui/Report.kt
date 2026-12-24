@@ -95,6 +95,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import uk.noammm.kav.data.KavLive
+import uk.noammm.kav.data.StopNames
 import uk.noammm.kav.data.Transit
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -417,19 +418,22 @@ internal fun nearestTestimony(at: Pair<Double, Double>?): String {
         .minBy { (_, c) -> metres(lat, lon, c.first, c.second) }.first
 }
 
+// The form is in Hebrew and takes no other letters: a name shown from StopNames.added goes in by its Hebrew one.
+private fun formName(name: String?): String = name.orEmpty().let { StopNames.added?.hebrewOf(it) ?: it }
+
 private fun reportFacts(issue: ReportIssue, r: ReportFor, ride: Ride, inspector: String): String = if (r.train) listOfNotNull(
     railName(r, hebrew = true) + ((if (r.lightRail) formText(ride.line).ifBlank { null }?.let { " קו $it" }
         else formTrain(ride.line)?.let { " מספר $it" }) ?: "") + ".",
-    ride.from?.name?.let(::formText)?.ifBlank { null }?.let { from ->
-        "עליתי בתחנת $from" + (ride.to?.name?.let(::formText)?.ifBlank { null }?.let { " ונסעתי אל $it" } ?: "") + "."
+    formText(formName(ride.from?.name)).ifBlank { null }?.let { from ->
+        "עליתי בתחנת $from" + (formText(formName(ride.to?.name)).ifBlank { null }?.let { " ונסעתי אל $it" } ?: "") + "."
     },
 ).joinToString("\n") else listOfNotNull(
     "קו ${formText(ride.line)}" +
         (formText(formOperator(r.agency)).ifBlank { null }?.let { " של $it" } ?: "") +
-        (formText(r.destination).ifBlank { null }?.let { " לכיוון $it" } ?: "") + ".",
-    ride.from?.name?.let(::formText)?.ifBlank { null }?.let { from ->
+        (formText(formName(r.destination)).ifBlank { null }?.let { " לכיוון $it" } ?: "") + ".",
+    formText(formName(ride.from?.name)).ifBlank { null }?.let { from ->
         if (issue.atStop) "בתחנה $from."
-        else "עליתי בתחנה $from" + (ride.to?.name?.let(::formText)?.ifBlank { null }?.let { " ונסעתי אל $it" } ?: "") + "."
+        else "עליתי בתחנה $from" + (formText(formName(ride.to?.name)).ifBlank { null }?.let { " ונסעתי אל $it" } ?: "") + "."
     },
     formText(ride.plate).ifBlank { null }?.let { "מספר רישוי $it." },
     inspector.filter(Char::isDigit).ifBlank { null }?.let { "מספר הפקח: $it." },
@@ -462,14 +466,14 @@ internal fun reportJson(
     .put("line", if (r.train) "" else formLine(ride.line).orEmpty()).put("operator", formOperator(r.agency))
     .put("train", r.train).put("trainType", r.trainType)
     .put("trainNumber", if (r.train && !r.lightRail) formTrain(ride.line).orEmpty() else "")
-    .put("boarding", if (r.train && !r.lightRail) formStation(ride.from) else "").put("boardingName", if (r.train) ride.from?.name.orEmpty() else "")
-    .put("destination", if (r.train && !r.lightRail) formStation(ride.to) else "").put("destinationName", if (r.train) ride.to?.name.orEmpty() else "")
+    .put("boarding", if (r.train && !r.lightRail) formStation(ride.from) else "").put("boardingName", if (r.train) formName(ride.from?.name) else "")
+    .put("destination", if (r.train && !r.lightRail) formStation(ride.to) else "").put("destinationName", if (r.train) formName(ride.to?.name) else "")
     .put("stationEvent", if (r.train && issue.atStop) "1" else "")
-    .put("from", r.towns?.first?.ifBlank { null } ?: r.origin).put("to", r.towns?.second?.ifBlank { null } ?: r.destination)
+    .put("from", formName(r.towns?.first?.ifBlank { null } ?: r.origin)).put("to", formName(r.towns?.second?.ifBlank { null } ?: r.destination))
     .put("operatorId", r.operatorId?.toString().orEmpty())
     .put("direction", r.direction?.first.orEmpty()).put("alternative", r.direction?.second.orEmpty())
     .put("stop", if (issue.atStop) ride.from?.code.orEmpty() else "")
-    .put("stopName", if (issue.atStop) ride.from?.name.orEmpty() else "")
+    .put("stopName", if (issue.atStop) formName(ride.from?.name) else "")
     .put("plate", ride.plate.filter(Char::isDigit).takeIf { it.length in 5..8 }.orEmpty())
     .put("conduct", issue.conduct).put("willing", answers.willing).put("recorded", answers.recorded)
     .put("witnesses", answers.witnesses).put("testifyAt", answers.testifyAt)
@@ -539,7 +543,7 @@ private fun dayName(back: Int, at: Long): String = when (back) {
     else -> T.dates("EEE d MMM").apply { timeZone = ISRAEL }.format(Date(at * 1000))
 }
 
-private fun momentLabel(at: Long): String = dayName(daysBack(at), at) + ", " + clockFormat().format(Date(at * 1000))
+private fun momentLabel(at: Long): String = dayName(daysBack(at), at) + T.comma + clockFormat().format(Date(at * 1000))
 
 private fun aboutLabel(a: ReportAbout) = when (a) {
     ReportAbout.DRIVER -> T("The driver", "הנהג")

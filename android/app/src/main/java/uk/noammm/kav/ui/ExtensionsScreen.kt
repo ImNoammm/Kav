@@ -208,8 +208,8 @@ private val UNSIGNED = Regex("^(.+) isn't signed by a key Kav trusts for it$")
 private val UNDECLARED = Regex("^it can't bring code it doesn't declare: (.+)$")
 internal fun engineWords(message: String): String {
     val m = message.trim()
-    BLOCKED.find(m)?.let { return T("on the security block list (", "ברשימת החסימה האבטחתית (") + reasonWords(it.groupValues[1]) + ")" }
-    API.find(m)?.let { return T(m, "נבנה לגרסה אחרת של ממשק התוספים (\u2066${it.groupValues[1]}\u2069)") }
+    BLOCKED.find(m)?.let { val why = reasonWords(it.groupValues[1]); return T("on the security block list ($why)", "ברשימת החסימה האבטחתית ($why)") }
+    API.find(m)?.let { return T("made for another extension API (${it.groupValues[1]})", "נבנה לגרסה אחרת של ממשק התוספים (\u2066${it.groupValues[1]}\u2069)") }
     FOLDER.find(m)?.let { return T("${it.groupValues[1]}: the folder isn't named as the manifest names the extension", "${it.groupValues[1]}: שם התיקייה לא תואם לשם שבקובץ הmanifest") }
     UNSIGNED.find(m)?.let { return T("${it.groupValues[1]} isn't signed by a key Kav trusts for that", "${it.groupValues[1]} לא חתום במפתח שKav סומכת עליו לזה") }
     UNDECLARED.find(m)?.let { return T("code the manifest doesn't declare: ${it.groupValues[1]}", "קוד שלא מופיע בקובץ הmanifest: ‏${it.groupValues[1]}") }
@@ -366,8 +366,8 @@ private fun checkAll(ctx: Context, scope: kotlinx.coroutines.CoroutineScope) {
     scope.launch {
         io { ExtApp.check(ctx) }.onSuccess { r ->
             if (r != null) toast(ctx, listOfNotNull(
-                if (r.updated.isNotEmpty()) T("Updated: ", "עודכנו: ") + r.updated.joinToString(", ") else null,
-                if (r.failed.isNotEmpty()) T("Failed: ", "נכשלו: ") + r.failed.joinToString(", ") else null,
+                if (r.updated.isNotEmpty()) T("Updated: ", "עודכנו: ") + r.updated.joinToString(T.comma) else null,
+                if (r.failed.isNotEmpty()) T("Failed: ", "נכשלו: ") + r.failed.joinToString(T.comma) else null,
             ).joinToString("\n").ifEmpty { T("Everything is up to date", "הכול מעודכן") })
         }.onFailure { toast(ctx, failure(it)) }
         ExtUi.checking = false
@@ -426,7 +426,7 @@ private fun sourceStatus(hub: Hub, s: Hub.Source): Pair<String?, Boolean> = when
     s.kind == Hub.Kind.FILE -> T("From a file", "מקובץ") to false
     s.bundle.isEmpty() -> T("Not read yet", "עוד לא נקרא") to false
     // When it last changed; its release's name is on its own page, not up front.
-    else -> s.updatedAt.takeIf { it > 0 }?.let { T("Updated ", "עודכן ב-") + dayWords(it) } to false
+    else -> s.updatedAt.takeIf { it > 0 }?.let(::dayWords)?.let { T("Updated $it", "עודכן ב-$it") } to false
 }
 
 // "19 Nov", with the year only when it isn't this one.
@@ -574,7 +574,7 @@ private fun LanguageList(hub: Hub, onOpen: (String) -> Unit) {
     ExtUi.tick
     val ctx = LocalContext.current
     LooksBySource(hub, hub.registry.installed.filter { it.manifest.isLanguage }, {
-        ThemeChoiceRow("English · עברית", T("Kav's own languages", "השפות של Kav"), { SourceAvatar(null, "Kav", 40.dp, kav = true) },
+        ThemeChoiceRow((Lang.entries.map { it.label } + uk.noammm.kav.ext.Languages.BUILT_IN.map { it.name }).joinToString(" · "), T("Kav's own languages", "השפות של Kav"), { SourceAvatar(null, "Kav", 40.dp, kav = true) },
             hub.registry.installed.none { it.manifest.isLanguage && hub.active(it) }, true, { applyLanguage(ctx, hub, null) }, null)
     }, onOpen)
 }
@@ -639,8 +639,8 @@ private fun MainExtensions(hub: Hub, open: (String) -> Unit, addSource: () -> Un
                 val failed = hub.sources.filter { it.error.isNotEmpty() && hub.blocked(it) == null }.map { iso(it.name) }
                 val blocked = hub.sources.filter { hub.blocked(it) != null }.map { iso(it.name) }
                 val trouble = listOfNotNull(
-                    failed.takeIf { it.isNotEmpty() }?.let { n -> n.joinToString(", ") + if (n.size == 1) T(" failed to update", " לא התעדכן") else T(" failed to update", " לא התעדכנו") },
-                    blocked.takeIf { it.isNotEmpty() }?.let { n -> n.joinToString(", ") + if (n.size == 1) T(" is blocked", " חסום") else T(" are blocked", " חסומים") },
+                    failed.takeIf { it.isNotEmpty() }?.let { n -> n.joinToString(T.comma).let { if (n.size == 1) T("$it failed to update", "$it לא התעדכן") else T("$it failed to update", "$it לא התעדכנו") } },
+                    blocked.takeIf { it.isNotEmpty() }?.let { n -> n.joinToString(T.comma).let { if (n.size == 1) T("$it is blocked", "$it חסום") else T("$it are blocked", "$it חסומים") } },
                 ).joinToString(" · ").ifEmpty { null }
                 ListRow(T("Sources", "מקורות"),
                     subtitle = trouble, subtitleMaxLines = 2,
@@ -1366,7 +1366,7 @@ internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArr
         when {
             failed != null -> Text(T("Kav couldn't read this source. ", "\u200fKav לא הצליחה לקרוא את המקור הזה. ") + failed, style = K.type.subhead, color = K.critical)
             ready == null -> {}
-            ready.blocked != null -> Text(T("Kav's security block list names this source (", "רשימת החסימה האבטחתית של Kav כוללת את המקור הזה (") + reasonWords(ready.blocked.reason) + T("). This source can't be added.", "). אי אפשר להוסיף את המקור הזה."),
+            ready.blocked != null -> Text(reasonWords(ready.blocked.reason).let { T("Kav's security block list names this source ($it). This source can't be added.", "רשימת החסימה האבטחתית של Kav כוללת את המקור הזה ($it). אי אפשר להוסיף את המקור הזה.") },
                 style = K.type.subhead, color = K.critical)
             ready.already -> Text(T("You've already added this source.", "כבר הוספתם את המקור הזה."), style = K.type.subhead, color = K.problem,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -1448,14 +1448,14 @@ internal fun BlockedPrompt(items: List<Pair<String, Boolean>>, onLater: () -> Un
         ) {
             Text(if (source) T("Blocked extension source detected", "זוהה מקור תוספים חסום") else T("Blocked extension detected", "זוהה תוסף חסום"), style = K.type.title)
             Text(
-                T("Kav's security block list names ", "רשימת החסימה האבטחתית של Kav כוללת את ") + names.joinToString(", ", transform = ::named) + when {
-                    source && one -> T(". Kav no longer uses this source, and what you installed from the source is off. Tap Review to see why and remove the source.",
-                        ". \u200fKav כבר לא משתמשת במקור הזה, ומה שהתקנתם מהמקור כבוי. הקישו על \"סקירה\" כדי לראות למה ולהסיר את המקור.")
-                    source -> T(". Kav no longer uses them, and what you installed from them is off. Tap Review to see why and remove them.",
-                        ". \u200fKav כבר לא משתמשת בהם, ומה שהתקנתם מהם כבוי. הקישו על \"סקירה\" כדי לראות למה ולהסיר אותם.")
-                    one -> T(". The extension is off now. Tap Review to see why and remove the extension.", ". התוסף כבוי עכשיו. הקישו על \"סקירה\" כדי לראות למה ולהסיר את התוסף.")
-                    else -> T(". They're off now. Tap Review to see why and remove them.", ". הם כבויים עכשיו. הקישו על \"סקירה\" כדי לראות למה ולהסיר אותם.")
-                },
+                names.joinToString(T.comma, transform = ::named).let { when {
+                    source && one -> T("Kav's security block list names $it. Kav no longer uses this source, and what you installed from the source is off. Tap Review to see why and remove the source.",
+                        "רשימת החסימה האבטחתית של Kav כוללת את $it. \u200fKav כבר לא משתמשת במקור הזה, ומה שהתקנתם מהמקור כבוי. הקישו על \"סקירה\" כדי לראות למה ולהסיר את המקור.")
+                    source -> T("Kav's security block list names $it. Kav no longer uses them, and what you installed from them is off. Tap Review to see why and remove them.",
+                        "רשימת החסימה האבטחתית של Kav כוללת את $it. \u200fKav כבר לא משתמשת בהם, ומה שהתקנתם מהם כבוי. הקישו על \"סקירה\" כדי לראות למה ולהסיר אותם.")
+                    one -> T("Kav's security block list names $it. The extension is off now. Tap Review to see why and remove the extension.", "רשימת החסימה האבטחתית של Kav כוללת את $it. התוסף כבוי עכשיו. הקישו על \"סקירה\" כדי לראות למה ולהסיר את התוסף.")
+                    else -> T("Kav's security block list names $it. They're off now. Tap Review to see why and remove them.", "רשימת החסימה האבטחתית של Kav כוללת את $it. הם כבויים עכשיו. הקישו על \"סקירה\" כדי לראות למה ולהסיר אותם.")
+                } },
                 style = K.type.subhead,
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {

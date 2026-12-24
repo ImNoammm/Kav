@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kav</string>
+    <string name="widget_next_buses">الحافلات القادمة</string>
+    <string name="widget_departures_description">الحافلات القادمة في محطة محفوظة</string>
+    <string name="widget_small">إضافة من Kav</string>
+    <string name="widget_wide">إضافة من Kav (عريضة)</string>
+    <string name="widget_description">يعرض تطبيقًا مصغّرًا من إحدى إضافات Kav لديكم</string>
+</resources>

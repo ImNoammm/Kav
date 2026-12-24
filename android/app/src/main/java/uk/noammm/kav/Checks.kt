@@ -88,6 +88,7 @@ class Checks : JobService() {
             Prefs.loadSources(ctx)
             runCatching { GoogleRecipe.refresh(ctx) }.onFailure { Log.w("KavChecks", "vela", it) }
             runCatching { uk.noammm.kav.data.Timetable.refresh(ctx) }.onFailure { Log.w("KavChecks", "timetable", it) }
+            runCatching { uk.noammm.kav.data.NameFiles.refresh(ctx) }.onFailure { Log.w("KavChecks", "names", it) }
             // Kav's own map, if the rider keeps it and it isn't on the phone yet, on a network that isn't metered: from where
             // it got to.
             if (Prefs.keepMap(ctx) == true) runCatching { uk.noammm.kav.data.MapFile.fetchInBackground(ctx, Prefs.mapType(ctx)) }.onFailure { Log.w("KavChecks", "map", it) }

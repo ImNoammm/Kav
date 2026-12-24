@@ -547,7 +547,7 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
                 val place = step.leg.car?.place.orEmpty()
                 if (place.isEmpty()) TripAlert("car-${step.legIndex}", title, T("Get out of the car", "ירידה מהרכב"))
                 else TripAlert("car-${step.legIndex}", title, place,
-                    if (T.rtl || place.none { it in '\u0590'..'\u05FF' }) "$title, $place" else title)
+                    if (T.voiceReadsHebrew || place.none { it in '\u0590'..'\u05FF' }) "$title${T.comma}$place" else title)
             }
         }
         is Step.Wait -> {
@@ -607,7 +607,7 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
                 // An English voice can't read the Hebrew most stop names are in.
                 nearEnd -> TripAlert(
                     "ride-${step.legIndex}", title, listOfNotNull(stop, change).joinToString(" · "),
-                    (if (T.hebrew || stop.none { it in '\u0590'..'\u05FF' }) "$title, $stop" else title) + (change?.let { ". $it" } ?: ""),
+                    (if (T.voiceReadsHebrew || stop.none { it in '\u0590'..'\u05FF' }) "$title${T.comma}$stop" else title) + (change?.let { ". $it" } ?: ""),
                 )
                 jammed -> {
                     val at = clockFormat().format(Date(r.alightAt(ride) * 1000))

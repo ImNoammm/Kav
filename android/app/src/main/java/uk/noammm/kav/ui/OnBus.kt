@@ -290,7 +290,7 @@ internal fun OnBusCard(model: KavModel, modifier: Modifier = Modifier) {
             )
             // A trip under way on other lines: which ones it takes.
             if (trip.isNotEmpty() && shown.size == 1) Text(
-                T("Your trip takes line ${trip.joinToString(", ")}", "הנסיעה שלכם בקו ${trip.joinToString(", ")}"),
+                T("Your trip takes line ${trip.joinToString(T.comma)}", "הנסיעה שלכם בקו ${trip.joinToString(T.comma)}"),
                 style = K.type.subhead, color = K.textSecondary,
                 modifier = Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap1),
             )

@@ -261,7 +261,7 @@ private fun BlockView(b: Blocks.Block, model: KavModel, links: ExtTripLinks, act
             Blocks.TripSource.JOURNEY -> {
                 val j = model.activeJourney
                 if (j == null) NoteCard(T("No trip under way.", "אין נסיעה בדרך."))
-                else ListGroup { row { ListRow(T("Your trip to ", "הנסיעה שלכם אל ") + j.endLabel(), subtitle = T("Under way", "בדרך"), onClick = links.onResume) } }
+                else ListGroup { row { ListRow(T("Your trip to ${j.endLabel()}", "הנסיעה שלכם אל ${j.endLabel()}"), subtitle = T("Under way", "בדרך"), onClick = links.onResume) } }
             }
         }
         is Blocks.Row -> BlockRow(b, act)
@@ -544,7 +544,7 @@ internal fun extScreenRows(hub: Hub, i: Registry.Installed): ListGroupScope.() -
     val look = Screens.theme
     return {
         for (p in decl.tabs) row {
-            SwitchRow(T("Show ", "הצגת ") + "\u2068${words(p.title)}\u2069" + T(" as a tab", " כלשונית"), tab?.let { it.identity == i.identity && it.page == p.id } == true) { v ->
+            SwitchRow(T("Show \u2068${words(p.title)}\u2069 as a tab", "הצגת \u2068${words(p.title)}\u2069 כלשונית"), tab?.let { it.identity == i.identity && it.page == p.id } == true) { v ->
                 choose { Screens.chooseTab(dir, if (v) Screens.tabOf(i, p.id) else null) }
             }
         }
@@ -563,11 +563,11 @@ internal fun extScreenRows(hub: Hub, i: Registry.Installed): ListGroupScope.() -
         }
         // A page that isn't its tab or Home opens from here.
         for (p in decl.pages.filter { it.id != PageSpecs.HOME_PAGE && it.entry && !it.tab }) row {
-            ListRow(T("Open ", "פתיחת ") + "\u2068${words(p.title)}\u2069", onClick = if (on) ({ ExtPageNav.open(ExtEntry(i.identity, p.id)) }) else null)
+            ListRow(T("Open \u2068${words(p.title)}\u2069", "פתיחת \u2068${words(p.title)}\u2069"), onClick = if (on) ({ ExtPageNav.open(ExtEntry(i.identity, p.id)) }) else null)
         }
         // Its home screen widgets, each placed from here at the size it looks best at, where the launcher can.
         if (pin) for (w in widgets) row {
-            ListRow(T("Add ", "הוספת ") + "\u2068${words(w.title)}\u2069" + T(" to the home screen", " למסך הבית"),
+            ListRow(T("Add \u2068${words(w.title)}\u2069 to the home screen", "הוספת \u2068${words(w.title)}\u2069 למסך הבית"),
                 onClick = if (on) ({ uk.noammm.kav.ExtWidgets.pin(app, i.identity, w) }) else null, chevron = false)
         }
     }

@@ -2648,7 +2648,9 @@ The words file is one JSON object, from Kav's English text to yours:
 {
   "Settings": "...",
   "{1} stops": "... {1}",
-  "From {1} to {2}": "{2} ... {1}"
+  "From {1} to {2}": "{2} ... {1}",
+  "{1} km": { "by": 1, "one": "{1} ...", "few": "{1} ...", "other": "{1} ..." },
+  "Home": { "he": { "בית": "...", "דף הבית": "..." } }
 }
 ```
 
@@ -2656,17 +2658,26 @@ The words file is one JSON object, from Kav's English text to yours:
   out. Two of them need words of Kav's between them, and a text needs at least one word besides them.
 - A text that fits exactly comes first, then the one with the most words of its own, so `"{1} more stops"` comes
   before `"{1} stops"`.
+- **Counts.** `"by"` says which slot holds the number, and Android's plural rules for your `code` pick the form: `zero`,
+  `one`, `two`, `few`, `many`, `other`. `other` is required and stands for any you leave out. Kav has its own text for
+  one where English does (`"1 stop"`). A counted text is only used where that slot holds a
+  number.
+- **Two meanings.** Where one English text has different Hebrew in different places, `"he"` picks yours by the Hebrew
+  Kav has there, written exactly as in its source, with `{1}` to `{9}` as in the English. Each can be a count too. One
+  plain text serves all of them, when your language says them the same.
 - The names of days and months are Android's for your `code`. To bring your own, add them as texts: `"Tuesday"` and
   `"December"`, and `"Tue"` and `"Dec"` for where there is little room (without those, the long ones show). The short
   days are also Kav's own in line alerts.
-- Kav's texts are in its source: each `T("English", "Hebrew")`, and `PayEntry.t(ctx, "English", "Hebrew")`.
+- Kav's texts are in its source: each `T("English", "Hebrew")`, and `PayEntry.t(ctx, "English", "Hebrew")`. In a copy of
+  it, `tools/texts.py list texts.json` writes them all, and `tools/texts.py check words.json` says what yours misses.
+- Arabic and Russian come with Kav, in this same format: `android/app/src/main/assets/lang`.
 
 **What isn't translated.** A text you leave out, or leave empty, shows in English or Hebrew, and so does one a newer Kav
 adds or rewords, so Kav works with any part of its texts done. The rider picks which of the two under Language and time;
 it starts as the one Kav was in.
 
-**Using it.** The rider applies it in Settings, Extensions, Languages, or in Settings, Language and time, beside English
-and Hebrew. Stop names and the map's names stay as the rider has them. Alerts said out loud use the phone's voice for
+**Using it.** The rider applies it in Settings, Extensions, Languages, or in Settings, Language and time, beside Kav's
+own languages. Stop names and the map's names stay as the rider has them. Alerts said out loud use the phone's voice for
 `code`; a phone without one says them in the rider's English or Hebrew. While your language is off or gone, and in safe
 mode, all of Kav is in that too.
 

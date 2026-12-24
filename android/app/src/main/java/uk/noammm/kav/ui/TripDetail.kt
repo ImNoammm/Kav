@@ -74,15 +74,16 @@ internal suspend fun shareText(
             uk.noammm.kav.data.TripShare.create(checkNotNull(KavPlan.sharePayload(trip, fromName, toName, r, rides = KavPlan.owns(trip),
                 colors = colors, style = style)), style.expiryDays, picture)
         }
-        T("$fromName → $toName\n$url", "$fromName ← $toName\n$url")
+        "$fromName ${T.arrow} $toName\n$url"
     }
 }
 
 // The names a shared trip's ends go by in its message and links, which other people and apps see: the places
 // themselves, never a favourite's own name, and the sender's own location as a pinned one.
+// Like the page they come on, in Kav's own two languages only.
 internal fun sharedNames(trip: Transit.Itinerary, fromLabel: String, toLabel: String, favourites: List<Favourite>): Pair<String, String> {
     fun shared(label: String, at: Pair<Double, Double>?) =
-        favourites.realName(label, at).let { if (it in HERE) T("Pinned location", "מיקום מסומן") else it }
+        favourites.realName(label, at).let { if (it in HERE) T.own("Pinned location", "מיקום מסומן") else it }
     return shared(fromLabel, trip.legs.firstNotNullOfOrNull { it.shape.firstOrNull() }) to
         shared(toLabel, trip.legs.lastOrNull { it.shape.isNotEmpty() }?.shape?.lastOrNull())
 }
@@ -100,7 +101,7 @@ internal fun railShare(trip: Transit.Itinerary, r: Transit.Resolved, fromLabel: 
         T("$leaves train $number, ${at(ride.fromStop, r.platform(ride))} → $reaches ${at(ride.toStop, r.alightPlatform(ride))}",
             "$leaves רכבת $number, ${at(ride.fromStop, r.platform(ride))} ← $reaches ${at(ride.toStop, r.alightPlatform(ride))}")
     }
-    return (listOf(T("$fromLabel → $toLabel", "$fromLabel ← $toLabel")) + trains + link).joinToString("\n")
+    return (listOf("$fromLabel ${T.arrow} $toLabel") + trains + link).joinToString("\n")
 }
 
 private val hm get() = clockFormat()
@@ -354,7 +355,7 @@ private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?,
         val facts = ArrayList<String>()
         facts.add(arrives)
         val amount = Shown.fareProfile.price(trip)
-        if (amount >= 0) facts.add("%s%.2f".format(Locale.US, trip.currency, amount / 100.0))
+        if (amount >= 0) facts.add(T.price("%s%.2f".format(Locale.US, trip.currency, amount / 100.0)))
         accessWord(trip, r)?.let(facts::add)
         if (Shown.co2) uk.noammm.kav.data.Emissions.grams(trip, r).takeIf { it >= 0 }?.let { facts.add(co2(it)) }
         Text(facts.joinToString(" · "), style = K.type.subhead.tabular)
@@ -420,7 +421,7 @@ internal fun depNote(deps: List<Transit.Departure>, train: Boolean, mode: Mode):
     return listOfNotNull(state, alert).joinToString(" · ").ifBlank { null }
 }
 
-fun co2(g: Int): String = if (g < 1000) T("$g g CO2e", "$g גרם CO2e") else T("%.2f kg CO2e", "%.2f ק\"ג CO2e").format(Locale.US, g / 1000.0)
+fun co2(g: Int): String = if (g < 1000) T("$g g CO2e", "$g גרם CO2e") else T("%.2f kg CO2e", "%.2f ק\"ג CO2e").format(T.decimals, g / 1000.0)
 
 @Composable
 private fun Timeline(
@@ -598,7 +599,7 @@ private fun RideSummary(
 ) {
     Separator(0.dp)
     Box(Modifier.padding(vertical = K.gap1)) {
-        val price = fare?.let { "%s%.2f".format(Locale.US, l.currency, Shown.fareProfile.price(it, l.currency) / 100.0) }
+        val price = fare?.let { T.price("%s%.2f".format(Locale.US, l.currency, Shown.fareProfile.price(it, l.currency) / 100.0)) }
         if (l.options.size == 1) RideStops(l, r) { Step(rideLabel(l), price) }
         else if (price != null) Step(T("Fare", "מחיר"), price)
     }
@@ -676,11 +677,10 @@ internal fun rideLabel(l: Transit.Leg): String {
     val slowest = minutes.max()
     val time = when {
         quickest == slowest -> durMinutes(quickest)
-        slowest < 60 -> "$quickest-$slowest " + T("min", "דק׳")
+        slowest < 60 -> listOf(quickest, slowest).joinToString("-").let { T("$it min", "$it דק׳") }
         else -> durMinutes(quickest) + T(" to ", " עד ") + durMinutes(slowest)
     }
-    return if (most > 0) T("Ride $stops · ", "נסיעה $stops · ") + time
-        else T("Ride ", "נסיעה ") + time
+    return if (most > 0) T("Ride $stops · $time", "נסיעה $stops · $time") else T("Ride $time", "נסיעה $time")
 }
 
 private class Seg(val tint: Color, val walk: Boolean = false)
@@ -949,23 +949,24 @@ private fun BoardOption(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(rideBy(rt, r.agencyName(agency)?.let(::operatorLabel)), fontSize = 12.sp, color = K.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            // A platform given once the operator names it, and the report flag, slide in at the row's end.
-            val platform = if (showPlatform) r.platform(ride, wait) else ""
-            var platformShown by remember { mutableStateOf(platform) }
-            if (platform.isNotBlank()) platformShown = platform
-            androidx.compose.animation.AnimatedVisibility(
-                platform.isNotBlank(),
-                enter = androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) +
-                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200, delayMillis = 60)),
-            exit = androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) +
-                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)),
-            ) {
-                Row {
-                    Spacer(Modifier.width(K.gap2))
-                    PlatformTag(platformShown)
+                // A platform given once the operator names it opens under them: beside them it left the direction no room.
+                val platform = if (showPlatform) r.platform(ride, wait) else ""
+                var platformShown by remember { mutableStateOf(platform) }
+                if (platform.isNotBlank()) platformShown = platform
+                androidx.compose.animation.AnimatedVisibility(
+                    platform.isNotBlank(),
+                    enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) +
+                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200, delayMillis = 60)),
+                    exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) +
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)),
+                ) {
+                    Column {
+                        Spacer(Modifier.height(K.gap1))
+                        PlatformTag(platformShown)
+                    }
                 }
             }
+            // The report flag slides in at the row's end.
             val report = rideReport(ride, r, null, minOf(ride.dep, now))
             var reportShown by remember { mutableStateOf(report) }
             if (report != null) reportShown = report

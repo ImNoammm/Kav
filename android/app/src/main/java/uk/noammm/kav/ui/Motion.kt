@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,8 +92,9 @@ fun LanguageSwitch(content: @Composable () -> Unit) {
     }
     val drift = if (T.rtl) -1f else 1f
     VeilMaps { dip.value < 1f }
+    // Over the look's own color: the window behind is the phone's, a white flash under a black Kav on a light phone.
     Box(
-        Modifier.fillMaxSize().graphicsLayer {
+        Modifier.fillMaxSize().background(K.bg).graphicsLayer {
             val p = dip.value
             alpha = p
             scaleX = 0.985f + 0.015f * p

@@ -10,6 +10,9 @@ fun Net.searchStops(q: String, limit: Int = 60): IntArray {
     val all = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }
     val words = all.filter { !it.all { c -> c.isDigit() } }
     val need = words.ifEmpty { all }
+    // As the added language's names are kept for this.
+    val added = StopNames.added?.sought(this)?.hay
+    val folded = need.map(AddedNames::folded)
 
     val idx = ArrayList<Int>(limit * 4)
     val score = ArrayList<Double>(limit * 4)
@@ -19,8 +22,8 @@ fun Net.searchStops(q: String, limit: Int = 60): IntArray {
     for (i in name.indices) {
         if (types[i] < 0) continue
         if (code[i] == number) { idx.add(i); score.add(-1.0); continue }
-        // In Hebrew, else by its English name.
-        val sc = matched(hay[i], need) ?: hayEn.getOrNull(i)?.let { matched(it, need) }
+        // In Hebrew, else by its English name, else by its name in the added language.
+        val sc = matched(hay[i], need) ?: hayEn.getOrNull(i)?.let { matched(it, need) } ?: added?.let { matched(it[i], folded) }
         if (sc != null) { idx.add(i); score.add(sc); continue }
         if (need.size == 1 && code[i].toString().startsWith(need[0])) { idx.add(i); score.add(0.5) }
     }
@@ -46,7 +49,7 @@ private fun matched(h: String, need: List<String>): Double? {
 
 internal fun searchWords(s: String): List<String> {
     val sb = StringBuilder(s.length)
-    for (c in java.text.Normalizer.normalize(s.trim(), java.text.Normalizer.Form.NFD)) {
+    for (c in java.text.Normalizer.normalize(AddedNames.folded(s.trim()), java.text.Normalizer.Form.NFD)) {
         if (Character.UnicodeBlock.of(c) == Character.UnicodeBlock.COMBINING_DIACRITICAL_MARKS) continue
         sb.append(if (c.isLetter()) c.lowercaseChar() else if (c.isDigit()) c else ' ')
     }
@@ -60,6 +63,7 @@ fun Net.stopsMatching(q: String, at: Pair<Double, Double>?, modeName: (Int) -> S
     val need = searchWords(q).map { w -> forms(w).map { " $it" } }
     if (need.isEmpty()) return emptyList()
     val words = stopWords
+    val added = StopNames.added?.sought(this)?.words
     val types = stopType
     val modes = HashMap<Int, String>()
     val codes = HashSet<Int>()
@@ -67,7 +71,7 @@ fun Net.stopsMatching(q: String, at: Pair<Double, Double>?, modeName: (Int) -> S
     for (i in words.indices) {
         if (types[i] < 0) continue
         val mode = modes.getOrPut(types[i]) { spacedWords(modeName(types[i])) }
-        if (need.all { f -> f.any { words[i].contains(it) || mode.contains(it) } } && (code[i] <= 0 || codes.add(code[i]))) hits.add(i)
+        if (need.all { f -> f.any { words[i].contains(it) || mode.contains(it) || added?.get(i)?.contains(it) == true } } && (code[i] <= 0 || codes.add(code[i]))) hits.add(i)
     }
     if (at == null) return hits.sortedBy { name[it] }.take(4)
     val (la, lo) = at

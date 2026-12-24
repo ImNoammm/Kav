@@ -584,7 +584,7 @@ internal fun alertWhen(a: LineAlert): String {
     val days = when {
         on.size == 7 -> T("Every day", "כל יום")
         runs -> "${dayName(on.first())}-${dayName(on.last())}"
-        else -> on.joinToString(", ") { dayName(it) }
+        else -> on.joinToString(T.comma) { dayName(it) }
     }
     val walk = " · " + T("${a.walkMin} min walk", "${a.walkMin} דק׳ הליכה")
     if (a.kind == LineAlert.Kind.LAST) return days + " · " +
@@ -596,7 +596,7 @@ internal fun alertWhen(a: LineAlert): String {
 
 // "12, 18", or "To Tel Aviv Center" at a station: what an alert is for.
 internal fun alertWhat(a: LineAlert): String =
-    if (a.toward.isNotEmpty()) T("To ", "אל ") + a.stations.joinToString(", ") { shownName(it.name) } else a.lines.joinToString(", ")
+    if (a.toward.isNotEmpty()) a.stations.joinToString(T.comma) { shownName(it.name) }.let { T("To $it", "אל $it") } else a.lines.joinToString(T.comma)
 
 // "12, 18 · Sun-Thu · 08:00-09:00": its lines, days and hours.
 internal fun alertSummary(a: LineAlert): String = "${alertWhat(a)} · ${alertWhen(a)}"

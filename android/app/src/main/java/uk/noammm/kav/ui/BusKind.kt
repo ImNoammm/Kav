@@ -19,7 +19,7 @@ internal fun busKindWords(b: KavFleet.Bus): String? {
         "minibus" -> T("minibus", "מיניבוס")
         else -> null
     }
-    val body = listOfNotNull(size, b.seats.takeIf { it > 0 }?.let { T("$it seats", "$it מושבים") }).joinToString(", ").ifEmpty { null }
+    val body = listOfNotNull(size, b.seats.takeIf { it > 0 }?.let { T("$it seats", "$it מושבים") }).joinToString(T.comma).ifEmpty { null }
     return listOfNotNull(power, body).joinToString(" · ").ifEmpty { null }
         ?.replaceFirstChar { it.uppercaseChar() }
 }

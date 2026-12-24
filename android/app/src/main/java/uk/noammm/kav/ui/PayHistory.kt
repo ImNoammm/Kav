@@ -47,7 +47,7 @@ internal object PayHistory {
 private fun monthKey(ms: Long): Int = Calendar.getInstance(ISRAEL).run { timeInMillis = ms; get(Calendar.YEAR) * 12 + get(Calendar.MONTH) }
 
 private fun months(pattern: String) =
-    if (T.words != null) T.dates(pattern) else SimpleDateFormat(pattern, if (T.hebrew) Locale("iw") else Locale.US)
+    if (T.words != null) T.months(pattern) else SimpleDateFormat(pattern, if (T.hebrew) Locale("iw") else Locale.US)
 
 private fun monthName(key: Int): String = months("MMMM yyyy")
     .apply { timeZone = ISRAEL }
@@ -198,7 +198,7 @@ internal fun RideSummary() {
             RollingText(listOfNotNull(quoted(month)?.let(T::ltr), rides(counts.last())).joinToString(" · "), style = K.type.headline)
         }
         RideBars(keys, counts, Modifier.semantics {
-            contentDescription = T("Rides per month: ", "נסיעות לפי חודש: ") + keys.zip(counts).joinToString(", ") { (m, n) -> shortMonth(m) + " " + n }
+            contentDescription = T("Rides per month: ", "נסיעות לפי חודש: ") + keys.zip(counts).joinToString(T.comma) { (m, n) -> shortMonth(m) + " " + n }
         })
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(20.dp))
     }

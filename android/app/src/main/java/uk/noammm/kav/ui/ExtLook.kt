@@ -51,7 +51,7 @@ object ExtShown {
         ExtLook.root = ExtApp.dir(ctx)
         publish()
         // The language the same way, here only: after this a choice (ui/ExtLanguage.kt) or refresh changes it.
-        T.words = Screens.language?.let { uk.noammm.kav.ext.Languages.load(ExtApp.dir(ctx), it) }
+        Screens.language?.let { T.words = uk.noammm.kav.ext.Languages.load(ExtApp.dir(ctx), it) }
         if (Screens.tab == null && Screens.theme == null && Screens.font == null && Screens.language == null) return
         val app = ctx.applicationContext
         Thread({ runCatching { refresh(app) } }, "kav-ext-screens").start()
@@ -98,7 +98,8 @@ object ExtShown {
         onMain {
             tab = t; ExtLook.set(look, font)
             // Not when the rider chose another meanwhile, nor over one being switched to.
-            if (Screens.language === current && T.wanted == null) T.words = words
+            // One of those in the app itself isn't checked against anything.
+            if (current != null && Screens.language === current && T.wanted == null) T.words = words
         }
     }
 

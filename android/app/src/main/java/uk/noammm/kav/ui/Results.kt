@@ -490,7 +490,7 @@ private fun clockLabel(t: Long, days: Long): String {
 // the numbers change (to "N min" or a clock time) instead of at once while they still show the old ones.
 internal fun departRowTexts(labels: List<DepLabel>, allMinutes: Boolean): List<Pair<String, String>> =
     labels.mapIndexed { i, l ->
-        if (i < labels.lastIndex) (l.text + ",") to "" else l.text to (if (allMinutes) " " + T("min", "דק׳") else "")
+        if (i < labels.lastIndex) (l.text + T.comma.trim()) to "" else l.text to (if (allMinutes) " " + T("min", "דק׳") else "")
     }
 
 // waited: a trip's own train, listed past its time while it may still stand at the station (Resolved.stillDue).
@@ -567,7 +567,7 @@ internal fun LateTag(late: Int, rtUtc: Long, staticUtc: Long) {
     Row(
         Modifier.panel(K.rBadge)
             .padding(horizontal = 6.dp, vertical = 2.dp)
-            .clearAndSetSemantics { contentDescription = lateLabel(late) + ", " + at },
+            .clearAndSetSemantics { contentDescription = lateLabel(late) + T.comma + at },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1012,7 +1012,7 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
     val deps = ride?.let { leg -> r.cardDepartures(leg, wait, asked = asked, reach = reach) }.orEmpty()
     val (labels, allMinutes) = departLabels(deps, now, own = ride?.tripId ?: 0L)
     val amount = Shown.fareProfile.price(it)
-    val fare = if (amount >= 0) "%s%.2f".format(Locale.US, it.currency.ifBlank { "" }, amount / 100.0) else null
+    val fare = if (amount >= 0) T.price("%s%.2f".format(Locale.US, it.currency.ifBlank { "" }, amount / 100.0)) else null
 
     val platform = cardPlatform(ride, wait, r, labels)
     val lead = labels.firstOrNull()?.dep
@@ -1034,7 +1034,7 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
                 if (lead != null && depMark(lead) != DepMark.NONE) appendInlineContent(MARK, "·")
             }
             labels.forEachIndexed { i, l ->
-                if (i > 0) withStyle(SpanStyle(color = K.dim)) { append(", ") }
+                if (i > 0) withStyle(SpanStyle(color = K.dim)) { append(T.comma) }
                 // The route's own bus underlined, when another listed leaves before it.
                 withStyle(SpanStyle(color = depColour(l.dep), fontWeight = FontWeight.Medium,
                     textDecoration = if (l.own) androidx.compose.ui.text.style.TextDecoration.Underline else null)) {

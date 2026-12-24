@@ -399,10 +399,11 @@ private const val WAY_OVERLAP = 0.3
 private fun sameLine(net: Net, a: Int, b: Int) = net.rShort[a] == net.rShort[b] && net.rType[a] == net.rType[b] &&
     net.rAgency.getOrElse(a) { -1 } == net.rAgency.getOrElse(b) { -1 }
 
-// A line's end as its row shows it, up to any "/": in English by the whole stop's translation first, as the part before
-// "/" seldom has one of its own.
+// A line's end as its row shows it, up to any "/": in another language by the whole stop's translation first, as the
+// part before "/" seldom has one of its own.
 internal fun shownEnd(net: Net, stop: Int): String =
-    net.nameEn.getOrNull(stop)?.takeIf { StopNames.english && it.isNotEmpty() }?.substringBefore('/')?.trim()
+    (StopNames.added?.of(net.name[stop]) ?: net.nameEn.getOrNull(stop)?.takeIf { StopNames.english && it.isNotEmpty() })
+        ?.substringBefore('/')?.trim()
         ?: net.shown(terminusName(net, stop))
 
 internal fun lineKey(net: Net, r: Int) =
@@ -660,7 +661,7 @@ internal fun operatorLabel(name: String): String = when (name) {
 // language orders its words; the pieces follow the layout, start first, whatever language the names are in.
 internal fun lineSpanPieces(a: String, b: String, both: Boolean): List<String> =
     if (a == b) listOf("\u2068$a\u2069")
-    else listOf("\u2068$a\u2069", (if (both) "↔" else T("→", "←")) + "\u00A0\u2068$b\u2069")
+    else listOf("\u2068$a\u2069", (if (both) "↔" else T.arrow) + "\u00A0\u2068$b\u2069")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1293,7 +1294,7 @@ private fun TimetableLineDetail(model: KavModel, net: Net, route: Int, onBack: (
     val list = remember(net) { lineListFor(net) }
     var ways by remember(route) { mutableStateOf(emptyList<Pair<Int, String>>()) }
     // Its buttons' words, made again in a new language, the stop names' included.
-    LaunchedEffect(route, T.said, StopNames.english) {
+    LaunchedEffect(route, T.said, StopNames.said) {
         val ends = list.endpoints.ifEmpty { withContext(Dispatchers.Default) { lineEndpoints(net).also { twinsFor(net, it) } }.also { list.endpoints = it } }
         ways = withContext(Dispatchers.Default) { weekWays(net, route, ends) }
     }
@@ -1372,7 +1373,7 @@ private fun LinePage(
     // Stop names follow their own language setting, so they're made again when it changes, as the page's words are with
     // Kav's language.
     val weekOnly = remember(route, wayVariants) { net.onlyAt(routes, weekStops) }
-    val rows = remember(weekStops, StopNames.english) {
+    val rows = remember(weekStops, StopNames.said) {
         weekStops.mapIndexed { i, s -> PageStop(net.code[s], net.stopName(s), net.cityName(s), s, net.lat[s], net.lon[s], weekOnly?.getOrNull(i) ?: 0) }
     }
     val keys = remember(rows) { uniqueKeys(rows.map { "${it.code}" }) }
@@ -1407,7 +1408,7 @@ private fun LinePage(
     val late = remember(lateness, live.routes, T.said) {
         lateness?.let { lateLine(it, live.routes, lateBand(java.util.Calendar.getInstance(ISRAEL)), java.time.LocalDate.now(ISRAEL.toZoneId())) }
     }
-    val next = remember(route, wayVariants, StopNames.english) {
+    val next = remember(route, wayVariants, StopNames.said) {
         nextStart(net, routes)?.let { (t, at) ->
             val from = net.stopName(net.stStop[net.tripStart[t]])
             val midnight = Schedules.base(Schedules.today())
@@ -1500,7 +1501,7 @@ private fun LinePage(
     }
     Column(Modifier.fillMaxSize().background(K.bg)) {
         // A train has no number: its two ends, as its row in the list names it.
-        fun twoEnds(a: String, b: String) = T("\u2068$a\u2069 → \u2068$b\u2069", "\u2068$a\u2069 ← \u2068$b\u2069")
+        fun twoEnds(a: String, b: String) = "\u2068$a\u2069 ${T.arrow} \u2068$b\u2069"
         val ends = if (number.isNotBlank()) null
             else weekStops.takeIf { it.size >= 2 }?.let { twoEnds(shownEnd(net, it.first()), shownEnd(net, it.last())) }
         // A bus, train or light rail of the line reported, on the form's questions for its kind (ReportFor.train): its
@@ -1524,7 +1525,7 @@ private fun LinePage(
                 ))
             }
         } else null
-        ScreenHeader(ends ?: sababusLabel(number) ?: (T("Line ", "קו ") + number), back = onBack) {
+        ScreenHeader(ends ?: sababusLabel(number) ?: T("Line $number", "קו $number"), back = onBack) {
             // Before the star, once the line's stops are in.
             AnimatedVisibility(report != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
                 KavIconButton(

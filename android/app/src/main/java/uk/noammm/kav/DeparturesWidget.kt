@@ -135,6 +135,7 @@ internal object NextBuses {
         T.lang = Prefs.lang(app)
         Shown.twelveHour = Prefs.twelveHour(app)
         StopNames.english = Prefs.stopNamesEnglish(app)
+        uk.noammm.kav.data.NameFiles.open(app)
         if (fetch) Prefs.loadSources(app)
         val saved = Prefs.savedStops(app)
         val names = Prefs.savedStopNames(app)

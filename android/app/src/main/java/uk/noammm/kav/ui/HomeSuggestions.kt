@@ -369,7 +369,7 @@ internal fun rideType(ride: Transit.Leg, r: Transit.Resolved): Int = r.line(ride
 
 // "33, 40 or 8".
 internal fun orList(items: List<String>) =
-    if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(", ") + T(" or ", " או ") + items.last()
+    if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(T.comma) + T(" or ", " או ") + items.last()
 
 private fun stepSaid(s: RouteStep, r: Transit.Resolved): String = when (s.kind) {
     Transit.LegKind.RIDE -> s.ride?.let { lineDescription(rideType(it, r), orList(rideNumbers(it, r))) }.orEmpty()
@@ -390,7 +390,7 @@ internal fun RouteLine(route: ActiveJourney) {
     val r = route.resolved
     val steps = remember(route.trip) { routeSteps(route.trip) }
     val said = remember(steps, T.said) {
-        T("from ${placeLabel(route.fromLabel)}: ", "${fromPlaceHe(route.fromLabel)}: ") + steps.joinToString(", ") { stepSaid(it, r) }
+        T("from ${placeLabel(route.fromLabel)}: ", "${fromPlaceHe(route.fromLabel)}: ") + steps.joinToString(T.comma) { stepSaid(it, r) }
     }
     val shown = steps
     val middle = textMiddle(K.type.subhead)

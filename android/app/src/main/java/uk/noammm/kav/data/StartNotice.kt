@@ -15,8 +15,8 @@ internal object StartNotice {
         private val en: List<String>,
         private val he: List<String>,
     ) {
-        val title get() = T(en[0], he[0])
-        val text get() = T(en[1], he[1])
+        val title get() = T.own(en[0], he[0])
+        val text get() = T.own(en[1], he[1])
     }
 
     private val FIELDS = listOf("title", "text")

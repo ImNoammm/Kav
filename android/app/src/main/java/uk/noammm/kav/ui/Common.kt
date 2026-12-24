@@ -301,10 +301,10 @@ fun metres(la1: Double, lo1: Double, la2: Double, lo2: Double): Double {
 
 fun distanceLabel(m: Double): String =
     if (m.roundToInt() < 1000) T("${m.roundToInt()} m", "${m.roundToInt()} מ׳")
-    else T("%.1f km", "%.1f ק״מ").format(Locale.US, m / 1000)
+    else T("%.1f km", "%.1f ק״מ").format(T.decimals, m / 1000)
 
-// A size in megabytes, "176 MB", kept left to right inside Hebrew, where it would otherwise read "MB 176", and on one line.
-fun megabytes(mb: Long): String = T.ltr("$mb\u00A0MB")
+// A size in megabytes, "176 MB" or in the added language's own letters, kept left to right inside Hebrew, where it would otherwise read "MB 176", and on one line.
+fun megabytes(mb: Long): String = T("$mb\u00A0MB", "$mb\u00A0MB").let { if (T.words == null) T.ltr(it) else T.iso(it) }
 
 enum class Mode { TRAM, SUBWAY, TRAIN, BUS, FERRY, CABLE, GONDOLA, FUNICULAR, TAXI, OTHER }
 
@@ -866,7 +866,7 @@ private fun DetourStopMark(net: uk.noammm.kav.data.Net?, stop: Int?, added: Bool
 
 internal fun alertWindow(a: RideAlerts.Notice): String? {
     val day = T.dates("d MMM").apply { timeZone = ISRAEL }
-    fun at(t: Long) = java.util.Date(t * 1000).let { day.format(it) + ", " + clockFormat().format(it) }
+    fun at(t: Long) = java.util.Date(t * 1000).let { day.format(it) + T.comma + clockFormat().format(it) }
     return when {
         a.activeFrom > 0 && a.activeTo > 0 -> T("${at(a.activeFrom)} to ${at(a.activeTo)}", "${at(a.activeFrom)} עד ${at(a.activeTo)}")
         a.activeFrom > 0 -> T("From ${at(a.activeFrom)}", "מ-${at(a.activeFrom)}")

@@ -302,15 +302,18 @@ def section(name, body):
 # every stop and town; the rest stay Hebrew. Every town's, every stop's, then the names lines end at (as Kav's server
 # reads them from their long names, server/live.py's ends()) that are no stop's, with theirs: what the app shows instead
 # of the Hebrew when the rider wants English names.
-english = {}
+english, arabic = {}, {}
 try:
     for r in csv.DictReader(openf("translations.txt")):
-        if r["lang"] == "EN" and r["translation"].strip():
-            english[r["trans_id"].strip()] = r["translation"].strip()
+        names = {"EN": english, "AR": arabic}.get(r["lang"])
+        if names is not None and r["translation"].strip():
+            names[r["trans_id"].strip()] = r["translation"].strip()
 except KeyError:
     pass
+def translated(names, he):
+    return names.get(he) or names.get(he.replace("''", '"')) or ""
 def in_english(he):
-    return english.get(he) or english.get(he.replace("''", '"')) or ""
+    return translated(english, he)
 
 def ends(name):
     left, _, right = name.partition("<->")
@@ -369,5 +372,37 @@ if os.environ.get("KAV_MANIFEST"):
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump({"format": "KAV6", "from": DAYS[0].isoformat(), "days": len(DAYS), "sha256": hashlib.sha256(gz).hexdigest(),
                    "size": len(gz)}, f, separators=(",", ":"))
+
+    # The names in Arabic and Russian, files of their own beside the timetable's, so it stays the same for everyone and
+    # only a phone whose rider picked one of them fetches it (data/AddedNames.kt): one name a line, the Hebrew, a tab and
+    # the other. names.json says which there are, and is signed as the manifest is. A name in other letters than its
+    # language's ("-", "0", "#N/A" in the ministry's Arabic) isn't one. Russian has no stops: names_ru.json has the train
+    # stations' by their codes and the towns'.
+    # Nothing that goes wrong here holds the timetable back: names.json comes last, and without it there are no names.
+    try:
+        hebrew = sorted({n for name, *_, ci in stops for n in (name, cities[ci]) if n}
+                        | {e for _, long, _, _ in routes for e in ends(long) if e})
+        russian = {}
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "names_ru.json"), encoding="utf-8") as f:
+                ru = json.load(f)
+            russian = {**ru["towns"], **{name: ru["stations"][str(code)] for name, _, _, code, _ in stops if str(code) in ru["stations"]}}
+        except FileNotFoundError:
+            pass
+        LETTERS = {"ar": "[\u0621-\u064a]", "ru": "[\u0400-\u04ff]"}
+        names = {}
+        for lang, known in (("ar", arabic), ("ru", russian)):
+            pairs = [(he, " ".join(translated(known, he).split())) for he in hebrew]
+            pairs = [(he, n) for he, n in pairs if re.search(LETTERS[lang], n) and not re.search("[\u05d0-\u05ea]", n)]
+            if not pairs: continue
+            body = gzip.compress("".join(f"{he}\t{n}\n" for he, n in pairs).encode(), 9, mtime=0)
+            with open(os.path.join(OUT, f"names-{lang}.gz"), "wb") as f:
+                f.write(body)
+            names[lang] = {"sha256": hashlib.sha256(body).hexdigest(), "size": len(body)}
+            print(f"names in {lang}: {len(pairs):,} of {len(hebrew):,}, {len(body):,} bytes")
+        with open(os.path.join(OUT, "names.json"), "w") as f:
+            json.dump({"format": "KAVNAMES1", "names": names}, f, separators=(",", ":"))
+    except Exception as e:
+        print(f"names not written: {e!r}")
 
 print(f"\nbundle: {raw/1e6:.2f} MB raw   {len(gz)/1e6:.2f} MB gzip -> {path}")

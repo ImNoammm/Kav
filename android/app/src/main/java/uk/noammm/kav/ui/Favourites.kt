@@ -120,7 +120,9 @@ val FavouriteIcons: List<Pair<String, ImageVector>> = listOf(
 fun favouriteIcon(key: String): ImageVector =
     FavouriteIcons.firstOrNull { it.first == key }?.second ?: Icons.Rounded.Place
 
-val Favourite.label: String get() = if (id == Favourite.HOME) T("Home", "בית") else name
+// The mark before the Hebrew shows nothing: it tells this home, the rider's, from the Home tab, which some languages name
+// with another word (ext/Languages.kt).
+val Favourite.label: String get() = if (id == Favourite.HOME) T("Home", "\u200Fבית") else name
 
 // The saved place under the favourite's own name, its address or stop name kept as the detail.
 fun Favourite.named(p: Transit.Place): Transit.Place =

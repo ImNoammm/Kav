@@ -8197,9 +8197,10 @@ DRIVE = re.compile(r"^/live/v1/drive/(%s(?:;%s){0,%d})(/road)?$" % (DRIVE_PAIR, 
 ALERTS = re.compile(r"^/live/v1/alerts/(he|en)$")
 # The app's own timetable for the seven days from today (rebuild.sh builds it each night, tools/export_web_bundle.py
 # KAV_FROM), what it is (manifest.json: its first day, its sha256 and size) and the manifest's signature with the key
-# whose public half the app pins (data/Timetable.kt): a phone takes the file only when both check out.
-BUNDLE_FILE = re.compile(r"^/live/v1/bundle/(manifest\.json|manifest\.json\.sig|il\.kav\.gz)$")
-BUNDLE_TYPES = {"manifest.json": "application/json", "manifest.json.sig": "text/plain", "il.kav.gz": "application/gzip"}
+# whose public half the app pins (data/Timetable.kt): a phone takes the file only when both check out. Beside it, the
+# names in Arabic and Russian (names.json, signed the same way, says which), for phones set to one of them.
+BUNDLE_FILE = re.compile(r"^/live/v1/bundle/((?:manifest|names)\.json(?:\.sig)?|il\.kav\.gz|names-[a-z]{2}\.gz)$")
+BUNDLE_TYPES = {".json": "application/json", ".sig": "text/plain", ".gz": "application/gzip"}
 NUMBER = re.compile(r"^[0-9A-Za-z\u05d0-\u05ea]{1,8}$")
 BUS = re.compile(r"^/live/v1/bus/([0-9]{1,9})$")  # a bus by its plate, the last part of its vehicle id
 # Line and stop links lead browsers to the download page; short trip codes open the saved-trip page.
@@ -9892,7 +9893,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         self.send_response(200)
-        self.send_header("Content-Type", BUNDLE_TYPES[name])
+        self.send_header("Content-Type", BUNDLE_TYPES[os.path.splitext(name)[1]])
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(size))
         if name == "il.kav.gz":

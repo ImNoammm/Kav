@@ -94,7 +94,7 @@ All under `/live/v1/`, all `GET` unless said, all JSON.
 | `drive/...` | How long drives take, up to 50 at once: see [drive](#drive) |
 | `busy/<route>,<route>,...` | How busy those routes usually are at each hour of the week, from Rav-Kav taps, up to 16 at once |
 | `from/...` | The best route on from each of several places: see [From several places](#from-several-places) |
-| `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz` | The week's timetable the app downloads |
+| `bundle/manifest.json`, `bundle/manifest.json.sig`, `bundle/il.kav.gz`, `bundle/names...` | The week's timetable the app downloads, and names in Arabic and Russian: see [bundle](#bundle) |
 | `alerts/he`, `alerts/en` | Israel's line alerts with every notice, in Hebrew or English: see [alerts](#alerts) |
 | `translate` (`POST`) | Notices the phone got from Google, in English: see [translate](#translate) |
 | `auth/login`, `auth/logout` (`POST`) | Signing a phone in and out, on a server with accounts |
@@ -224,6 +224,11 @@ The app's timetable for the seven days from today, which phones take in place of
 `manifest.json` is `{"format": "KAV6", "from": "<first day>", "days": 7, "sha256": "<of il.kav.gz>", "size": <bytes>}`.
 `manifest.json.sig` is its ECDSA P-256 SHA-256 signature, base64, made with the server's own key (its public half is
 `bundleKey` in `status`). `il.kav.gz` has the manifest's sha256 as its ETag, and answers 304 to a phone that has it.
+
+Beside it are the names of stops, stations, towns and lines' ends in Arabic (the ministry's) and Russian (train stations
+and towns only), which only a phone set to one of them fetches: `names-ar.gz` and `names-ru.gz`, one name a line, the
+Hebrew, a tab and the other. `names.json` is `{"format": "KAVNAMES1", "names": {"ar": {"sha256": "...", "size": <bytes>}}}`,
+and `names.json.sig` its signature, made as the manifest's is. A server built before them answers 404.
 
 ### alerts
 

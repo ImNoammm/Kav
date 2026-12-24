@@ -31,11 +31,11 @@ internal object WhatsNew {
         return AutoUpdate.Notice(last?.name.orEmpty(), current.name, "Kav ${current.name}", text, 0L)
     }
 
-    // The bundled notes in the language Kav is shown in, only when they're this version's.
+    // The bundled notes in Kav's own language, English or Hebrew, only when they're this version's.
     fun bundled(json: String, version: String): String? = runCatching {
         val o = JSONObject(json)
         if (o.optString("version") != version) return null
-        T(o.optString("en"), o.optString("he").ifBlank { o.optString("en") })
+        T.own(o.optString("en"), o.optString("he").ifBlank { o.optString("en") })
     }.getOrNull()?.takeIf { it.isNotBlank() }
 
     private fun file(ctx: Context) = File(ctx.filesDir, "last-run")

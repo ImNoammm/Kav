@@ -61,6 +61,7 @@ import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.MapFile
 import uk.noammm.kav.data.MapPack
+import uk.noammm.kav.data.NameLanguage
 import uk.noammm.kav.data.PlanSettings
 import uk.noammm.kav.data.Schedules
 import uk.noammm.kav.data.Source
@@ -606,13 +607,13 @@ internal fun MapChoices() {
             MapFile.Type.BRIGHT to T("Light", "בהירה"),
             MapFile.Type.DARK to T("Dark gray", "אפורה כהה"),
             MapFile.Type.FIORD to T("Dark blue", "כחולה כהה"),
-        )) row { MapTypeChoice(mapName(t), look, MapFile.type == t) { pick(t) } }
+        )) row { RadioRow(mapName(t), look, MapFile.type == t) { pick(t) } }
     }
     ProviderRows(open(MapFile.Type.GOVMAP)) {
         for ((t, look) in listOf(
             MapFile.Type.GOVMAP to T("Survey of Israel streets, names in Hebrew", "רחובות המרכז למיפוי ישראל, שמות בעברית"),
             MapFile.Type.GOVMAP_PHOTO to T("Survey of Israel aerial photos, 2025", "תצלומי אוויר של המרכז למיפוי ישראל, 2025"),
-        )) row { MapTypeChoice(mapName(t), look, MapFile.type == t) { pick(t) } }
+        )) row { RadioRow(mapName(t), look, MapFile.type == t) { pick(t) } }
     }
     MapDownload()
 }
@@ -786,13 +787,13 @@ private fun MapDownload() {
     }
 }
 
-// One map, picked with a radio button; tapping the whole row picks it.
+// One of a list's choices, picked with a radio button; tapping the whole row picks it.
 @Composable
-private fun MapTypeChoice(title: String, detail: String, selected: Boolean, onSelect: () -> Unit) {
+private fun RadioRow(title: String, detail: String?, selected: Boolean, onSelect: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .padding(horizontal = K.gap4, vertical = K.gap3),
+            .heightIn(min = 52.dp).padding(horizontal = K.gap4, vertical = K.gap3),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
@@ -802,7 +803,7 @@ private fun MapTypeChoice(title: String, detail: String, selected: Boolean, onSe
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 16.sp, color = K.text)
-            Text(detail, style = K.type.subhead, color = K.dim)
+            detail?.let { Text(it, style = K.type.subhead, color = K.dim) }
         }
     }
 }
@@ -1256,8 +1257,8 @@ internal fun LiveSource() {
         when {
             c == null -> K.textTertiary to ""
             answers?.live == true -> K.realtime to T(
-                "Connected · ${"%,d".format(answers.vehicles)} buses live",
-                "מחובר · ${"%,d".format(answers.vehicles)} אוטובוסים בזמן אמת",
+                "Connected · ${"%,d".format(java.util.Locale.US, answers.vehicles)} buses live",
+                "מחובר · ${"%,d".format(java.util.Locale.US, answers.vehicles)} אוטובוסים בזמן אמת",
             )
             answers != null -> K.problem to T("Connected, but no live buses yet", "מחובר, אבל עוד אין אוטובוסים בזמן אמת")
             else -> K.problem to T("Not reachable. Tap for details", "לא זמין. הקישו לפרטים")
@@ -1362,7 +1363,7 @@ private fun kavStill(): String {
         KavLive.source, KavPlan.source, if (KavPlan.everyPlanner) KavPlan.tabs() else emptyList(), TripShare.server, KavLive.ownServer,
     )
     if (parts.isEmpty()) return T("Nothing goes to Kav's server.", "שום דבר לא נשלח לשרת של Kav.")
-    return T("Still from Kav's server: ", "עדיין מהשרת של Kav: ") + parts.joinToString(", ") {
+    return T("Still from Kav's server: ", "עדיין מהשרת של Kav: ") + parts.joinToString(T.comma) {
         when (it) {
             Sources.Part.LIVE -> T("live locations", "מיקומים בזמן אמת")
             Sources.Part.TRIPS -> T("trip planning", "תכנון מסלולים")
@@ -1702,7 +1703,7 @@ private fun CheckLines(c: KavLive.Check) {
         ))
         KavLive.Check.NotKav -> listOf(false to T("Something answers there, but not Kav's server.", "משהו עונה שם, אבל לא השרת של Kav."))
         is KavLive.Check.Answers -> listOfNotNull(
-            if (c.live) true to T("Live buses: ${"%,d".format(c.vehicles)} reporting now", "אוטובוסים בזמן אמת: ${"%,d".format(c.vehicles)} מדווחים עכשיו")
+            if (c.live) true to T("Live buses: ${"%,d".format(java.util.Locale.US, c.vehicles)} reporting now", "אוטובוסים בזמן אמת: ${"%,d".format(java.util.Locale.US, c.vehicles)} מדווחים עכשיו")
             else false to T(
                 "No live buses yet: the Ministry of Transport isn't answering it. Check MOT_KEY.",
                 "עוד אין אוטובוסים בזמן אמת: משרד התחבורה לא עונה לו. בדקו את MOT_KEY.",
@@ -1955,13 +1956,17 @@ private fun providersToKav(ctx: android.content.Context, scope: kotlinx.coroutin
 // Language and time's summary: Kav's language, the names' languages, the clock.
 @Composable
 private fun languageSummary(): String {
-    fun inLang(he: Boolean) = if (he) T("in Hebrew", "בעברית") else T("in English", "באנגלית")
-    val stops = !StopNames.english
-    val map = MapFile.labels == Lang.HE
+    fun inLang(english: Boolean, added: NameLanguage?) = when (added) {
+        NameLanguage.ARABIC -> T("in Arabic", "בערבית")
+        NameLanguage.RUSSIAN -> T("in Russian", "ברוסית")
+        null -> if (english) T("in English", "באנגלית") else T("in Hebrew", "בעברית")
+    }
+    val stops = inLang(StopNames.english, StopNames.wanted)
+    val map = inLang(MapFile.labels == Lang.EN, MapFile.labelsAdded)
     return listOf(
         T.name,
-        if (stops == map) T("stops and map ", "תחנות ומפה ") + inLang(stops)
-        else T("stops ", "תחנות ") + inLang(stops) + " · " + T("map ", "מפה ") + inLang(map),
+        if (stops == map) T("stops and map $stops", "תחנות ומפה $stops")
+        else T("stops $stops", "תחנות $stops") + " · " + T("map $map", "מפה $map"),
         if (Shown.twelveHour) T("12-hour clock", "שעון 12 שעות") else T("24-hour clock", "שעון 24 שעות"),
     ).joinToString(" · ")
 }
@@ -1972,24 +1977,29 @@ private fun languageSummary(): String {
 @Composable
 internal fun LanguageAndTime(ctx: android.content.Context, setup: Boolean = false) {
     // The language being switched to counts as Kav's at once, so a tap on it never shows the three apart on the way.
-    // With an added one, stop names and the map's are the rider's own choice, and only names that differ are Custom.
-    val preset = if (T.nextWords != null) T.lang.takeIf { StopNames.english == (MapFile.labels == Lang.EN) }
-        else Presets.language(T.wanted ?: T.lang, StopNames.english, MapFile.labels)
+    // With one a rider installed, stop names and the map's are the rider's own choice, and only names that differ are
+    // Custom.
+    val words = T.nextWords?.of
+    val names = namesOf(words)
+    val preset = when {
+        StopNames.wanted != names || MapFile.labelsAdded != names -> null
+        names != null -> T.lang
+        words != null -> T.lang.takeIf { StopNames.english == (MapFile.labels == Lang.EN) }
+        else -> Presets.language(T.wanted ?: T.lang, StopNames.english, MapFile.labels)
+    }
     var picked by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val custom = Presets.custom(picked, preset != null)
     val langs = languageChoices()
     if (!setup) Sub(T("Language", "שפה"))
-    KavSegmented(
+    LanguagePick(
         langs.map { it.label } + T("Custom", "מותאם אישית"),
         selected = if (custom) langs.size else langs.indexOfFirst { it.chosen },
         onSelect = { i ->
             picked = i == langs.size
             langs.getOrNull(i)?.let { c ->
                 chooseLanguage(ctx, c)
-                c.own?.let { l ->
-                    StopNames.english = l == Lang.EN; Prefs.setStopNamesEnglish(ctx, l == Lang.EN)
-                    MapFile.labels = l; Prefs.setMapLabels(ctx, l)
-                }
+                val with = namesOf(c.added)
+                if (c.own != null || with != null) { nameStopsIn(ctx, c.own, with); nameMapIn(ctx, c.own, with) }
             }
         },
     )
@@ -2101,7 +2111,7 @@ internal fun toggleInk(on: Boolean): Color =
 @Composable
 internal fun ToggleRow(
     title: String, on: Boolean, glyph: @Composable () -> Unit, subtitle: String? = null,
-    subtitleMaxLines: Int = 1, subtitleColor: Color? = null, info: String? = null, titleMaxLines: Int = 1,
+    subtitleMaxLines: Int = 1, subtitleColor: Color? = null, info: String? = null, titleMaxLines: Int = 2,
     onChange: (Boolean) -> Unit,
 ) = ListRow(
     title, subtitle = subtitle, info = info,
@@ -2181,7 +2191,14 @@ private fun SeenChoice(model: KavModel, onChoose: () -> Unit) {
 @Composable
 private fun LanguageRow(ctx: android.content.Context) {
     val langs = languageChoices()
-    KavSegmented(langs.map { it.label }, selected = langs.indexOfFirst { it.chosen }, onSelect = { i -> chooseLanguage(ctx, langs[i]) })
+    LanguagePick(langs.map { it.label }, selected = langs.indexOfFirst { it.chosen }, onSelect = { i -> chooseLanguage(ctx, langs[i]) })
+}
+
+// Languages side by side while they fit at full size, up to four; more get a row each.
+@Composable
+private fun LanguagePick(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    if (labels.size <= 4) KavSegmented(labels, selected, onSelect)
+    else ListGroup { labels.forEachIndexed { i, label -> row { RadioRow(label, null, i == selected) { onSelect(i) } } } }
 }
 
 // The language of stops', stations', towns' and lines' ends' names, apart from Kav's own, and nothing else: as the
@@ -2190,10 +2207,36 @@ private fun LanguageRow(ctx: android.content.Context) {
 internal fun StopNamesRow(ctx: android.content.Context) {
     SectionHeader(T("Stop names", "שמות תחנות"))
     val langs = Presets.languagesFrom(T.lang)
+    NamesIn(langs, if (StopNames.english) Lang.EN else Lang.HE, StopNames.wanted) { own, added -> nameStopsIn(ctx, own, added) }
+}
+
+// Hebrew and English, then the languages only names can be in, one of them picked.
+@Composable
+private fun NamesIn(langs: List<Lang>, own: Lang, added: NameLanguage?, pick: (Lang?, NameLanguage?) -> Unit) {
     KavSegmented(
-        langs.map { it.label }, selected = langs.indexOf(if (StopNames.english) Lang.EN else Lang.HE),
-        onSelect = { i -> val en = langs[i] == Lang.EN; StopNames.english = en; Prefs.setStopNamesEnglish(ctx, en) },
+        langs.map { it.label } + NameLanguage.entries.map { it.label },
+        selected = if (added != null) langs.size + added.ordinal else langs.indexOf(own),
+        onSelect = { i -> pick(langs.getOrNull(i), NameLanguage.entries.getOrNull(i - langs.size)) },
     )
+}
+
+// The names that come with a language chosen for Kav: with its own Arabic and Russian. One a rider installed has none.
+private fun namesOf(l: uk.noammm.kav.ext.Screens.Language?): NameLanguage? =
+    NameLanguage.of(l?.takeIf(uk.noammm.kav.ext.Languages::isBuiltIn)?.code)
+
+// Stop names in Hebrew or English (own), or in an added language, whose missing names stay in the one of those two they
+// were in (own null). The map's names, the same way.
+internal fun nameStopsIn(ctx: android.content.Context, own: Lang?, added: NameLanguage?) {
+    own?.let { StopNames.english = it == Lang.EN; Prefs.setStopNamesEnglish(ctx, it == Lang.EN) }
+    StopNames.wanted = added
+    Prefs.setStopNamesAdded(ctx, added)
+    if (added == null) StopNames.added = null else uk.noammm.kav.data.NameFiles.want(ctx)
+}
+
+internal fun nameMapIn(ctx: android.content.Context, own: Lang?, added: NameLanguage?) {
+    own?.let { MapFile.labels = it; Prefs.setMapLabels(ctx, it) }
+    MapFile.labelsAdded = added
+    Prefs.setMapLabelsAdded(ctx, added)
 }
 
 // The search picked, by name, for what Settings says it sees.
@@ -2204,10 +2247,7 @@ internal fun searchName() = if (uk.noammm.kav.data.Search.provider == uk.noammm.
 internal fun MapLabelsRow(ctx: android.content.Context) {
     // In the order Kav's languages are listed in.
     val langs = Presets.languagesFrom(T.lang)
-    KavSegmented(
-        langs.map { it.label }, selected = langs.indexOf(MapFile.labels),
-        onSelect = { i -> val l = langs[i]; MapFile.labels = l; Prefs.setMapLabels(ctx, l) },
-    )
+    NamesIn(langs, MapFile.labels, MapFile.labelsAdded) { own, added -> nameMapIn(ctx, own, added) }
 }
 
 @Composable

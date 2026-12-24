@@ -47,7 +47,7 @@ internal object PayEntry {
     fun chosen(ctx: Context): Boolean = uk.noammm.kav.ext.Actions.held("pay") || Prefs.ravPass(ctx)
 
     // In the rider's language in Kav, for what Kav posts while none of its screens is open.
-    fun t(ctx: Context, en: String, he: String) = uk.noammm.kav.ui.T.words?.say(en) ?: if (Prefs.lang(ctx) == Lang.HE) he else en
+    fun t(ctx: Context, en: String, he: String) = uk.noammm.kav.ui.T.words?.say(en, he) ?: if (Prefs.lang(ctx) == Lang.HE) he else en
 
     // The chosen payment app's name in the rider's language.
     fun appName(ctx: Context): String {

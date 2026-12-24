@@ -12,6 +12,8 @@ class KavApp : Application() {
         uk.noammm.kav.ui.PayApp.refresh(this)
         // Their language and clock too: started for one of them alone, Kav would name the ticket in English and in 24 hours.
         uk.noammm.kav.ui.T.lang = Prefs.lang(this)
+        uk.noammm.kav.ext.Languages.assets = assets
+        uk.noammm.kav.ui.T.words = Prefs.addedLanguage(this)?.let(uk.noammm.kav.ext.Languages::load)
         uk.noammm.kav.ui.Shown.twelveHour = Prefs.twelveHour(this)
         // Debug builds only: a test block list's address and key first, as ExtApp.start makes the hub at once (since the
         // Home body, ExtShown) and the hub keeps the key it was made with (src/debug, Fixtures.kt).

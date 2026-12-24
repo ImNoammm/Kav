@@ -13,6 +13,14 @@ import java.util.zip.GZIPInputStream
 // name is shown.
 object StopNames {
     var english by mutableStateOf(false)
+
+    // An added language picked for them (Arabic, Russian), and its names over those: null with none picked, or while they
+    // aren't on the phone yet.
+    var wanted by mutableStateOf<NameLanguage?>(null)
+    var added by mutableStateOf<AddedNames?>(null)
+
+    // What names are in now, for a key of what's made from them.
+    val said: Any get() = added ?: english
 }
 
 // A name as shown, for a name from the timetable, Kav's server or a stop Kav keeps.
@@ -78,16 +86,23 @@ class Net private constructor() {
     fun cityOf(s: Int): String = city.getOrElse(cityOf[s]) { "" }
 
     // A stop's and its town's names as shown (StopNames).
-    fun stopName(s: Int): String = name[s].let { if (StopNames.english) nameEn.getOrNull(s)?.ifEmpty { null } ?: it else it }
+    fun stopName(s: Int): String = StopNames.added?.of(name[s]) ?: name[s].let { if (StopNames.english) nameEn.getOrNull(s)?.ifEmpty { null } ?: it else it }
     fun cityName(s: Int): String =
-        cityOf(s).let { if (StopNames.english) cityEn.getOrNull(cityOf[s])?.ifEmpty { null } ?: it else it }
+        StopNames.added?.of(cityOf(s)) ?: cityOf(s).let { if (StopNames.english) cityEn.getOrNull(cityOf[s])?.ifEmpty { null } ?: it else it }
 
     // Any name the timetable has, a stop's, a town's or a line's end, as shown: the ministry's Hebrew (Kav's server, a
     // stop Kav kept) in English, or an English one, when Kav is in English, back in Hebrew. Others stay as they are.
-    fun shown(name: String, inEnglish: Boolean = StopNames.english): String = when {
-        name.isEmpty() -> name
-        inEnglish -> english[name.trim()] ?: name
-        else -> hebrew[name.trim()] ?: name
+    // inEnglish: in English or Hebrew whatever Kav shows, for what's in those two only (a shared trip's page).
+    fun shown(name: String, inEnglish: Boolean? = null): String {
+        val key = name.trim()
+        if (key.isEmpty()) return name
+        val added = StopNames.added
+        val back = added?.hebrewOf(key)
+        if (added != null && inEnglish == null) {
+            if (back != null) return name
+            (added.of(key) ?: hebrew[key]?.let(added::of))?.let { return it }
+        }
+        return (if (inEnglish ?: StopNames.english) english[back ?: key] else hebrew[back ?: key]) ?: back ?: name
     }
 
     private val english: Map<String, String> by lazy {

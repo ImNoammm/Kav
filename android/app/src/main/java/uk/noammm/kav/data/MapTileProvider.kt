@@ -25,13 +25,13 @@ sealed class MapTileProvider(val pack: MapPack) {
     abstract fun online(): Boolean
 
     // The style for MapLibre.
-    abstract fun style(ctx: Context, look: Look, labels: Lang): JSONObject
+    abstract fun style(ctx: Context, look: Look, labels: MapNames): JSONObject
 
     protected fun asset(ctx: Context, name: String) = ctx.assets.open(name).reader().use { it.readText() }
 
     // Kav's own map (Protomaps' build of OpenStreetMap), from the file on the phone or, until it's there, read from
     // where it's kept as it's looked at (MapPacks.tiles).
-    protected fun protomaps(ctx: Context, name: String, labels: Lang): JSONObject {
+    protected fun protomaps(ctx: Context, name: String, labels: MapNames): JSONObject {
         val style = JSONObject(asset(ctx, name).replace("__MAP__", MapPacks.tiles(ctx.applicationContext.filesDir)))
         if (!MapFile.buildings3d) withoutBuildings(style) else buildingsFrom(style, ctx.resources.displayMetrics.density)
         MapLabels.rewrite(style, MapLabels.Schema.PROTOMAPS, labels)
@@ -44,7 +44,7 @@ sealed class MapTileProvider(val pack: MapPack) {
         override val creditStays = false
         override fun online() = pack.state !is MapPack.State.Ready
         // OLED draws the map like a battery saver: black ground, grey roads, no buildings or land colours.
-        override fun style(ctx: Context, look: Look, labels: Lang) = protomaps(ctx, when (look) {
+        override fun style(ctx: Context, look: Look, labels: MapNames) = protomaps(ctx, when (look) {
             Look.LIGHT -> "map/style-light.json"
             Look.OLED -> "map/style-oled.json"
             else -> "map/style.json"
@@ -57,7 +57,7 @@ sealed class MapTileProvider(val pack: MapPack) {
         override val credit = "Esri, Vantor, Earthstar Geographics · Protomaps · © OpenStreetMap"
         override val creditStays = true
         override fun online() = true
-        override fun style(ctx: Context, look: Look, labels: Lang) =
+        override fun style(ctx: Context, look: Look, labels: MapNames) =
             MapFile.satellite(protomaps(ctx, "map/style.json", labels))
     }
 
@@ -66,7 +66,7 @@ sealed class MapTileProvider(val pack: MapPack) {
         override val creditStays = true
         override fun online() = pack.state !is MapPack.State.Ready
 
-        override fun style(ctx: Context, look: Look, labels: Lang): JSONObject {
+        override fun style(ctx: Context, look: Look, labels: MapNames): JSONObject {
             val style = JSONObject(asset(ctx, "map/openfreemap/$name.json"))
             val files = ctx.applicationContext.filesDir
             if (pack.onPhone(files)) {
@@ -93,7 +93,7 @@ class GovMap(private val layers: List<Layer>, override val lightGround: Boolean)
     override val creditStays = true
     override fun online() = true
 
-    override fun style(ctx: Context, look: Look, labels: Lang): JSONObject {
+    override fun style(ctx: Context, look: Look, labels: MapNames): JSONObject {
         val sources = JSONObject()
         val drawn = JSONArray().put(JSONObject().put("id", "background").put("type", "background")
             .put("paint", JSONObject().put("background-color", if (lightGround) "#f2efe9" else "#000000")))
@@ -114,27 +114,36 @@ class GovMap(private val layers: List<Layer>, override val lightGround: Boolean)
     }
 }
 
+// The languages the map's names are looked for in: an added one first, when there is one, then Hebrew or English.
+data class MapNames(val own: Lang, val added: NameLanguage? = null)
+
 // The map's own names in the language chosen for them, apart from Kav's (Settings, Language and time). Only labels that
 // show a name change: house numbers, road numbers and the like keep what they show.
 object MapLabels {
     enum class Schema { PROTOMAPS, OPENMAPTILES }
 
-    fun rewrite(style: JSONObject, schema: Schema, labels: Lang): JSONObject {
+    fun rewrite(style: JSONObject, schema: Schema, labels: MapNames): JSONObject {
         val name = names(schema, labels) ?: return style
         val layers = style.getJSONArray("layers")
         for (i in 0 until layers.length()) {
             val layout = layers.getJSONObject(i).optJSONObject("layout") ?: continue
-            if (namesIn(layout.opt("text-field"))) layout.put("text-field", JSONArray(name.toString()))
+            if (!namesIn(layout.opt("text-field"))) continue
+            layout.put("text-field", JSONArray(name.toString()))
+            // The italic font of Kav's own map has no Arabic letters.
+            if (labels.added == NameLanguage.ARABIC && layout.optJSONArray("text-font")?.optString(0) == "NotoItalic")
+                layout.put("text-font", JSONArray().put("NotoRegular"))
         }
         return style
     }
 
     // Hebrew on Kav's own map is its names as the map has them (Hebrew in Israel, each place's own beyond), as it was
     // before the choice came.
-    internal fun names(schema: Schema, labels: Lang): JSONArray? {
-        val keys = when (schema) {
-            Schema.PROTOMAPS -> if (labels == Lang.HE) return null else listOf("name:en", "name")
-            Schema.OPENMAPTILES -> if (labels == Lang.HE) listOf("name:he", "name") else listOf("name:en", "name:latin", "name")
+    internal fun names(schema: Schema, labels: MapNames): JSONArray? {
+        if (labels.added == null && schema == Schema.PROTOMAPS && labels.own == Lang.HE) return null
+        val keys = listOfNotNull(labels.added?.let { "name:${it.code}" }) + when {
+            schema == Schema.PROTOMAPS -> if (labels.own == Lang.HE) listOf("name") else listOf("name:en", "name")
+            labels.own == Lang.HE -> listOf("name:he", "name")
+            else -> listOf("name:en", "name:latin", "name")
         }
         return JSONArray().put("coalesce").apply { for (k in keys) put(JSONArray().put("get").put(k)) }
     }

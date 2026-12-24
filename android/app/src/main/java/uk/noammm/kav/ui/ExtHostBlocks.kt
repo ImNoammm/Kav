@@ -70,7 +70,7 @@ internal fun StopBlock(model: KavModel, code: Int) {
     val s = net?.let { stopIndex(it, code) }
     val row: @Composable () -> Unit = {
             ListRow(
-                s?.let { net.stopName(it) } ?: T("Stop ", "תחנה ") + T.ltr(code.toString()),
+                s?.let { net.stopName(it) } ?: T("Stop ${T.ltr(code.toString())}", "תחנה ${T.ltr(code.toString())}"),
                 subtitle = s?.let { net.cityName(it) }?.ifEmpty { null },
                 leading = { Icon(Icons.Rounded.Place, null, tint = K.textSecondary, modifier = Modifier.size(22.dp)) },
                 onClick = s?.let { i -> { ExtPageNav.close(model); model.openStation(i) } },
