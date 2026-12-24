@@ -881,9 +881,10 @@ private fun SafeModeCard(hub: Hub, onRestart: () -> Unit) {
 }
 
 // A page's header card: the centred header with even room round it, then its Details row under a hairline, full width.
+// On a page with screenshots Details is a card of its own under them, and the header's has no rows.
 // banner: a source's picture behind the header; what's wrong with it (flags) then stands under the picture, not on it.
 @Composable
-private fun HeaderCard(top: @Composable ColumnScope.() -> Unit, banner: ExtPicture? = null, flags: (@Composable ColumnScope.() -> Unit)? = null, rows: @Composable ColumnScope.() -> Unit) {
+private fun HeaderCard(top: @Composable ColumnScope.() -> Unit, banner: ExtPicture? = null, flags: (@Composable ColumnScope.() -> Unit)? = null, rows: (@Composable ColumnScope.() -> Unit)?) {
     Column(Modifier.fillMaxWidth().panel(K.rCard)) {
         Box {
             banner?.let { SourceBanner(it) }
@@ -893,7 +894,7 @@ private fun HeaderCard(top: @Composable ColumnScope.() -> Unit, banner: ExtPictu
             }
         }
         if (banner != null && flags != null) Column(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap4), content = flags)
-        rows()
+        rows?.invoke(this)
     }
 }
 
@@ -907,21 +908,26 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
     val banner = remember(s) { hub.picture(s, s.banner)?.let { ExtPicture(it) } }
     val shots = remember(s) { s.screenshots.mapNotNull { hub.picture(s, it) }.map { ExtPicture(it) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
+        // Its address and release, folded away; one from a file has neither.
+        val facts = listOfNotNull(
+            (T("Address", "כתובת") to T.ltr(s.address)).takeIf { s.kind == Hub.Kind.GITHUB },
+            (T("Release", "גרסה") to T.ltr(s.tag)).takeIf { s.tag.isNotEmpty() },
+            (T("Last updated", "עודכן לאחרונה") to date(s.updatedAt)).takeIf { s.updatedAt > 0 },
+        )
+        val details: (@Composable ColumnScope.() -> Unit)? = if (facts.isEmpty()) null else ({
+            Details(line = shots.isEmpty()) { for ((label, value) in facts) DetailFact(label, value) }
+        })
         HeaderCard({
             CentredHeader({ SourceAvatar(imageOf(hub, s.key), s.name, 72.dp, kav = ExtApp.kavMade(s.key)) }, s.name, sourceStatus(hub, s).first, kav = ExtApp.kavMade(s.key),
                 onPicture = banner != null)
         }, banner, if (hub.blocked(s) == null && s.error.isEmpty()) null else ({
             hub.blocked(s)?.let { FlagLine(T("Blocked: ", "חסום: ") + reasonWords(it.reason), Modifier.padding(top = K.gap4), tint = K.critical) }
             if (s.error.isNotEmpty()) FlagLine(T("Last check: ", "הבדיקה האחרונה: ") + engineWords(s.error), Modifier.padding(top = K.gap4))
-        })) {
-            // Its address and release, folded away.
-            Details {
-                if (s.kind == Hub.Kind.GITHUB) DetailFact(T("Address", "כתובת"), T.ltr(s.address))
-                s.tag.takeIf { it.isNotEmpty() }?.let { DetailFact(T("Release", "גרסה"), T.ltr(it)) }
-                s.updatedAt.takeIf { it > 0 }?.let { DetailFact(T("Last updated", "עודכן לאחרונה"), date(it)) }
-            }
+        }), rows = details.takeIf { shots.isEmpty() })
+        if (shots.isNotEmpty()) {
+            Screenshots(shots)
+            if (details != null) Column(Modifier.fillMaxWidth().panel(K.rCard), content = details)
         }
-        if (shots.isNotEmpty()) Screenshots(shots)
         // What the rider came for: its extensions, then its themes and languages.
         val all = hub.extensions(s)
         if (all.any { !it.manifest.isTheme && !it.manifest.isLanguage } || all.isEmpty()) {
@@ -998,6 +1004,15 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
     val adds = addsRows(i)
     val screens = extScreenRows(hub, i)
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
+        val shots = remember(i.sha256) { hub.registry.screenshots(i.identity).map { ExtPicture(it) } }
+        // The technical part, folded away: what its manifest says it can do, its files.
+        val details: @Composable ColumnScope.() -> Unit = {
+            Details(line = shots.isEmpty()) {
+                CanDo(ExtUses.of(m))
+                DetailFact(T("Installed", "הותקן"), date(i.installedAt))
+                KeyFact(T("Files, SHA-256", "הקבצים, SHA-256"), i.sha256)
+            }
+        }
         HeaderCard({
             CentredHeader({ ExtTile(hub.registry.iconFile(i.identity), if (m.isTheme) listOf(uk.noammm.kav.ext.Looks.CAPABILITY) else if (m.isLanguage) listOf(Languages.KIND) else m.contributions.map { it.capability } + m.adds, 72.dp) }, i.displayName, fromWords(hub, i).ifEmpty { null },
                 kav = ExtApp.kavMade(i.source), version = m.version)
@@ -1008,14 +1023,7 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
             // A theme is mostly a look, and a language its words: one that also brings code says so up front, as it can do anything an extension can.
             if ((m.isTheme || m.isLanguage) && uk.noammm.kav.ext.Native.declares(m)) FlagLine(T("Runs its own code, with full access", "מריצה קוד משלה, עם גישה מלאה"), Modifier.padding(top = K.gap2))
             if (i.problem.isNotEmpty() && i.problem != NativeGuard.CRASHED) FlagLine(engineWords(i.problem).replaceFirstChar { it.uppercase() }, Modifier.padding(top = K.gap2))
-        }) {
-            // The technical part, folded away: what its manifest says it can do, its files.
-            Details {
-                CanDo(ExtUses.of(m))
-                DetailFact(T("Installed", "הותקן"), date(i.installedAt))
-                KeyFact(T("Files, SHA-256", "הקבצים, SHA-256"), i.sha256)
-            }
-        }
+        }, rows = details.takeIf { shots.isEmpty() })
         // Its switch, right under the header, so an extension that's off says so and turns on here. Not for one that
         // can't run whatever the switch says (blocked, or something wrong with it, which the header names).
         if (hub.blocked(i) == null && i.problem.isEmpty()) {
@@ -1025,8 +1033,10 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
             else if (m.isLanguage) PowerCard(i.enabled, T("Use this language", "שימוש בשפה הזו"), Icons.Rounded.Language) { applyLanguage(ctx, hub, if (it) i.identity else null) }
             else PowerCard(i.enabled) { switchOn(ctx, hub, i.identity, it) }
         }
-        val shots = remember(i.sha256) { hub.registry.screenshots(i.identity).map { ExtPicture(it) } }
-        if (shots.isNotEmpty()) Screenshots(shots, Modifier.padding(top = K.gap3))
+        if (shots.isNotEmpty()) {
+            Screenshots(shots, Modifier.padding(top = K.gap3))
+            Column(Modifier.fillMaxWidth().padding(top = K.gap3).panel(K.rCard), content = details)
+        }
         // Kav turned it off itself, after its code made Kav close twice (NativeGuard): said here, with the way back.
         if (i.problem == NativeGuard.CRASHED) Box(Modifier.padding(top = K.gap3)) {
             Notice(Icons.Rounded.PauseCircle, T("Turned off by Kav", "‏Kav כיבתה את התוסף"),

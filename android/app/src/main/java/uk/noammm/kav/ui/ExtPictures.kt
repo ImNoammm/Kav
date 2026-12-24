@@ -27,13 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -79,18 +75,12 @@ private fun Picture(p: ExtPicture, px: Int, modifier: Modifier, said: String?, f
     }
 }
 
-// Behind a header's picture and name, over all of their part of the card, with a shadow in the middle for them to read on:
-// white on it is told from a white picture too. The picture shows at the sides.
+// Behind a header's picture and name, over all of their part of the card, a little darker, and more so toward the
+// name, so that white reads there on any picture (4.6 to 1 on a white one).
 @Composable
 internal fun BoxScope.SourceBanner(p: ExtPicture) {
-    val px = with(LocalDensity.current) { 240.dp.roundToPx() }
-    Picture(p, px, Modifier.matchParentSize(), null)
-    Spacer(Modifier.matchParentSize().drawBehind {
-        scale(size.width / size.height, 1f) {
-            drawRect(Brush.radialGradient(0f to Color.Black.copy(alpha = .72f), .6f to Color.Black.copy(alpha = .62f), 1f to Color.Black.copy(alpha = .15f),
-                center = center, radius = size.height * .62f), topLeft = Offset(-size.width, 0f), size = Size(size.width * 3, size.height))
-        }
-    })
+    Picture(p, with(LocalDensity.current) { 240.dp.roundToPx() }, Modifier.matchParentSize(), null)
+    Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .3f), .6f to Color.Black.copy(alpha = .56f))))
 }
 
 // Side by side at one height, running on to the edges of the screen (edge: the page's own side margin).

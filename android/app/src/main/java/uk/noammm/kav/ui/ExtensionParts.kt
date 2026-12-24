@@ -217,7 +217,7 @@ internal fun ExtTile(file: File?, capabilities: List<String>, size: Dp, modifier
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun CentredHeader(avatar: @Composable () -> Unit, title: String, subtitle: String?, kav: Boolean? = null, version: String? = null, onPicture: Boolean = false) {
-    // On a banner's dark shadow (SourceBanner) in every look.
+    // White on a banner, dark in every look (SourceBanner).
     val ink = if (onPicture) Color.White else K.type.title.color
     val line = if (onPicture) Color.White else K.type.subhead.color
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -250,11 +250,11 @@ internal fun CentredHeader(avatar: @Composable () -> Unit, title: String, subtit
 // The last row of a header card, under a hairline: it opens what most riders don't need (keys, addresses, the version).
 // The same height and padding as the rows of Kav's grouped cards.
 @Composable
-internal fun Details(title: String = T("Details", "פרטים"), icon: ImageVector = Icons.Rounded.Info, content: @Composable ColumnScope.() -> Unit) {
+internal fun Details(title: String = T("Details", "פרטים"), icon: ImageVector = Icons.Rounded.Info, line: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "details")
     Column(Modifier.fillMaxWidth()) {
-        Separator()
+        if (line) Separator()
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { open = !open }.padding(horizontal = K.gap4, vertical = K.gap3),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
