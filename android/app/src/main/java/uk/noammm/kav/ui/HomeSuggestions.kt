@@ -114,7 +114,7 @@ internal fun HomeSuggestions(model: KavModel, onLatest: (ActiveJourney) -> Unit,
     }
 }
 
-private enum class Near { ASK, FINDING, NO_TIMETABLE, NONE, STATION }
+private enum class Near { ASK, FINDING, HELD_UP, NONE, STATION }
 
 // What the station's page shows, with the station and timetable it was worked out from.
 private data class NearPage(val near: Near, val found: Found?, val net: Net?, val heldUp: uk.noammm.kav.data.Timetable.Why?)
@@ -174,8 +174,8 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
     val result = found
     val near = when {
         here == null -> if (locating) Near.FINDING else Near.ASK
-        model.netLoading || coming -> Near.FINDING
-        net == null -> Near.NO_TIMETABLE
+        net == null && heldUp != null -> Near.HELD_UP
+        net == null -> Near.FINDING
         result == null -> Near.FINDING
         result.station == null -> Near.NONE
         else -> Near.STATION
@@ -232,9 +232,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                                 }, Modifier.fillMaxWidth(), busy = locating)
                             }
                             Near.FINDING -> {}
-                            Near.NO_TIMETABLE -> if (now.heldUp != null) WeekHeldUp(now.heldUp, Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap2, bottom = K.gap4))
-                            else ListRow(T("Open the timetable to find nearby stops", "פתחו את לוח הזמנים כדי למצוא תחנות קרובות"),
-                                onClick = { model.tab = Tab.Stations })
+                            Near.HELD_UP -> now.heldUp?.let { WeekHeldUp(it, Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap2, bottom = K.gap4)) }
                             Near.NONE -> ListRow(T("No stops within 2.5 km", "אין תחנות בטווח 2.5 ק״מ"),
                                 onClick = { model.tab = Tab.Stations })
                             // Only while there is one: a page fading out can outlive the timetable or position it showed.
