@@ -57,6 +57,9 @@ class Hub(
         // Its bundle's file name in the release, for when GitHub's API is limiting the rider's network (GitHub.latest).
         val asset: String = "",
         val nameHe: String = "",
+        // Its bundle's pictures of itself (Bundle), as paths in it.
+        val banner: String = "",
+        val screenshots: List<String> = emptyList(),
     ) {
         val name: String get() = if (uk.noammm.kav.ui.T.hebrew) nameHe.ifEmpty { defaultName } else defaultName
         // The id its extensions' identities and namespaces start with: "github.<owner>.<repo>" or "file.<digest>".
@@ -67,14 +70,16 @@ class Hub(
 
         fun json(): JSONObject = JSONObject().put("key", key).put("kind", kind.key).put("repo", repo).put("name", defaultName).put("nameHe", nameHe)
             .put("bundle", bundle).put("tag", tag).put("etag", etag).put("checkedAt", checkedAt).put("updatedAt", updatedAt)
-            .put("error", error).put("addedAt", addedAt).put("icon", icon).put("asset", asset).apply { if (token.isNotEmpty()) put("token", token) }
+            .put("error", error).put("addedAt", addedAt).put("icon", icon).put("asset", asset)
+            .put("banner", banner).put("screenshots", JSONArray(screenshots)).apply { if (token.isNotEmpty()) put("token", token) }
 
         companion object {
-            // Kept by a Kav from before Hebrew names: without its ETag, so the next check reads its bundle again for one.
+            // Kept by a Kav from before banners: without its ETag, so the next check reads its bundle again for one.
             fun of(o: JSONObject) = Source(
                 o.getString("key"), Kind.entries.first { it.key == o.getString("kind") }, o.optString("repo"), o.getString("name"),
-                o.optString("bundle"), o.optString("tag"), if (o.has("nameHe")) o.optString("etag") else "", o.optLong("checkedAt"), o.optLong("updatedAt"),
+                o.optString("bundle"), o.optString("tag"), if (o.has("banner")) o.optString("etag") else "", o.optLong("checkedAt"), o.optLong("updatedAt"),
                 o.optString("error"), o.optLong("addedAt"), o.optBoolean("icon"), o.optString("token"), o.optString("asset"), o.optString("nameHe"),
+                o.optString("banner"), o.optJSONArray("screenshots").strings(),
             )
 
             fun github(repo: String) = "github:" + repo.lowercase()
@@ -123,6 +128,10 @@ class Hub(
 
     init { images?.let { im -> File(dir, "images").listFiles()?.forEach { f -> if (sources.none { im.file(it.key) == f }) f.delete() } } }
 
+    // One of a source's pictures (Source.banner, Source.screenshots), in the installed extension whose folder it's in.
+    fun picture(s: Source, path: String): File? =
+        registry.packageDir(s.publisher + "/" + path.substringBefore('/'))?.let { File(it, path.substringAfter('/')) }?.takeIf { it.isFile }
+
     fun source(key: String) = sources.firstOrNull { it.key == key }
 
     // A source's extensions, in its bundle's order.
@@ -156,7 +165,7 @@ class Hub(
         val bytes = fetch.get(r.bundleUrl, Archive.LIMIT_ARCHIVE, t)
         val b = Bundle.read(bytes)
         val s = Source(key, Kind.GITHUB, repo, b.name.ifEmpty { repo.substringAfter('/') }, b.sha256, r.tag, r.etag, addedAt = now(), icon = b.icon != null,
-            token = if (t.isEmpty()) "" else seal.close(t), asset = r.asset, nameHe = b.nameHe)
+            token = if (t.isEmpty()) "" else seal.close(t), asset = r.asset, nameHe = b.nameHe, banner = b.banner, screenshots = b.screenshots)
         return Preview(s, b, source(key) != null, blocked(s)).also { staged[key] = bytes }
     }
 
@@ -166,7 +175,7 @@ class Hub(
         val b = Bundle.read(bytes)
         val key = "file:" + b.sha256.take(16)
         val shown = b.name.ifEmpty { Names.clean(fileName.removeSuffix(Bundle.SUFFIX), 64).ifEmpty { "Bundle" } }
-        val s = Source(key, Kind.FILE, "", shown, b.sha256, addedAt = now(), icon = b.icon != null, nameHe = b.nameHe)
+        val s = Source(key, Kind.FILE, "", shown, b.sha256, addedAt = now(), icon = b.icon != null, nameHe = b.nameHe, banner = b.banner, screenshots = b.screenshots)
         return Preview(s, b, source(key) != null, blocked(s)).also { staged[key] = bytes }
     }
 
@@ -264,7 +273,8 @@ class Hub(
                 else -> {
                     val bytes = fetch.get(r.bundleUrl, Archive.LIMIT_ARCHIVE, token)
                     val b = Bundle.read(bytes)
-                    val fresh = s.copy(defaultName = b.name.ifEmpty { s.defaultName }, nameHe = b.nameHe, bundle = b.sha256, tag = r.tag, etag = r.etag, checkedAt = now(), error = "", icon = b.icon != null, asset = r.asset)
+                    val fresh = s.copy(defaultName = b.name.ifEmpty { s.defaultName }, nameHe = b.nameHe, bundle = b.sha256, tag = r.tag, etag = r.etag, checkedAt = now(), error = "", icon = b.icon != null, asset = r.asset,
+                        banner = b.banner, screenshots = b.screenshots)
                     if (useBlockList) blockList.source(s.repo, b.sha256)?.let { throw Registry.Refused("on the security block list (${it.reason})") }
                     if (b.sha256 != s.bundle) { take(fresh, bytes, b); fresh.copy(updatedAt = now()) } else fresh
                 }

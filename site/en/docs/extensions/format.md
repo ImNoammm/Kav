@@ -32,14 +32,21 @@ map-pins/classes.dex
   with a Hebrew word: a name that begins with a Latin one (`Kav`, a brand) is laid out left to right. Kav 5.5 and older
   show `name` only.
   `icon` names the source's picture, a file at the top beside `bundle.json`: a PNG or JPEG of at most 256 KB and 1024
-  by 1024 pixels. Without one, Kav shows the GitHub owner's picture, or a letter. At most 16 KB.
+  by 1024 pixels. Without one, Kav shows the GitHub owner's picture, or a letter.
+  `banner` and `screenshots` (newer than Kav 5.5, which ignores them) are pictures for the source's page, as an app's
+  page in a store has: a wide one behind its picture and name (1200 by 700, say; Kav cuts it to the
+  header's size and darkens its middle, so keep what matters near the sides), and up to 8 under it, which a tap opens large. Each is the path of a file in an extension's folder,
+  `"speed-card/shots/1.png"`, as Kav 5.5 and older refuse a bundle with more at its top: a PNG or JPEG of at most 2 MB and
+  3200 by 3200 pixels.
+  The whole file is at most 16 KB.
 - One folder per extension, named exactly as its manifest's `name`. It holds its `manifest.json`, its dex (where its
   manifest's `"native"` says) and its own files: an icon, pictures, data.
 - Nothing else at the top.
 - At least one extension and at most 64.
 
 `kavx bundle <folder>` builds every extension under `<folder>/extensions/` (or `<folder>` itself, when it is one
-extension) and writes the bundle. `--name` sets `bundle.json`'s name, `--name-he` its Hebrew name, `--icon` the source's picture, `--out` the file. `kavx verify <file.kavb>`
+extension) and writes the bundle. `--name` sets `bundle.json`'s name, `--name-he` its Hebrew name, `--icon` the source's picture, `--banner` its banner,
+`--screenshots` a folder of its screenshots (in the order of their names), `--out` the file. `kavx verify <file.kavb>`
 reads a bundle as Kav does.
 
 Kav reads the whole bundle and checks it before it writes anything: the archive's rules, each manifest's rules, each
@@ -110,6 +117,7 @@ At most 64 KB.
 | `adds` | What it adds that Kav can't see in its code: any of `"map"` (draws on Kav's maps), `"notifications"`, `"location"` (uses the phone's location) and `"settings"` (a settings view of its own). Kav says these, with what the rest of the manifest shows (a Home card, a tab, route rules), on its row in Settings › Extensions and under "It can". Another word is ignored. |
 | `contributions` | What it offers. Each: `id` (same rule as `name`, unique in the manifest), `capability` (a plain word; one from the table below does something, any other installs and does nothing), and optionally its own `permissions`. A `results.add` also takes `"stops": true`: it's asked on searches with stops on the way too ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)). An old `domain` field is ignored. |
 | `icon` | Optional: a picture in its folder (`.png`, `.jpg`, `.jpeg` or `.webp`), shown where it is listed. |
+| `screenshots` | Optional, newer than Kav 5.5: up to 8 pictures of it at work, shown on its page in this order: `["shots/1.png"]`. Each a PNG or JPEG in its folder, at most 2 MB and 3200 by 3200 pixels. |
 | `pages`, `settings` | Its own screens and what the rider can set. See [screens.md](/en/docs/extensions/screens). |
 | `widgets` | Its home screen widgets, for a `widget.provide` contribution (API 5). See [screens.md](/en/docs/extensions/screens#home-screen-widgets). |
 | `theme` | Its look: colors, line badges, corners, a font, outlines, the colors of Kav's map and pictures for some of its parts, for a theme or a `theme` contribution. See [screens.md](/en/docs/extensions/screens#themes). |

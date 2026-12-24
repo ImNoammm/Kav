@@ -8,14 +8,21 @@ import org.json.JSONObject
 // names it, holding its manifest.json, its dex and its own files. Nothing else at the top but the icon: the source's own
 // picture, a PNG or JPEG within SourceImages' limits.
 //
+// "banner": a wide picture behind the header of the source's page, and "screenshots": up to 8 pictures under it. Each is the path of a
+// file in one of the extensions' folders, as Kav 5.5 and older refuse a bundle with more at its top.
+//
 // Read whole and checked before anything is written (Archive's limits, each manifest's rules, each extension's dex where
 // its manifest says). One without Android code (a JavaScript one, or one with none) is kept in the list, marked older:
 // it shows, with why, and can't be switched on.
-class Bundle(val name: String, val sha256: String, val extensions: List<Ext>, val icon: ByteArray? = null, val nameHe: String = "") {
+class Bundle(val name: String, val sha256: String, val extensions: List<Ext>, val icon: ByteArray? = null, val nameHe: String = "",
+    val banner: String = "", val screenshots: List<String> = emptyList()) {
     // sha256: a digest of the extension's own files, so an update replaces only what changed.
     class Ext(val name: String, val manifest: Manifest, val files: Map<String, ByteArray>, val sha256: String) {
         val older get() = manifest.older
     }
+
+    // One of its pictures' bytes, before it's added.
+    fun picture(path: String): ByteArray? = extensions.firstOrNull { it.name == path.substringBefore('/') }?.files?.get(path.substringAfter('/'))
 
     companion object {
         const val FILE = "bundle.json"
@@ -40,7 +47,11 @@ class Bundle(val name: String, val sha256: String, val extensions: List<Ext>, va
                 val own = names.associate { it.substringAfter('/') to files.getValue(it) }
                 ext(folder, own)
             }
-            return Bundle(Names.clean(head.optString("name"), 64), digest, exts, icon, Names.clean(head.optString("nameHe"), 64))
+            val banner = head.optString("banner")
+            val shots = head.optJSONArray("screenshots").strings()
+            SourceImages.check(shots, files)
+            if (banner.isNotEmpty()) SourceImages.check(listOf(banner), files)
+            return Bundle(Names.clean(head.optString("name"), 64), digest, exts, icon, Names.clean(head.optString("nameHe"), 64), banner, shots)
         }
 
         private fun ext(folder: String, files: Map<String, ByteArray>): Ext {

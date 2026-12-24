@@ -118,6 +118,9 @@ class Registry(val dir: File) {
     // An installed extension's own picture (Manifest.icon), or null when it names none.
     fun iconFile(identity: String): File? = get(identity)?.manifest?.icon?.takeIf { it.isNotEmpty() }?.let { File(packageDir(identity) ?: return null, it) }?.takeIf { it.isFile }
 
+    // Its screenshots (Manifest.screenshots).
+    fun screenshots(identity: String): List<File> = packageDir(identity)?.let { d -> get(identity)!!.manifest.screenshots.map { File(d, it) }.filter { it.isFile } }.orEmpty()
+
     // A source's extensions now: its bundle's, under its id (publisher). A new one comes in off; one that changed keeps
     // its switch and data; one the bundle no longer has is uninstalled with its data. problem(ext): why one can't run,
     // "" when it can.

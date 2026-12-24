@@ -113,7 +113,7 @@ import java.io.File
 // that keeps keys and addresses out of the way.
 
 // Pictures decoded once per file version: within SourceImages' bounds, and sampled down to about the size drawn.
-private object Avatars {
+internal object Avatars {
     private val decoded = HashMap<String, ImageBitmap?>()
 
     @Synchronized fun cached(stamp: String?): ImageBitmap? = stamp?.let { decoded[it] }
@@ -216,7 +216,10 @@ internal fun ExtTile(file: File?, capabilities: List<String>, size: Dp, modifier
 // sheet and the pages. Room under the picture; the name and its line kept close, as one block.
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun CentredHeader(avatar: @Composable () -> Unit, title: String, subtitle: String?, kav: Boolean? = null, version: String? = null) {
+internal fun CentredHeader(avatar: @Composable () -> Unit, title: String, subtitle: String?, kav: Boolean? = null, version: String? = null, onPicture: Boolean = false) {
+    // On a banner's dark shadow (SourceBanner) in every look.
+    val ink = if (onPicture) Color.White else K.type.title.color
+    val line = if (onPicture) Color.White else K.type.subhead.color
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         avatar()
         // An extension's version follows its name, small and quiet, in the same line of text so it wraps with it.
@@ -227,18 +230,18 @@ internal fun CentredHeader(avatar: @Composable () -> Unit, title: String, subtit
                 append(if (v != null) T.iso(title) else title)
                 if (v != null) withStyle(SpanStyle(fontSize = K.type.subhead.fontSize, fontWeight = FontWeight.Normal, color = K.textTertiary)) { append("  " + T.ltr(v)) }
             },
-            style = K.type.title, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = K.gap4),
+            style = K.type.title, color = ink, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = K.gap4),
         )
         // Who it comes from, in the same short line: its source, then a shield and whose it is (kav: Kav's own; false:
         // someone else's). The shield is the line's only colour.
-        if (kav == null) subtitle?.let { Text(it, style = K.type.subhead, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        if (kav == null) subtitle?.let { Text(it, style = K.type.subhead, color = line, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         // Never cut: when the source doesn't fit beside them, the shield and whose it is go to a line of their own under it.
         // No separator between them: the shield sets them apart on one line, and a dot would be left at a line's end.
         else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2, Alignment.CenterHorizontally)) {
-            subtitle?.let { Text(T.iso(it), style = K.type.subhead, textAlign = TextAlign.Center) }
+            subtitle?.let { Text(T.iso(it), style = K.type.subhead, color = line, textAlign = TextAlign.Center) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap1)) {
-                Icon(if (kav) Icons.Rounded.VerifiedUser else Icons.Rounded.GppMaybe, null, tint = if (kav) K.accentInk else K.problem, modifier = Modifier.size(16.dp))
-                Text(if (kav) T("Made by Kav", "נוצר על ידי Kav") else T("Third-party", "צד שלישי"), style = K.type.subhead, maxLines = 1)
+                Icon(if (kav) Icons.Rounded.VerifiedUser else Icons.Rounded.GppMaybe, null, tint = if (onPicture) Color.White else if (kav) K.accentInk else K.problem, modifier = Modifier.size(16.dp))
+                Text(if (kav) T("Made by Kav", "נוצר על ידי Kav") else T("Third-party", "צד שלישי"), style = K.type.subhead, color = line, maxLines = 1)
             }
         }
     }

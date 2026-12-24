@@ -34,6 +34,8 @@ class Manifest(val json: JSONObject) {
     val homepage: String = json.optString("homepage")
     // Its own picture, a file of the package (PNG, JPEG or WebP), shown where it's listed and installed. Empty: none.
     val icon: String = json.optString("icon")
+    // Pictures of it at work, files of the package, shown on its page in this order.
+    val screenshots: List<String> = json.optJSONArray("screenshots").strings()
     val contributions: List<Declared> = json.optJSONArray("contributions").objects().map {
         Declared(it.optString("id"), it.optString("capability"), it.optJSONArray("permissions").strings().sorted(), it.optBoolean("stops"))
     }
@@ -172,6 +174,7 @@ object Packages {
     fun check(m: Manifest, files: Map<String, ByteArray>) {
         m.check()
         if (m.icon.isNotEmpty() && (m.icon !in files || !Regex(".+\\.(png|jpg|jpeg|webp)").matches(m.icon.lowercase()))) throw TrustError("its icon isn't a picture in it")
+        SourceImages.check(m.screenshots, files)
         Native.check(m, files.keys)
         Languages.check(m, files)
         files.keys.firstOrNull { it.lowercase().endsWith(".dex") && it != Native.of(m)?.dex }?.let { throw TrustError("it can't bring code it doesn't declare: $it") }

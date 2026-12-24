@@ -57,12 +57,25 @@ class SourceImages(private val dir: File, private val fetch: Fetch) {
 
         fun githubAvatar(owner: String) = "https://github.com/${URLEncoder.encode(owner, "UTF-8")}.png?size=128"
 
+        // The pictures a source or an extension shows about itself (Bundle.banner, Bundle.screenshots, Manifest.screenshots):
+        // a phone's own screenshot fits.
+        const val PICTURE_MAX = 2 shl 20
+        const val PICTURE_SIDE = 3200
+        const val SHOTS = 8
+        const val NOT_PICTURE = "a picture isn't a PNG or JPEG of at most 2 MB and 3200 by 3200 pixels"
+
+        // The files these name, or why Kav can't take one.
+        fun check(names: List<String>, files: Map<String, ByteArray>) {
+            if (names.size > SHOTS) throw TrustError("more than $SHOTS screenshots")
+            for (n in names) if (size(files[n] ?: throw TrustError("a picture isn't in it: $n"), true, PICTURE_MAX, PICTURE_SIDE) == null) throw TrustError(NOT_PICTURE)
+        }
+
         // Width and height from the file's header, when it's a PNG (or a JPEG, where allowed) within the limits; null
         // for anything else. Nothing is decoded here.
-        fun size(b: ByteArray, jpegToo: Boolean = false): Pair<Int, Int>? {
-            if (b.size > MAX) return null
+        fun size(b: ByteArray, jpegToo: Boolean = false, max: Int = MAX, side: Int = SIDE): Pair<Int, Int>? {
+            if (b.size > max) return null
             val wh = png(b) ?: if (jpegToo) jpeg(b) else null
-            return wh?.takeIf { (w, h) -> w in 1..SIDE && h in 1..SIDE }
+            return wh?.takeIf { (w, h) -> w in 1..side && h in 1..side }
         }
 
         private fun int(b: ByteArray, at: Int) = ((b[at].toInt() and 0xff) shl 24) or ((b[at + 1].toInt() and 0xff) shl 16) or

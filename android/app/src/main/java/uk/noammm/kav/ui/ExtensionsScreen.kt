@@ -64,6 +64,7 @@ import uk.noammm.kav.ext.Registry
 import uk.noammm.kav.ext.SafeMode
 import uk.noammm.kav.ext.Selections
 import uk.noammm.kav.ext.Slots
+import uk.noammm.kav.ext.SourceImages
 import uk.noammm.kav.ext.Themes
 import uk.noammm.kav.ext.Screens
 import uk.noammm.kav.ext.Bundle
@@ -226,6 +227,8 @@ internal fun engineWords(message: String): String {
         "no extensions in it" -> T("no extensions in the bundle", "אין תוספים בחבילה")
         "its icon isn't in it", "its icon isn't a picture in it" -> T("the icon isn't in the bundle", "הסמל לא נמצא בחבילה")
         "its icon isn't a PNG or JPEG of at most 256 KB and 1024 by 1024 pixels" -> T("the icon isn't a PNG or JPEG of at most 256 KB and 1024 by 1024 pixels", "הסמל אינו PNG או JPEG של עד ‎256 KB ו-‎1024×1024 פיקסלים")
+        SourceImages.NOT_PICTURE -> T(m, "אחת התמונות אינה PNG או JPEG של עד ‎2 MB ו-‎3200×3200 פיקסלים")
+        "more than 8 screenshots" -> T(m, "יש יותר מ-8 צילומי מסך")
         "a theme contribution without its theme" -> T("a theme contribution without a theme", "תרומת ערכת נושא בלי ערכת נושא")
         "native: its dex isn't in the package" -> T("native: the dex file isn't in the package", "קובץ הdex לא נמצא בחבילה")
         "couldn't place its code" -> T("couldn't place the extension's code", "אי אפשר היה לשמור את הקוד של התוסף")
@@ -878,10 +881,18 @@ private fun SafeModeCard(hub: Hub, onRestart: () -> Unit) {
 }
 
 // A page's header card: the centred header with even room round it, then its Details row under a hairline, full width.
+// banner: a source's picture behind the header; what's wrong with it (flags) then stands under the picture, not on it.
 @Composable
-private fun HeaderCard(top: @Composable ColumnScope.() -> Unit, rows: @Composable ColumnScope.() -> Unit) {
+private fun HeaderCard(top: @Composable ColumnScope.() -> Unit, banner: ExtPicture? = null, flags: (@Composable ColumnScope.() -> Unit)? = null, rows: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().panel(K.rCard)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap6), content = top)
+        Box {
+            banner?.let { SourceBanner(it) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap6)) {
+                top()
+                if (banner == null) flags?.invoke(this)
+            }
+        }
+        if (banner != null && flags != null) Column(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap4), content = flags)
         rows()
     }
 }
@@ -893,12 +904,16 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf(false) }
     var newToken by remember { mutableStateOf(false) }
+    val banner = remember(s) { hub.picture(s, s.banner)?.let { ExtPicture(it) } }
+    val shots = remember(s) { s.screenshots.mapNotNull { hub.picture(s, it) }.map { ExtPicture(it) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
         HeaderCard({
-            CentredHeader({ SourceAvatar(imageOf(hub, s.key), s.name, 72.dp, kav = ExtApp.kavMade(s.key)) }, s.name, sourceStatus(hub, s).first, kav = ExtApp.kavMade(s.key))
+            CentredHeader({ SourceAvatar(imageOf(hub, s.key), s.name, 72.dp, kav = ExtApp.kavMade(s.key)) }, s.name, sourceStatus(hub, s).first, kav = ExtApp.kavMade(s.key),
+                onPicture = banner != null)
+        }, banner, if (hub.blocked(s) == null && s.error.isEmpty()) null else ({
             hub.blocked(s)?.let { FlagLine(T("Blocked: ", "חסום: ") + reasonWords(it.reason), Modifier.padding(top = K.gap4), tint = K.critical) }
             if (s.error.isNotEmpty()) FlagLine(T("Last check: ", "הבדיקה האחרונה: ") + engineWords(s.error), Modifier.padding(top = K.gap4))
-        }) {
+        })) {
             // Its address and release, folded away.
             Details {
                 if (s.kind == Hub.Kind.GITHUB) DetailFact(T("Address", "כתובת"), T.ltr(s.address))
@@ -906,7 +921,8 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
                 s.updatedAt.takeIf { it > 0 }?.let { DetailFact(T("Last updated", "עודכן לאחרונה"), date(it)) }
             }
         }
-        // What the rider came for, straight under the header: its extensions, then its themes and languages.
+        if (shots.isNotEmpty()) Screenshots(shots)
+        // What the rider came for: its extensions, then its themes and languages.
         val all = hub.extensions(s)
         if (all.any { !it.manifest.isTheme && !it.manifest.isLanguage } || all.isEmpty()) {
             SectionHeader(T("Extensions", "תוספים"))
@@ -1009,6 +1025,8 @@ private fun ExtensionPage(hub: Hub, i: Registry.Installed) {
             else if (m.isLanguage) PowerCard(i.enabled, T("Use this language", "שימוש בשפה הזו"), Icons.Rounded.Language) { applyLanguage(ctx, hub, if (it) i.identity else null) }
             else PowerCard(i.enabled) { switchOn(ctx, hub, i.identity, it) }
         }
+        val shots = remember(i.sha256) { hub.registry.screenshots(i.identity).map { ExtPicture(it) } }
+        if (shots.isNotEmpty()) Screenshots(shots, Modifier.padding(top = K.gap3))
         // Kav turned it off itself, after its code made Kav close twice (NativeGuard): said here, with the way back.
         if (i.problem == NativeGuard.CRASHED) Box(Modifier.padding(top = K.gap3)) {
             Notice(Icons.Rounded.PauseCircle, T("Turned off by Kav", "‏Kav כיבתה את התוסף"),
@@ -1363,6 +1381,9 @@ internal fun AddSourcePopup(hub: Hub?, repo: String?, file: Pair<String, ByteArr
             if (file != null) T("A bundle file", "קובץ חבילה") else ready?.source?.address?.let { iso(T.ltr(it)) } ?: repo?.let { iso(T.ltr("github.com/$it")) },
             kav = ready?.let { ExtApp.kavMade(it.source.key) },
         )
+        // What it says of itself, before it's added.
+        val shots = remember(ready) { ready?.bundle?.run { screenshots.mapNotNull(::picture) }.orEmpty().map { ExtPicture(bytes = it) } }
+        androidx.compose.animation.AnimatedVisibility(shots.isNotEmpty(), enter = unfold, exit = fold) { Screenshots(shots, height = 180.dp, edge = K.gap5) }
         when {
             failed != null -> Text(T("Kav couldn't read this source. ", "\u200fKav לא הצליחה לקרוא את המקור הזה. ") + failed, style = K.type.subhead, color = K.critical)
             ready == null -> {}
