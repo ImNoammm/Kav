@@ -103,6 +103,8 @@ fun KavButton(
     enabled: Boolean = true,
     wide: Boolean = false,
     image: androidx.compose.ui.graphics.ImageBitmap? = null,
+    // While busy with a download, how much of it has come (LoadingArrow, in the spinner's place).
+    download: Float? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -147,7 +149,11 @@ fun KavButton(
             exit = fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Spinner(16.dp, track = ink.copy(alpha = .25f), arc = ink)
+                // Kept while it closes, so the arrow doesn't turn into the spinner on its way out.
+                val kept = remember { arrayOfNulls<Float>(1) }
+                if (busy) kept[0] = download
+                if (kept[0] != null) LoadingArrow(kept[0], size = 24.dp, ink = ink, track = ink.copy(alpha = .25f))
+                else Spinner(16.dp, track = ink.copy(alpha = .25f), arc = ink)
                 Spacer(Modifier.width(K.gap2))
             }
         }

@@ -38,7 +38,7 @@ Every rule below comes from one of these. When a case isn't covered, decide by t
 2. **Every change is one movement.** Nothing appears, disappears, moves or changes size without Kav's motion, and
    each change is a single move from start to end.
 3. **The rider never watches Kav work.** What is known shows at once; the rest is fetched behind it. Waiting, when it
-   can't be avoided, is a quiet pulse, never a sentence about loading.
+   can't be avoided, is Kav's flying arrow, never a sentence about loading.
 4. **Back retraces the rider's steps.** One step at a time, to the place they came from, as they left it.
 5. **One of each.** One component for each job, one token for each size, corner and color. Two things that do the same
    job look the same on every screen.
@@ -300,6 +300,11 @@ In order of choice:
    (`CrowdLevel`).
 3. A whole screen with nothing yet: `LoadingPulse` / `LoadingBlock` / `LoadingScreen`, centered,
    with one short label.
+4. A download, anywhere: the same arrow, its circle closing as the file comes. In a row it takes the row's own icon's
+   place (`DownloadIcon`), in a button the spinner's (`KavButton(download = ...)`).
+
+Waiting is always `LoadingArrow`: Kav's arrow flying around a circle. Never a line or a bar that slides or fills, and never
+a percentage on the screen (TalkBack says it).
 
 **The test.** Search the screen for words like loading, checking, asking, preparing, looking, with or without "...".
 Outside a `LoadingPulse`, each is a fail. A loading state drawn as a gray box, or a spinner in the middle of a page,
@@ -472,7 +477,7 @@ Each job has one component. Use it; don't build a second.
 | A sheet, a popup, a question | `BottomSheet`, `Popup`, `AskPopup` |
 | A line's number | `LineBadge` / `LinePlateBadge` |
 | A stop's or a place's picture | `StopGlyphOrPhoto`, `PlaceGlyphOrPhoto` |
-| Loading | `LoadingPulse`, `LoadingBlock`, `LoadingScreen`, `Spinner`, `DownloadBar` |
+| Loading | `LoadingPulse`, `LoadingBlock`, `LoadingScreen`, `LoadingArrow`, `Spinner` (inside a small control); a download: `DownloadIcon`, `KavButton(download = ...)` |
 | A live time | `LiveText` |
 
 **Same thing, same look.** A departure, a line, a stop, a time, a search field or a result is drawn by the same code

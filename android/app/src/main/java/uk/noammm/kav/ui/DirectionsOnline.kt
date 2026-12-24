@@ -1302,13 +1302,13 @@ fun DirectionsOnline(model: KavModel) {
                 }
             }
         }
-        PullTrack({ pull.distanceFraction }, refreshing && pulledDown, PULL_REACH, Modifier.align(Alignment.TopCenter))
-        // In the gap above the way card.
+        PullArrow({ pull.distanceFraction }, refreshing && pulledDown, PULL_REACH, Modifier.align(Alignment.TopCenter))
+        // Asked again with no pull: over the way card's top edge, on a round of its own.
         AnimatedVisibility(
             refreshing && !pulledDown, Modifier.align(Alignment.TopCenter).padding(top = K.gap1),
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)),
-        ) { LoadingTrack() }
+        ) { Box(Modifier.size(44.dp).glassSurface(22.dp), contentAlignment = Alignment.Center) { LoadingArrow(size = 26.dp) } }
         ScrollEdge(resultsState.canScrollBackward)
     }
 

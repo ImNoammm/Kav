@@ -6,10 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -367,11 +363,10 @@ private fun Action(slot: Slot, label: String, onClick: () -> Unit) {
         ) { s ->
             when (s) {
                 Slot.BUTTON -> KavButton(label, onClick, wide = true)
-                // Laid out as Kav's downloads show theirs (DownloadBar), with a stretch moving along the bar: Android's
-                // installer gives no figure to show.
-                Slot.INSTALLING -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+                // Kav's download mark flying on: Android's installer gives no figure to show.
+                Slot.INSTALLING -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+                    LoadingArrow(size = 28.dp)
                     Text(T("Installing…", "מתקינים…"), style = K.type.subhead, color = K.textSecondary)
-                    SweepTrack()
                 }
                 Slot.INSTALLED -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = K.accentInk, modifier = Modifier.size(22.dp))
@@ -379,16 +374,6 @@ private fun Action(slot: Slot, label: String, onClick: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-// Kav's download bar with no figure: a stretch of the accent moving along it from the leading side.
-@Composable
-private fun SweepTrack() {
-    val at by rememberInfiniteTransition(label = "sweep").animateFloat(0f, 1f, infiniteRepeatable(tween(1_200, easing = LinearEasing)), label = "sweep")
-    BoxWithConstraints(Modifier.fillMaxWidth().height(4.dp).clip(K.capsule).background(K.surface4)) {
-        val w = maxWidth * .3f
-        Box(Modifier.offset(x = (maxWidth + w) * at - w).width(w).fillMaxHeight().clip(K.capsule).background(K.accent))
     }
 }
 

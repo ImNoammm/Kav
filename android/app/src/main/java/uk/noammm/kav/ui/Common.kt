@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -549,8 +548,8 @@ fun WithTimetable(model: uk.noammm.kav.KavModel, header: @Composable () -> Unit,
     }
 }
 
-// The week on its way, in the middle of a screen that needs it, under its header: Kav's loading, its capsule filling as
-// the week comes, or why it's held up and that it goes on by itself. It comes by itself (Timetable.fetch), so nothing
+// The week on its way, in the middle of a screen that needs it, under its header: Kav's arrow drawing its circle as
+// the week comes (LoadingArrow), or why it's held up and that it goes on by itself. It comes by itself (Timetable.fetch), so nothing
 // here asks for a tap. TalkBack is told what comes and how far.
 @Composable
 internal fun WeekArriving() = Box(
@@ -562,12 +561,9 @@ internal fun WeekArriving() = Box(
         if (why == null) {
             val words = arrivingWords(null).first
             val share = arrivingShare(Timetable.state)
-            Column(Modifier.fillMaxWidth().clearAndSetSemantics {
-                contentDescription = words
-                if (share != null) stateDescription = "${(share * 100).toInt()}%"
-            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(K.gap3)) {
-                FillingTrack(share)
-                Text(T("Timetable", "לוח הזמנים"), style = K.type.subhead)
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(K.gap4)) {
+                LoadingArrow(share, size = 72.dp, label = words)
+                Text(T("Timetable", "לוח הזמנים"), Modifier.clearAndSetSemantics {}, style = K.type.subhead)
             }
         } else KavCard { WeekHeldUp(why) }
     }

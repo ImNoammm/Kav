@@ -691,8 +691,8 @@ private fun mapSummary(): String {
 }
 
 // Kav's own map kept on this phone, or read online as it's looked at (MapFile.keep), the same row in setup and in
-// Settings: its size while it isn't here and that it comes on Wi-Fi, the bar under it while it saves, or why it failed
-// with Try again. In setup the switch is only the answer until Next.
+// Settings: its size while it isn't here and that it comes on Wi-Fi, the download in its icon's place while it saves, or
+// why it failed with Try again. In setup the switch is only the answer until Next.
 @Composable
 internal fun KeepMapRow(on: Boolean, onChange: (Boolean) -> Unit) {
     val ctx = LocalContext.current
@@ -702,7 +702,12 @@ internal fun KeepMapRow(on: Boolean, onChange: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         ToggleRow(
             T("Keep on phone", "שמירה בטלפון"), on,
-            { Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, tint = toggleInk(on), modifier = Modifier.size(22.dp)) },
+            {
+                DownloadIcon((state as? MapPack.State.Downloading)?.progress, on && state is MapPack.State.Downloading, on && state is MapPack.State.Ready,
+                    label = T("Saving to your phone", "נשמרת בטלפון")) {
+                    Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, tint = toggleInk(on), modifier = Modifier.size(22.dp))
+                }
+            },
             subtitle = if (on && state is MapPack.State.Ready) size else T("$size on Wi-Fi", "$size בWi-Fi"),
             info = T(
                 "The map works offline and comes in the background on Wi-Fi. Until it's on the phone, it loads from GitHub as you look, so GitHub sees the area you view.",
@@ -711,19 +716,15 @@ internal fun KeepMapRow(on: Boolean, onChange: (Boolean) -> Unit) {
             onChange = onChange,
         )
         // Kept while it closes, so it doesn't change as it goes.
-        var shown by remember { mutableStateOf(state) }
-        if (state is MapPack.State.Downloading || state is MapPack.State.Failed) shown = state
-        val open = on && (state is MapPack.State.Downloading || state is MapPack.State.Failed)
-        AnimatedVisibility(open, enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)), exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120))) {
-            Box(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap3)) {
-                when (val now = shown) {
-                    is MapPack.State.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-                        Text(T("Couldn't download. ${now.why.text()}", "ההורדה לא הצליחה. ${now.why.text()}").trim(),
-                            style = K.type.subhead, color = K.critical, modifier = Modifier.weight(1f))
-                        SmallButton(T("Try again", "נסו שוב")) { pack.download(ctx.applicationContext.filesDir) }
-                    }
-                    else -> DownloadBar((now as? MapPack.State.Downloading)?.progress ?: 1f, T("Saving to your phone…", "שומרים בטלפון…"))
-                }
+        var failed by remember { mutableStateOf(state as? MapPack.State.Failed) }
+        if (state is MapPack.State.Failed) failed = state
+        AnimatedVisibility(on && state is MapPack.State.Failed, enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)), exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120))) {
+            Row(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap3),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+                val why = failed?.why?.text().orEmpty()
+                Text(T("Couldn't download. $why", "ההורדה לא הצליחה. $why").trim(),
+                    style = K.type.subhead, color = K.critical, modifier = Modifier.weight(1f))
+                SmallButton(T("Try again", "נסו שוב")) { pack.download(ctx.applicationContext.filesDir) }
             }
         }
     }
@@ -736,8 +737,8 @@ internal fun keepMap(ctx: android.content.Context, on: Boolean) {
 }
 
 // Where the file of a map that comes only when asked (OpenFreeMap's) stands, in one small card, the only place it shows:
-// Keep on your phone, what it's for and its size, with a Download pill at its end; then the bar while it saves, or why it
-// failed with Try again; then that it's on the phone. Kav's own map has its switch (KeepMapRow) in its place.
+// Keep on your phone, what it's for and its size, with a Download pill at its end; then the download in its mark's place while it
+// saves, or why it failed with Try again; then that it's on the phone. Kav's own map has its switch (KeepMapRow) in its place.
 @Composable
 private fun MapDownload() {
     val ctx = LocalContext.current
@@ -750,37 +751,30 @@ private fun MapDownload() {
             val ready = now is MapPack.State.Ready
             // Its mark at the start, as the rows above have theirs, lit once the file is on the phone: what follows lines
             // up with their words and reads as where the file stands.
+            val saving = now is MapPack.State.Downloading
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                    Icon(if (ready) Icons.Rounded.DownloadDone else Icons.Rounded.Download, contentDescription = null,
-                        tint = toggleInk(ready), modifier = Modifier.size(20.dp))
+                    DownloadIcon((now as? MapPack.State.Downloading)?.progress, saving, ready, label = T("Saving to your phone", "נשמרת בטלפון")) {
+                        Icon(if (ready) Icons.Rounded.DownloadDone else Icons.Rounded.Download, contentDescription = null,
+                            tint = toggleInk(ready), modifier = Modifier.size(20.dp))
+                    }
                 }
-                // The row and the bar fade into each other while the space eases.
-                androidx.compose.animation.AnimatedContent(
-                    now is MapPack.State.Downloading, Modifier.weight(1f),
-                    transitionSpec = {
-                        (fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(150)))
-                            .using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) })
-                    },
-                    label = "mapDownload",
-                ) { saving ->
-                    if (saving) DownloadBar((pack.state as? MapPack.State.Downloading)?.progress ?: 1f, T("Saving to your phone…", "שומרים בטלפון…"))
-                    else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(if (ready) T("On your phone", "שמורה בטלפון") else T("Keep on your phone", "שמירה בטלפון"), fontSize = 16.sp, color = K.text)
-                            val size = megabytes(pack.bytes shr 20)
-                            val failed = now as? MapPack.State.Failed
-                            Text(
-                                when {
-                                    failed != null -> T("Couldn't download. ${failed.why.text()}", "ההורדה לא הצליחה. ${failed.why.text()}").trim()
-                                    else -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
-                                },
-                                style = K.type.subhead, color = if (failed != null) K.critical else K.textSecondary,
-                            )
-                        }
-                        if (!ready) SmallButton(if (now is MapPack.State.Failed) T("Try again", "נסו שוב") else T("Download", "הורדה")) {
-                            pack.download(ctx.applicationContext.filesDir)
-                        }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ChangingText(if (ready) T("On your phone", "שמורה בטלפון") else T("Keep on your phone", "שמירה בטלפון")) { Text(it, fontSize = 16.sp, color = K.text) }
+                    val size = megabytes(pack.bytes shr 20)
+                    val failed = now as? MapPack.State.Failed
+                    ChangingText(
+                        when {
+                            failed != null -> T("Couldn't download. ${failed.why.text()}", "ההורדה לא הצליחה. ${failed.why.text()}").trim()
+                            else -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
+                        },
+                    ) { Text(it, style = K.type.subhead, color = if (failed != null) K.critical else K.textSecondary) }
+                }
+                AnimatedVisibility(!ready && !saving,
+                    enter = fadeIn(tween(200, delayMillis = 60)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
+                    exit = fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f))) {
+                    SmallButton(if (now is MapPack.State.Failed) T("Try again", "נסו שוב") else T("Download", "הורדה")) {
+                        pack.download(ctx.applicationContext.filesDir)
                     }
                 }
             }

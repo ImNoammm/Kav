@@ -60,7 +60,7 @@ fun UpdatePrompt(model: KavModel) {
     val ctx = LocalContext.current
     if (model.updateDismissed || !(Shown.updatePrompts || Prefs.autoUpdate(ctx))) return
     ReleasePrompt("Kav", "${Updates.installedVersion(ctx)} → ${release.version}", release, { model.updateDismissed = true }, {
-        AnimatedVisibility(model.updateProgress != null || model.updateError != null, enter = opening, exit = closing) { UpdateProgress(model) }
+        AnimatedVisibility(model.updateError != null && model.updateProgress == null, enter = opening, exit = closing) { UpdateFailed(model) }
     }) {
         UpdateButton(model, Modifier.weight(1f)) { model.startUpdate(ctx) }
     }
@@ -295,43 +295,19 @@ private fun AnnotatedString.Builder.inline(text: String, link: SpanStyle, links:
 private val LINK = Regex("\\[([^\\]]*)]\\(\\s*<?([^)\\s>]*)>?(?:\\s+\"[^\"]*\")?\\s*\\)")
 private val AUTOLINK = Regex("<(https?://[^>\\s]+)>")
 
+// Why an update didn't go through. The download itself shows in the button.
 @Composable
-private fun UpdateProgress(model: KavModel) {
-    // The bar and the error are kept while they close, and one fades into the other in place.
-    var progress by remember { mutableStateOf(model.updateProgress) }
-    model.updateProgress?.let { progress = it }
+private fun UpdateFailed(model: KavModel) {
+    // Kept while it closes.
     var error by remember { mutableStateOf(model.updateError) }
     model.updateError?.let { error = it }
-    AnimatedContent(
-        model.updateError != null && model.updateProgress == null,
-        transitionSpec = {
-            (fadeIn(tween(200, delayMillis = 60)) togetherWith fadeOut(tween(120)))
-                .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) })
-        },
-        label = "updateProgress",
-    ) { failed ->
-    if (failed) Text(error?.invoke().orEmpty().let { T("Could not update: $it", "העדכון נכשל: $it") }, fontSize = 12.sp, color = K.critical, lineHeight = 17.sp)
-    else progress?.let { p ->
-        Column(verticalArrangement = Arrangement.spacedBy(K.gap1)) {
-            // The bar fills smoothly between ticks, and its words and percentage roll.
-            val fill by androidx.compose.animation.core.animateFloatAsState(p.coerceIn(0.02f, 1f), tween(300), label = "update")
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(K.capsule).background(K.surface4)) {
-                Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(K.accent))
-            }
-            LiveText(
-                if (p >= 1f) T("Opening the installer…", "פותחים את ההתקנה…")
-                else T("Downloading… ${(p * 100).toInt()}%", "מורידים… ${(p * 100).toInt()}%"),
-                style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 12.sp), color = K.dim,
-            )
-        }
-    }
-    }
+    Text(error?.invoke().orEmpty().let { T("Could not update: $it", "העדכון נכשל: $it") }, fontSize = 12.sp, color = K.critical, lineHeight = 17.sp)
 }
 
 @Composable
 private fun UpdateButton(model: KavModel, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val busy = model.updateProgress != null
-    KavButton(T("Update", "עדכון"), onClick, modifier, busy = busy)
+    KavButton(T("Update", "עדכון"), onClick, modifier, busy = busy, download = model.updateProgress)
 }
 
 @Composable
@@ -383,6 +359,7 @@ fun UpdateSection(model: KavModel) {
                 },
                 style = if (release != null) ButtonStyle.Primary else ButtonStyle.Secondary,
                 busy = if (release != null) updating else checking,
+                download = model.updateProgress,
             )
         }
         // The notes, once fetched, and the download open under the row as InfoHeader's text does.
@@ -399,8 +376,8 @@ fun UpdateSection(model: KavModel) {
                 label = "releaseNotes",
             ) { shown -> shown?.let { Column(Modifier.padding(top = K.gap3)) { ReleaseNotes(it, maxHeight = 240.dp) } } }
         }
-        AnimatedVisibility(model.updateProgress != null || model.updateError != null, enter = opening, exit = closing) {
-            Column(Modifier.padding(top = K.gap3)) { UpdateProgress(model) }
+        AnimatedVisibility(model.updateError != null && model.updateProgress == null, enter = opening, exit = closing) {
+            Column(Modifier.padding(top = K.gap3)) { UpdateFailed(model) }
         }
     }
 }

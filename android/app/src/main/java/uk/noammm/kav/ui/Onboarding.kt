@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -213,24 +212,3 @@ private fun SetupStep(title: String, logo: SetupLogo, page: Int, button: @Compos
 
 @Composable
 private fun OnboardingButton(label: String, onClick: () -> Unit) = KavButton(label, onClick, wide = true)
-
-@Composable
-internal fun DownloadBar(progress: Float, what: String = T("Downloading…", "מורידים…")) = Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
-    // What downloads at the start and how far at the end, apart, so the figure never runs into the words; it rolls in
-    // figures of one width. The bar under them fills from the leading side, a capsule in a capsule, smoothly between ticks.
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-        Text(what, style = K.type.subhead, color = K.textSecondary, maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        LiveText("${(progress * 100).toInt()}%", style = K.type.subhead.tabular, color = K.textSecondary)
-    }
-    DownloadTrack(progress)
-}
-
-// The bar alone, filling from the leading side as bytes come.
-@Composable
-internal fun DownloadTrack(progress: Float) {
-    val fill = androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0.02f, 1f), androidx.compose.animation.core.tween(300), label = "download").value
-    Box(Modifier.fillMaxWidth().height(4.dp).clip(K.capsule).background(K.surface4)) {
-        Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(K.capsule).background(K.accent))
-    }
-}
