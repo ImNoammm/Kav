@@ -275,8 +275,11 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         VeilMaps()
         val open = parts.firstOrNull { it.id == shown }
         val scroll = rememberScrollState()
+        var headHeight by remember { mutableIntStateOf(0) }
         CompositionLocalProvider(LocalSettingsScroll provides scroll) {
-        Column(Modifier.fillMaxSize().background(K.bg).verticalScroll(scroll)
+        Box(Modifier.fillMaxSize().background(K.bg)) {
+        if (open?.id == "extensions") PageBanner(scroll, headHeight + ExtUi.bannerHeader, active)
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)
             .padding(bottom = LocalBottomBarInset.current + K.gap8)) {
             if (open == null) {
                 ScreenHeader(T("Settings", "הגדרות"), back = onClose)
@@ -305,14 +308,16 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
                 val headAdd = if (open.id == "extensions") ExtUi.headerAdd else null
                 val headCheck = if (open.id == "extensions") ExtUi.headerCheck else null
                 val about = { org.json.JSONObject().put("page", open.id).put("title", headTitle) }
-                KavPart("settings.page.header", open.id to headTitle, about) {
-                    if (headAdd != null || headCheck != null) ScreenHeader(headTitle, back = headBack) {
+                // On a source's banner its name stands large on the picture, so the header has none.
+                val said = if (open.id == "extensions" && ExtUi.banner != null) "" else headTitle
+                Box(Modifier.onSizeChanged { headHeight = it.height }) { KavPart("settings.page.header", open.id to headTitle, about) {
+                    if (headAdd != null || headCheck != null) ScreenHeader(said, back = headBack) {
                         headCheck?.let { ExtCheckButton(it) }
                         headAdd?.let { KavIconButton(Icons.Rounded.Add, T("Add a source", "הוספת מקור"), it, floating = true, tint = K.text) }
                     } else if (open.id == "experimental") ScreenHeader(headTitle, back = headBack) {
                         KavIconButton(Icons.Rounded.Info, T("About experimental settings", "על ההגדרות הניסיוניות"), { experimentalInfo = true }, floating = true, tint = K.text)
-                    } else ScreenHeader(headTitle, back = headBack)
-                }
+                    } else ScreenHeader(said, back = headBack)
+                } }
                 Column(Modifier.padding(horizontal = K.gap1)) {
                     KavPart("settings.page.${open.id}", open.id to headTitle, about, inset = K.gap3) { Column(content = open.content) }
                     // The fare profile is Kav's own, not paying's: outside the page's part, so an extension that takes over
@@ -320,6 +325,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
                     if (open.id == "paying") Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) { FareProfileGroup(header = Shown.payments) }
                 }
             }
+        }
         }
         }
     }

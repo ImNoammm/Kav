@@ -434,8 +434,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val light = K.light
             val bg = K.bg
-            // Over a skin's top and tab bars, the bars' icons as their ink reads.
-            val lightTop = K.skin?.get("topBar")?.ink?.let { it.luminance() < .5f } ?: light
+            // Over a skin's top and tab bars, the bars' icons as their ink reads; over a source's banner, light.
+            val lightTop = if (uk.noammm.kav.ui.ExtUi.darkTop) false else K.skin?.get("topBar")?.ink?.let { it.luminance() < .5f } ?: light
             val lightBottom = K.skin?.get("tabBar")?.ink?.let { it.luminance() < .5f } ?: light
             val view = androidx.compose.ui.platform.LocalView.current
             androidx.compose.runtime.SideEffect {
@@ -1605,7 +1605,8 @@ private fun Shell(model: KavModel) {
         Box(Modifier.padding(
             start = safe.calculateStartPadding(direction), top = safe.calculateTopPadding(),
             end = safe.calculateEndPadding(direction),
-        ).fillMaxSize().clipUnderTopBar()) {
+        // A source's banner goes on up behind the status bar.
+        ).fillMaxSize().then(if (uk.noammm.kav.ui.ExtUi.banners > 0) Modifier else Modifier.clipUnderTopBar())) {
             // Prepare Settings after the first screen is drawn, before its first slide.
             var settingsReady by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { delay(500); settingsReady = true }

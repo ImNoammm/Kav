@@ -841,7 +841,7 @@ private const val DOUBLE_TAP_ZOOM_MS = 300
 // A tap, then a finger slid up or down (TileMap's two taps): a zoom level every this many dp.
 private const val SLIDE_ZOOM_DP = 110f
 // What the map grows by as that finger slides `dy` px, a level every `perLevel` px: down zooms in and up out, the way
-// Google Maps, Moovit and photo viewers have it.
+// Google Maps and photo viewers have it.
 internal fun slideZoom(dy: Float, perLevel: Float): Float = 2f.pow(dy / perLevel)
 
 // Two taps on the map (TileMap): when and where the last tap that may be the first of two lifted (upAt 0 for none),
@@ -3408,8 +3408,8 @@ fun TileMap(
                     }
                 }
                 // Two taps close together zoom in a level about the second (TwoTaps), seen before the map's own tap,
-                // which still has the first at once. A tap and then a finger kept down and slid zooms with one hand, as in
-                // Moovit: down in, up out (slideZoom), about where it came down (SLIDE_ZOOM_DP a level); the map doesn't move
+                // which still has the first at once. A tap and then a finger kept down and slid zooms with one hand:
+                // down in, up out (slideZoom), about where it came down (SLIDE_ZOOM_DP a level); the map doesn't move
                 // under it.
                 .pointerInput(camera) {
                     val slop = android.view.ViewConfiguration.get(ctx).scaledDoubleTapSlop.toFloat()

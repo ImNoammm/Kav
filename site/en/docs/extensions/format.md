@@ -34,8 +34,8 @@ map-pins/classes.dex
   `icon` names the source's picture, a file at the top beside `bundle.json`: a PNG or JPEG of at most 256 KB and 1024
   by 1024 pixels. Without one, Kav shows the GitHub owner's picture, or a letter.
   `banner` and `screenshots` (newer than Kav 5.5, which ignores them) are pictures for the source's page, as an app's
-  page in a store has: a wide one behind its picture and name (1200 by 700, say; Kav cuts it to the
-  header's size and darkens it, and the name stands over its middle), and up to 8 under it, which a tap opens large. Each is the path of a file in an extension's folder,
+  page in a store has: a wide one behind the whole top of the page (1200 by 900, say; Kav cuts it to
+  the screen's width, darkens it and fades its bottom into the page, and the name stands over its lower middle), and up to 8 under it, which a tap opens large. Each is the path of a file in an extension's folder,
   `"speed-card/shots/1.png"`, as Kav 5.5 and older refuse a bundle with more at its top: a PNG or JPEG of at most 2 MB and
   3200 by 3200 pixels.
   The whole file is at most 16 KB.

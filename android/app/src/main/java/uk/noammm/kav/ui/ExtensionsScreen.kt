@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -90,6 +91,14 @@ internal object ExtUi {
     var opened by mutableStateOf<String?>(null)
     // The Settings page a step was opened from (Look's themes): Back from that step returns there.
     var returnTo by mutableStateOf<String?>(null)
+    // The banner of the source whose page is open, drawn by Settings behind the top of the page (PageBanner), and the
+    // height of the source's header on it. banners: how many are drawn, one also while it fades out. darkTop: one is
+    // under the status bar. bannerMoving: the rider is leaving its page, which moves before the banner knows.
+    var banner by mutableStateOf<ExtPicture?>(null)
+    var bannerHeader by mutableIntStateOf(0)
+    var banners by mutableIntStateOf(0)
+    var darkTop by mutableStateOf(false)
+    var bannerMoving = false
     fun changed() { tick++ }
 
     // The same from any thread, once for changes that come together.
@@ -271,7 +280,7 @@ private fun ExtensionsMain() {
     val places = remember { StepPlaces() }
     var place by remember { mutableStateOf<Int?>(null) }
     var arriving by remember { mutableStateOf<String?>(null) }
-    fun go(to: String) { if (scroll != null) { place = places.move(path, scroll.value, to); arriving = to }; path = to }
+    fun go(to: String) { ExtUi.bannerMoving = ExtUi.banner != null; if (scroll != null) { place = places.move(path, scroll.value, to); arriving = to }; path = to }
     fun open(step: String) { go((steps + step).joinToString("\n")) }
     fun back() {
         val from = ExtUi.returnTo
@@ -310,18 +319,20 @@ private fun ExtensionsMain() {
     }
     // On Sources, the header's plus adds one and its refresh checks them all; on a GitHub source's page, refresh checks it.
     val add: (() -> Unit)? = if (top == "sources") ({ adding = true }) else null
-    val checked = top?.removePrefix("s:")?.takeIf { top.startsWith("s:") }?.let(hub::source)?.takeIf { it.kind == Hub.Kind.GITHUB }
+    val source = top?.removePrefix("s:")?.takeIf { top.startsWith("s:") }?.let(hub::source)
+    val checked = source?.takeIf { it.kind == Hub.Kind.GITHUB }
+    val banner = remember(source) { source?.let { s -> hub.picture(s, s.banner) }?.let { ExtPicture(it) } }
     val check: (() -> Unit)? = when {
         top == "sources" && hub.sources.isNotEmpty() -> ({ checkAll(ctx, scope) })
         checked != null -> ({ checkOne(ctx, scope, hub, checked) })
         else -> null
     }
-    SideEffect { ExtUi.title = title; ExtUi.headerAdd = add; ExtUi.headerCheck = check }
+    SideEffect { ExtUi.title = title; ExtUi.banner = banner; ExtUi.headerAdd = add; ExtUi.headerCheck = check }
     // "Start in safe mode" on Kav's icon only while something is installed (SafeStart).
     val count = hub.registry.installed.size
     LaunchedEffect(count) { io { uk.noammm.kav.ext.SafeStart.sync(ctx.applicationContext, count > 0) } }
     // Leaving Extensions closes the source cards the rider opened: the next visit starts as the first did.
-    DisposableEffect(Unit) { onDispose { ExtUi.title = null; ExtUi.headerAdd = null; ExtUi.headerCheck = null; ExtUi.opened = null; ExtUi.returnTo = null } }
+    DisposableEffect(Unit) { onDispose { ExtUi.title = null; ExtUi.banner = null; ExtUi.headerAdd = null; ExtUi.headerCheck = null; ExtUi.opened = null; ExtUi.returnTo = null } }
     androidx.compose.animation.AnimatedContent(
         path,
         // The page takes the new step's length at once, so it can be at that step's place from the start; the step
@@ -882,18 +893,10 @@ private fun SafeModeCard(hub: Hub, onRestart: () -> Unit) {
 
 // A page's header card: the centred header with even room round it, then its Details row under a hairline, full width.
 // On a page with screenshots Details is a card of its own under them, and the header's has no rows.
-// banner: a source's picture behind the header; what's wrong with it (flags) then stands under the picture, not on it.
 @Composable
-private fun HeaderCard(top: @Composable ColumnScope.() -> Unit, banner: ExtPicture? = null, flags: (@Composable ColumnScope.() -> Unit)? = null, rows: (@Composable ColumnScope.() -> Unit)?) {
+private fun HeaderCard(top: @Composable ColumnScope.() -> Unit, rows: (@Composable ColumnScope.() -> Unit)?) {
     Column(Modifier.fillMaxWidth().panel(K.rCard)) {
-        Box {
-            banner?.let { SourceBanner(it) }
-            Column(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap6)) {
-                top()
-                if (banner == null) flags?.invoke(this)
-            }
-        }
-        if (banner != null && flags != null) Column(Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap4), content = flags)
+        Column(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap6), content = top)
         rows?.invoke(this)
     }
 }
@@ -905,7 +908,7 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf(false) }
     var newToken by remember { mutableStateOf(false) }
-    val banner = remember(s) { hub.picture(s, s.banner)?.let { ExtPicture(it) } }
+    val banner = remember(s) { hub.picture(s, s.banner) != null }
     val shots = remember(s) { s.screenshots.mapNotNull { hub.picture(s, it) }.map { ExtPicture(it) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
         // Its address and release, folded away; one from a file has neither.
@@ -915,19 +918,24 @@ private fun SourcePage(hub: Hub, s: Hub.Source, open: (String) -> Unit, back: ()
             (T("Last updated", "עודכן לאחרונה") to date(s.updatedAt)).takeIf { s.updatedAt > 0 },
         )
         val details: (@Composable ColumnScope.() -> Unit)? = if (facts.isEmpty()) null else ({
-            Details(line = shots.isEmpty()) { for ((label, value) in facts) DetailFact(label, value) }
+            Details(line = shots.isEmpty() && !banner) { for ((label, value) in facts) DetailFact(label, value) }
         })
-        HeaderCard({
+        val header: @Composable () -> Unit = {
             CentredHeader({ SourceAvatar(imageOf(hub, s.key), s.name, 72.dp, kav = ExtApp.kavMade(s.key)) }, s.name, sourceStatus(hub, s).first, kav = ExtApp.kavMade(s.key),
-                onPicture = banner != null)
-        }, banner, if (hub.blocked(s) == null && s.error.isEmpty()) null else ({
-            hub.blocked(s)?.let { FlagLine(T("Blocked: ", "חסום: ") + reasonWords(it.reason), Modifier.padding(top = K.gap4), tint = K.critical) }
-            if (s.error.isNotEmpty()) FlagLine(T("Last check: ", "הבדיקה האחרונה: ") + engineWords(s.error), Modifier.padding(top = K.gap4))
-        }), rows = details.takeIf { shots.isEmpty() })
-        if (shots.isNotEmpty()) {
-            Screenshots(shots)
-            if (details != null) Column(Modifier.fillMaxWidth().panel(K.rCard), content = details)
+                onPicture = banner)
         }
+        // What's wrong with it.
+        val flags: (@Composable ColumnScope.(Modifier) -> Unit)? = if (hub.blocked(s) == null && s.error.isEmpty()) null else ({ room ->
+            hub.blocked(s)?.let { FlagLine(T("Blocked: ", "חסום: ") + reasonWords(it.reason), room, tint = K.critical) }
+            if (s.error.isNotEmpty()) FlagLine(T("Last check: ", "הבדיקה האחרונה: ") + engineWords(s.error), room)
+        })
+        // On a banner (PageBanner) the header stands on the picture itself, and the rest in cards under it.
+        if (banner) {
+            Box(Modifier.fillMaxWidth().onSizeChanged { ExtUi.bannerHeader = it.height }.padding(start = K.gap4, end = K.gap4, bottom = BANNER_FADE)) { header() }
+            if (flags != null) Column(Modifier.fillMaxWidth().panel(K.rCard).padding(K.gap4), verticalArrangement = Arrangement.spacedBy(K.gap3)) { flags(Modifier) }
+        } else HeaderCard({ header(); flags?.invoke(this, Modifier.padding(top = K.gap4)) }, rows = details.takeIf { shots.isEmpty() })
+        if (shots.isNotEmpty()) Screenshots(shots)
+        if (details != null && (banner || shots.isNotEmpty())) Column(Modifier.fillMaxWidth().panel(K.rCard), content = details)
         // What the rider came for: its extensions, then its themes and languages.
         val all = hub.extensions(s)
         if (all.any { !it.manifest.isTheme && !it.manifest.isLanguage } || all.isEmpty()) {
