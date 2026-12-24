@@ -23,7 +23,7 @@
   <a href="https://kavapp.link/obtainium.html"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/buttons/obtainium-en-dark.png"><img alt="Add to Obtainium" src=".github/buttons/obtainium-en-light.png" height="36"></picture></a>
 </p>
 
-https://github.com/user-attachments/assets/e24440ee-d630-4a5f-b054-bbb5be0134e7
+https://github.com/user-attachments/assets/db671291-2c97-4a63-aecf-9ed0dd942089
 
 ## Why Kav
 
