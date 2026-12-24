@@ -7417,6 +7417,16 @@ def brought(it, there):
                 walk=sum(l["arr"] - l["dep"] for l in legs if l["k"] == "w"))
 
 
+def bus_at_both(there, on):
+    """there, a route with a bus for its first walk, with on's bus for its last (on: the same route with that bus), or None
+    where on's sets out from another stop than there's last ride ends at."""
+    last = ridden(on)[-2]
+    if last["stops"][-1] != ridden(there)[-1]["stops"][-1]:
+        return None
+    legs = json.loads(json.dumps(on["legs"]))
+    return gone_on(there, {"legs": legs[next(n for n, l in enumerate(on["legs"]) if l is last) + 1:]})
+
+
 def buses_there(picks, pool, when, arrive, stops, lines, agencies, ready, toward=None, until=None):
     """[(route, the same with a bus for its first walk)] for the routes of picks that set out with a long walk (START_WALK)
     and aren't listed with a ride before already: from pool, the routes found, else asked of toward(stop, by, span,
@@ -8042,6 +8052,9 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
     try:
         there = sooner_ones.result()
         added = added + [bus for _, bus in there]
+        # And with a bus at both ends, from the routes found and the two ends' own, with nothing more asked.
+        ends = [bus_at_both(fed, on) for walk, fed in there for other, on in buses if walk is other]
+        buses += buses_onward([bus for _, bus in there], pool + [i for i in ends if i], when, arrive, stops, lines, agencies)
     except Exception as e:
         log("buses for long first walks failing:", repr(e))
     # The rider's own route joins the list here, so its card has its other lines too (the same questions).
