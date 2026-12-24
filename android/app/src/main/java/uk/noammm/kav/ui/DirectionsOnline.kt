@@ -866,6 +866,8 @@ fun DirectionsOnline(model: KavModel) {
                         ActiveJourney(trip, detailResolved, active?.fromLabel ?: chosen.fromLabel, chosen.toLabel, stopovers = active?.stopovers ?: chosen.stopovers))
                 }
             }
+            // Another trip has opened: this page, on its way out, neither closes the new one nor speaks for it.
+            fun replaced() = open != null && open != chosen
             TripDetailScreen(
                 model,
                 trip, detailResolved,
@@ -888,12 +890,11 @@ fun DirectionsOnline(model: KavModel) {
                         )
                     }
                 },
-                onNavigating = { model.navigating = it },
+                onNavigating = { if (!replaced()) model.navigating = it },
                 onHome = { open = null; showResults = false },
                 onEnd = {
                     if (model.activeJourney?.trip === trip) model.activeJourney = null
-                    open = null
-                    showResults = false
+                    if (!replaced()) { open = null; showResults = false }
                 },
             )
             return@AnimatedContent
