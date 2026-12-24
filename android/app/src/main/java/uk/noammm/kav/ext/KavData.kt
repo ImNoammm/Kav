@@ -178,7 +178,8 @@ object KavData {
         val families = ArrayList<String?>(history.size)
         for (h in history) {
             val f = family(h.key).takeIf { h.key.startsWith(uk.noammm.kav.ExtTickets.PREFIX) }
-            val at = if (f == null) -1 else families.indexOf(f)
+            // Within a day of each other: two extensions that share a name and count their rides 1, 2, 3 keep theirs.
+            val at = if (f == null) -1 else families.indices.indexOfFirst { families[it] == f && kotlin.math.abs(out[it].at - h.at) < 86_400_000 }
             if (at < 0) { out.add(h); families.add(f); continue }
             val old = out[at]
             out[at] = h.copy(band = h.band ?: old.band, price = h.price ?: old.price)

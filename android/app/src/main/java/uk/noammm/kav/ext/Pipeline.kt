@@ -463,9 +463,9 @@ object Pipeline {
         if (l.kind == Transit.LegKind.RIDE) r.alightLiveAt(l) else null
 
     // The plate of the bus Kav's live times have for a ride, the one coming to the stop it's boarded at (as its ticket is
-    // matched by); null when Kav doesn't know which bus it is.
+    // matched by); null when Kav doesn't know which bus it is, and for a train, whose number is no plate.
     internal fun plate(l: Transit.Leg, r: Transit.Resolved): String? =
-        if (l.kind == Transit.LegKind.RIDE) r.arrival(l)?.vehicleId?.let(uk.noammm.kav.data.KavLive::plateOf) else null
+        if (l.kind == Transit.LegKind.RIDE && !r.isTrain(l)) uk.noammm.kav.ui.ridePlate(l, r) else null
 
     // A search as route rules are sent it (Bridge), which NativeRules turns into their JSON.
     internal fun encode(q: Query, routes: List<Transit.Itinerary>, r: Transit.Resolved, walks: List<Walk>, changes: List<Change>): ByteArray {
