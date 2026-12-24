@@ -7389,9 +7389,10 @@ def ridden(it):
 
 
 def walk_before(it, ride):
-    """The metres a route walks before one of its rides; none with a place on the way there the rider asked to pass."""
+    """The metres a route walks before one of its rides; none with a place on the way there the rider asked to pass, or where
+    it is boarded: a bus there would cut into their stay."""
     before = list(itertools.takewhile(lambda l: l is not ride, it["legs"]))
-    return 0 if any(l.get("via") for l in before) else sum(l["m"] for l in before if l["k"] == "w")
+    return 0 if any(l.get("via") for l in before + [ride]) else sum(l["m"] for l in before if l["k"] == "w")
 
 
 def bus_there(bus, it, ready, by, lines, stops, same=True):
