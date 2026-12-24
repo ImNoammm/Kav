@@ -65,8 +65,10 @@ fun LiveLocationScreen(
     // Without a position of its own, where Kav's server has its trip: it places a train under way by its times though a
     // station's answer can have the train without one, and a train that has left the rider's station is still its run.
     val route = own?.vehicleId?.let(KavLive::routeOf) ?: KavPlan.routeOf(leg.lineId)?.takeIf { own == null && r.isTrain(leg) }
-    val spots = rememberKavSpots(listOfNotNull(route?.takeIf { own?.hasLocation != true }))
-    val arrival = route?.let { KavLive.followed(own, spots, it, leg.dep) } ?: own
+    // The line's whole road and all its buses, as on the line's own page.
+    val lineRoute = route ?: KavPlan.routeOf(leg.lineId)
+    val spots = rememberKavSpots(listOfNotNull(lineRoute))
+    val arrival = (route?.let { KavLive.followed(own, spots, it, leg.dep) } ?: own)?.let { KavLive.fresher(it, spots) }
     val info = r.line(leg.lineId)
     // Every second, for how long ago the position came.
     val now = rememberNow() / 1000
@@ -118,6 +120,8 @@ fun LiveLocationScreen(
         VehicleMap(
             leg, arrival, modeOf(if (info != null) r.routeType(info.agencyId) else 3),
             approach = grey.road, approachStops = grey.stops, routeName = info?.routeName.orEmpty(),
+            line = rememberKavShape(lineRoute ?: -1),
+            others = remember(spots, arrival?.vehicleId) { lineRoute?.let { otherBuses(spots, it, arrival?.vehicleId) }.orEmpty() },
             modifier = Modifier.padding(horizontal = K.gap3),
         )
 
@@ -131,6 +135,13 @@ fun lineRoute(a: Transit.Arrival?, r: Transit.Resolved): List<Pair<Double, Doubl
     return r.shapes[a.tripShapeId].orEmpty()
 }
 
+private const val OTHER_BUS_ALPHA = 0.55f
+
+// The buses on a route now but the rider's own, which can come under another key from another source: its plate tells.
+internal fun otherBuses(spots: Map<String, KavLive.Spot>, route: Int, own: String?): List<Transit.Arrival> =
+    spots.filterKeys { it != own && KavLive.routeOf(it) == route && (KavLive.plateOf(it) == null || KavLive.plateOf(it) != own?.let(KavLive::plateOf)) }
+        .map { (key, spot) -> KavLive.busArrival(KavLive.Bus(key, route, spot)) }
+
 @Composable
 private fun VehicleMap(
     leg: Transit.Leg,
@@ -140,13 +151,16 @@ private fun VehicleMap(
     approachStops: List<Pair<Double, Double>> = emptyList(),
     // The ministry's name for the bus's line, and its road from Kav's server, which its estimated place goes along (GhostBuses).
     routeName: String = "",
+    // The line's road from end to end, and its other buses on the road now.
+    line: List<Pair<Double, Double>> = emptyList(),
+    others: List<Transit.Arrival> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     if (leg.shape.size < 2) return
     val bus = a?.takeIf { it.hasLocation }
     rememberKavShape(a?.vehicleId?.let(uk.noammm.kav.data.KavLive::routeOf) ?: -1)
     val points = leg.shape + approach + listOfNotNull(bus?.let { it.lat to it.lon })
-    val geometry = remember(approach, approachStops, leg, MapInk.bg, MapInk.text, MapInk.routeIdle, MapInk.route, bus?.lat, bus?.lon, bus?.vehicleStatus) {
+    val geometry = remember(approach, approachStops, line, leg, MapInk.bg, MapInk.text, MapInk.routeIdle, MapInk.route, bus?.lat, bus?.lon, bus?.vehicleStatus) {
         // Off its route, a dashed line ties the bus to the nearest point of the route.
         val astray = bus?.takeIf { it.vehicleStatus == 2 }?.let { b ->
             val near = leg.shape.minBy { (lat, lon) -> metres(lat, lon, b.lat, b.lon) }
@@ -154,7 +168,7 @@ private fun VehicleMap(
         }
         MapGeometry(
             lines = listOfNotNull(
-                MapLine(approach, MapInk.routeIdle, 3f, casing = 7f),
+                MapLine(line.ifEmpty { approach }, MapInk.routeIdle, 3f, casing = 7f, fades = true, underRides = true),
                 MapLine(leg.shape, MapInk.route, 4f, casing = 8f),
                 astray,
             ),
@@ -166,11 +180,14 @@ private fun VehicleMap(
             ),
         )
     }
+    rememberAging(others to bus)
     TileMap(
         points,
         modifier.fillMaxWidth().height(260.dp).panel(K.rCard),
         geometry = geometry,
-        live = vehicleGeometry(listOfNotNull(bus?.let { it to mode }), LocalDensity.current, routeName = { routeName }),
+        // The rider's own bus over the others, which are paler.
+        live = vehicleGeometry((others + listOfNotNull(bus)).map { it to mode }, LocalDensity.current,
+            alpha = { if (it === bus) 1f else OTHER_BUS_ALPHA }, routeName = { routeName }),
     )
 }
 
