@@ -320,6 +320,7 @@ pages.forward(noteView)                                   // slides the next vie
 ui.chip(c, "Buses", selected = true) { toggle() }
 ui.header(c, "Units")
 ui.sheet(c, "Details", detailsView)                       // a sheet over the screen
+ui.closeSheet(detailsView)                                // closes it, as pulling it down does
 ui.dialog(c, "Hello", "Saved.", "OK") { }                 // with Cancel beside OK
 ui.blocks(c, pageJson)                                    // a whole screen from a block tree (screens.md)
 val text = ui.color("text")                               // ARGB, 0 for a name Kav doesn't know
@@ -341,6 +342,11 @@ val font = ui.typeface(c, 600)                            // Kav's font at a wei
   own `TextView`s so they match Kav's text around them, and ask again each time you make a view, as with `color`. Kav
   5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and keep
   Android's font.
+- `closeSheet(view)` closes the sheet `view` is in (the content you gave `sheet`, or a view inside it), sliding it
+  down as when the rider pulls it down, for a button in it that's done (Save) or that opens something Kav shows under
+  the sheet, as `kav.pickPlace` does. It answers `false` when the view isn't in a sheet that's open. Kav 5.5 and older
+  don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and leave the sheet to the
+  rider.
 - The `Changed<T>` callbacks (`switchRow`, `textField`) are told each new value.
 - A multi-line `textField` grows as it fills and Enter makes a new line. On a one-line one, `action` is the keyboard's
   key: `next` (on to the next field), `done`, `search` or `go`.
@@ -973,7 +979,7 @@ import android.content.Context;
 public interface Kav {
     /** This API's version. A newer Kav keeps every method of an older one. 2: map, provide, home, onSettings, pickPlace, settingsScreen.
      *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
-     *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface, KavMap's marker beside its
+     *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface and closeSheet, KavMap's marker beside its
      *  place, allows, onStop, setSettings, plan's stops, switchTrip's off, and a trip event's stops, step.reachAt,
      *  step.boardAt and "reach", drives. */
     int API = 5;
@@ -1535,6 +1541,11 @@ public interface KavUi {
     /** A sheet over the screen with a title and the extension's content. The rider closes it by pulling it down from
      *  anywhere on it; a view in content that is scrolled down scrolls back to its top first. */
     void sheet(Context context, String title, View content);
+
+    /** Closes the sheet a view is in (the content given to sheet, or a view inside it), sliding it down as when the rider
+     *  pulls it down: true when it was closed, false when the view isn't in a sheet that's open. On the main thread.
+     *  Newer than Kav 5.5: Kav 5.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there). */
+    default boolean closeSheet(View inSheet) { return false; }
 
     /** A dialog with a title, a text, and a confirm button (and Cancel). */
     void dialog(Context context, String title, String text, String confirm, Runnable onConfirm);

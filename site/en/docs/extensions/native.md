@@ -292,6 +292,7 @@ pages.forward(noteView)                                   // slides the next vie
 ui.chip(c, "Buses", selected = true) { toggle() }
 ui.header(c, "Units")
 ui.sheet(c, "Details", detailsView)                       // a sheet over the screen
+ui.closeSheet(detailsView)                                // closes it, as pulling it down does
 ui.dialog(c, "Hello", "Saved.", "OK") { }                 // with Cancel beside OK
 ui.blocks(c, pageJson)                                    // a whole screen from a block tree (screens.md)
 val text = ui.color("text")                               // ARGB, 0 for a name Kav doesn't know
@@ -313,6 +314,11 @@ val font = ui.typeface(c, 600)                            // Kav's font at a wei
   own `TextView`s so they match Kav's text around them, and ask again each time you make a view, as with `color`. Kav
   5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and keep
   Android's font.
+- `closeSheet(view)` closes the sheet `view` is in (the content you gave `sheet`, or a view inside it), sliding it
+  down as when the rider pulls it down, for a button in it that's done (Save) or that opens something Kav shows under
+  the sheet, as `kav.pickPlace` does. It answers `false` when the view isn't in a sheet that's open. Kav 5.5 and older
+  don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and leave the sheet to the
+  rider.
 - The `Changed<T>` callbacks (`switchRow`, `textField`) are told each new value.
 - A multi-line `textField` grows as it fills and Enter makes a new line. On a one-line one, `action` is the keyboard's
   key: `next` (on to the next field), `done`, `search` or `go`.

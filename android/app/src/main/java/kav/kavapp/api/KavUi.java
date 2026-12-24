@@ -53,6 +53,11 @@ public interface KavUi {
      *  anywhere on it; a view in content that is scrolled down scrolls back to its top first. */
     void sheet(Context context, String title, View content);
 
+    /** Closes the sheet a view is in (the content given to sheet, or a view inside it), sliding it down as when the rider
+     *  pulls it down: true when it was closed, false when the view isn't in a sheet that's open. On the main thread.
+     *  Newer than Kav 5.5: Kav 5.5 and older don't have it (it throws NoSuchMethodError or AbstractMethodError there). */
+    default boolean closeSheet(View inSheet) { return false; }
+
     /** A dialog with a title, a text, and a confirm button (and Cancel). */
     void dialog(Context context, String title, String text, String confirm, Runnable onConfirm);
 
