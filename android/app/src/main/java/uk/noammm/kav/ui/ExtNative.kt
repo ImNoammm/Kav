@@ -48,6 +48,9 @@ object ExtNative {
 
     fun start() { Native.ui = { identity -> Look(identity) } }
 
+    // Each extension's sheet open now, by its content, with how to close it (KavUi.closeSheet). On the main thread.
+    private val sheets = java.util.WeakHashMap<View, () -> Unit>()
+
     // Raised once the native extensions have started, for screens that waited for their code (a Home, a tab).
     var ready by mutableIntStateOf(0)
         private set
@@ -148,12 +151,28 @@ object ExtNative {
 
         override fun sheet(c: Context, title: String, content: View) {
             window(c) { done ->
-                BottomSheet(onDismiss = done, pullable = { !scrolled(content) }) {
+                BottomSheet(onDismiss = done, pullable = { !scrolled(content) }) { close ->
+                    // While it's open, closeSheet closes it as pulling it down does.
+                    DisposableEffect(content) {
+                        val closing = { close(done) }
+                        sheets[content] = closing
+                        onDispose { if (sheets[content] === closing) sheets.remove(content) }
+                    }
                     Text(title, style = K.type.title, modifier = Modifier.padding(horizontal = K.gap4, vertical = K.gap3))
                     AndroidView({ (content.parent as? ViewGroup)?.removeView(content); content }, Modifier.fillMaxWidth().clipToBounds().padding(horizontal = K.gap4))
                     Spacer(Modifier.height(K.gap6))
                 }
             }
+        }
+
+        // The sheet a view is in: the content given to sheet, or a view inside it.
+        override fun closeSheet(inSheet: View): Boolean {
+            var v: View? = inSheet
+            while (v != null) {
+                sheets[v]?.let { it(); return true }
+                v = v.parent as? View
+            }
+            return false
         }
 
         // Whether any of it is scrolled down from its top.
