@@ -7218,9 +7218,10 @@ def merged(picks, lines, stops, arrive=False):
 # with time to spare. The bus walks at most BUS_WALKS of that walk and gets there up to BUS_LATER seconds after it.
 # That is counted from the walk it stands in for, not from the list's soonest as LIST_REACH is: a walk near the end of
 # that reach would leave no room for a bus a few minutes after it. First it is looked for among the routes found; where
-# none has it the planner is asked, for BUS_ASKS routes a trip at most, at once, within BUS_BY seconds and leaving
-# WEIGHED_SPARE for the other lines' questions. Without an answer in time the walk is listed alone.
-BUS_WALK, BUS_WALKS, BUS_LATER, BUS_ASKS, BUS_BY = LONG_WALK, 0.5, 1800, 2, 4
+# none has it the planner is asked, for BUS_ASKS routes a trip at most, at once and with those for the first walks
+# (buses_there()), all within BESIDE_BY seconds and leaving WEIGHED_SPARE for the other lines' questions. Without an
+# answer in time the walk is listed alone.
+BUS_WALK, BUS_WALKS, BUS_LATER, BUS_ASKS, BESIDE_BY = LONG_WALK, 0.5, 1800, 2, 1.5
 
 
 def last_walk(it):
@@ -7281,7 +7282,7 @@ def buses_onward(picks, pool, when, arrive, stops, lines, agencies, onward=None,
             out.append((it, dict(best, legs=json.loads(json.dumps(best["legs"])))))
         elif onward is not None and last.get("stops") and by > last["arr"]:
             asking.append((it, last, by))
-    left = BUS_BY if until is None else min(BUS_BY, until - WEIGHED_SPARE - time.time())
+    left = BESIDE_BY if until is None else min(BESIDE_BY, until - WEIGHED_SPARE - time.time())
     asking = asking[:BUS_ASKS]
     if not asking or left < 1:
         return out
@@ -7379,9 +7380,10 @@ def facts(it):
 # (buses_there()). It walks at most START_WALKS of that walk before the ride the two share, sets out at most START_SOONER
 # seconds before the walk does, never before the rider can, and makes the same run; only where none does, a later run of the
 # same lines, there up to START_LATER seconds after the walk's. First it is looked for among the routes found, then asked of
-# the planner: the rides to the stop, for START_ASKS routes a trip at most, at once, and then once for a later run, all
-# within START_BY seconds and leaving WEIGHED_SPARE for the other lines' questions. With none in time the walk is alone.
-START_WALK, START_WALKS, START_SOONER, START_LATER, START_ASKS, START_BY = LONG_WALK, 0.5, 1800, 1800, 2, 4
+# the planner: the rides to the stop, for START_ASKS routes a trip at most, at the same time as those for the last walks
+# (BESIDE_BY). A later run is only looked for among the routes found: asking for one is the trip's whole question again.
+# With none in time the walk is alone.
+START_WALK, START_WALKS, START_SOONER, START_LATER, START_ASKS = LONG_WALK, 0.5, 1800, 1800, 2
 
 
 def ridden(it):
@@ -7415,10 +7417,10 @@ def brought(it, there):
                 walk=sum(l["arr"] - l["dep"] for l in legs if l["k"] == "w"))
 
 
-def buses_there(picks, pool, when, arrive, stops, lines, agencies, ready, ask=None, until=None):
+def buses_there(picks, pool, when, arrive, stops, lines, agencies, ready, toward=None, until=None):
     """[(route, the same with a bus for its first walk)] for the routes of picks that set out with a long walk (START_WALK)
-    and aren't listed with a ride before already: from pool, the routes found, else asked of ask (plan_answer()'s
-    reluctant). Arriving by when, only one there by then. ready: when the rider can set out."""
+    and aren't listed with a ride before already: from pool, the routes found, else asked of toward(stop, by, span,
+    wait), the planner's answer to a stop. Arriving by when, only one there by then. ready: when the rider can set out."""
     out, asking = [], []
     listed = [signature(i, lines, stops, False) for i in picks if i["rides"]]
     cost = lambda i: route_cost(i, when, lines)
@@ -7440,18 +7442,16 @@ def buses_there(picks, pool, when, arrive, stops, lines, agencies, ready, ask=No
             out.append((it, own(bus)))
         elif first.get("stops"):
             asking.append((it, first))
-    left = START_BY if until is None else min(START_BY, until - WEIGHED_SPARE - time.time())
-    later, asking = asking[START_ASKS:], asking[:START_ASKS]
+    left = BESIDE_BY if until is None else min(BESIDE_BY, until - WEIGHED_SPARE - time.time())
+    later, asking = [it for it, _ in asking[START_ASKS:]], asking[:START_ASKS]
     ends, workers = time.time() + left, ThreadPoolExecutor(START_ASKS)
-
-    def asked(*question):
-        return workers.submit(as_rider, rider(), ask, *question, wait=max(0.1, ends - time.time()))
     try:
         sent = []
         for it, first in asking:
             by, since = first["dep"] - spare(2), max(ready, it["dep"] - START_SOONER)
-            sent.append((it, first, asked(first["stops"][0], by, by - since) if ask is not None and left >= 1 and by > since else None))
-        for it, first, answer in sent:
+            sent.append((it, workers.submit(as_rider, rider(), toward, first["stops"][0], by, by - since, left)
+                         if toward is not None and left >= 1 and by > since else None))
+        for it, answer in sent:
             bus = None
             try:
                 if answer is not None:
@@ -7463,22 +7463,12 @@ def buses_there(picks, pool, when, arrive, stops, lines, agencies, ready, ask=No
             if bus is not None:
                 out.append((it, bus))
             else:
-                later.append((it, first))
-        # No bus makes the same run: the same lines' later ones.
-        missing = []
-        for it, _ in later:
+                later.append(it)
+        # No bus makes the same run: the same lines' later ones, among the routes found.
+        for it in later:
             bus = best(it, pool, False)
             if bus is not None:
                 out.append((it, own(bus)))
-            else:
-                missing.append(it)
-        if missing and ask is not None and ends - time.time() >= 1:
-            try:
-                doc = asked().result(timeout=max(0.0, ends - time.time()))
-                found = itineraries(doc, stops, lines, agencies) + itineraries(doc, stops, lines, agencies, True)
-                out += [(it, own(bus)) for it, bus in ((it, best(it, found, False)) for it in missing) if bus is not None]
-            except Exception as e:
-                log("planner failed on a later run for the first walk:", repr(e))
     finally:
         workers.shutdown(wait=False)
     return out
@@ -7826,14 +7816,13 @@ def from_parts(starts, to, via, when, arrive, modes, window, ends, ask, until):
 
 def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again=None, last=None, morning=None,
                 earlier=None, reluctant=None, wider=None, official=None, direct=None, weighed=None, rested=None, off=None,
-                now=None, until=None, soonest=None, further=None, onward=None):
+                now=None, until=None, soonest=None, further=None, onward=None, toward=None):
     """Kav's answer: the routes list from doc, OpenTripPlanner's answer for it; and from more, its answers for the
     other kinds of question (plan_kinds, and "taxi" for leaving now), the sections shown besides, each route
     marked with its section's id. again(routes) asks the routes list's question again without those routes. last: for
     the last way tonight, the time it was asked at (choose()). morning() asks the routes list's question for the next
     morning (morning_after()). earlier(routes) asks the last way's question over LAST_DAY_WINDOW, without those
-    routes, in the time left. reluctant() asks the routes list's question with walking costing more (WALK_RELUCTANCE_AGAIN),
-    and with a stop the rides to it with no change, there by a time, setting out up to span seconds before (buses_there()).
+    routes, in the time left. reluctant() asks the routes list's question with walking costing more (WALK_RELUCTANCE_AGAIN).
     wider() asks it over WIDER_WINDOW, in the time left. official() asks it of the planner on the ministry's own times.
     direct() asks it for routes with no change over DIRECT_WINDOW. weighed() gives the planner's answers weighing
     routes as the recipe does (weighed_answers()), whose routes join those found. rested(later) asks the routes list's
@@ -7842,15 +7831,16 @@ def plan_answer(doc, when, arrive, ask=None, more=None, frm=None, to=None, again
     are given up (alternatives()). soonest() asks the routes list's question leaving from now (arriving by a time still
     ahead that no route leaving from now gets there by), each route then tagged how many minutes late it gets there.
     further() asks the routes list's question over the whole time from now to then, up to LAST_DAY_WINDOW, asked first.
-    onward(stop, at, window, wait) asks for the rides on from a stop to where the trip ends (buses_onward()).
+    onward(stop, at, window, wait) asks for the rides on from a stop to where the trip ends (buses_onward()), and
+    toward(stop, by, window, wait) for those from where it starts to a stop, there by a time (buses_there()).
     A rider's walking and changes are weighed last (answer_for()): the list is built as the usual's, from the same answers."""
     own = rider()
     return as_rider(own[0] + "nn" + own[3:], answer_for, own, doc, when, arrive, ask, more, frm, to, again, last, morning,
-                    earlier, reluctant, wider, official, direct, weighed, rested, off, now, until, soonest, further, onward)
+                    earlier, reluctant, wider, official, direct, weighed, rested, off, now, until, soonest, further, onward, toward)
 
 
 def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning, earlier, reluctant, wider, official,
-               direct, weighed, rested, off, now, until, soonest, further=None, onward=None):
+               direct, weighed, rested, off, now, until, soonest, further=None, onward=None, toward=None):
     """plan_answer() for a rider whose walking and changes are own's, rider() having their pace and time at the stop and
     the usual's walking and changes: the list is the usual's for the same planner answers, their own route joins it
     (rider_route()), it is in their order, and its lead is one kept() lets lead where the usual leads."""
@@ -7873,7 +7863,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
                 picks = choose(found, when, arrive, lines, stops, last=last, now=now)
         except Exception as e:
             log("planner failed on the earlier last ways:", repr(e))
-            onward = reluctant = None  # nor is it asked for a bus beside a long walk
+            onward = toward = None  # nor is it asked for a bus beside a long walk
     # Nothing to ride in the planner's own window: the same question over WIDER_WINDOW, and nothing asked after it.
     if wider is not None and not any(i["rides"] for i in found):
         again = None
@@ -7882,7 +7872,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
             picks = choose(found, when, arrive, lines, stops, last=last, now=now)
         except Exception as e:
             log("planner failed on a wider window:", repr(e))
-            onward = reluctant = None  # nor is it asked for a bus beside a long walk
+            onward = toward = None  # nor is it asked for a bus beside a long walk
     # Fewer routes than LEAST_SHOWN: the planner's answer can be the same lines' trips one after another (sixteen light
     # rail trains, where two bus lines would do too).
     if again is not None and len(picks) < LEAST_SHOWN and any(i["rides"] for i in picks):
@@ -8034,14 +8024,23 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
     taxied = [x for x in (by_taxi(i, when, frm) for i in itineraries(more.get("by_taxi") or {}, stops, lines, agencies)) if x]
     if taxied and picks and min(i["arr"] for i in taxied) <= min(p["arr"] for p in picks) + TAXI_LATER:
         extra.append(dict(min(taxied, key=best), sec=TAXI_TRANSIT))
-    # Beside a route setting out with a long walk, the same with a bus: with those after the list (added), so its card has
-    # its other lines too, and the list and its lead are worked out as they'd be without it. Put beside the walk last of all
-    # (beside_walks()).
-    there = []
+    # Beside a route with a long walk at an end, the same with a bus there: both ends looked for at once, so the trip waits
+    # for the slower one alone, and here, so its card has its other lines too. The list and its lead are worked out as
+    # they'd be without it: a bus for a first walk is with those after the list (added), and each is put beside its walk last.
+    walks = picks + ([mine] if mine is not None else []) + added
+    pool = found + also + alike
+    there, buses = [], []
+    ready = (last if last is not None else now or when) if arrive else when
+    asking = ThreadPoolExecutor(1)
+    sooner_ones = asking.submit(as_rider, rider(), buses_there, walks, pool, when, arrive, stops, lines, agencies,
+                                ready - FIRST_LEAN, toward, until)
+    asking.shutdown(wait=False)
     try:
-        ready = (last if last is not None else now or when) if arrive else when
-        there = buses_there(picks + ([mine] if mine is not None else []) + added, found + also + alike, when, arrive, stops,
-                            lines, agencies, ready - FIRST_LEAN, reluctant, until)
+        buses = buses_onward(walks, pool, when, arrive, stops, lines, agencies, onward, until)
+    except Exception as e:
+        log("buses for long last walks failing:", repr(e))
+    try:
+        there = sooner_ones.result()
         added = added + [bus for _, bus in there]
     except Exception as e:
         log("buses for long first walks failing:", repr(e))
@@ -8049,12 +8048,6 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
     usual_cards = picks
     if mine is not None:
         picks = picks + [mine]
-    # Beside a route ending with a long walk, the same with a bus: worked out here, so its card has its other lines too.
-    buses = []
-    try:
-        buses = buses_onward(picks + added, found + also + alike, when, arrive, stops, lines, agencies, onward, until)
-    except Exception as e:
-        log("buses for long last walks failing:", repr(e))
     if ask is not None:
         alternatives(picks + added + [b for _, b in buses] + [i for i in extra if i["rides"]], stops, lines, agencies, ask,
                      None if arrive else when, until)
@@ -10057,13 +10050,7 @@ class Handler(BaseHTTPRequestHandler):
             ask_rest()
         again = lambda routes: ask_planner(plan_variables(frm, to, when, arrive, allowed, "main", via, window, routes, at))
         morning = (lambda: ask_planner(plan_variables(frm, to, dawn, False, allowed, "main", via, MORNING_WINDOW, (), at))) if dawn else None
-
-        def reluctant(stop=None, by=None, span=0, wait=25):
-            """The routes list's question with walking costing more; or the rides to a stop, there by by."""
-            if stop is None:
-                return ask_planner(plan_variables(frm, to, when, arrive, allowed, "main", via, window, (), at, WALK_RELUCTANCE_AGAIN), wait)
-            return ask_planner(plan_variables(frm, frm, by, True, allowed, "main", (), "PT%dM" % -(-span // 60), (),
-                                              (at[0], ("1:" + stop, False)), transfers=0), wait)
+        reluctant = lambda: ask_planner(plan_variables(frm, to, when, arrive, allowed, "main", via, window, (), at, WALK_RELUCTANCE_AGAIN))
 
         def rested(later):
             """The routes list's question after the days off (resting), later the next morning's, and when they end."""
@@ -10111,6 +10098,11 @@ class Handler(BaseHTTPRequestHandler):
             return ask_planner(plan_variables(to, to, since, False, allowed, "main", (), "PT%dM" % -(-span // 60), (),
                                               (("1:" + stop, False), at[1]), transfers=0), wait)
 
+        def toward(stop, by, span, wait):
+            """The rides from where the trip starts to a stop, with no change, there by by, setting out within span seconds before."""
+            return ask_planner(plan_variables(frm, frm, by, True, allowed, "main", (), "PT%dM" % -(-span // 60), (),
+                                              (at[0], ("1:" + stop, False)), transfers=0), wait)
+
         def found_too():
             """The extra questions' answers that came in time: the weighed ones, then the next morning's."""
             got = []
@@ -10135,7 +10127,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                 at, transfers=0))) if way in "nd" and not via else None,
                             found_too if like or dawning else None, rested=rested if rest else None, off=off,
                             now=started if arrive else None, until=until, soonest=soonest if way == "a" else None,
-                            further=further if way == "a" else None, onward=onward)
+                            further=further if way == "a" else None, onward=onward, toward=toward)
         if missed:
             listed = [it for it in found["it"] if "sec" not in it]
             trains = sum(any(l["k"] == "r" and found["lines"][l["line"]][6] == 2 for l in it["legs"]) for it in listed)
