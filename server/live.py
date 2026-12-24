@@ -8069,6 +8069,11 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
         picks = as_rider(own, led, picks, when, lines, stops) if recipe else \
             as_rider(own, sorted, picks, key=(lambda i: route_cost(i, when, lines, arrive)) if arrive else shown_order)
     picks += added
+    # A bus for a first walk goes where the walk's card isn't listed, or another card has its lines already.
+    for walk, bus in list(there):
+        if not any(p is walk for p in picks) or any(p is not bus and len(merged([p, bus], lines, stops, arrive)) == 1 for p in picks):
+            there = [(w, b) for w, b in there if b is not bus]
+            picks = [p for p in picks if p is not bus]
     # Last for now, so the list and its lead are as they'd be without them (put in their places below); not one whose
     # lines a card has already.
     beside = []
@@ -8077,11 +8082,6 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
             picks = picks + [bus]
             beside.append((walk, bus))
     after = after or (off and (off[0], "after_shabbat" if off[1] else "after_holiday"))
-    # A bus for a first walk goes where the walk's card isn't listed, or another card has its lines already.
-    for walk, bus in list(there):
-        if not any(p is walk for p in picks) or any(p is not bus and len(merged([p, bus], lines, stops, arrive)) == 1 for p in picks):
-            there = [(w, b) for w, b in there if b is not bus]
-            picks = [p for p in picks if p is not bus]
     # A route whose first ride sets out after the days off is tagged so first, and those riding during them come before it.
     past = [after is not None and next((l["dep"] for l in it["legs"] if l["k"] == "r"), 0) >= after[0] for it in picks]
     if any(past):
