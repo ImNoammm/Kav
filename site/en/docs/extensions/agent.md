@@ -2213,7 +2213,7 @@ kav.provide("results.add") { input ->
 
 - Asked `{"query": {"from", "to", "at", "way", "now", "settings", "modes", "stops", "reason"}, "routes": [...], "trip"}`:
   `routes` are Kav's own, `reason` is `"search"`, or `"replan"` when Kav plans a New route from here for the trip under
-  way, which also gives that `trip` (as `kav.onTrip` gives it). For `"replan"`, the first route you answer is the new
+  way, which also gives that `trip` as `kav.onTrip` tells it, without its `event`: `trip` inside it is the route. For `"replan"`, the first route you answer is the new
   route. `at` is as for `kav.plan`: `0` when the rider searched for now, `now` the time Kav asks, in seconds since 1970.
   `stops` are the stops on the way still ahead, as the rider set them (`[]` for none): give the query to `kav.plan` as
   it is and your routes go through them. A route planned through other stops, or none when there are some, is left

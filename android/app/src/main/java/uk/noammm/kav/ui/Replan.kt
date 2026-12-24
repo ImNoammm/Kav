@@ -632,7 +632,9 @@ internal fun replanned(journey: ActiveJourney, given: ReplanFrom, routeTypes: Li
     val added = if (trip.provider.isNotEmpty()) null else runCatching {
         uk.noammm.kav.ext.KavPlans.ask("replan", uk.noammm.kav.ext.KavPlans.Query(from.at, end, if (from.time > 0) from.time else now, 'd',
             KavPlan.settings, routeTypes, stopovers), now, planned.plan.laidOut().filterNot(planned.plan::isTaxiCard), planned.resolved,
-            uk.noammm.kav.ext.Pipeline.routeJson(trip, journey.resolved))
+            // The trip under way as trip events tell it (its route, the step the rider is on, its steps), without an event.
+            uk.noammm.kav.ext.TripEvents.json("", journey, current, journey.steps(), fix = uk.noammm.kav.TripBridge.fixNow?.invoke(), now = now)
+                .apply { remove("event") })
     }.getOrNull()
     val found = added?.routes.orEmpty() + planned.plan.laidOut()
     val resolved = added?.resolved ?: planned.resolved
