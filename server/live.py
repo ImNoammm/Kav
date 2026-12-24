@@ -7872,6 +7872,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
                 picks = choose(found, when, arrive, lines, stops, last=last, now=now)
         except Exception as e:
             log("planner failed on the earlier last ways:", repr(e))
+            onward = reluctant = None  # nor is it asked for a bus beside a long walk
     # Nothing to ride in the planner's own window: the same question over WIDER_WINDOW, and nothing asked after it.
     if wider is not None and not any(i["rides"] for i in found):
         again = None
@@ -7880,6 +7881,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
             picks = choose(found, when, arrive, lines, stops, last=last, now=now)
         except Exception as e:
             log("planner failed on a wider window:", repr(e))
+            onward = reluctant = None  # nor is it asked for a bus beside a long walk
     # Fewer routes than LEAST_SHOWN: the planner's answer can be the same lines' trips one after another (sixteen light
     # rail trains, where two bus lines would do too).
     if again is not None and len(picks) < LEAST_SHOWN and any(i["rides"] for i in picks):
