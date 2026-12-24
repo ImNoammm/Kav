@@ -294,14 +294,14 @@ private fun TripDetailBody(
     asked: Long = 0,
     // The line the rider picked for a ride of the trip under way (ActiveJourney), which its time to leave goes by.
     chosen: Map<Int, Int> = emptyMap(),
-    // The trip is under way and the rider has set out: its times stay its own, not a later bus's they no longer need.
+    // The trip is under way and the rider has set out: its times go by the bus they left for.
     left: Boolean = false,
     extra: @Composable () -> Unit = {},
 ) {
     // What the trip's parts are told (ExtParts.kt): the trip, as route rules get it.
     val about = { JSONObject().put("trip", Slots.trip(trip, r)) }
     val now = rememberNow(10_000) / 1000
-    val later = if (left) null else laterThanPlanned(trip, r, chosen, now, asked)
+    val later = laterThanPlanned(trip, r, chosen, now, asked, left)
     Column(Modifier.fillMaxSize()) {
         KavPart("trip.header", trip, about) {
         Row(

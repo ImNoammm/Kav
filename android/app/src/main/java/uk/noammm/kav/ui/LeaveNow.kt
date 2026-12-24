@@ -99,26 +99,31 @@ internal fun leaveTime(trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map
 // How much later than planned the trip's times are when its time to leave is for a later bus than the plan's (the
 // plan's own can't be made any more, or runs late): each leg's start and end, less what the waits on the way take up. A
 // card and a trip's page show their times by it, so none comes before the time to leave beside it. Null while that bus
-// leaves by the plan.
+// leaves by the plan. left: the rider has set out, so it's the bus their time to leave was for (boardsAt), a later line they
+// picked on the way or their own running late.
 internal class Later(private val legs: List<Pair<Long, Long>>) {
     fun dep(leg: Int) = legs[leg].first
     fun arr(leg: Int) = legs[leg].second
     val end get() = legs.last().second
 }
 
-internal fun laterThanPlanned(trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, asked: Long = 0): Later? {
+internal fun laterThanPlanned(trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, asked: Long = 0, left: Boolean = false): Later? {
     val p = leavePlan(trip) ?: return null
-    val (ride, at) = boarding(p, r, chosen, now, asked)
+    val (ride, at) = if (left) boardingChoice(p.ride, p.wait, chosen[p.legIndex] ?: 0).first to boardsAt(p, r, chosen)
+        else boarding(p, r, chosen, now, asked)
     val plan = trip.legs[p.legIndex]
-    if (at - plan.dep <= 60) return null
+    val behind = (at - plan.dep).takeIf { it > 60 } ?: 0L
+    if (behind == 0L && chosen.none { it.key > p.legIndex }) return null
     // A train's end is already as the railway expects it in (tripEndAt).
     val off = if (r.isTrain(plan)) r.alightAt(plan) else plan.arr
-    var late = (at + (ride.arr - ride.dep) - off).coerceAtLeast(0)
+    var late = if (behind == 0L) 0L else (at + (ride.arr - ride.dep) - off).coerceAtLeast(0)
     return Later(trip.legs.mapIndexed { i, l ->
         when {
             i < p.legIndex -> 0L to 0L
-            i == p.legIndex -> (at - plan.dep) to late
+            i == p.legIndex -> behind to late
             l.kind == Transit.LegKind.WAIT -> late to (late - (l.arr - l.dep)).coerceAtLeast(0).also { late = it }
+            // Another line picked for a later ride gets off at its own time.
+            l.kind == Transit.LegKind.RIDE -> late to maxOf(late, boardingChoice(l, null, chosen[i] ?: 0).first.arr - l.arr).also { late = it }
             else -> late to late
         }
     })
