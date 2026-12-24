@@ -135,8 +135,8 @@ internal fun HomeScreen(
     val recentNames = remember(recentTrips) {
         recentTrips.map { it.to.name.substringBefore("/").trim() }.filter { it.isNotBlank() }.distinct().take(2)
     }
-    // The map at the top (MapPicture.kt), the glass of the places' tiles over it, and paying under Settings, which goes
-    // with the map as the list scrolls.
+    // The map at the top (MapPicture.kt), the glass of the places' tiles over it, and paying under Settings, which stays as
+    // the list scrolls (Noam, 24 Dec 2026).
     // The old Home (before 5.2's map), switched in Settings > Look (OldHome).
     remember { OldHome.load(ctx); HomeOrder.load(ctx) }
     val mapShown = ext == null && !OldHome.on && HomeMap.shown(ctx, model.here)
@@ -144,8 +144,6 @@ internal fun HomeScreen(
     val payButton = !OldHome.on && (Shown.payments || PayMode.lost.isNotEmpty() || PayMode.offer)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     TopOnTap(model, uk.noammm.kav.Tab.Directions) { listState.animateScrollToItem(0) }
-    val payFade = with(LocalDensity.current) { 56.dp.toPx() }
-    val payGone by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset >= payFade } }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // No title: where to is what this screen is for, so it leads, with Settings beside it.
@@ -173,15 +171,11 @@ internal fun HomeScreen(
                     }
                 }
                 // Under Settings, taking no room from the list under the top.
-                if (payButton && !payGone) Box(
+                if (payButton) Box(
                     Modifier.fillMaxWidth().padding(end = K.gap4)
                         .layout { m, c ->
                             val p = m.measure(c.copy(minHeight = 0))
                             layout(p.width, 0) { p.place(0, K.gap3.roundToPx()) }
-                        }
-                        .graphicsLayer {
-                            val by = if (listState.firstVisibleItemIndex > 0) payFade else listState.firstVisibleItemScrollOffset.toFloat().coerceAtMost(payFade)
-                            alpha = 1f - by / payFade
                         },
                     contentAlignment = Alignment.TopEnd,
                 ) { PayButton() }
