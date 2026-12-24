@@ -332,7 +332,8 @@ The answer, which a [planner of your own](PLANNER.md) gives in the same shape:
 }
 ```
 
-- **`it`**: the routes, in the order to show them.
+- **`it`**: the routes, in the order to show them. Next to a route that starts or ends with a walk of 1.2 km or more there may
+  be the same route with a bus for most of that walk.
   - `dep` and `arr`: unix seconds.
   - `tags`: why a route stands out (`least_walking`, `low_transfer`, `after_shabbat`, `likely_missed`, and the like). May be
     empty.
