@@ -1,11 +1,13 @@
 package uk.noammm.kav
 
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -21,6 +23,7 @@ import uk.noammm.kav.data.stopOfKey
 import uk.noammm.kav.ui.Shown
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.clockFormat
+import uk.noammm.kav.ui.minsLeft
 import java.util.Date
 
 // The phone's alarm, a restart, a new clock or an alert swiped away: the alerts' notifications brought up to date and the
@@ -158,6 +161,7 @@ object LineAlerts {
             Intent(ctx, LineAlertReceiver::class.java).setAction(ACT_QUIET).putExtra(EXTRA_ID, a.id).putExtra(EXTRA_UNTIL, until),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val short = if (Build.VERSION.SDK_INT >= 36) coming?.let { chip(it, a.lines.size > 1, exactAllowed(ctx), now) } else null
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_trip_notice)
             .setContentTitle(T("$lines at ${a.name}", "$lines ב${a.name}"))
@@ -172,8 +176,20 @@ object LineAlerts {
             .setDeleteIntent(swiped)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .apply { if (short != null) setOngoing(true).addExtras(Bundle().apply { putBoolean(TripService.PROMOTED, true) }) }
             .build()
+            .let { if (Build.VERSION.SDK_INT >= 36 && short != null) Notification.Builder.recoverBuilder(ctx, it).setShortCriticalText(short).build() else it }
         try { nm.notify(TAG, notificationId(a), n) } catch (_: SecurityException) {}
+    }
+
+    // What the status bar shows of an alert, as it does a trip's (TripService): how long until the first of its lines,
+    // named when there's more than one. By the clock where minutes wouldn't stay true: a time of the timetable's, or a
+    // phone that may hold the next refresh back (exact). Null with nothing due within the hour.
+    internal fun chip(coming: List<Coming>, named: Boolean, exact: Boolean, now: Long, clock: (Long) -> String = { clockFormat().format(Date(it * 1000)) }): String? {
+        val next = coming.filter { it.at >= now - 30 && it.at - now <= 3600 }.minByOrNull { it.at } ?: return null
+        val mins = minsLeft(next.at - now)
+        val soon = if (!next.live || !exact) clock(next.at) else if (mins < 1) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
+        return if (named) "${next.line} · $soon" else soon
     }
 
     private fun schedule(ctx: Context, at: Long?) = wake(

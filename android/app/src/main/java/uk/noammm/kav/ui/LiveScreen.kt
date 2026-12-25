@@ -63,6 +63,7 @@ import uk.noammm.kav.Tab
 import uk.noammm.kav.LOCATION_PERMISSIONS
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.Transit
+import uk.noammm.kav.data.departuresAt
 import uk.noammm.kav.data.nearestStops
 import uk.noammm.kav.data.shownName
 import uk.noammm.kav.hasLocationPermission
@@ -475,17 +476,26 @@ private fun LiveScreenForSource(model: KavModel) {
     val offRoute = remember(route, focusBus?.lat, focusBus?.lon) {
         focusBus != null && route.size >= 2 && distanceToPath(focusBus.lat, focusBus.lon, route) > 1_500.0
     }
-    val lineStops = androidx.compose.runtime.key(tripKey) {
-        produceState(emptyList<Transit.Stop>(), tripLine?.name, tripNet, boarding?.id, route, offRoute) {
+    val tripHere = androidx.compose.runtime.key(tripKey) {
+        produceState(TripHere.NONE, tripLine?.name, tripNet, boarding?.id, route, offRoute) {
             val first = KavLive.firstOf(tripKey) ?: return@produceState
             val net = tripNet ?: return@produceState
             val line = tripLine ?: return@produceState
             value = withContext(Dispatchers.Default) {
-                KavLive.mapTripStops(net, line, first, boarding?.let { it.lat to it.lon },
+                val trip = KavLive.mapTrip(net, line, first, boarding?.let { it.lat to it.lon },
                     focusBus?.takeUnless { offRoute }?.let { it.lat to it.lon }, route.firstOrNull())
-                    .map { g -> Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g]) }
+                if (trip < 0) TripHere.NONE
+                else TripHere(net.tripRoute[trip], (net.tripStart[trip] until net.tripStart[trip + 1]).map { k ->
+                    val g = net.stStop[k]
+                    Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g])
+                })
             }
         }.value
+    }
+    val lineStops = tripHere.stops
+    // Its line's page, at the stop it was opened from when it calls there.
+    val openLine: (() -> Unit)? = tripHere.route.takeIf { it >= 0 }?.let { r ->
+        { openTimetableLine(model, r, boarding?.id?.takeIf { id -> lineStops.any { it.id == id } }?.let { -it - 1 } ?: -1) }
     }
     // The bus's stops for a report: from Kav's timetable, with the codes on their signs.
     val reportStops = remember(lineStops, tripNet) {
@@ -681,7 +691,7 @@ private fun LiveScreenForSource(model: KavModel) {
         Box(
             Modifier.padding(horizontal = K.gap4).fillMaxWidth().weight(1f).panel(K.rCard),
         ) {
-            CompositionLocalProvider(LocalLiquidBackdrop provides liveLiquid) {
+            CompositionLocalProvider(LocalLiquidBackdrop provides liveLiquid, LocalMapGlass provides remember { MapGlassArea() }) {
                 LiveMap(
                     here, riderAt, model.heading, near, vehicles, open, openStop, openVehicle, lineStops, route, onRoad, offRoute, model.liveShow,
                     stopsAway = !stopsOn,
@@ -722,8 +732,14 @@ private fun LiveScreenForSource(model: KavModel) {
                     onVehicle = { openVehicle(it) },
                     onGroup = { gathered = it.mapTo(HashSet()) { v -> v.tripId } },
                     onStop = { s -> openStop(s) },
+                    station = { s -> model.net?.let { stationLook(it, -s.id - 1) } },
                     stopRef = { s -> model.net?.code?.getOrNull(-s.id - 1)?.takeIf { it > 0 }?.let { "il.mot/gtfs/stop/$it" } },
                     status = {
+                        // Not while the list under the map says the same: that nothing live can be reached.
+                        androidx.compose.animation.AnimatedVisibility(
+                            zoomedOut || !unreached || vehicles.isNotEmpty() || open != null,
+                            enter = fadeIn(tween(200, delayMillis = 60)), exit = fadeOut(tween(120)),
+                        ) {
                         // A capsule while it's one line; a wrapped one keeps the tile's corners. Never liquid glass: it
                         // sits inside the map's own backdrop.
                         var wrapped by remember { mutableStateOf(false) }
@@ -748,6 +764,7 @@ private fun LiveScreenForSource(model: KavModel) {
                                 },
                                 label = "liveStatus",
                             ) { (_, text) -> LiveText(text, style = K.type.caption.tabular) }
+                        }
                         }
                     },
                 )
@@ -803,7 +820,9 @@ private fun LiveScreenForSource(model: KavModel) {
                                         }
                                         KavPart("live.stop", f.id, { liveStopArgs(model.net, stopsById[f.id], f.id) }) {
                                         LiveStopCard(
-                                            stopsById[f.id], f.id, KavLive.fresher(due, followed), dueLines, kinds, now, b != null, boardMissed,
+                                            stopsById[f.id], f.id, KavLive.fresher(due, followed), dueLines, kinds, b?.lines.orEmpty(), now, b != null, boardMissed,
+                                            onStop = (-f.id - 1).takeIf { it in 0 until (model.net?.nStops ?: 0) }?.let { at -> { model.openStation(at) } },
+                                            onLine = { r -> openTimetableLine(model, r, -f.id - 1) },
                                             onVehicle = { v -> picked = v; openVehicle(v, from = f.id) },
                                             onClose = { focus = null },
                                         )
@@ -812,7 +831,7 @@ private fun LiveScreenForSource(model: KavModel) {
                                     is LiveFocus.Vehicle -> {
                                         val v = focusVehicle?.takeIf { it.tripId == f.tripId }
                                         KavPart("live.vehicle", f.tripId, { v?.let(::liveVehicleArgs) ?: org.json.JSONObject() }) {
-                                            LiveVehicleCard(v, now, lineStops, progress, reportStops, crowd, offRoute, onReport = { model.openReport(it) }) {
+                                            LiveVehicleCard(v, now, lineStops, progress, reportStops, crowd, offRoute, onLine = openLine, onReport = { model.openReport(it) }) {
                                                 focus = f.from?.let { LiveFocus.Stop(it) }
                                             }
                                         }
@@ -894,6 +913,11 @@ private fun liveStopArgs(net: uk.noammm.kav.data.Net?, s: Transit.Stop?, id: Int
     .put("stop", net?.code?.getOrNull(-id - 1)?.takeIf { it > 0 }?.let { "il.mot/gtfs/stop/$it" } ?: org.json.JSONObject.NULL)
     .put("name", s?.name ?: org.json.JSONObject.NULL)
 
+// The open bus's trip in the timetable: its route there (-1 when it isn't found) and its stops.
+private class TripHere(val route: Int, val stops: List<Transit.Stop>) {
+    companion object { val NONE = TripHere(-1, emptyList()) }
+}
+
 // Where each stop of a line is along its road, and the road's place by it, worked out once for the road and stops.
 private class StopsOnRoute(val route: List<Pair<Double, Double>>, val stops: List<Transit.Stop>) {
     val along = DoubleArray(stops.size) { alongRoute(stops[it].lat to stops[it].lon, route) }
@@ -956,6 +980,8 @@ private fun LiveMap(
     onStop: (Transit.Stop) -> Unit,
     // A merged mark tapped whose vehicles no zoom can split.
     onGroup: (List<Tracked>) -> Unit,
+    // A stop's own mark, for a station or a Metronit stop.
+    station: (Transit.Stop) -> StationLook?,
     // A stop's reference, for a native extension's stop look (ext/NativeMap.kt).
     stopRef: (Transit.Stop) -> String?,
     status: @Composable () -> Unit,
@@ -1059,7 +1085,8 @@ private fun LiveMap(
     val extLook = uk.noammm.kav.ext.NativeMap.version.collectAsState().value
     // Every stop is drawn, none thinned out as the map zooms: Noam wants them all to stay and go together, at the zoom
     // where they're no longer looked up (stopsAway).
-    val geometry = remember(stops, center, MapInk.bg, MapInk.muted, MapInk.routeIdle, MapInk.accent, look, coming, extLook) {
+    val density = LocalDensity.current
+    val geometry = remember(stops, center, MapInk.bg, MapInk.muted, MapInk.routeIdle, MapInk.accent, MapInk.icons, look, coming, extLook, density) {
         val lines = ArrayList<MapLine>()
         val dots = ArrayList<MapDot>()
         val marks = ArrayList<MapMarker>()
@@ -1072,6 +1099,12 @@ private fun LiveMap(
             if (icon != null) {
                 val name = "kav-ext-stop-${System.identityHashCode(icon)}"
                 images.getOrPut(name) { icon.asImageBitmap() }
+                marks += MapMarker(st.lat, st.lon, name)
+                return@forEach
+            }
+            if (x == null) station(st)?.let { look ->
+                val (name, image) = stationMark(look, density.density)
+                images[name] = image
                 marks += MapMarker(st.lat, st.lon, name)
                 return@forEach
             }
@@ -1090,7 +1123,6 @@ private fun LiveMap(
         MapGeometry(lines = lines, dots = dots, markers = marks, images = images)
     }
     // Rebuild when positions, selection or displayed colours change; ticking ages alone need no source upload.
-    val density = LocalDensity.current
     // The one that was picked stays as it is until the rest are back around it, or it would fade in again with them.
     val kept = held ?: leaving
     val drawnVehicles = if (alone) vehicles.filter { it.tripId == kept } else vehicles
@@ -1144,10 +1176,10 @@ private fun LiveMap(
         riderArrowGeometry(riderAt, heading?.let { 0f }, density)
     }
     // Selection updates independently of vehicle positions and group animations.
-    val selection = remember(focusStop, extLook, MapInk.bg, MapInk.accent, density) {
+    val selection = remember(focusStop, extLook, MapInk.bg, MapInk.accent, MapInk.icons, density) {
         focusStop?.let { st ->
             val x = if (uk.noammm.kav.ext.NativeMap.hasStopLook) stopRef(st)?.let { uk.noammm.kav.ext.NativeMap.stopLook(it, st.name, st.lat, st.lon) } else null
-            val (name, image) = pickedStopMark(x, density)
+            val (name, image) = (if (x == null) station(st) else null)?.let { stationMark(it, density.density, picked = true) } ?: pickedStopMark(x, density)
             MapMarker(st.lat, st.lon, name) to image
         }
     }
@@ -1175,6 +1207,8 @@ private fun LiveMap(
             mapZoom = z.toFloat()
         } else onGroup(drawnVehicles.filter { vehicleMarkId(it.arrival) in group.ids })
     }
+    // Not drawn while one vehicle is picked or only the stops show, so a tap there is for what is.
+    val noGroups = chosen != null || show == LiveShow.STOPS
     TileMap(
         points, modifier, focusKey = focus ?: where,
         recenterOn = center,
@@ -1212,7 +1246,7 @@ private fun LiveMap(
             for (raw in ids) {
                 val id = raw.substringBefore(':')
                 if (id.startsWith(GROUP_ID)) {
-                    if (chosen != null) continue
+                    if (noGroups) continue
                     val key = id.removePrefix(GROUP_ID)
                     val drawn = grouping.shown
                     drawn.groups.firstOrNull { it.key == key }?.let { openGroup(it, drawn.places); return@marks true }
@@ -1227,7 +1261,7 @@ private fun LiveMap(
         onTap = tap@{ at, proj ->
             // A merged mark: zoomed in about it until it splits, or its vehicles listed where none can.
             val drawn = grouping.shown
-            val group = if (chosen != null) null else groupTapped(drawn.groups, at, groupReach) { la, lo -> proj.point(la, lo) }
+            val group = if (noGroups) null else groupTapped(drawn.groups, at, groupReach) { la, lo -> proj.point(la, lo) }
             if (group != null) {
                 openGroup(group, drawn.places)
                 return@tap
@@ -1305,19 +1339,19 @@ private class GroupsDrawn {
 }
 
 @Composable
-private fun LinePlate(v: Tracked) {
+private fun LinePlate(v: Tracked, min: Dp = 0.dp) {
     val agency = v.line?.agencyId ?: -1
     val plate = plateFor(v.routeType, agency) ?: operatorPlate(v.operator())
     // The strip look for buses, when chosen in Settings.
     BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && plateFor(v.routeType, agency) == null) { strip ->
         if (strip) {
-            LinePlateBadge(v.number, Mode.BUS, plate, Modifier.widthIn(max = 120.dp), glyph = { ink, size -> AgencyMark(v.routeType, agency, ink, size) },
+            LinePlateBadge(v.number, Mode.BUS, plate, Modifier.widthIn(min = min, max = 120.dp), glyph = { ink, size -> AgencyMark(v.routeType, agency, ink, size) },
                 look = LineBadgeAppearance.STRIP)
         } else Row(
-            Modifier.clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.plate)
+            Modifier.widthIn(min = min).clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.plate)
                 .border(1.dp, plate?.edge ?: K.borderStrong, RoundedCornerShape(K.rBadge))
                 .padding(start = 6.dp, end = 8.dp, top = 3.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
         ) {
             AgencyMark(v.routeType, agency, plate?.ink ?: K.muted, 15.dp)
             Spacer(Modifier.width(5.dp))
@@ -1408,7 +1442,7 @@ private fun LiveList(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(K.gap3),
             ) {
-                LinePlate(v)
+                LinePlate(v, listPlateWidth() + 4.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
                         v.line?.destination?.ifBlank { null }?.let { T("to ${shownName(it)}", "אל ${shownName(it)}") }
@@ -1439,10 +1473,31 @@ private fun CardClose(onClose: () -> Unit) {
     KavIconButton(Icons.Rounded.Close, T("Close", "סגירה"), onClose, size = 36.dp)
 }
 
+// The part of a card's top that leads on to a page of its own, with a chevron at its end; plain with nowhere to go. The
+// chevron keeps its place until then, so nothing moves as it fades in.
+@Composable
+private fun CardLink(label: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier.clip(RoundedCornerShape(K.rTile)).heightIn(min = 48.dp)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+        val shown by animateFloatAsState(if (onClick != null) 1f else 0f, tween(200), label = "cardLink")
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary,
+            modifier = Modifier.size(20.dp).graphicsLayer { alpha = shown },
+        )
+    }
+}
+
 @Composable
 private fun LiveVehicleCard(
     v: Tracked?, now: Long, stops: List<Transit.Stop>, progress: Float, reportStops: List<ReportStop>, crowd: uk.noammm.kav.data.GoogleCrowd.Crowd?,
-    offRoute: Boolean, onReport: (ReportFor) -> Unit, onClose: () -> Unit,
+    offRoute: Boolean,
+    // Its line's page, once its trip is found in the timetable.
+    onLine: (() -> Unit)?,
+    onReport: (ReportFor) -> Unit, onClose: () -> Unit,
 ) {
     var last by remember { mutableStateOf(v) }
     if (v != null) last = v
@@ -1491,15 +1546,18 @@ private fun LiveVehicleCard(
         }
         Row(
             Modifier.fillMaxWidth().padding(bottom = K.gap3),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
         ) {
-            LinePlate(shown)
-            Column(Modifier.weight(1f)) {
-                shown.line?.destination?.ifBlank { null }?.let(::shownName)?.let {
-                    Text(T("to $it", "אל $it"), fontSize = 14.sp, color = K.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                shown.line?.origin?.ifBlank { null }?.let(::shownName)?.let {
-                    Text(T("from $it", heJoin("מ", it)), fontSize = 12.sp, color = K.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            CardLink(T("Show the line", "הצגת הקו"), onLine, Modifier.weight(1f)) {
+                LinePlate(shown)
+                Spacer(Modifier.width(K.gap3))
+                Column(Modifier.weight(1f)) {
+                    shown.line?.destination?.ifBlank { null }?.let(::shownName)?.let {
+                        Text(T("to $it", "אל $it"), fontSize = 14.sp, color = K.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    shown.line?.origin?.ifBlank { null }?.let(::shownName)?.let {
+                        Text(T("from $it", heJoin("מ", it)), fontSize = 12.sp, color = K.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
             report?.let { (label, form) -> KavIconButton(Icons.Rounded.OutlinedFlag, label, { onReport(form()) }, size = 36.dp) }
@@ -1662,10 +1720,15 @@ private fun LiveStopCard(
     arrivals: Map<Transit.ArrivalKey, Transit.Arrival>,
     lines: Map<Int, Transit.LineInfo?>,
     modes: Map<Int, Int>,
+    // The lines as Kav's server has them, by its own ids: their operators' colors.
+    served: Map<Int, KavLive.Line>,
     now: Long,
     // The stop's board has come; asked about with no answer.
     answered: Boolean,
     missed: Boolean,
+    // The stop's page, when it's the timetable's, and the page of one of its lines.
+    onStop: (() -> Unit)?,
+    onLine: (Int) -> Unit,
     onVehicle: (Tracked) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1673,10 +1736,10 @@ private fun LiveStopCard(
         arrivals.values.filter { it.stopId == stopId }
             .sortedBy { a -> a.rtUtc.takeIf { it > 0 } ?: a.staticUtc }
     }
-    val rows = remember(due, lines, modes, stop) {
+    val rows = remember(due, lines, modes, served, stop) {
         due.map { a ->
             val line = lines[a.lineId]
-            Tracked(a, stop, line, a.lineId in lines, modes[line?.agencyId ?: -1] ?: 3)
+            Tracked(a, stop, line, a.lineId in lines, modes[line?.agencyId ?: -1] ?: 3, served[-a.lineId])
         }
     }
     val moving = remember(due) { due.count { it.hasLocation } }
@@ -1694,6 +1757,13 @@ private fun LiveStopCard(
                 net.tripRoute.indices.any { net.tripLast(it) in same }
         }
     }
+    // With no answer about it, what the timetable on the phone has leave it next.
+    val unanswered = missed && !answered && rows.isEmpty()
+    val next by produceState(emptyList<Planned>(), stopId, unanswered, now / 60) {
+        val net = if (unanswered && stopId < 0) uk.noammm.kav.Loaded.net else null
+        value = if (net == null || -stopId - 1 >= net.nStops) emptyList() else withContext(Dispatchers.Default) { plannedAt(net, -stopId - 1, now) }
+    }
+    val planned = if (unanswered) next else emptyList()
     Column(Modifier.fillMaxWidth().padding(vertical = K.gap3)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = K.gap4).padding(bottom = K.gap2),
@@ -1713,14 +1783,15 @@ private fun LiveStopCard(
                 ?: stop?.let { StopLook(StreetLook(it.lat to it.lon), stopName(name)) }
             inNet?.let { (net, at) -> StopGlyphOrPhoto(net, at, null, thumb = 44.dp, look = look, opened = true) }
                 ?: StopGlyphOrPhoto(null, thumb = 44.dp, look = look, opened = true)
-            Column(Modifier.weight(1f)) {
+            CardLink(T("View departures", "לוח יציאות"), onStop, Modifier.weight(1f)) { Column(Modifier.weight(1f)) {
                 Text(
                     stopName(name), style = K.type.headline,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 // The counts roll as buses come and go.
                 LiveText(
-                    if (rows.isEmpty() && endsHere) T("No departures · every line ends here", "אין יציאות · כל הקווים מסתיימים כאן")
+                    if (planned.isNotEmpty()) T("Timetable", "לוח זמנים")
+                    else if (rows.isEmpty() && endsHere) T("No departures · every line ends here", "אין יציאות · כל הקווים מסתיימים כאן")
                     // Held blank until the first answer, never "Nothing due" for a stop that wasn't answered about.
                     else if (rows.isEmpty() && !answered) if (missed) T("Live locations can't be reached right now", "אין כרגע גישה למיקומים בזמן אמת") else ""
                     else if (rows.isEmpty()) T("Nothing due right now", "אין יציאות כרגע")
@@ -1728,9 +1799,10 @@ private fun LiveStopCard(
                         if (moving == 1) T("1 reporting a position", "אחת מדווחת מיקום") else T("$moving reporting a position", "$moving מדווחות מיקום"),
                     style = K.type.subhead.tabular,
                 )
-            }
+            } }
             CardClose(onClose)
         }
+        if (planned.isNotEmpty()) uk.noammm.kav.Loaded.net?.let { net -> PlannedRows(net, planned, now, onLine) }
         if (rows.isNotEmpty()) LazyColumn(
             Modifier.fillMaxWidth().heightIn(max = 300.dp),
             contentPadding = PaddingValues(horizontal = K.gap1),
@@ -1755,7 +1827,7 @@ private fun LiveStopCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(K.gap3),
                 ) {
-                    LinePlate(v)
+                    LinePlate(v, listPlateWidth() + 4.dp)
                     Column(Modifier.weight(1f)) {
                         Text(
                             v.line?.destination?.ifBlank { null }?.let { T("to ${shownName(it)}", "אל ${shownName(it)}") }
@@ -1780,6 +1852,42 @@ private fun LiveStopCard(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+// A departure of the timetable's, for a stop's card with nothing live: its line, where it goes and when it leaves.
+private class Planned(val key: String, val route: Int, val to: String, val at: Long)
+
+private fun plannedAt(net: Net, stop: Int, now: Long): List<Planned> {
+    val t0 = secOfDay(now * 1000)
+    val today = java.util.Calendar.getInstance(ISRAEL).get(java.util.Calendar.DAY_OF_WEEK) - 1
+    return net.departuresAt(stop, t0, today, limit = 8).map { (st, dep) ->
+        val trip = net.tripOf(st)
+        Planned("$st:$dep", net.tripRoute[trip], net.name[net.tripLast(trip)], now - t0 + dep)
+    }
+}
+
+// Gray, as every time of the timetable's is; a tap opens the line's page.
+@Composable
+private fun PlannedRows(net: Net, rows: List<Planned>, now: Long, onLine: (Int) -> Unit) {
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp), contentPadding = PaddingValues(horizontal = K.gap1)) {
+        items(rows, key = { it.key }) { p ->
+            Row(
+                Modifier.animateItem(fadeInSpec = tween(220, delayMillis = 60), fadeOutSpec = tween(150)).fillMaxWidth().clip(RoundedCornerShape(K.rTile))
+                    .clickable(role = Role.Button, onClickLabel = T("Show the line", "הצגת הקו")) { onLine(p.route) }
+                    .padding(horizontal = K.gap3, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(K.gap3),
+            ) {
+                LineBadge(net, p.route, Modifier.widthIn(min = listPlateWidth()))
+                Text(
+                    shownName(p.to).let { T("to $it", "אל $it") }, fontSize = 14.sp, color = K.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                LiveText(whenLabel(p.at, now), style = K.type.subhead.tabular, color = K.scheduled)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(20.dp))
             }
         }
     }

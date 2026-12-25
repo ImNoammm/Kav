@@ -171,6 +171,9 @@ private fun SpotGrid(cols: Int, slots: Int, pitch: FloatArray, modifier: Modifie
     }
 }
 
+// A favorite just removed, at the place in the grid it shrinks away from.
+private class LeavingTile(val favourite: Favourite, val index: Int)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FavouriteStrip(
@@ -194,6 +197,17 @@ fun FavouriteStrip(
     val pitch = remember { floatArrayOf(1f, 1f) }
     val scope = rememberCoroutineScope()
     val shown = order ?: favourites
+    // One removed stays until it has shrunk away, the others already gliding over; one added grows in. Those the strip
+    // opened with are just there.
+    val opened = remember { favourites.map { it.id }.toSet() }
+    val leaving = remember { mutableStateListOf<LeavingTile>() }
+    val before = remember { arrayOf(shown) }
+    if (before[0] !== shown) {
+        val ids = shown.map { it.id }.toSet()
+        leaving.removeAll { it.favourite.id in ids }
+        before[0].forEachIndexed { i, f -> if (f.id !in ids) leaving += LeavingTile(f, i) }
+        before[0] = shown
+    }
     val travel by animateFloatAsState(
         if (inEdit) 1f else 0f,
         spring(dampingRatio = .58f, stiffness = Spring.StiffnessMediumLow), label = "editTravel",
@@ -203,10 +217,15 @@ fun FavouriteStrip(
 
     // A favourite's tile, in its cell of the grid.
     @Composable
-    fun Tile(f: Favourite, index: Int, cols: Int) {
+    fun Tile(f: Favourite, index: Int, cols: Int, gone: Boolean) {
         val set = f.place != null
         val lifted = held == f.id
-        val spot = rememberSpot(index, cols, still = lifted)
+        val spot = rememberSpot(index, cols, still = lifted || gone)
+        val grown = remember { Animatable(if (f.id in opened) 1f else 0f) }
+        LaunchedEffect(gone) {
+            grown.animateTo(if (gone) 0f else 1f, tween(140))
+            if (gone) leaving.removeAll { it.favourite.id == f.id }
+        }
         val origin = remember { floatArrayOf(0f, 0f) }
         val lift by animateFloatAsState(
             if (lifted) 1.08f else 1f,
@@ -226,16 +245,18 @@ fun FavouriteStrip(
         }
         Column(
             Modifier.layoutId(spot)
-                .zIndex(if (lifted) 1f else 0f)
+                .zIndex(if (lifted) 1f else if (gone) -1f else 0f)
                 .graphicsLayer {
                     translationX = if (lifted) drag.x else 0f
                     translationY = if (lifted) drag.y else 0f
-                    scaleX = lift
-                    scaleY = lift
+                    val size = lift * (.5f + .5f * grown.value)
+                    scaleX = size
+                    scaleY = size
+                    alpha = grown.value
                 }
                 .clip(RoundedCornerShape(K.rTile))
                 .then(
-                    if (!inEdit) Modifier
+                    if (!inEdit || gone) Modifier
                     else Modifier.pointerInput(favourites, dir, cols) {
                         detectDragGestures(
                             onDragStart = {
@@ -264,6 +285,7 @@ fun FavouriteStrip(
                     },
                 )
                 .combinedClickable(
+                    enabled = !gone,
                     role = Role.Button,
                     onClick = { if (inEdit) onEdit(f) else onPick(f) },
                     // Where the row can be sorted, holding a favorite starts sorting it; elsewhere it opens its editor.
@@ -292,7 +314,7 @@ fun FavouriteStrip(
                     Icon(favouriteIcon(f.icon), contentDescription = null, tint = if (set) K.text else K.textTertiary, modifier = Modifier.size(24.dp))
                 }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = inEdit && removable,
+                    visible = inEdit && removable && !gone,
                     modifier = Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-7).dp),
                     enter = scaleIn(
                         spring(dampingRatio = .55f, stiffness = Spring.StiffnessMedium), initialScale = .5f,
@@ -332,7 +354,8 @@ fun FavouriteStrip(
                 cols, slots, pitch,
                 Modifier.fillMaxWidth().animateContentSize(spring(dampingRatio = 1f, stiffness = 500f)),
             ) {
-                shown.forEachIndexed { i, f -> key("favourite", f.id) { Tile(f, i, cols) } }
+                for ((f, i, gone) in shown.mapIndexed { i, f -> Triple(f, i, false) } + leaving.map { Triple(it.favourite, it.index, true) })
+                    key("favourite", f.id) { Tile(f, i, cols, gone) }
                 if (!manage) key("add") {
                     StripTile(
                         Icons.Rounded.Add, T("Add", "הוספה"), T("Add a favorite", "הוספת מועדף"),

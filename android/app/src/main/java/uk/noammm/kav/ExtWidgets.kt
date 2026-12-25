@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import org.json.JSONObject
 import uk.noammm.kav.ext.Blocks
@@ -27,6 +28,7 @@ import uk.noammm.kav.ext.Native
 import uk.noammm.kav.ext.SafeMode
 import uk.noammm.kav.ext.Widgets
 import uk.noammm.kav.ui.Look
+import uk.noammm.kav.ui.ModePlate
 import uk.noammm.kav.ui.T
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -203,21 +205,25 @@ object ExtWidgets {
         if (Build.VERSION.SDK_INT >= 31 && sizes.size > 1) RemoteViews(sizes.associate { SizeF(it.w.toFloat(), it.h.toFloat()) to draw(app, id, show, it, own) })
         else draw(app, id, show, sizes.first(), own)
 
-    // A widget of Kav's own drawn as an extension's is (DeparturesWidget): its content, whether each row's value is a live
-    // time (green) or the timetable's, and what a tap anywhere on it opens.
-    private class Own(val live: List<Boolean>, val open: PendingIntent)
+    // What a widget of Kav's own has over an extension's (DeparturesWidget): whether each row's value is a live time (green)
+    // or not, its line's plate on a light card or a dark one (null: Kav's plain one), what a tap anywhere on the widget
+    // opens, and its refresh button (null: none), turning while asking.
+    internal class Own(
+        val live: List<Boolean>, val plates: List<(light: Boolean) -> ModePlate?>, val open: PendingIntent,
+        val refresh: PendingIntent?, val asking: Boolean,
+    )
 
-    fun drawOwn(ctx: Context, id: Int, content: Widgets.Content, live: List<Boolean>, open: PendingIntent) {
+    internal fun drawOwn(ctx: Context, id: Int, content: Widgets.Content, own: Own) {
         val app = ctx.applicationContext
         val mgr = AppWidgetManager.getInstance(app)
         val sizes = sizes(mgr, id)
-        mgr.updateAppWidget(id, views(app, id, Widgets.Show.Shows(content, false), sizes, Own(live, open)))
+        mgr.updateAppWidget(id, views(app, id, Widgets.Show.Shows(content, false), sizes, own))
     }
 
     // Kav's colors for a look: the widget's card, its words, the rider's accent and what's drawn on it.
     private class Ink(look: Look, accent: Int) {
         private val p = uk.noammm.kav.ui.palette(look)
-        private val light = look == Look.LIGHT
+        val light = look == Look.LIGHT
         val card = p.surface.toArgb()
         val text = p.text.toArgb()
         val secondary = p.textSecondary.toArgb()
@@ -226,6 +232,8 @@ object ExtWidgets {
         val accentInk = (if (light) uk.noammm.kav.ui.readable(Color(accent), p.surface) else Color(accent)).toArgb()
         val realtime = p.realtime.toArgb()
         val onAccent = (if (light) p.text else p.bg).toArgb()
+        // A line's plate with no color of its own, whole: a tint can't be seen through.
+        val plain = p.fill.compositeOver(p.surface).toArgb()
     }
 
     // Sets a color, both of them where the widget follows the phone's dark theme.
@@ -260,6 +268,8 @@ object ExtWidgets {
         rv.setViewVisibility(R.id.widget_button, View.GONE)
         rv.setViewVisibility(R.id.widget_gap, View.VISIBLE)
         rv.setViewVisibility(R.id.widget_note, View.GONE)
+        rv.setViewVisibility(R.id.widget_refresh, View.GONE)
+        rv.setViewPadding(R.id.widget_title, 0, 0, 0, 0)
         fun message(title: String, text: String, button: String?, tap: PendingIntent?) {
             rv.setTextViewText(R.id.widget_title, title)
             rv.setTextViewText(R.id.widget_message, text)
@@ -290,6 +300,7 @@ object ExtWidgets {
         rv.setTextViewText(R.id.widget_title, c.title)
         rv.setViewVisibility(R.id.widget_title, if (c.title.isEmpty()) View.GONE else View.VISIBLE)
         rv.setOnClickPendingIntent(R.id.widget_root, own?.open ?: tap(app, id, ROW_WIDGET, c.tap) ?: open(app, id, ROW_WIDGET))
+        if (own?.refresh != null) refresh(app, rv, own.refresh, own.asking, ink)
         if (c.rows.isEmpty()) {
             rv.setTextViewText(R.id.widget_message, c.empty ?: T("Nothing to show now", "אין מה להציג עכשיו"))
             rv.setViewVisibility(R.id.widget_message, View.VISIBLE)
@@ -299,6 +310,22 @@ object ExtWidgets {
         rv.setTextViewText(R.id.widget_note, c.note.orEmpty())
         rv.setViewVisibility(R.id.widget_note, if (c.note == null) View.GONE else View.VISIBLE)
     }
+
+    // The refresh button in the widget's top corner, over the end of the title, which makes room for it. While Kav asks, a
+    // ring turns in its place, and a tap does nothing more.
+    private fun refresh(app: Context, rv: RemoteViews, tap: PendingIntent, asking: Boolean, ink: Paint) {
+        rv.setViewVisibility(R.id.widget_refresh, View.VISIBLE)
+        rv.setViewVisibility(R.id.widget_refresh_icon, if (asking) View.GONE else View.VISIBLE)
+        rv.setViewVisibility(R.id.widget_refresh_ring, if (asking) View.VISIBLE else View.GONE)
+        ink.set(rv, R.id.widget_refresh_icon, "setColorFilter") { it.secondary }
+        rv.setContentDescription(R.id.widget_refresh, T("Refresh", "רענון"))
+        rv.setOnClickPendingIntent(R.id.widget_refresh, tap)
+        val room = (REFRESH_ROOM_DP * app.resources.displayMetrics.density).toInt()
+        rv.setViewPadding(R.id.widget_title, if (T.rtl) room else 0, 0, if (T.rtl) 0 else room, 0)
+    }
+
+    // What of the 48 dp button is over the title, past the widget's own padding.
+    private const val REFRESH_ROOM_DP = 32
 
     private fun row(app: Context, id: Int, index: Int, r: Widgets.Row, size: Size, ink: Paint, own: Own? = null): RemoteViews {
         val v = RemoteViews(app.packageName, R.layout.widget_ext_row)
@@ -316,8 +343,9 @@ object ExtWidgets {
         if (r.line != null) {
             v.setTextViewText(R.id.row_line_text, T.ltr(r.line))
             v.setViewVisibility(R.id.row_line, View.VISIBLE)
-            ink.set(v, R.id.row_line_bg, "setColorFilter") { it.accent }
-            ink.set(v, R.id.row_line_text, "setTextColor") { it.onAccent }
+            val plate = own?.plates?.getOrNull(index)
+            ink.set(v, R.id.row_line_bg, "setColorFilter") { if (plate == null) it.accent else plate(it.light)?.fill?.toArgb() ?: it.plain }
+            ink.set(v, R.id.row_line_text, "setTextColor") { if (plate == null) it.onAccent else plate(it.light)?.ink?.toArgb() ?: it.text }
         } else ICONS[r.icon]?.let { icon ->
             v.setImageViewResource(R.id.row_icon, icon)
             v.setViewVisibility(R.id.row_icon, View.VISIBLE)

@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import uk.noammm.kav.data.StopNames
 import uk.noammm.kav.data.stopOfKey
+import uk.noammm.kav.data.toward
+import uk.noammm.kav.data.ways
 import uk.noammm.kav.ui.K
 import uk.noammm.kav.ui.KavTheme
 import uk.noammm.kav.ui.ListGroup
@@ -94,9 +96,11 @@ class DeparturesWidgetConfigActivity : ComponentActivity() {
         val net = Loaded.net ?: runCatching { kotlinx.coroutines.runBlocking { loadNet(this@DeparturesWidgetConfigActivity) } }.getOrNull()
         uk.noammm.kav.data.NameFiles.open(this)
         val names = Prefs.savedStopNames(this)
+        val ways = if (net == null) emptyMap<Int, String>() else net.ways(keys.map { net.stopOfKey(it) })
         return keys.map { key ->
             val stop = net?.stopOfKey(key)?.takeIf { it >= 0 }
-            val option = if (net == null || stop == null) Option(key, key.substringBefore('/'), "") else Option(key, net.stopName(stop), uk.noammm.kav.ui.stopDetail(net, stop))
+            val option = if (net == null || stop == null) Option(key, key.substringBefore('/'), "") else Option(key, net.stopName(stop),
+                listOfNotNull(ways[stop]?.let(::toward), uk.noammm.kav.ui.stopDetail(net, stop)).filter { it.isNotBlank() }.joinToString(" · "))
             // A stop the rider named is listed by that name, its own name under it.
             names[key]?.let { Option(key, it, listOf(option.name, option.detail).filter { s -> s.isNotBlank() }.joinToString(" · ")) } ?: option
         }

@@ -3,6 +3,10 @@
     <string name="app_name">Kav</string>
     <string name="widget_next_buses">האוטובוסים הבאים</string>
     <string name="widget_departures_description">האוטובוסים הבאים בתחנה שמורה</string>
+    <string name="widget_sample_stop">ליד הבית</string>
+    <string name="widget_sample_to_1">תחנה מרכזית</string>
+    <string name="widget_sample_to_2">העירייה</string>
+    <string name="widget_sample_to_3">האוניברסיטה</string>
     <string name="widget_small">תוסף של Kav</string>
     <string name="widget_wide">תוסף של Kav, רחב</string>
     <string name="widget_description">מציג ווידג׳ט של אחד מהתוספים שלכם בKav</string>

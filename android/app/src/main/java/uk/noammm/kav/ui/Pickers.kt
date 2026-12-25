@@ -23,13 +23,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +36,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import uk.noammm.kav.hasLocationPermission
 import uk.noammm.kav.requestLocationOnce
 import uk.noammm.kav.data.Transit
@@ -48,6 +46,8 @@ import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.nearestStops
 import uk.noammm.kav.data.stopsMatching
 import uk.noammm.kav.data.placesAround
+import uk.noammm.kav.data.toward
+import uk.noammm.kav.data.ways
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -151,8 +151,8 @@ fun KavField(
 // The line under a stop's name: its platform first, which tells a station's platforms apart, then its code, as on
 // its sign, and its town.
 internal fun stopDetail(net: Net, stop: Int, town: Boolean = true): String = listOfNotNull(
-    net.platform.getOrElse(stop) { "" }.takeIf { it.isNotEmpty() }?.let { T.iso(T("Platform $it", "רציף $it")) },
-    net.code.getOrElse(stop) { 0 }.takeIf { it > 0 }?.let { T.iso(T("Stop $it", "תחנה $it")) },
+    net.platform.getOrElse(stop) { "" }.takeIf { it.isNotEmpty() }?.let { T.iso(T("Platform $it", "רציף $it").replace(' ', '\u00A0')) },
+    net.code.getOrElse(stop) { 0 }.takeIf { it > 0 }?.let { T.iso(T("Stop $it", "תחנה $it").replace(' ', '\u00A0')) },
     net.cityName(stop).takeIf { town && it.isNotBlank() }?.let { T.iso(it) },
 ).joinToString(" · ")
 
@@ -168,7 +168,14 @@ internal fun placeOf(o: org.json.JSONObject): Transit.Place? {
     return Transit.Place(o.optString("name"), o.optString("detail"), lat, lon, o.optInt("type", 5), o.optInt("mode", -1))
 }
 
-// A row of the place search's results (search.result): the place, its section ("frequent", "recent", "around",
+// Stops as places, and which way each goes where another of them has its name.
+private fun placesAndWays(net: Net, stops: List<Int>): Pair<List<Transit.Place>, Map<Transit.Place, String>> {
+    val ways = net.ways(stops)
+    val places = stops.map { placeOf(net, it) }
+    return places to stops.indices.filter { stops[it] in ways }.associate { places[it] to ways.getValue(stops[it]) }
+}
+
+// A row of the place search's results (search.result): the place, its section ("saved", "frequent", "recent", "around",
 // "places" or "stops") and its place in it.
 private fun resultArgs(p: Transit.Place, section: String, index: Int) = org.json.JSONObject().put("place", placeJson(p))
     .put("section", section).put("index", index)
@@ -193,6 +200,9 @@ fun PlacePicker(
     val q = query
     var places by remember { mutableStateOf<List<Transit.Place>>(emptyList()) }
     var stations by remember { mutableStateOf<List<Transit.Place>>(emptyList()) }
+    // Which way each of the stations goes, where another of them has its name (Net.ways): the list's alone, never part of
+    // the place picked.
+    var stationWays by remember { mutableStateOf<Map<Transit.Place, String>>(emptyMap()) }
     var busy by remember { mutableStateOf(false) }
     // The words the last search finished for: until then a new word shows it's searching, not that nothing was found.
     var doneFor by remember { mutableStateOf("") }
@@ -293,11 +303,11 @@ fun PlacePicker(
         val near = async(kotlinx.coroutines.Dispatchers.Default) {
             try {
                 val n = net ?: uk.noammm.kav.loadNet(ctx)
-                n.stopsMatching(q, at) { modeName(modeOf(it)) }.map { placeOf(n, it) }
+                placesAndWays(n, n.stopsMatching(q, at) { modeName(modeOf(it)) })
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emptyList()
+                emptyList<Transit.Place>() to emptyMap<Transit.Place, String>()
             }
         }
         val address = async(kotlinx.coroutines.Dispatchers.IO) {
@@ -318,7 +328,7 @@ fun PlacePicker(
                 null
             }
         }
-        stations = near.await()
+        near.await().let { (found, ways) -> stations = found; stationWays = ways }
         busy = stations.isEmpty()
         val typed = kotlinx.coroutines.withTimeoutOrNull(3000) { google.await() }
         // A typo gets no places from Google, only the text it would correct it to, so its places come from that text.
@@ -331,13 +341,13 @@ fun PlacePicker(
         } ?: typed
         // A typo Google corrects ("תחנת רכת חדרה") still finds the station, under the first correction that names one.
         val fixes = suggested?.queries.orEmpty().take(3)
-        if (stations.isEmpty() && fixes.isNotEmpty()) stations = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        if (stations.isEmpty() && fixes.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching {
                 val n = net ?: uk.noammm.kav.loadNet(ctx)
-                fixes.asSequence().map { fixed -> n.stopsMatching(fixed, at) { modeName(modeOf(it)) } }
-                    .firstOrNull { it.isNotEmpty() }.orEmpty().map { placeOf(n, it) }
-            }.getOrDefault(emptyList())
-        }
+                placesAndWays(n, fixes.asSequence().map { fixed -> n.stopsMatching(fixed, at) { modeName(modeOf(it)) } }
+                    .firstOrNull { it.isNotEmpty() }.orEmpty())
+            }.getOrNull()
+        }?.let { (found, ways) -> stations = found; stationWays = ways }
         val exact = kotlinx.coroutines.withTimeoutOrNull(3000) { address.await() }.orEmpty()
         // The search's places. A suggested address only knows its street's position, so it gives way to the house itself.
         val number = uk.noammm.kav.data.searchWords(q).firstOrNull { it.first().isDigit() }
@@ -377,6 +387,14 @@ fun PlacePicker(
     val saved = favourites.mapNotNull { it.place }
     val recentShown = recents.filter { r -> (frequent + saved).none { near(it, r) } }
     val aroundShown = around?.let { (title, list) -> title to list.filter { p -> (frequent + recents + saved).none { near(it, p) } } }
+    // The rider's own places by the words typed, over the search's from the first letter: they need no answer. The search's
+    // leave out what's already there.
+    val own = remember(q, favourites, frequent, recents, setting) {
+        ownPlaces(q, if (setting == null) favourites else emptyList(), frequent, recents)
+    }
+    fun listed(p: Transit.Place) = own.any { it.place.type == p.type && metres(it.place.lat, it.place.lon, p.lat, p.lon) < 30 }
+    val foundPlaces = places.filterNot(::listed)
+    val foundStops = stations.filterNot(::listed)
     val showRecents = q.isBlank() && recentShown.isNotEmpty()
     val found = q.isNotBlank() && (places.isNotEmpty() || stations.isNotEmpty())
 
@@ -440,6 +458,11 @@ fun PlacePicker(
             }
         }
         // Every row of the search comes, goes and moves with a fade and a glide as the words are typed.
+        if (own.isNotEmpty()) {
+            item(key = "ownHead") { Box(listMotion(quick = true)) { SectionTitle(T("Your places", "המקומות שלכם")) } }
+            val ownKeys = uniqueKeys(own.map { "own:${it.place.name}|${it.place.lat}|${it.place.lon}" })
+            itemsIndexed(own, key = { i, _ -> ownKeys[i] }) { i, o -> Box(listMotion(quick = true)) { KavPart("search.result", o.place, { resultArgs(o.place, o.section, i) }) { PlaceRow(o.place, here, i == 0, i == own.lastIndex, o.icon) { pick(o.place) } } } }
+        }
         when {
             q.isBlank() -> Unit
             (busy || doneFor != q) && places.isEmpty() && stations.isEmpty() -> item(key = "searching") {
@@ -453,7 +476,7 @@ fun PlacePicker(
                     KavButton(T("Try again", "נסו שוב"), { doneFor = ""; asks++ }, style = ButtonStyle.Secondary)
                 }
             }
-            places.isEmpty() && stations.isEmpty() -> item(key = "nothing") {
+            places.isEmpty() && stations.isEmpty() && own.isEmpty() -> item(key = "nothing") {
                 NoteCard(T("Nothing found.", "לא נמצאו תוצאות."), listMotion(quick = true).padding(horizontal = K.gap4, vertical = K.gap4))
             }
         }
@@ -476,12 +499,12 @@ fun PlacePicker(
             itemsIndexed(list, key = { i, _ -> aroundKeys[i] }) { i, p -> Box(listMotion(quick = true)) { KavPart("search.result", p, { resultArgs(p, "around", i) }) { PlaceRow(p, here, i == 0, i == list.lastIndex) { pick(p) } } } }
         }
         if (found) {
-            if (places.isNotEmpty()) item(key = "placesTitle") { Box(listMotion(quick = true)) { SectionTitle(T("Places", "מקומות")) } }
-            val placeKeys = uniqueKeys(places.map { "place:${it.name}|${it.lat}|${it.lon}" })
-            itemsIndexed(places, key = { i, _ -> placeKeys[i] }) { i, p -> Box(listMotion(quick = true)) { KavPart("search.result", p, { resultArgs(p, "places", i) }) { PlaceRow(p, here, i == 0, i == places.lastIndex) { pickPlace(p) } } } }
-            if (stations.isNotEmpty()) item(key = "stopsTitle") { Box(listMotion(quick = true)) { SectionTitle(T("Stops", "תחנות")) } }
-            val stopKeys = uniqueKeys(stations.map { "stop:${it.name}|${it.lat}|${it.lon}" })
-            itemsIndexed(stations, key = { i, _ -> stopKeys[i] }) { i, p -> Box(listMotion(quick = true)) { KavPart("search.result", p, { resultArgs(p, "stops", i) }) { PlaceRow(p, here, i == 0, i == stations.lastIndex) { pick(p) } } } }
+            if (foundPlaces.isNotEmpty()) item(key = "placesTitle") { Box(listMotion(quick = true)) { SectionTitle(T("Places", "מקומות")) } }
+            val placeKeys = uniqueKeys(foundPlaces.map { "place:${it.name}|${it.lat}|${it.lon}" })
+            itemsIndexed(foundPlaces, key = { i, _ -> placeKeys[i] }) { i, p -> Box(listMotion(quick = true)) { KavPart("search.result", p, { resultArgs(p, "places", i) }) { PlaceRow(p, here, i == 0, i == foundPlaces.lastIndex) { pickPlace(p) } } } }
+            if (foundStops.isNotEmpty()) item(key = "stopsTitle") { Box(listMotion(quick = true)) { SectionTitle(T("Stops", "תחנות")) } }
+            val stopKeys = uniqueKeys(foundStops.map { "stop:${it.name}|${it.lat}|${it.lon}" })
+            itemsIndexed(foundStops, key = { i, _ -> stopKeys[i] }) { i, p -> Box(listMotion(quick = true)) { KavPart("search.result", p, { resultArgs(p, "stops", i) }) { PlaceRow(p, here, i == 0, i == foundStops.lastIndex, way = stationWays[p]) { pick(p) } } } }
         }
     }
     }
@@ -667,12 +690,6 @@ internal fun pickerLookChanged(
     metres(was.first.first, was.first.second, centre.first, centre.second) > PICKER_MOVE_M ||
     kotlin.math.abs(reachKm - was.second) > was.second * PICKER_ZOOM_SHARE
 
-// Rapid-transit and rail stations stand out on the picker map as larger mode discs rather than plain bus dots.
-internal fun isStationMarkerType(routeType: Int): Boolean = routeType >= 0 && when (modeOf(routeType)) {
-    Mode.TRAIN, Mode.TRAM, Mode.SUBWAY, Mode.FUNICULAR, Mode.CABLE, Mode.GONDOLA -> true
-    else -> false
-}
-
 // Distinct numbered routes leaving a stop, sorted numerically, so LineBadge can draw each with its mode/operator colour.
 internal fun Net.routesAt(stop: Int): List<Int> {
     if (stop !in 0 until nStops) return emptyList()
@@ -702,40 +719,6 @@ internal fun Net.trainDestinationsAt(stop: Int, limit: Int = 3): List<Int> {
         first.putIfAbsent(endName, end)
     }
     return counts.entries.sortedByDescending { it.value }.take(limit).map { first.getValue(it.key) }
-}
-
-private val stationMarkerCache = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
-
-// Style 2 station disc: filled ModePlate circle with a MapInk.bg halo and centred Kav mode glyph.
-private fun stationMarker(
-    mode: Mode,
-    plate: ModePlate,
-    bg: Color,
-    density: Float,
-): Pair<String, androidx.compose.ui.graphics.ImageBitmap> {
-    val name = "kav-picker-station-${mode.name}-${plate.fill.toArgb()}-${bg.toArgb()}-${(density * 10).roundToInt()}"
-    val image = stationMarkerCache.getOrPut(name) {
-        val outerR = 11.5f * density
-        val innerR = 10f * density
-        val size = (outerR * 2f).toInt() + 2
-        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(out)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        val mid = size / 2f
-        paint.color = bg.toArgb()
-        canvas.drawCircle(mid, mid, outerR, paint)
-        paint.color = plate.fill.toArgb()
-        canvas.drawCircle(mid, mid, innerR, paint)
-        paint.style = android.graphics.Paint.Style.STROKE
-        paint.strokeWidth = 0.8f * density
-        paint.color = plate.edge.toArgb()
-        canvas.drawCircle(mid, mid, innerR - 0.4f * density, paint)
-        val glyphPx = (12f * density).roundToInt().coerceAtLeast(8)
-        val glyph = modeMark(mode, glyphPx, plate.ink).asAndroidBitmap()
-        canvas.drawBitmap(glyph, mid - glyph.width / 2f, mid - glyph.height / 2f, null)
-        out.asImageBitmap()
-    }
-    return name to image
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -806,17 +789,14 @@ private fun StopMapBody(
     }
     // The stops' own marks, made again only when the stops change: there can be well over a thousand, and the rider's
     // place and the pick change under them.
-    val stopMarks = remember(stops, density.density, MapInk.bg, MapInk.muted) {
+    val stopMarks = remember(net, stops, density.density, MapInk.bg, MapInk.muted, MapInk.icons) {
         val dots = ArrayList<MapDot>(stops.size * 2)
         val markers = ArrayList<MapMarker>()
         val images = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
-        val types = net.stopType
         for (i in stops) {
-            val type = types.getOrElse(i) { 3 }
-            if (isStationMarkerType(type)) {
-                val mode = modeOf(type)
-                val plate = plateFor(type) ?: ModePlate(MapInk.muted, MapInk.muted, MapInk.bg)
-                val (iconName, bmp) = stationMarker(mode, plate, MapInk.bg, density.density)
+            val look = stationLook(net, i)
+            if (look != null) {
+                val (iconName, bmp) = stationMark(look, density.density)
                 images[iconName] = bmp
                 markers += MapMarker(net.lat[i], net.lon[i], iconName)
             } else {
@@ -826,13 +806,13 @@ private fun StopMapBody(
         }
         MapGeometry(dots = dots, markers = markers, images = images)
     }
-    val geometry = remember(stopMarks, ringAt, here, MapInk.bg, MapInk.accent) {
+    val geometry = remember(stopMarks, ringAt, MapInk.bg, MapInk.accent) {
         val pick = ringAt
-        val dots = ArrayList<MapDot>(5)
+        val dots = ArrayList<MapDot>(2)
         when (pick) {
             is MapPick.Stop -> {
-                val station = isStationMarkerType(net.stopType.getOrElse(pick.index) { 3 })
-                // DOT_IN renders directly under kav-mark, so a wider ring frames the circular station disc cleanly.
+                val station = stationLook(net, pick.index) != null
+                // DOT_IN renders directly under kav-mark, so a wider ring frames the station's mark.
                 dots += MapDot(net.lat[pick.index], net.lon[pick.index], MapInk.bg, if (station) 16f else 8f, id = "pick-fill", fade = FOCUS_IN)
                 dots += MapDot(
                     net.lat[pick.index], net.lon[pick.index], androidx.compose.ui.graphics.Color.Transparent,
@@ -845,17 +825,25 @@ private fun StopMapBody(
             }
             null -> Unit
         }
-        here?.let { (lat, lon) ->
-            dots += MapDot(lat, lon, MapInk.accent.copy(alpha = .18f), 13f, id = "here-halo")
-            dots += MapDot(lat, lon, MapInk.bg, 6f, id = "here-ring")
-            dots += MapDot(lat, lon, MapInk.accent, 4f, id = "here-dot")
-        }
         stopMarks.copy(dots = stopMarks.dots + dots)
     }
+    // The rider's arrow, as on every map, turned by the compass while this one shows.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val hereNow by rememberUpdatedState(here)
+    var heading by remember { mutableStateOf<Float?>(null) }
+    if (here != null) LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val stop = uk.noammm.kav.trackHeading(ctx, { hereNow }) { heading = it }
+            try { kotlinx.coroutines.awaitCancellation() } finally { stop() }
+        }
+    }
+    val rider = remember(here, heading != null, density, MapInk.text, MapInk.icons) { riderArrowGeometry(here, heading?.let { 0f }, density) }
+    val live = remember(rider) { rider.copy(markers = emptyList(), together = true) }
     // A new one each tap of My location, so the same spot can be gone back to again.
     var locateTo by remember { mutableStateOf<MapZoomTo?>(null) }
     val liquid = rememberLiquidBackdrop()
-    CompositionLocalProvider(LocalLiquidBackdrop provides liquid) {
+    CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides remember { MapGlassArea() }) {
         Box(Modifier.fillMaxSize().background(K.bg)) {
             TileMap(
                 points,
@@ -865,6 +853,9 @@ private fun StopMapBody(
                 recenterControl = false,
                 zoomTo = locateTo,
                 geometry = geometry,
+                live = live,
+                rider = rider.markers.firstOrNull(),
+                riderHeading = heading,
                 focus = { ring.value },
                 outStops = { stopsShown.value },
                 onDotsSent = if (ringAt != null) {
@@ -1076,19 +1067,49 @@ internal fun frequentPlaces(trips: List<uk.noammm.kav.RecentTrip>, most: Int = 3
         .take(most).map { it.second.to }
 }
 
+// One of the rider's own places in the search: which of its sections it's from, and a saved one's icon.
+internal class OwnPlace(val place: Transit.Place, val section: String, val icon: String? = null)
+
+private const val OWN_PLACES = 5
+
+// The rider's own places that fit the words typed, each word starting one of the place's: the saved ones, then the ones
+// they often go to, then the recent, each place once. A word of its name is needed: an address has its town's name too,
+// which every place there would answer to.
+internal fun ownPlaces(q: String, favourites: List<Favourite>, frequent: List<Transit.Place>, recents: List<Transit.Place>): List<OwnPlace> {
+    val need = uk.noammm.kav.data.searchWords(q).map { " $it" }
+    if (need.isEmpty()) return emptyList()
+    fun fits(p: Transit.Place, vararg names: String): Boolean {
+        val name = uk.noammm.kav.data.spacedWords(names.joinToString(" ") + " " + p.name)
+        val all = name + uk.noammm.kav.data.spacedWords(p.detail)
+        return need.any { it in name } && need.all { it in all }
+    }
+    val out = ArrayList<OwnPlace>()
+    for (f in favourites) f.place?.let { p -> if (fits(p, f.label, f.name)) out += OwnPlace(f.named(p), "saved", f.icon) }
+    val saved = favourites.mapNotNull { it.place }
+    fun add(places: List<Transit.Place>, section: String) {
+        for (p in places) if (fits(p) && (saved + out.map { it.place }).none { metres(it.lat, it.lon, p.lat, p.lon) < 150 }) out += OwnPlace(p, section)
+    }
+    add(frequent, "frequent")
+    add(recents, "recent")
+    return out.take(OWN_PLACES)
+}
+
 @Composable
 private fun SectionTitle(text: String) = SectionHeader(text, Modifier.padding(horizontal = K.gap4))
 
 @Composable
-private fun PlaceRow(p: Transit.Place, here: Pair<Double, Double>?, first: Boolean, last: Boolean, onClick: () -> Unit) {
+private fun PlaceRow(p: Transit.Place, here: Pair<Double, Double>?, first: Boolean, last: Boolean, icon: String? = null, way: String? = null, onClick: () -> Unit) {
     // Measured on the phone, from where you are.
     val away = here?.let { metres(it.first, it.second, p.lat, p.lon) }?.takeIf { !it.isNaN() }
     ListRow(
         p.name,
         Modifier.padding(horizontal = K.gap4).groupItem(first, last, inset = K.gap4 + 24.dp + K.gap3),
-        subtitle = p.detail.takeIf { it.isNotBlank() },
+        subtitle = listOfNotNull(way?.let(::toward), p.detail).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null },
         value = away?.let { distanceLabel(it) },
-        leading = { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { PlaceGlyph(p.type, p.mode) } },
+        leading = { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(favouriteIcon(icon), contentDescription = null, tint = K.muted, modifier = Modifier.size(20.dp))
+            else PlaceGlyph(p.type, p.mode)
+        } },
         onClick = onClick,
         chevron = false,
         // A place's name and address are the search's, shown whole.

@@ -149,8 +149,9 @@ fun AccentPreview(modifier: Modifier = Modifier) {
     // now, and solid hides them. The map fills the card: ending under the floating parts, it left the rest a darker band.
     val density = LocalDensity.current
     var floating by remember { mutableStateOf(150.dp) }
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.bg).border(0.5.dp, K.separator, RoundedCornerShape(K.rCard))) {
-        Box(Modifier.fillMaxWidth()) {
+    val liquid = rememberLiquidBackdrop()
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).coversMap().background(K.bg).border(0.5.dp, K.separator, RoundedCornerShape(K.rCard))) {
+        Box(Modifier.fillMaxWidth().glassBackdrop(liquid)) {
             PreviewMap(Modifier.matchParentSize())
             Column(
                 Modifier.fillMaxWidth().padding(start = K.gap3, top = floating, end = K.gap3, bottom = K.gap3),
@@ -177,23 +178,24 @@ fun AccentPreview(modifier: Modifier = Modifier) {
             }
         }
         // The floating search and settings over the map, and the trip card under them, as on Home.
+        CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides null) {
         Column(
             Modifier.fillMaxWidth().padding(K.gap3).onSizeChanged { floating = with(density) { it.height.toDp() } + K.gap3 * 2 },
             verticalArrangement = Arrangement.spacedBy(K.gap2),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                 Row(
-                    Modifier.weight(1f).height(32.dp).seeThrough(K.rTile).padding(horizontal = K.gap3),
+                    Modifier.weight(1f).height(32.dp).glassSurface(K.rTile).padding(horizontal = K.gap3),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(14.dp))
                     Text(T("Where to?", "לאן?"), fontSize = 12.sp, color = K.textTertiary)
                 }
-                Box(Modifier.size(32.dp).seeThrough(16.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp).glassSurface(16.dp), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Settings, contentDescription = null, tint = K.text, modifier = Modifier.size(16.dp))
                 }
             }
-            Column(Modifier.fillMaxWidth().seeThrough(K.rTile).padding(K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+            Column(Modifier.fillMaxWidth().glassSurface(K.rTile).padding(K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(T("Current trip", "הנסיעה הנוכחית"), fontSize = 12.sp, color = K.textSecondary, modifier = Modifier.weight(1f))
                     Text(T("Resume", "המשך"), fontSize = 12.sp, color = K.accentInk, fontWeight = FontWeight.Medium)
@@ -207,7 +209,7 @@ fun AccentPreview(modifier: Modifier = Modifier) {
             }
             // The tab bar, the glass seen most: Home on the accent, as TabBar shows the chosen tab.
             Row(
-                Modifier.fillMaxWidth().height(44.dp).seeThrough(15.dp, outline = false).padding(3.dp),
+                Modifier.fillMaxWidth().height(44.dp).glassSurface(15.dp, outline = false).padding(3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Tab.entries.filter { it != Tab.Ext }.forEachIndexed { i, t ->
@@ -221,6 +223,7 @@ fun AccentPreview(modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
         }
     }
 }

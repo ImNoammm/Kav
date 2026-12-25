@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -65,6 +66,7 @@ import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.MapFile
 import uk.noammm.kav.data.MapPack
 import uk.noammm.kav.data.MapPacks
+import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.nearestStops
 import uk.noammm.kav.loadNet
 import java.io.File
@@ -127,6 +129,7 @@ private const val HOME_TURN = 15f
 // ground in place of the pulse (MapReveal), at once if the launch screen is still up.
 @Composable
 internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modifier = Modifier) {
+    if (LocalPeeked.current) { HomeMapPicture(model, modifier); return }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     // The compass is on while it shows (MainActivity's heading).
@@ -189,6 +192,20 @@ internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modi
     }
 }
 
+// The map seen under a page that follows the back gesture: its last still, which it also starts from once Home is back,
+// or Home's own ground.
+@Composable
+private fun HomeMapPicture(model: KavModel, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val still = remember { if (model.activeJourney != null) null else (model.here ?: HomeMap.place(ctx))?.let(MapStills::homeAt) }
+    Box(modifier) {
+        Box(Modifier.fillMaxSize().drawWithContent {
+            still?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())) }
+        })
+        Box(Modifier.fillMaxSize().backdrop { drawRect(Brush.verticalGradient(0.55f to K.bg.copy(alpha = 0f), 1f to K.bg)) })
+    }
+}
+
 // The trip's step on now, as the trip's map shows it, north up and centered on the rider throughout the trip.
 @Composable
 private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?, padding: PaddingValues, onDrawn: () -> Unit,
@@ -221,18 +238,31 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
     // Asked about again once the rider is 300 m from where they were, as the Live tab's stops are.
     var at by remember { mutableStateOf(here) }
     LaunchedEffect(here) { if (metres(here.first, here.second, at.first, at.second) > 300) at = here }
-    var stops by remember { mutableStateOf(emptyList<Pair<Double, Double>>()) }
+    var stops by remember { mutableStateOf<Pair<Net, List<Int>>?>(null) }
     LaunchedEffect(at, model.net) {
         val net = model.net ?: runCatching { loadNet(ctx) }.getOrNull() ?: return@LaunchedEffect
         stops = withContext(Dispatchers.Default) {
-            net.nearestStops(at.first, at.second, k = 120, radius = 1500.0).map { (i, _) -> net.lat[i] to net.lon[i] }
+            net to net.nearestStops(at.first, at.second, k = 120, radius = 1500.0).map { it.first }
         }
     }
-    val geometry = remember(stops, MapInk.bg, MapInk.muted) {
-        MapGeometry(dots = stops.flatMap { (lat, lon) -> listOf(
-            MapDot(lat, lon, MapInk.bg, 6f),
-            MapDot(lat, lon, Color.Transparent, 4.2f, MapInk.muted, 1.6f),
-        ) })
+    val geometry = remember(stops, density, MapInk.bg, MapInk.muted, MapInk.icons) {
+        val dots = ArrayList<MapDot>()
+        val markers = ArrayList<MapMarker>()
+        val images = HashMap<String, ImageBitmap>()
+        stops?.let { (net, around) -> around.forEach { i ->
+            val lat = net.lat[i]
+            val lon = net.lon[i]
+            val look = stationLook(net, i)
+            if (look != null) {
+                val (name, image) = stationMark(look, density.density)
+                images[name] = image
+                markers += MapMarker(lat, lon, name)
+            } else {
+                dots += MapDot(lat, lon, MapInk.bg, 6f)
+                dots += MapDot(lat, lon, Color.Transparent, 4.2f, MapInk.muted, 1.6f)
+            }
+        } }
+        MapGeometry(dots = dots, markers = markers, images = images)
     }
     LaunchedEffect(at, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

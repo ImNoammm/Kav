@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
@@ -120,8 +121,10 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
     val pane = rememberGraphicsLayer()
     val lens = remember { RuntimeShader(LIQUID_REFRACTION) }
     var at by remember { mutableStateOf(Offset.Zero) }
+    val onMap = rememberMapPane(radius)
     return this
         .onPlaced { at = it.positionInRoot() }
+        .then(if (onMap != null) Modifier.onGloballyPositioned { onMap.box = boxInRoot(it) } else Modifier)
         .clip(RoundedCornerShape(radius))
         .drawWithCache {
             val r = radius.toPx().coerceAtMost(size.minDimension / 2)
@@ -157,6 +160,11 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
             onDrawBehind {
                 val a = glass?.invoke()?.coerceIn(0f, 1f) ?: 1f
                 if (a <= 0f) { drawRect(K.surface); return@onDrawBehind }
+                // Over a map that draws the glass itself (MapGlass): only as much of the shade as isn't glass yet.
+                if (onMap != null && onMap.under != null) {
+                    drawRect(K.surface, alpha = onMap.shade(a))
+                    return@onDrawBehind
+                }
                 // Over a map on its own surface the pane shows the live map itself through the cards' shade, left that
                 // see-through: any copy of a moving map is behind it, and through a blur it looked stepped and late.
                 if (MAP_ON_SURFACE && MapStills.over(at, size)) { drawRect(K.surface, alpha = 1f - (1f - LIVE_SHADE) * a); return@onDrawBehind }

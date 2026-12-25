@@ -1293,7 +1293,7 @@ private fun MomentSheet(
             DayArrow(false, back > 0, T("Later day", "יום אחרי")) { back-- }
         }
         val future = picked > now
-        AnimatedVisibility(future) {
+        Unfolding(future) {
             Text(T("That's later than now.", "זה מאוחר מעכשיו."), style = K.type.subhead, color = K.critical,
                 modifier = Modifier.padding(top = K.gap2))
         }

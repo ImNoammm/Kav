@@ -3,6 +3,11 @@
     <string name="app_name">Kav</string>
     <string name="widget_next_buses">Next buses</string>
     <string name="widget_departures_description">The next buses at a saved stop</string>
+    <!-- The made-up stop and lines of the next buses widget in the launcher's list. -->
+    <string name="widget_sample_stop">Near home</string>
+    <string name="widget_sample_to_1">Central Station</string>
+    <string name="widget_sample_to_2">City Hall</string>
+    <string name="widget_sample_to_3">University</string>
     <!-- A home screen widget an extension fills (ExtWidgets.kt), in the launcher's list of widgets. -->
     <string name="widget_small">Kav extension</string>
     <string name="widget_wide">Kav extension, wide</string>

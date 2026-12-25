@@ -37,14 +37,15 @@ internal fun startEndsAnother(on: ActiveJourney?, step: Int, trip: Transit.Itine
 internal fun atLastStep(on: ActiveJourney, step: Int): Boolean = step >= on.steps().lastIndex
 
 // Starts a trip, once the rider says so when that ends the one they're on and they want to be asked (ConfirmEndRow).
+// follow: a bus followed instead (FollowButton).
 @Composable
-internal fun askBeforeStart(model: KavModel): (trip: Transit.Itinerary?, start: () -> Unit) -> Unit {
+internal fun askBeforeStart(model: KavModel, follow: Boolean = false): (trip: Transit.Itinerary?, start: () -> Unit) -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var asked by remember { mutableStateOf<(() -> Unit)?>(null) }
     asked?.let { start ->
-        AskPopup(T("Start a new trip?", "להתחיל נסיעה חדשה?"),
+        AskPopup(if (follow) T("End the trip?", "לסיים את הנסיעה?") else T("Start a new trip?", "להתחיל נסיעה חדשה?"),
             T("The trip you're on will end, and its route won't be kept.", "הנסיעה הנוכחית תסתיים, והמסלול שלה לא יישמר."),
-            T("Start new trip", "התחלת נסיעה חדשה"), { asked = null; start() },
+            if (follow) T("End trip and follow", "סיום הנסיעה ומעקב") else T("Start new trip", "התחלת נסיעה חדשה"), { asked = null; start() },
             T("Keep current trip", "להמשיך בנסיעה הנוכחית"), { asked = null }, stacked = true)
     }
     return { trip, start ->

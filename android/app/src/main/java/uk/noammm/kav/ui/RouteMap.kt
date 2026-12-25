@@ -1,7 +1,6 @@
 package uk.noammm.kav.ui
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -28,7 +27,6 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -488,6 +486,21 @@ internal fun splitRoute(path: List<Pair<Double, Double>>, along: Double): Pair<L
     return path to emptyList()
 }
 
+// A trip's way drawn up to a share of it (progress, 0 to 1), its lines given in the order they're taken: each whole once
+// the way has gone past it, the one it's on up to there, and none after. Whoever draws it runs the progress.
+internal fun drawRoute(way: List<MapLine>, progress: Float): List<MapLine> {
+    if (progress >= 1f) return way
+    val lengths = way.map { pathLength(it.points) }
+    var left = lengths.sum() * progress.coerceAtLeast(0f)
+    val out = ArrayList<MapLine>()
+    for ((i, line) in way.withIndex()) {
+        if (left <= 0.0) break
+        out += if (left >= lengths[i]) line else line.copy(points = splitRoute(line.points, left).first)
+        left -= lengths[i]
+    }
+    return out
+}
+
 // pointAlong (Progress.kt) on a road measured once.
 internal fun pointOnRoute(path: List<Pair<Double, Double>>, along: Double): Pair<Double, Double> {
     if (path.size < 2 || along <= 0.0) return path.first()
@@ -584,23 +597,29 @@ private fun splitWalk(
     each(true) { i, j -> over += points(i, j) }
 }
 
-// me and heading: where the rider is and which way the phone faces. onShown says whether the map is on
-// screen, scrolled into view, for as long as it's there.
+// Whether a trip has anything to draw on a map.
+internal fun onMap(trip: Transit.Itinerary): Boolean = trip.legs.any { it.shape.size >= 2 }
+
+// The trip's page's map. contentPadding: the room the page's buttons and sheet take over it. draw: its route draws
+// itself as the page opens. me and heading: where the rider is and which way the phone faces. onShown says whether the
+// map is on screen, for as long as it's there.
 @Composable
-fun RouteMap(
-    trip: Transit.Itinerary, r: Transit.Resolved = Transit.Resolved(), height: Dp = 190.dp, modifier: Modifier = Modifier,
-    me: Pair<Double, Double>? = null, heading: Float? = null, onShown: ((Boolean) -> Unit)? = null,
+internal fun RouteMap(
+    trip: Transit.Itinerary, r: Transit.Resolved, modifier: Modifier, contentPadding: PaddingValues, draw: RouteDraw,
+    me: Pair<Double, Double>?, heading: Float?, onShown: (Boolean) -> Unit,
 ) {
     val legs = trip.legs.filter { it.shape.size >= 2 }
     if (legs.isEmpty()) return
     var inView by remember { mutableStateOf(false) }
-    if (onShown != null) DisposableEffect(inView) { onShown(inView); onDispose { onShown(false) } }
+    val seen = inView && !LocalMapCovered.current
+    DisposableEffect(seen) { onShown(seen); onDispose { onShown(false) } }
     val points = legs.flatMap { it.shape }
     val vehicles = trip.rides.flatMap { it.options }.mapNotNull { o ->
         r.arrival(o)?.takeIf { it.hasLocation }?.let { it to modeOf(r.routeType(r.line(o.lineId)?.agencyId ?: -1)) }
     }.distinctBy { it.first.tripId }
 
-    val rides = legs.filter { it.kind != Transit.LegKind.WALK }
+    val rideLegs = legs.indices.filter { legs[it].kind != Transit.LegKind.WALK }
+    val rides = rideLegs.map { legs[it] }
     // Each ride's line grey around it, with its stops before boarding, as navigation draws it (rememberGreyRoad).
     val greys = rides.mapIndexed { i, l ->
         androidx.compose.runtime.key(i) { if (l.kind == Transit.LegKind.RIDE) rememberGreyRoad(l, r.arrival(l), r) else null }
@@ -609,7 +628,8 @@ fun RouteMap(
     val greyStops = greys.flatMap { it.stops }
     val tints = routeTints(rides, r, MapInk.light, MapInk.route)
     val walks = remember(legs, greyRoads) {
-        walksOver(legs.filter { it.kind == Transit.LegKind.WALK }.map { it.shape }, rides.map { it.shape } + greyRoads)
+        val roads = rides.map { it.shape } + greyRoads
+        legs.indices.filter { legs[it].kind == Transit.LegKind.WALK }.map { it to walksOver(listOf(legs[it].shape), roads) }
     }
     val marks = remember(trip, tints, r, MapInk.light) { stationMarks(trip.legs, rides, tints, r) }
     val entrance = rememberVectorPainter(Icons.AutoMirrored.Rounded.Login)
@@ -620,9 +640,10 @@ fun RouteMap(
         val station = tripMarks(marks, legs.last().shape.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             lines = greyRoads.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f) } +
-                walks.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true) } +
-                rides.mapIndexed { i, l -> MapLine(l.shape, tints[i], 4f, casing = 7f) }.asReversed(),
-            overRides = walks.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true) },
+                walks.flatMap { (leg, walk) -> walk.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, leg = leg) } } +
+                rides.mapIndexed { i, l -> MapLine(l.shape, tints[i], 4f, casing = 7f, leg = rideLegs[i]) }.asReversed(),
+            overRides = walks.flatMap { (leg, walk) -> walk.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true, leg = leg) } },
+            route = legs.map { it.shape },
             tripStops = tripStops(rides, rides.indices.toList(), tints, r.stops, greyStops,
                 listOf(legs.first().shape.first()) + legs.filter { it.visit != null }.map { it.shape.first() }),
             markers = station.markers,
@@ -640,9 +661,10 @@ fun RouteMap(
     }
     TileMap(
         points,
-        modifier.fillMaxWidth().height(height).panel(K.rTile)
-            .then(if (onShown == null) Modifier else Modifier.onGloballyPositioned { inView = it.boundsInWindow().height > 0f }),
+        modifier.onGloballyPositioned { inView = it.boundsInWindow().height > 0f },
+        contentPadding = contentPadding,
         geometry = geometry,
+        draw = draw,
         live = moving.copy(
             halos = moving.halos + rider.halos,
             images = moving.images + rider.images,

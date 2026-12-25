@@ -40,13 +40,16 @@ import uk.noammm.kav.ui.earlyLabel
 import uk.noammm.kav.ui.lateLabel
 import uk.noammm.kav.ui.nextTurn
 import uk.noammm.kav.ui.turnText
+import uk.noammm.kav.ui.walkBus
 import uk.noammm.kav.ui.walkTo
 import uk.noammm.kav.ui.busOn
 import uk.noammm.kav.ui.minsLeft
+import uk.noammm.kav.ui.minutesOff
 import uk.noammm.kav.ui.minutesToAlight
 import uk.noammm.kav.ui.leaveTime
 import uk.noammm.kav.ui.liveArrival
 import uk.noammm.kav.ui.leavesNow
+import uk.noammm.kav.ui.leftText
 import uk.noammm.kav.ui.platformChange
 import uk.noammm.kav.ui.rideTimes
 import uk.noammm.kav.ui.riderTrip
@@ -55,6 +58,7 @@ import uk.noammm.kav.ui.pathLength
 import uk.noammm.kav.ui.routeTints
 import uk.noammm.kav.ui.stopAlongs
 import uk.noammm.kav.ui.stopsProgress
+import uk.noammm.kav.ui.tripTook
 import uk.noammm.kav.ui.whenLabel
 import java.util.Date
 import kotlin.math.max
@@ -90,8 +94,14 @@ internal data class TripNotice(
     // text for the small picture-in-picture window, which has little room and a chip whose color already says how live
     // the time is: waiting, the stop and its platform; riding, only the stops left.
     val brief: String = text,
+    // The line ridden or waited for, for the small window's plate, and the place the notice is about: the stop gone to or
+    // waited at, or where the trip ends.
+    val line: Transit.Leg? = null,
+    val place: String = "",
     // The notification asks whether to end the trip (askingEnd), its buttons the answers.
     val asking: Boolean = false,
+    // Of a bus followed with no trip (followNotice), which is stopped rather than ended.
+    val follows: Boolean = false,
 ) {
     val max get() = parts.sumOf { it.first }
 }
@@ -101,7 +111,7 @@ internal fun TripNotice.askingEnd(): TripNotice = copy(
     title = T("End the trip?", "לסיים את הנסיעה?"), text = T("The route won't be kept.", "המסלול לא יישמר."), asking = true,
 )
 
-private val TRAVELLED get() = K.routeIdle.toArgb()
+internal val TRAVELLED get() = K.routeIdle.toArgb()
 private val WALK get() = K.muted.toArgb()
 
 private class Run(
@@ -118,6 +128,7 @@ private class Run(
 private class Say(
     val title: String, val text: String, val chip: String, val glyph: Glyph, val tint: Int,
     val dueText: String = "", val due: Transit.Departure? = null, val brief: String = text,
+    val line: Transit.Leg? = null, val place: String = "",
 )
 
 private fun lengthOf(leg: Transit.Leg): Double =
@@ -146,6 +157,7 @@ internal fun tripNotice(
     journey: ActiveJourney, current: Int, fix: Fix?, now: Long, accent: Int,
     gone: Long = rideGone(0L, journey.steps(), current, journey.resolved, journey.chosen, fix, now),
 ): TripNotice? {
+    if (journey.trip.followsBus) return followNotice(journey, now, gone)
     val steps = journey.steps()
     if (steps.isEmpty()) return null
     val index = current.coerceIn(0, steps.lastIndex)
@@ -239,13 +251,14 @@ internal fun tripNotice(
             )
         }
         is Step.Walk -> {
-            val next = (steps.drop(index + 1).firstOrNull { it is Step.Wait } as? Step.Wait)
-                ?.takeIf { step.toRide != null }?.let { pick(it.ride, it.wait, it.legIndex).first }
+            // The bus walked to and when it leaves, as the walk's card has them.
+            val next = walkBus(step, r, journey.chosen, fix, now, gone)
+            val leaves = next?.takeIf { it.due(now) }?.let { minsLeft(it.dep.timeUtc - now).let { m -> if (m < 60) leftText(m) else time(it.dep.timeUtc) } }
             Say(
                 "$togo · ${place(step.toStop)}",
-                next?.let { T("Walk, then ${lineName(it)}", "הליכה, ואז ${lineName(it)}") }
+                next?.let { T("Walk, then ${lineName(it.ride)}", "הליכה, ואז ${lineName(it.ride)}") + leaves?.let { t -> " · $t" }.orEmpty() }
                     ?: T("Walk to your destination", "הליכה אל היעד"),
-                togo, Glyph(null), accent,
+                togo, Glyph(null), accent, place = place(step.toStop),
             )
         }
         is Step.Wait -> {
@@ -279,15 +292,12 @@ internal fun tripNotice(
                     (where + timed).joinToString(" · "),
                     if (mins == 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳"),
                     glyph, if (ride === own.first) colourOf(ride) else routeTints(listOf(ride), r).first().toArgb(),
-                    leaves, dep, brief = where.joinToString(" · "),
+                    leaves, dep, brief = where.joinToString(" · "), line = ride, place = where.joinToString(" · "),
                 )
             }
         }
         is Step.Ride -> {
             val ride = pick(step.ride, step.wait, step.legIndex).first
-            // How long until getting off leads, as on the trip screen: a locked phone shows only this text.
-            val mins = minutesToAlight(ride, r, live, now)
-            val soon = if (mins <= 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
             // As live as the bus's own time at your stop, else at the ride's stop timed nearest it; with none, the
             // timetable's.
             val bus = riderTrip(ride, r, live, now)?.let { trip ->
@@ -302,6 +312,9 @@ internal fun tripNotice(
             // yet known (before the first stop is passed), the distance.
             val passed = stopsProgress(ride, r.stops, busOn(ride, r, riderTrip(ride, r, live, now)), live, now)
             val stopsLeft = ride.stops.size - passed.toInt()
+            // How long until getting off leads, as on the trip screen: a locked phone shows only this text.
+            val mins = minutesOff(minutesToAlight(ride, r, live, now), passed, ride.stops.size)
+            val soon = if (mins <= 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳")
             val stopsText = when {
                 passed < 1f -> togo
                 stopsLeft <= 1 -> T("1 stop left", "עוד תחנה אחת")
@@ -322,7 +335,7 @@ internal fun tripNotice(
                 "$soon · ${place(ride.toStop)}",
                 T("On ${lineName(ride)} · $stopsText · $timed", "ב${lineName(ride)} · $stopsText · $timed"),
                 soon, Glyph(legMode(ride, r)), colourOf(ride), soon, bus?.departure() ?: Transit.Departure(ride.tripId, ride.arr),
-                brief = stopsText,
+                brief = stopsText, line = ride, place = place(ride.toStop),
             )
         }
         is Step.Taxi -> Say(
@@ -343,9 +356,14 @@ internal fun tripNotice(
         is Step.Arrive -> {
             val away = step.focus.lastOrNull()?.let { end -> live?.distanceTo(end) }
             val here = away == null || away < 40
-            Say(
+            // There: since when, and the trip as its Arrive card sums it up, which stay as they were on arriving.
+            if (journey.arrived > 0) Say(
+                T("You're here", "הגעתם") + " · " + time(journey.arrived),
+                listOf(step.label, tripTook(journey)).filter { it.isNotBlank() }.joinToString(" · "),
+                T("Here", "כאן"), Glyph(null, here = true), accent, brief = tripTook(journey), place = step.label,
+            ) else Say(
                 if (here) T("Arrived · ${step.label}", "הגעתם · ${step.label}") else "${distanceLabel(away!!)} · ${step.label}",
-                T("Planned arrival ${time(step.time)}", "הגעה מתוכננת בשעה ${time(step.time)}"),
+                if (here) "" else T("Walk to your destination", "הליכה אל היעד"),
                 if (here) T("Here", "כאן") else distanceLabel(away!!),
                 Glyph(null, here = true), accent,
             )
@@ -355,11 +373,13 @@ internal fun tripNotice(
     val twelve = uk.noammm.kav.ui.Shown.twelveHour
     val bare = if (!twelve) time(arrive)
         else java.text.SimpleDateFormat("h:mm", java.util.Locale.US).apply { timeZone = hm.timeZone }.format(Date(arrive * 1000))
+    // Once there, the title has the time they got there, and no other is given beside it.
+    val there = steps[index] is Step.Arrive && journey.arrived > 0
     return TripNotice(
-        say.title, say.text, T("Arrive ${time(arrive)}", "הגעה ב-${time(arrive)}"),
+        say.title, say.text, if (there) "" else T("Arrive ${time(arrive)}", "הגעה ב-${time(arrive)}"),
         say.chip, parts, progress, say.glyph, say.tint, dueText = say.dueText, due = say.due, stops = stops,
-        arriveShort = if (twelve) listOf(T("Arrive $bare", "הגעה ב-$bare")) else emptyList(), arriveTime = bare,
-        brief = say.brief,
+        arriveShort = if (twelve && !there) listOf(T("Arrive $bare", "הגעה ב-$bare")) else emptyList(), arriveTime = bare,
+        brief = say.brief, line = say.line, place = say.place,
     )
 }
 
@@ -413,6 +433,12 @@ private fun icon(glyph: Glyph, tint: Int, px: Int, round: Boolean): Bitmap = ico
 internal class TripAlert(val key: String, val title: String, val text: String, val spoken: String = title, val until: Long = 0) {
     // A walk's turn, said out loud by its own setting (Prefs.spokenTurns).
     val turn get() = key.startsWith(TURN_KEY)
+    // How it feels (AlertKind).
+    val kind get() = when {
+        turn -> AlertKind.TURN
+        key.startsWith("wait-") -> AlertKind.COMING
+        else -> AlertKind.ALERT
+    }
 }
 
 internal const val TURN_KEY = "turn-"
@@ -479,7 +505,7 @@ internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, no
     return when {
         key.startsWith("wait-") -> waiting()
         key.startsWith("traffic-") -> waiting() || riding()
-        key.startsWith("ride-") -> riding()
+        key.startsWith("ride-") -> riding() && (!getOffEarly(key) || now < until)
         key.startsWith("car-") -> step is Step.Car && step.legIndex == leg
         key.startsWith(TURN_KEY) -> step is Step.Walk
         key.startsWith("leave-") -> leaveStillDue(journey, current, now, until)
@@ -523,6 +549,8 @@ private fun arriving(key: String, ride: Transit.Leg, at: Long, r: Transit.Resolv
 }
 
 internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long, gone: Long = 0): TripAlert? {
+    // A followed bus is told of once (followAlert).
+    if (journey.trip.followsBus) return null
     val steps = journey.steps()
     if (steps.isEmpty()) return null
     val r = journey.resolved
@@ -604,9 +632,10 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
             // Changing trains there: which platform the next one leaves from, as the ride's card says it.
             val change = platformChange(step, ride, r, journey.chosen)
             when {
-                // An English voice can't read the Hebrew most stop names are in.
+                // An English voice can't read the Hebrew most stop names are in. The rider at the door won't open Kav: what
+                // comes next goes behind the stop's name, and is left out of the words said, which stay short.
                 nearEnd -> TripAlert(
-                    "ride-${step.legIndex}", title, listOfNotNull(stop, change).joinToString(" · "),
+                    "ride-${step.legIndex}", title, listOfNotNull(stop, change ?: afterRide(journey, step, ride, fix, now)).joinToString(" · "),
                     (if (T.voiceReadsHebrew || stop.none { it in '\u0590'..'\u05FF' }) "$title${T.comma}$stop" else title) + (change?.let { ". $it" } ?: ""),
                 )
                 jammed -> {

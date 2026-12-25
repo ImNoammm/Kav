@@ -1,5 +1,6 @@
 package uk.noammm.kav.ui
 
+import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.data.Transit
 import kotlin.math.cos
 import kotlin.math.max
@@ -468,6 +469,11 @@ private const val REACHED_M = 150.0
 internal fun minutesToAlight(ride: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long): Long =
     minsLeft(secondsToAlight(ride, r, fix, now))
 
+// "Now" waits until the rider's stop is the next one: the minutes go by the bus's times and the stops by where it is, and
+// a rider who trusts the first word would get off early. progress: the stops passed (stopsProgress), of the ride's stops.
+internal fun minutesOff(mins: Long, progress: Float, stops: Int): Long =
+    if (progress >= 1f && stops - progress.toInt() > 1) mins.coerceAtLeast(1) else mins
+
 internal fun secondsToAlight(ride: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long): Long {
     val at = rideTimes(ride, r, riderTrip(ride, r, fix, now), emptyMap(), fix, now).lastOrNull()?.utc ?: r.alightAt(ride)
     return (at - now).coerceAtLeast(0)
@@ -588,6 +594,31 @@ private const val NEAR_END_M = 250.0
 
 // How long a trip shows it has arrived before it ends by itself.
 internal const val ARRIVED_END_S = 20L
+
+// At the trip's end or close by, by a fresh fix. A trip long over ends by itself wherever the rider is, and one there
+// without having arrived isn't told they have.
+internal fun atItsEnd(steps: List<Step>, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, fix: Fix?): Boolean {
+    val live = fix?.takeIf { it.isFresh(now) } ?: return false
+    val end = steps.lastOrNull() as? Step.Arrive ?: return false
+    return stepTarget(end, r, chosen)?.let { live.distanceTo(it) < NEAR_END_M } == true
+}
+
+// The trip with when the rider set out on it, and when they got to its end (there), each noted once and kept.
+internal fun ActiveJourney.noted(step: Int, there: Boolean, now: Long): ActiveJourney {
+    val out = if (setOut == 0L && step > 0) now else setOut
+    val end = if (arrived == 0L && there) now else arrived
+    return if (out == setOut && end == arrived) this else copy(setOut = out, arrived = end)
+}
+
+// How long the trip took and the stops ridden on it, "31 min · 12 stops", what isn't known left out.
+internal fun tripTook(journey: ActiveJourney): String {
+    val mins = if (journey.setOut > 0 && journey.arrived > journey.setOut) ((journey.arrived - journey.setOut + 30) / 60).toInt() else 0
+    val stops = chosenLegs(journey.cutTrip(), journey.chosen).filter { it.kind == Transit.LegKind.RIDE }.sumOf { (it.stops.size - 1).coerceAtLeast(0) }
+    return listOfNotNull(
+        durMinutes(mins).takeIf { mins > 0 },
+        T.count(stops, "1 stop", "תחנה אחת", "stops", "תחנות").takeIf { stops > 0 },
+    ).joinToString(" · ")
+}
 
 internal fun journeyProgress(
     steps: List<Step>,

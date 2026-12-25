@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uk.noammm.kav.GET_OFF_CLOSE
+import uk.noammm.kav.GET_OFF_DEFAULT
+import uk.noammm.kav.GET_OFF_TIMES
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.PendingBackup
 import uk.noammm.kav.Prefs
@@ -76,6 +79,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
 import uk.noammm.kav.data.RideAlerts
@@ -239,8 +243,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         "kav",
         "Kav",
         T.ltr("Kav ${Updates.installedVersion(ctx)}") +
-            (model.update?.let { T(" · ${it.version} is available", " · גרסה ${it.version} זמינה") }
-                ?: T(" · no ads, analytics or account", " · בלי פרסומות, אנליטיקה או חשבון")),
+            model.update?.let { T(" · ${it.version} is available", " · גרסה ${it.version} זמינה") }.orEmpty(),
     ) {
         Spacer(Modifier.height(K.gap1))
         UpdateSection(model)
@@ -524,7 +527,8 @@ internal fun OnTheWayChoices(onChange: () -> Unit) {
 // What a trip does by itself and what its cards show while it's under way: in Settings › Trips.
 @Composable
 private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, suggestBus: Boolean, onSuggestBus: (Boolean) -> Unit,
-    walkTurns: Boolean, onWalkTurns: (Boolean) -> Unit, confirmEnd: Boolean, onConfirmEnd: (Boolean) -> Unit) {
+    walkTurns: Boolean, onWalkTurns: (Boolean) -> Unit, getOff: Set<Int>, onGetOff: (Set<Int>) -> Unit,
+    confirmEnd: Boolean, onConfirmEnd: (Boolean) -> Unit) {
     SectionHeader(T("During a trip", "במהלך נסיעה"))
     ListGroup {
         row {
@@ -545,7 +549,27 @@ private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, 
             ToggleRow(T("Walking directions on cards", "הוראות הליכה בכרטיסים"), walkTurns, { WalkGlyph(toggleInk(walkTurns), 16.dp) },
                 onChange = onWalkTurns)
         }
+        row { GetOffRow(getOff, onGetOff) }
         row { ConfirmEndRow(confirmEnd, onConfirmEnd) }
+    }
+}
+
+// When a ride tells the rider to get off: any of the three, or none.
+@Composable
+private fun GetOffRow(times: Set<Int>, onChange: (Set<Int>) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap3), horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = toggleInk(times.isNotEmpty()), modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(T("Get-off alerts", "התראות לפני הירידה"), style = K.type.body)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+                for (t in GET_OFF_TIMES) KavChip(
+                    if (t == GET_OFF_CLOSE) T("Near the stop", "ליד התחנה") else T("$t min", "$t דק׳"),
+                    t in times, { onChange(if (t in times) times - t else times + t) }, check = true,
+                )
+            }
+        }
     }
 }
 
@@ -822,10 +846,12 @@ internal fun PlanChoices(model: KavModel) {
     var suggestBus by remember { mutableStateOf(OnBus.suggest(ctx)) }
     var walkTurns by remember { mutableStateOf(Prefs.walkTurnsOnCards(ctx)) }
     var confirmEnd by remember { mutableStateOf(Prefs.confirmEndTrip(ctx)) }
+    var getOff by remember { mutableStateOf(Prefs.getOffAt(ctx)) }
     // Kav's: every way of getting there, the usual routes, a card with wheelchair access and usual lateness and without
-    // emissions, and a trip that waits for its time, follows no bus by itself, keeps its cards short and asks before it ends.
+    // emissions, and a trip that waits for its time, follows no bus by itself, keeps its cards short, says to get off near the
+    // stop and asks before it ends.
     val kavs = offered.all { it in model.filters } && KavPlan.settings == PlanSettings() && Shown.accessibility && Shown.usualLate && !Shown.co2 &&
-        !startNow && !suggestBus && !walkTurns && confirmEnd
+        !startNow && !suggestBus && !walkTurns && confirmEnd && getOff == GET_OFF_DEFAULT
     // The page opens on its choices themselves, set to Kav's; a page holding only a Default or Custom choice was a page
     // for one setting (Noam, 27 Nov 2026). Reset to default shows once something differs.
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
@@ -882,6 +908,7 @@ internal fun PlanChoices(model: KavModel) {
             startNow, { startNow = it; Prefs.setBeginTripsImmediately(ctx, it) },
             suggestBus, { suggestBus = it; OnBus.setSuggest(ctx, it) },
             walkTurns, { walkTurns = it; Prefs.setWalkTurnsOnCards(ctx, it) },
+            getOff, { getOff = it; Prefs.setGetOffAt(ctx, it) },
             confirmEnd, { confirmEnd = it; Prefs.setConfirmEndTrip(ctx, it) },
         )
         // Back to Kav's own, once anything differs.
@@ -899,6 +926,7 @@ internal fun PlanChoices(model: KavModel) {
                 startNow = false; Prefs.setBeginTripsImmediately(ctx, false)
                 suggestBus = false; OnBus.setSuggest(ctx, false)
                 walkTurns = false; Prefs.setWalkTurnsOnCards(ctx, false)
+                getOff = GET_OFF_DEFAULT; Prefs.setGetOffAt(ctx, GET_OFF_DEFAULT)
                 confirmEnd = true; Prefs.setConfirmEndTrip(ctx, true)
             }, Modifier.padding(top = K.gap4), style = ButtonStyle.Plain)
         }
@@ -1579,7 +1607,7 @@ private fun SourceChoice(
                 val here = KavLive.serverAddress(address)
                 val connected = here != null && here == KavLive.ownServer
                 val signedInHere = connected && KavLive.ownDevice.isNotEmpty()
-                AnimatedVisibility(signedInHere) {
+                Unfolding(signedInHere) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                         Text(T("Signed in as ${KavLive.ownUser}", "מחוברים בתור ${KavLive.ownUser}"), style = K.type.body,
                             modifier = Modifier.weight(1f))
@@ -1591,7 +1619,7 @@ private fun SourceChoice(
                         }, style = ButtonStyle.Secondary)
                     }
                 }
-                AnimatedVisibility(access == "accounts" && !signedInHere) {
+                Unfolding(access == "accounts" && !signedInHere) {
                     Column(verticalArrangement = Arrangement.spacedBy(K.gap3)) {
                         KavField(username, { username = it; problem = null }, T("Username", "שם משתמש"), Modifier.fillMaxWidth())
                         KavField(password, { password = it; problem = null }, T("Password", "סיסמה"), Modifier.fillMaxWidth(),
@@ -2096,7 +2124,7 @@ internal fun PrivacyRows(model: KavModel, onChoose: () -> Unit) {
             }, info = T(
                 "Home suggests where to, from the hours and places of your searches in the last half year. They stay on your phone, and turning this off deletes them.",
                 "מסך הבית מציע לאן לנסוע, לפי השעות והמקומות של החיפושים שלכם בחצי השנה האחרונה. הם נשארים בטלפון, וכיבוי מוחק אותם.",
-            )) { on -> suggest = on; uk.noammm.kav.data.SearchLog.setOn(ctx, on) }
+            ) + " " + T("Recent trips stay until you remove them.", "הנסיעות האחרונות נשארות עד שתסירו אותן.")) { on -> suggest = on; uk.noammm.kav.data.SearchLog.setOn(ctx, on) }
         }
     }
     androidx.compose.animation.AnimatedVisibility(

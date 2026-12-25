@@ -106,7 +106,8 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 
 // fades: comes and goes as the stops do (TileMap's dots), so a road changed for another fades with its own stops
-// instead of going at once and leaving them behind.
+// instead of going at once and leaving them behind. leg: which road of MapGeometry.route it is or is a piece of, for a
+// route that draws itself (RouteDraw); -1 for a line that is there all along.
 data class MapLine(
     val points: List<Pair<Double, Double>>,
     val colour: Color,
@@ -115,6 +116,7 @@ data class MapLine(
     val dashed: Boolean = false,
     val fades: Boolean = false,
     val underRides: Boolean = false,
+    val leg: Int = -1,
 )
 
 // id: the same dot wherever it is, for one that moves, like the rider's own location: it's drawn in its new place at
@@ -175,6 +177,8 @@ data class MapGeometry(
     val buses: Map<String, MapBus> = emptyMap(),
     // A trip's walks where they go along a ride's road, dashed over it (walksOver).
     val overRides: List<MapLine> = emptyList(),
+    // The way's roads in the order they are travelled, for a route that draws itself (RouteDraw).
+    val route: List<List<Pair<Double, Double>>> = emptyList(),
 )
 
 // Every halo on a map at one size, the largest there (the vehicles'): the pulse then sets them all one plain radius. With
@@ -1100,6 +1104,11 @@ private class MapCamera {
     private var followGoal: Camera? = null
     private var followLoop: Job? = null
     private val followSpeed = DoubleArray(4)
+    // A trip just started: the next move, from its whole way down to where the map goes from then on, takes FLY_MS, and
+    // a finger on the map stops it.
+    private var flyMs = 0
+    private var flight: Job? = null
+    fun flyNext() { flyMs = FLY_MS }
     // How long a move takes.
     var duration = 520
     // Whether a move goes at once: one asked for while the map is still hidden is only seen where it ends.
@@ -1211,15 +1220,27 @@ private class MapCamera {
         manual = false
         followed = true
         takePending()
-        followGoal = goal
         if (value == null || jump()) {
+            flyMs = 0
+            if (flight?.isActive == true) { animation?.cancel(); destination = null }
             stopFollowing()
             value = goal
             return
         }
+        if (flyMs > 0 || flight?.isActive == true) {
+            // Down to them first, in the one move; where they are once it lands is taken up then.
+            if (followGoal == null) moveTo(goal, scope)
+            if (flight?.isActive == true) { followGoal = goal; return }
+        }
+        followGoal = goal
         if (followLoop?.isActive == true) return
         animation?.cancel()
         destination = null
+        chase(scope)
+    }
+
+    // The camera eased toward the newest goal, until it's there.
+    private fun chase(scope: CoroutineScope) {
         followLoop = scope.launch {
             var last = 0L
             while (true) {
@@ -1337,7 +1358,9 @@ private class MapCamera {
         return kotlin.math.sqrt(x * x + y * y + z * z + spin * TURN_PX * spin * TURN_PX)
     }
 
-    private fun moveTo(target: Camera, scope: CoroutineScope, duration: Int = this.duration) {
+    private fun moveTo(target: Camera, scope: CoroutineScope, duration: Int = if (flyMs > 0) flyMs else this.duration) {
+        val flies = flyMs > 0
+        flyMs = 0
         handBack = false
         stopFollowing()
         takePending()
@@ -1367,6 +1390,7 @@ private class MapCamera {
             legFrom = start
             destination = target
             timing.aim(if (length > 0.0) (speed / length).toFloat() else 0f, far, duration)
+            if (flies) flight = animation?.also { land(it, scope) }
             return
         }
         if (log) android.util.Log.d("KavMap", String.format(java.util.Locale.US, "camera: move, zoom %.2f to %.2f, pan %.0f px, in %d ms", start.zoom, target.zoom,
@@ -1392,6 +1416,12 @@ private class MapCamera {
             destination?.let { value = it }
             destination = null
         }
+        if (flies) flight = animation?.also { land(it, scope) }
+    }
+
+    // Landed, the map goes on with the rider, if it follows them.
+    private fun land(flight: Job, scope: CoroutineScope) {
+        flight.invokeOnCompletion { if (it == null && followGoal != null) chase(scope) }
     }
 
     // A fraction f of the way from one camera to another. One that zooms goes about the one place both views show at
@@ -1461,7 +1491,12 @@ private class MapCamera {
 
     // A finger down on the map: whatever it was still doing stops where it is.
     fun hold() {
-        if (destination == null) animation?.cancel()
+        if (flight?.isActive == true) {
+            stopFollowing()
+            animation?.cancel()
+            destination = null
+            manual = true
+        } else if (destination == null) animation?.cancel()
     }
 
     // Let go while still moving, the map carries on and comes to rest, as Google Maps' does (PinchFling), about the
@@ -1856,6 +1891,8 @@ fun TileMap(
     // How long the map takes to move to a new frame.
     moveMs: Int = 520,
     follow: Follow? = null,
+    // A trip just started: its whole way, shown first; the map then flies down from it to what it shows from then on.
+    flyFrom: List<Pair<Double, Double>>? = null,
     geometry: MapGeometry? = null,
     // How far what the map looks at has come in, read at each frame (the Live tab's picked vehicle): its lines and
     // what comes with it (FOCUS_IN) show that much, what goes (FOCUS_OUT) the rest. Opacities only, so the fades go
@@ -1918,6 +1955,8 @@ fun TileMap(
     // False for a map that only shows (Home's): no gesture or tap of its own, so its screen's taps and scrolls go on
     // over it as they would.
     touch: Boolean = true,
+    // The geometry's route draws itself the first time it shows.
+    draw: RouteDraw? = null,
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
@@ -1929,7 +1968,9 @@ fun TileMap(
         riderHeading?.takeIf { it.isFinite() && lat.isFinite() && lon.isFinite() }?.let { Follow(lat, lon, it) }
     }
     val headingFollow = headingTarget.takeIf { headingUp && away == null }
-    val cameraFollow = follow ?: headingFollow
+    // Until the flight in begins, nothing but a hand moves the camera off the whole way.
+    var flying by remember { mutableStateOf(flyFrom != null) }
+    val cameraFollow = if (flying) null else follow ?: headingFollow
     var inViewport by remember { mutableStateOf(true) }
     camera.duration = moveMs
     val worldPoints = remember(points) {
@@ -1937,7 +1978,7 @@ fun TileMap(
             WorldPoint(Geo.x(it.second), Geo.y(it.first))
         }
     }
-    val following = follow != null && !camera.manual
+    val following = follow != null && !flying && !camera.manual
     // One tilt, never two to switch between: under the rider's fingers it follows them exactly (snap), and it eases
     // only when following starts or stops. Switching from the fingers' tilt to an eased copy lagging behind it made the
     // map jump between two angles.
@@ -1990,6 +2031,8 @@ fun TileMap(
     // Set with drawn, so the loading stays from the same frame; going: how far it has come (MapReveal).
     var inPlace by remember { mutableStateOf(false) }
     val going = remember { mutableFloatStateOf(0f) }
+    // It has come in whole, so what floats on it can turn to glass (drawsGlass).
+    var wholly by remember { mutableStateOf(false) }
     val arrival = remember { MapArrival() }
     // Its style set again while its streets don't come, and whether a try has failed (said in its place, MapNotLoading).
     var tries by remember { mutableIntStateOf(0) }
@@ -2009,10 +2052,12 @@ fun TileMap(
     // instead of its road first and its marks a frame or two later.
     val awaiting = remember {
         HashSet<String>().apply {
-            if (geometry?.lines?.any { it.points.size >= 2 } == true) add(SRC_LINES)
-            if (geometry?.overRides?.isNotEmpty() == true) add(SRC_OVER_RIDES)
-            if (geometry?.markers?.isNotEmpty() == true) add(SRC_MARKS)
-            if (geometry?.dots?.isNotEmpty() == true || geometry?.tripStops?.isNotEmpty() == true) add(SRC_DOTS)
+            // A route still to draw itself has none of it there at first.
+            val whole = draw?.done != false
+            if (geometry?.lines?.any { it.points.size >= 2 && (whole || it.leg < 0) } == true) add(SRC_LINES)
+            if (whole && geometry?.overRides?.isNotEmpty() == true) add(SRC_OVER_RIDES)
+            if (whole && geometry?.markers?.isNotEmpty() == true) add(SRC_MARKS)
+            if (whole && (geometry?.dots?.isNotEmpty() == true || geometry?.tripStops?.isNotEmpty() == true)) add(SRC_DOTS)
             if (live?.markers?.isNotEmpty() == true) add(SRC_LIVE_MARKS)
         }
     }
@@ -2061,15 +2106,17 @@ fun TileMap(
     val failingTold by rememberUpdatedState(onFailing)
     LaunchedEffect(failing) { failingTold?.invoke(failing) }
     LaunchedEffect(drawn) {
-        if (!drawn) return@LaunchedEffect
+        if (!drawn) { wholly = false; return@LaunchedEffect }
         failing = false
         shownAt = android.os.SystemClock.uptimeMillis()
         onDrawn?.invoke()
-        if (firstFrame) show(1f)
+        // With its first frame it comes in by its screen's own fade (HomeLiveMap), as long as any.
+        if (firstFrame) { show(1f); kotlinx.coroutines.delay(MapReveal.MS.toLong()) }
         else if (inPlace) {
             try { MapReveal.reveal { going.floatValue = it; show(MapReveal.map(it)) } } finally { inPlace = false }
         }
         else animate(showing(), 1f, animationSpec = tween(250)) { v, _ -> show(v) }
+        wholly = true
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(mapView, lifecycle) {
@@ -2401,8 +2448,9 @@ fun TileMap(
     // Lines and marks made off the main thread, and sent only when they change: on the Live tab a pan changes the stops,
     // seldom the lines.
     val sentGeometry = remember(style) { arrayOfNulls<Any>(2) }
-    LaunchedEffect(style, geometry) {
+    LaunchedEffect(style, geometry, draw?.done) {
         val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
+        if (draw?.done == false) return@LaunchedEffect
         if (geometry != null) {
             s.ensureKavLayers()
             s.ensureKavIcons()
@@ -2420,6 +2468,71 @@ fun TileMap(
                 sentGeometry[0] = geometry.lines; sentGeometry[1] = geometry.markers
             }
         }
+    }
+    // The route drawing itself (RouteDraw), once the map shows and the page has come in: its lines, the walks over them and
+    // its marks as far as it has got, sent again at each frame the map has taken the last ones in. A touch finishes it.
+    val route = if (draw?.done == false) remember(geometry?.route) { DrawnRoute(geometry?.route.orEmpty()) } else null
+    val routeNow by rememberUpdatedState(route)
+    val drawnGeometry by rememberUpdatedState(geometry)
+    LaunchedEffect(style, draw) {
+        val d = draw?.takeIf { !it.done } ?: return@LaunchedEffect
+        val s = style?.takeIf { it.isFullyLoaded } ?: return@LaunchedEffect
+        val scale = (currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f).coerceAtLeast(.01f)
+        val sent = arrayOfNulls<Any>(3)
+        // Whether the lines were among what it sent.
+        suspend fun send(share: Float): Boolean {
+            val g = drawnGeometry ?: return false
+            val on = routeNow ?: return false
+            val lines = g.lines.mapNotNull { on.drawn(it, share) }.takeIf { it != sent[0] }
+            val over = g.overRides.mapNotNull { on.drawn(it, share) }.takeIf { it != sent[1] }
+            val marks = g.markers.mapNotNull { m ->
+                val a = ((share - on.reach(m.lat, m.lon)) / RouteDraw.MARK_IN).coerceIn(0f, 1f)
+                if (a <= 0f) null else if (a >= 1f) m else m.copy(alpha = m.alpha * a)
+            }.takeIf { it != sent[2] }
+            if (lines == null && over == null && marks == null) return false
+            val (lineSet, overSet, markSet) = withContext(Dispatchers.Default) {
+                Triple(lines?.let { lineFeatures(it) }, over?.let { lineFeatures(it) }, marks?.let { FeatureCollection.fromFeatures(markFeatures(it)) })
+            }
+            if (!s.isFullyLoaded) return false
+            s.ensureKavLayers()
+            if (marks != null) {
+                s.ensureKavIcons()
+                s.addKavImages(g.images)
+                liveAlpha?.source(SRC_MARKS, marks.any { it.alpha != 1f })
+                sent[2] = marks
+            }
+            s.setKavGeometry(lineSet, markSet)
+            if (overSet != null) { s.getSourceAs<GeoJsonSource>(SRC_OVER_RIDES)?.setGeoJson(overSet); sent[1] = over }
+            if (lines != null) sent[0] = lines
+            return lines != null
+        }
+        var taking = false
+        val taken = MapView.OnSourceChangedListener { id -> if (id == SRC_LINES) taking = false }
+        mapView.addOnSourceChangedListener(taken)
+        try {
+            send(d.share)
+            snapshotFlow { drawn && !MapVeil.on }.first { it }
+            var last = 0L
+            var sentAt = 0L
+            var stopsAt = 0L
+            while (d.at < RouteDraw.END) {
+                val now = withFrameMillis { it }
+                if (touching.value || hiddenNow || !inViewport) break
+                if (last != 0L) d.at = (d.at + (now - last).coerceAtMost(32L) / (RouteDraw.LINE_MS * scale)).coerceAtMost(RouteDraw.END)
+                last = now
+                if (now - stopsAt >= RouteDraw.STOPS_MS) { stopsAt = now; d.stops = d.share }
+                if (taking && now - sentAt < 50L) continue
+                stirred()
+                sentAt = now
+                taking = send(d.share)
+            }
+        } finally { mapView.removeOnSourceChangedListener(taken) }
+        // All of it, just as it's sent from here on, so nothing is sent twice.
+        val whole = drawnGeometry
+        stirred()
+        send(RouteDraw.END + 1f)
+        if (whole != null && whole === drawnGeometry) { sentGeometry[0] = whole.lines; sentGeometry[1] = whole.markers }
+        d.done = true
     }
     // Lines that fade (MapLine.fades) come and go at the stops' pace (below), the ones that stay kept still: a road
     // changed for another fades with its stops. Each change is sent once, the lines going, staying and coming in their
@@ -2545,6 +2658,8 @@ fun TileMap(
                 show(if (end > alpha) (alpha + step).coerceAtMost(end) else (alpha - step).coerceAtLeast(end))
             }
         }
+        // A route that draws itself leaves them there, whole.
+        if (draw?.done == false) { snapshotFlow { draw.done }.first { it }; sent = overRides }
         snapshotFlow { overRides }.collectLatest { now ->
             if (now == sent && alpha == 1f || !s.isFullyLoaded) return@collectLatest
             val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
@@ -2592,9 +2707,14 @@ fun TileMap(
         val last = HashMap<Any, MapDot>()
         // Nearby Live stops also fade when a pan changes the list, independently of the focus layer's fade.
         fun MapDot.fadesHere() = fade == 0 || (liveNow?.together == true && fade == FOCUS_OUT)
+        // The last frame of a fade: one goes on through the next change of the list.
+        var before = 0L
         snapshotFlow {
             val g = dotGeometry ?: return@snapshotFlow null
-            if (g.tripStops.isEmpty()) return@snapshotFlow g.dots
+            // While the route draws itself, a stop comes in once the line has got to it.
+            val on = routeNow
+            val got = draw?.stops ?: 0f
+            if (g.tripStops.isEmpty()) return@snapshotFlow if (on == null) g.dots else g.dots.filter { on.reach(it.lat, it.lon) <= got }
             // The camera and rider move independently of the trip. Only send dots when
             // the visible set changes, through the same fade as a change of line.
             if (cameraMoves.intValue == 0) return@snapshotFlow null
@@ -2604,7 +2724,8 @@ fun TileMap(
                 val at = m.id?.let { overArrow?.places?.get(it) }
                 if (at == null) m else m.copy(lat = at.first, lon = at.second)
             }
-            visibleTripDots(g.tripStops, g.markers + vehicles, placedRider) { lat, lon ->
+            val stops = if (on == null) g.tripStops else g.tripStops.filter { t -> t.dots.first().let { on.reach(it.lat, it.lon) <= got } }
+            visibleTripDots(stops, g.markers + vehicles, placedRider) { lat, lon ->
                 val p = projection.toScreenLocation(LatLng(lat, lon))
                 Offset(p.x, p.y) / density.density
             }
@@ -2612,7 +2733,6 @@ fun TileMap(
             val listed = now.mapTo(HashSet()) { it.place }
             now.associateByTo(last) { it.place }
             val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
-            var before = 0L
             var sent: List<MapDot>? = null
             var heldFrom = 0L
             do {
@@ -2620,7 +2740,7 @@ fun TileMap(
                 // A slow frame, like the one a switch's own work makes, moves a fade on by two frames at most, so the
                 // fade still shows after it instead of being over.
                 // A map not shown yet has its stops there at once, to show with it.
-                val step = if (scale <= 0f || !drawn) 1f else if (before == 0L) 0f else (at - before).coerceAtMost(32L) / (240f * scale)
+                val step = if (scale <= 0f || !drawn) 1f else if (before == 0L || at - before > 100L) 0f else (at - before).coerceAtMost(32L) / (240f * scale)
                 before = at
                 // Held while the lines changed with them land (linesBegun), 2.5 s at most, should their fade never begin.
                 val lines = fadingLines
@@ -3197,7 +3317,9 @@ fun TileMap(
     // Seen while a new map fades in: a light map's ground under a light map, a dark one's under a dark map, so a
     // change between two of them doesn't blink through the app's own.
     val ground = if (MapInk.light != K.light) MapInk.bg else K.surface1
-    BoxWithConstraints(modifier.onGloballyPositioned {
+    // Its own buttons are glass on it too, on a screen that gives it no area of its own (MapGlassArea).
+    val glassHere = LocalMapGlass.current ?: remember { MapGlassArea() }
+    BoxWithConstraints((if (warming) modifier else modifier.drawsGlass(glassHere, mapView, map, style, wholly)).onGloballyPositioned {
         val bounds = it.boundsInWindow()
         inViewport = warming || bounds.width > 0f && bounds.height > 0f
         if (MAP_ON_SURFACE) { still.at = it.positionInRoot(); still.size = it.size }
@@ -3222,8 +3344,25 @@ fun TileMap(
         // made again at each frame's size; with its room to grow (reserve) it's that size before and after too.
         val viewH = if (settle != null) maxOf(base, framing.h) else h + with(density) { reserve.toPx() }
 
+        if (flying) {
+            val whole = remember {
+                flyFrom.orEmpty().filter { it.first.isFinite() && it.second.isFinite() }.map { WorldPoint(Geo.x(it.second), Geo.y(it.first)) }
+            }
+            LaunchedEffect(framing) { if (!camera.manual) camera.reset(whole, framing, padFraction, fitMaxZoom, scope) }
+            LaunchedEffect(Unit) {
+                // With the phone's animations off the map is simply where it goes.
+                if (currentCoroutineContext()[MotionDurationScale]?.scaleFactor != 0f) {
+                    snapshotFlow { drawn }.first { it }
+                    // It comes in, and the whole way is there to see for a moment.
+                    kotlinx.coroutines.withTimeoutOrNull(FLY_AFTER_MS) { snapshotFlow { camera.manual }.first { it } }
+                    if (camera.manual) camera.saw(focusKey) else camera.flyNext()
+                }
+                flying = false
+            }
+        }
         val withRider = followRider && cameraFollow == null && !camera.manual && recenterOn != null
-        LaunchedEffect(worldPoints, framing, focusKey, padFraction, fitMaxZoom, cameraFollow == null, keepZoom, withRider, away != null) {
+        LaunchedEffect(worldPoints, framing, focusKey, padFraction, fitMaxZoom, cameraFollow == null, keepZoom, withRider, away != null, flying) {
+            if (flying) return@LaunchedEffect
             val ref = if (settle != null) framing.h else 0f
             if (ref != camera.ref) camera.rebase(if (camera.ref > 0f) camera.ref else h, if (ref > 0f) ref else h, ref)
             // Kept before the frame for what took it moves it.
@@ -3512,7 +3651,7 @@ fun TileMap(
             val showHeadingControl = headingTarget != null && follow == null && away == null
             if (showHeadingControl) {
                 val turning = headingUp && !camera.manual
-                CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+                CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalMapGlass provides glassHere) {
                     KavIconButton(
                         Icons.Rounded.Navigation,
                         if (turning) T("Show north up", "הציגו את הצפון למעלה")
@@ -3537,7 +3676,7 @@ fun TileMap(
             ) {
                 // Frosted, not liquid: the map is part of the backdrop a liquid pane draws, so a liquid button on it
                 // would draw itself without end and crash the render thread.
-                CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+                CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalMapGlass provides glassHere) {
                     val me = recenterOn?.takeIf { it.first.isFinite() && it.second.isFinite() }
                     // Its glyph says where it goes: the way followed, the rider, or back to what the map frames.
                     KavIconButton(
@@ -3571,6 +3710,10 @@ fun TileMap(
             .offset { IntOffset(-creditEnd.value.roundToPx(), -creditBottom.value.roundToPx()) })
     }
 }
+
+// The flight down to the rider as a trip starts, and how long its whole way shows first.
+private const val FLY_MS = 1_000
+private const val FLY_AFTER_MS = 350L
 
 // How long a map on its own surface rests before its still is taken, and how often it's taken again at rest: while
 // something on it changes, and while only its halos pulse.
@@ -3643,15 +3786,17 @@ fun MapWarmUp(here: Pair<Double, Double>?) {
     val route = remember { LatestRoute.route?.trip?.legs?.filter { it.shape.size >= 2 }?.flatMap { it.shape }?.takeIf { it.isNotEmpty() } }
     if (step <= 0) return
     val points = if (step == 2 && route != null) route else listOf(here ?: (32.0759 to 34.7745))
-    val side = if (step == 2) K.gap3 else 0.dp
-    val tall = if (step == 2) 190.dp else 210.dp
+    // The trip page's map fills its screen, its route framed over the page's sheet (MapPage).
+    val screen = with(LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() }
+    val tall = if (step == 2) screen else 210.dp
+    val room = if (step == 2) PaddingValues(top = statusBarHeight() + 72.dp, bottom = screen / 2) else PaddingValues(0.dp)
     Box(
         Modifier
             // Under the screen, as an unseen view still takes taps: on Android 17 it isn't left of the screen (below).
             .zIndex(-1f)
             .layout { measurable, constraints ->
                 val p = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(
-                    constraints.maxWidth - 2 * side.roundToPx(), tall.roundToPx()))
+                    constraints.maxWidth, tall.roundToPx()))
                 // Left of the screen, wholly: a map on its own surface shows wherever it's placed, whatever its alpha,
                 // and placed at the top it showed through a trip view's map as a band of another map. As wide as the
                 // screen, so it starts at its left edge in Hebrew too: with no width, its start was the right edge
@@ -3661,7 +3806,7 @@ fun MapWarmUp(here: Pair<Double, Double>?) {
             .graphicsLayer { alpha = 0f }
             .clearAndSetSemantics {},
     ) {
-        TileMap(points, Modifier.fillMaxSize(), attribution = false, warming = true, onDrawn = {
+        TileMap(points, Modifier.fillMaxSize(), contentPadding = room, attribution = false, warming = true, onDrawn = {
             if (step == 1 && route != null) step = 2 else MapPool.warmed = true
         })
     }

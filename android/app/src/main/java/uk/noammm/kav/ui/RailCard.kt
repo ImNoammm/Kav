@@ -67,11 +67,11 @@ import java.util.Date
 // search they're for: way and asked, its Transit.TIME_* and time (0 for now); before, how long the route takes from
 // setting out to the first train's station; after, from the last train to the end; board, the time at the stop the
 // rider leaves before a train; rideIn, when the route gets to the station where it rides there (a bus doesn't leave
-// whenever the rider sets out), 0 where it only walks.
+// whenever the rider sets out), 0 where it only walks; index, the route's place in the list.
 internal class RailPair(
     val from: Int, val to: Int, val fromName: String, val toName: String, val at: Long,
     val way: Int = Transit.TIME_DEPARTURE, val asked: Long = 0, val before: Long = 0, val after: Long = 0, val board: Long = 0,
-    val rideIn: Long = 0,
+    val rideIn: Long = 0, val index: Int = 0,
 )
 
 // For the first route of the list itself that takes the train, the stations Israel Railways can be asked about. A train
@@ -80,7 +80,7 @@ internal fun railPair(
     trips: List<Transit.Itinerary>, r: Transit.Resolved, way: Int = Transit.TIME_DEPARTURE, asked: Long = 0,
     spare: PlanSettings.Spare = PlanSettings.Spare.USUAL,
 ): RailPair? {
-    for (t in trips) {
+    for ((i, t) in trips.withIndex()) {
         if (t.sectionId >= 0 && t.sectionId != Transit.SECTION_MAIN) continue
         val trains = t.rides.filter(r::isTrain)
         if (trains.isEmpty()) continue
@@ -95,6 +95,7 @@ internal fun railPair(
             from, to, r.stopName(first.fromStop).orEmpty(), r.stopName(last.toStop).orEmpty(), first.dep,
             way, asked, (there - t.dep).coerceAtLeast(0), (t.arr - last.arr).coerceAtLeast(0), RAIL_BOARD.getValue(spare),
             if (toStation.any { it.kind != Transit.LegKind.WALK && it.kind != Transit.LegKind.WAIT }) there else 0,
+            index = i,
         )
     }
     return null

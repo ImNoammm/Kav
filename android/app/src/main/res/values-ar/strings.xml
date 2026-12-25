@@ -3,6 +3,10 @@
     <string name="app_name">Kav</string>
     <string name="widget_next_buses">الحافلات القادمة</string>
     <string name="widget_departures_description">الحافلات القادمة في محطة محفوظة</string>
+    <string name="widget_sample_stop">قرب البيت</string>
+    <string name="widget_sample_to_1">المحطة المركزية</string>
+    <string name="widget_sample_to_2">البلدية</string>
+    <string name="widget_sample_to_3">الجامعة</string>
     <string name="widget_small">إضافة من Kav</string>
     <string name="widget_wide">إضافة من Kav (عريضة)</string>
     <string name="widget_description">يعرض تطبيقًا مصغّرًا من إحدى إضافات Kav لديكم</string>

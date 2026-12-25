@@ -212,7 +212,17 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
             Column(Modifier.fillMaxWidth().onSizeChanged { heights[page] = it.height }
                 .then(if (waiting) Modifier.heightIn(min = with(LocalDensity.current) { kept.toDp() }) else Modifier)) {
                 if (page < routePages && route != null) {
-                    Caption(T("My latest route", "המסלול האחרון שלי"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Caption(T("My latest route", "המסלול האחרון שלי"), Modifier.weight(1f))
+                        // When to leave for it, whole however long the caption is, while it is where the rider is likely going
+                        // now (PredictedTrip).
+                        AnimatedContent(LeaveSoon.latest?.takeIf { sameTrip(it.journey, route) }, contentKey = { it != null },
+                            transitionSpec = { swap() }, contentAlignment = Alignment.CenterEnd, label = "leave") { next ->
+                            Box(Modifier.padding(end = K.gap4, top = K.gap4, bottom = K.gap1)) {
+                                if (next != null) LeaveWords(next, K.type.caption)
+                            }
+                        }
+                    }
                     // A newer route eases in over the one before.
                     AnimatedContent(
                         route, contentKey = { "${it.trip.guid}|${it.trip.dep}|${it.fromLabel}|${it.toLabel}" },
@@ -270,9 +280,9 @@ internal fun swap() = ContentTransform(
 )
 
 @Composable
-internal fun Caption(text: String) {
-    Text(text, style = K.type.caption, color = K.textSecondary,
-        modifier = Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap4, bottom = K.gap1))
+internal fun Caption(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = K.type.caption, color = K.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(start = K.gap4, end = K.gap4, top = K.gap4, bottom = K.gap1).fitWidth())
 }
 
 // The page dots, one tap target each (28 dp square). Each grows and takes the accent as its page slides in, with the
@@ -439,10 +449,10 @@ private val numberStyle get() = K.type.subhead.tabular.copy(fontWeight = FontWei
 
 // A plate's height on the card: the small plate's 24 dp, grown with the text so its number keeps its room.
 @Composable
-private fun plateHeight(): Dp = 24.dp * LocalDensity.current.fontScale
+internal fun plateHeight(): Dp = 24.dp * LocalDensity.current.fontScale
 
 @Composable
-private fun plateMinimum(): Dp {
+internal fun plateMinimum(): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     return remember(density) { with(density) { linePlateWidth(measurer.measure("888", numberStyle).size.width.toDp(), dense = true) } }
@@ -467,9 +477,9 @@ private fun Modifier.onTextLine(middle: Int) = layout { measurable, constraints 
 // nearest stop of all; with its twins, the stops of its name within 60 m (across the street, or a station's other
 // platforms). Their lines leave from the same place the other way, and a phone's fix can't tell which side it's on, so
 // the card lists the lines of all of them, each saying where it goes.
-private class Station(val stop: Int, val metres: Double, val stops: List<Int>)
+internal class Station(val stop: Int, val metres: Double, val stops: List<Int>)
 
-private fun nearestStation(net: Net, lat: Double, lon: Double): Station? {
+internal fun nearestStation(net: Net, lat: Double, lon: Double): Station? {
     val around = net.nearestStops(lat, lon)
     if (around.isEmpty()) return null
     val time = ZonedDateTime.now(ZoneId.of("Asia/Jerusalem"))
@@ -510,7 +520,10 @@ private fun stationLines(net: Net, stops: List<Int>, live: Boolean = true): List
     val second = time.toLocalTime().toSecondOfDay()
     val day = time.dayOfWeek.value % 7
     val codes = stops.map { net.code[it] }.filter { it > 0 }
-    val board = if (!live || codes.isEmpty()) null else NearLines.board(codes, runCatching { KavLive.stops(codes) }.getOrNull())
+    // With the stop of the trip Home suggests, in the same request.
+    val asked = (codes + LeaveSoon.stop).filter { it > 0 }.distinct()
+    val board = if (!live || codes.isEmpty()) null
+        else NearLines.board(codes, runCatching { KavLive.stops(asked) }.getOrNull()?.also { LeaveSoon.hear(asked, it) })
     val all = stops.flatMap { stop ->
         val live = board?.let { b -> runCatching { KavLive.boardTimes(net, stop, b, now) }.getOrNull() }.orEmpty()
         val used = HashSet<KavLive.BoardTime>()
@@ -572,14 +585,17 @@ private fun NearestStation(net: Net, station: Station, planned: List<StationLine
         with(density) { shown?.maxOfOrNull { linePlateWidth(measurer.measure(it.number, numberStyle).size.width.toDp(), dense = true) } } ?: 0.dp
     }
     val plate by animateDpAsState(maxOf(minimum, widest), ease, label = "plateColumn")
-    // The times share one column, as wide as the widest a time can be ("88 min", "now", a clock time), so the live mark
-    // before it stands at the same place in every row.
-    val timeColumn = remember(density, T.rtl, Shown.twelveHour) {
+    // The times share one column, as wide as the widest a time can be ("88 min", "now", a clock time, with "tomorrow" while
+    // a line's is), so the live mark before it stands at the same place in every row.
+    val tomorrow = shown?.any { it.at >= 86_400 && relative(it.at, second) == null } == true
+    val widestTime = remember(density, T.rtl, T.lang, Shown.twelveHour, tomorrow) {
+        val clocks = listOf(hhmm(23 * 3600 + 59 * 60), hhmm(12 * 3600 + 59 * 60))
         with(density) {
-            listOf(T("88 min", "88 דק׳"), T("now", "עכשיו"), hhmm(23 * 3600 + 59 * 60), hhmm(12 * 3600 + 59 * 60))
+            (listOf(T("88 min", "88 דק׳"), T("now", "עכשיו")) + if (tomorrow) clocks.map(::onTomorrow) else clocks)
                 .maxOf { measurer.measure(it, K.type.subhead.tabular).size.width }.toDp()
         }
     }
+    val timeColumn by animateDpAsState(widestTime, ease, label = "timeColumn")
     // On foot at the pace Kav shows walks at, 1.33 m/s.
     val walk = ceil(station.metres / 1.33 / 60).toInt().coerceAtLeast(1)
     val name = net.stopName(station.stop)
@@ -608,6 +624,8 @@ private fun NearestStation(net: Net, station: Station, planned: List<StationLine
     }
 }
 
+private fun onTomorrow(time: String) = T("tomorrow $time", "מחר $time")
+
 // A line leaving the station: its plate where the station's photo starts, where it goes, and when at the row's end, level
 // with the station's chevron, green when live as on a stop's board. The row opens the board of the stop it leaves from,
 // a twin's for a twin's line.
@@ -625,19 +643,15 @@ private fun LineRow(net: Net, line: StationLine, plate: Dp, tall: Dp, timeColumn
             agency = line.agency, dense = true)
         Text(T("to ${line.to}", "אל ${line.to}"), style = K.type.body)
         // Every time has a mark before its column, at one place in every row: the board's live mark when it's live, the
-        // signal struck through, grey, when it isn't; one fades into the other as a line's live state changes. The time
+        // signal struck through, grey, when it isn't; the one wakes into the other as a line turns live. The time
         // starts just after its mark, "now" as "12 min" does, in the board's colour; the column ends level with the
         // station's chevron.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            var marked by remember { mutableStateOf(line.live) }
-            if (line.live != null) marked = line.live
-            androidx.compose.animation.Crossfade(line.live != null, Modifier.size(12.dp), animationSpec = tween(220), label = "liveMark") { on ->
-                if (on) marked?.let { DepMarkGlyph(it, 12.dp) } else LiveOffGlyph(K.scheduled, 12.dp)
-            }
+            Box(Modifier.size(12.dp)) { DepMarkGlyph(line.live, 12.dp) }
             Spacer(Modifier.width(4.dp))
             Box(Modifier.width(timeColumn), contentAlignment = Alignment.CenterStart) {
                 // Counted by the clock now, as the stop's board and the trip page are (countdown()).
-                LiveText(countdown(maxOf(line.at, second), second, clock) ?: hhmm(line.at), style = K.type.subhead.tabular,
+                LiveText(countdown(maxOf(line.at, second), second, clock) ?: hhmm(line.at).let { if (line.at >= 86_400) onTomorrow(it) else it }, style = K.type.subhead.tabular,
                     color = line.live?.let(::depColour) ?: K.scheduled, maxLines = 1)
             }
         }

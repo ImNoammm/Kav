@@ -35,6 +35,9 @@ object OnBoard {
     // How far off the road a stop can be for the ride to be drawn on that road rather than stop to stop.
     private const val ROAD_M = 100.0
 
+    // What a followed bus's guid starts with (follow); its trip and the stop time it is waited for at come after.
+    internal const val FOLLOW = "kav-follow-"
+
     class Built(val trip: Transit.Itinerary, val resolved: Transit.Resolved, val from: String, val to: String)
 
     // lines: the timetable's routes that are the line (a train's, every train of it); way: its stops as the page lists
@@ -91,15 +94,36 @@ object OnBoard {
         return run?.let { built(net, it.trip, it.board, it.off, it.base, road) }
     }
 
+    // A bus followed from a stop, with no trip planned (FollowBus.kt): the wait for it alone, made from the timetable's stop
+    // time there (st), at dep. due: its live time there now, or null. The ride after the wait is the rest of its way,
+    // which tells it from the line's other buses, and the wait has its stops up to this one, for how many it still is away.
+    fun follow(net: Net, st: Int, dep: Long, due: Transit.Departure?, now: Long): Built {
+        val t = net.tripOf(st)
+        val whole = built(net, t, st, net.tripStart[t + 1] - 1, dep - net.stDep[st], emptyList())
+        val (wait, ride) = whole.trip.legs
+        val way = (net.tripStart[t]..st).map { net.stStop[it] }
+        val times = listOf(Transit.Departure(ride.tripId, dep, due?.rtUtc ?: 0L, due?.statisticalUtc ?: 0L, givenUtc = now))
+        val trip = Transit.Itinerary(
+            guid = followId(t, st), group = 2,
+            legs = listOf(wait.copy(stops = way.map { STOPS + it }, nextDeps = times), ride.copy(nextDeps = times)), dep = dep, arr = dep,
+        )
+        val r = whole.resolved
+        return Built(trip, Transit.Resolved(r.lines, stopsOf(net, way) + r.stops, r.routeTypes), whole.from, whole.to)
+    }
+
+    internal fun followId(t: Int, st: Int) = "$FOLLOW$t-$st"
+
+    private fun stopsOf(net: Net, stops: List<Int>) = stops.distinct().associate { s ->
+        (STOPS + s) to Transit.StopInfo(STOPS + s, net.name[s], net.code[s].toString(), net.lat[s], net.lon[s])
+    }
+
     private fun built(net: Net, t: Int, board: Int, off: Int, base: Long, road: List<Pair<Double, Double>>): Built {
         val route = net.tripRoute[t]
         val type = net.rType[route]
         val agency = Operators.gtfsOf(net.agencyOf(route))?.let { KavPlan.agencyId(it, type) } ?: KavLive.agencyOf(type)
         val line = LINES + route
         val calls = (board..off).map { net.stStop[it] }
-        val stops = calls.distinct().associate { s ->
-            (STOPS + s) to Transit.StopInfo(STOPS + s, net.name[s], net.code[s].toString(), net.lat[s], net.lon[s])
-        }
+        val stops = stopsOf(net, calls)
         val ids = calls.map { STOPS + it }
         val dep = base + net.stDep[board]
         val arr = base + net.stDep[off]

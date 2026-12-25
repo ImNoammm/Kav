@@ -24,7 +24,6 @@ import android.os.SystemClock
 import android.util.Rational
 import android.view.Surface
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -49,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -79,6 +79,7 @@ import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.LineAlert
 import uk.noammm.kav.data.MapFile
+import uk.noammm.kav.data.metronitStops
 import uk.noammm.kav.data.GoogleMaps
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.TripLink
@@ -93,7 +94,6 @@ import uk.noammm.kav.data.AutoUpdate
 import uk.noammm.kav.ui.*
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import uk.noammm.kav.ui.cutTrip
 import uk.noammm.kav.ui.steps
 
 enum class Tab {
@@ -173,6 +173,11 @@ internal object PendingSavedTrip {
 // A line alert's stop, opened on the Stations tab when the alert is tapped.
 object PendingStop {
     var key by mutableStateOf<String?>(null)
+}
+
+// The trip under way, opened when its notification or one of its alerts is tapped.
+object PendingTrip {
+    var asked by mutableStateOf(false)
 }
 
 // A stop (by its code) or a line number tapped in a service alert: opened on its tab, and back from there returns to
@@ -422,6 +427,7 @@ class MainActivity : ComponentActivity() {
         val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
         if (fresh && !PendingSavedTrip.offer(intent) && !uk.noammm.kav.ui.PendingExtension.offer(intent) && !PendingBackup.offer(this, intent?.data)) linkOf(intent)?.let { PendingLink.plan = it }
         if (fresh) intent?.getStringExtra(LineAlerts.EXTRA_STOP)?.let { PendingStop.key = it }
+        if (fresh && intent?.getBooleanExtra(TripService.EXTRA_TRIP, false) == true) PendingTrip.asked = true
         if (fresh) intent?.getStringExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET)?.let { TicketStore.opened = it }
         if (fresh) PayEntry.take(this, intent)
         if (fresh) ExtWidgets.take(this, intent)
@@ -434,8 +440,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val light = K.light
             val bg = K.bg
-            // Over a skin's top and tab bars, the bars' icons as their ink reads; over a source's banner, light.
-            val lightTop = if (uk.noammm.kav.ui.ExtUi.darkTop) false else K.skin?.get("topBar")?.ink?.let { it.luminance() < .5f } ?: light
+            // Over a skin's top and tab bars, the bars' icons as their ink reads; over a source's banner, light; over a
+            // page's map, as the map is.
+            val lightTop = if (uk.noammm.kav.ui.ExtUi.darkTop) false else if (uk.noammm.kav.ui.MapTop.clear) uk.noammm.kav.ui.MapInk.light else K.skin?.get("topBar")?.ink?.let { it.luminance() < .5f } ?: light
             val lightBottom = K.skin?.get("tabBar")?.ink?.let { it.luminance() < .5f } ?: light
             val view = androidx.compose.ui.platform.LocalView.current
             androidx.compose.runtime.SideEffect {
@@ -540,6 +547,7 @@ class MainActivity : ComponentActivity() {
         if (PendingSavedTrip.offer(intent)) return
         intent.getStringExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET)?.let { TicketStore.opened = it; return }
         intent.getStringExtra(LineAlerts.EXTRA_STOP)?.let { PendingStop.key = it; return }
+        if (intent.getBooleanExtra(TripService.EXTRA_TRIP, false)) { PendingTrip.asked = true; return }
         if (uk.noammm.kav.ui.PendingExtension.offer(intent)) return
         if (PendingBackup.offer(this, intent.data)) return
         linkOf(intent)?.let { PendingLink.plan = it }
@@ -583,6 +591,9 @@ data class ActiveJourney(
     val stopovers: List<Transit.Place> = emptyList(),
     // The trips this one replaced, planned again on the way (Replan): a screen showing one of them shows this one.
     val before: List<Transit.Itinerary> = emptyList(),
+    // When the rider set out and when they got to the trip's end, in seconds; 0 until then (noted).
+    val setOut: Long = 0,
+    val arrived: Long = 0,
 )
 
 // A search that found routes: where from and to, planned afresh when opened again.
@@ -620,6 +631,8 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     var activeJourney by mutableStateOf<ActiveJourney?>(null)
     // A trip started away from Directions (Get off here, on a line's page), for Directions to open under way.
     var openJourney by mutableStateOf(false)
+    // When Start was last tapped, by the phone's own clock: navigation opening then flies in from the whole route.
+    internal var startedAt = 0L
     var returnHome by mutableStateOf(false)
 
     var navigating by mutableStateOf(false)
@@ -763,6 +776,9 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     fun backFromLine() { if (!returnTo(Tab.Lines)) lineRoute = -1 }
     // Whether back from the tab goes to where it was opened from (a line found from an alert, say).
     fun returnsTo(destination: Tab) = returns.lastOrNull()?.destination == destination
+    // What back from the tab's page uncovers: the tab it was opened from, or its own list.
+    internal fun under(destination: Tab) =
+        uk.noammm.kav.ui.BackFollow.Under(-1, returns.lastOrNull()?.takeIf { it.destination == destination }?.tab, destination)
     fun backFromStation() { if (!returnTo(Tab.Stations)) stationStop = -1 }
     // A stop's board opened by a tap: an extension holding "stop.open" goes first (ext/Actions.kt).
     fun openStation(stop: Int) { if (!uk.noammm.kav.ui.stopTaken(this, stop)) openStationOwn(stop) }
@@ -1208,11 +1224,14 @@ private fun Shell(model: KavModel) {
     // each opens whole and the first letters typed find at once. Side by side, each on a core of its own.
     LaunchedEffect(model) {
         val net = snapshotFlow { Loaded.net }.first { it != null }!!
-        launch(Dispatchers.Default) { net.stopType.size }
+        launch(Dispatchers.Default) { net.stopType.size; net.metronitStops() }
         launch(Dispatchers.Default) { net.stopWords.size }
         launch(Dispatchers.Default) { snapshotFlow { StopNames.added }.collect { it?.sought(net) } }
         launch { uk.noammm.kav.ui.warmStops(net, snapshotFlow { model.here }.first { it != null }) }
-        launch { uk.noammm.kav.ui.warmLines(ctx, net, model.here) }
+        launch {
+            uk.noammm.kav.ui.warmLines(ctx, net, model.here)
+            uk.noammm.kav.ui.warmLines(ctx, net, snapshotFlow { model.here }.first { it != null })
+        }
     }
 
     LaunchedEffect(model) { model.loadSavedTrips(ctx) }
@@ -1310,6 +1329,19 @@ private fun Shell(model: KavModel) {
         }
     }
 
+    LaunchedEffect(model) {
+        // Once the trip kept from before Kav was closed is read back.
+        snapshotFlow { PendingTrip.asked && model.restored }.collect { due ->
+            if (!due) return@collect
+            PendingTrip.asked = false
+            if (model.activeJourney == null) return@collect
+            model.settingsOpen = false
+            model.tab = Tab.Directions
+            // Navigation already open under another tab is there as it was left.
+            if (!model.navigating) model.openJourney = true
+        }
+    }
+
     // The tab an alert's stop or line was opened from, till the rider is back on it (or goes elsewhere).
     var alertFrom by remember { mutableStateOf<Tab?>(null) }
     val reopenAlert = uk.noammm.kav.ui.LocalServiceAlertOpener.current
@@ -1384,7 +1416,7 @@ private fun Shell(model: KavModel) {
             }
             first = false
             val current = model.activeJourney?.takeIf { it.trip == journey.trip } ?: break
-            val refreshed = withContext(Dispatchers.IO) { KavPlan.live(listOf(current.trip), current.resolved, ending = true) }
+            val refreshed = withContext(Dispatchers.IO) { KavPlan.live(listOf(current.trip), current.resolved, ending = !current.trip.followsBus) }
             val spots = withContext(Dispatchers.IO) { KavLive.tripSpots(current.trip, refreshed) }
             model.activeJourney?.takeIf { it.trip == journey.trip }?.let {
                 val now = System.currentTimeMillis() / 1000
@@ -1418,20 +1450,23 @@ private fun Shell(model: KavModel) {
             // Read with the journey each pass: a destination changed on the way (ActiveJourney.cut) shortens these.
             val steps = current.steps()
             val now = System.currentTimeMillis() / 1000
+            val fixNow = model.stepFix
             val next = journeyProgress(
                 steps, model.journeyStep, current.resolved, current.chosen,
-                now, model.stepFix, canLocate(ctx), Prefs.beginTripsImmediately(ctx),
+                now, fixNow, canLocate(ctx), Prefs.beginTripsImmediately(ctx),
                 current.fromHere,
             )
             // There: the trip shows it's arrived, and ends a little later, as its End trip would.
-            if (arrivedAtEnd(steps, next, current.resolved, current.chosen, now, model.stepFix, current.cutTrip().arr)) {
+            if (tripOver(current, steps, next, now, fixNow, TripService.goneNow)) {
                 model.journeyStep = steps.lastIndex
                 if (arrivedAt == 0L) arrivedAt = now
-                else if (now - arrivedAt >= ARRIVED_END_S) { model.activeJourney = null; break }
+                else if (now - arrivedAt >= endsAfter(current.trip)) { model.activeJourney = null; break }
             } else {
                 arrivedAt = 0L
                 if (next != model.journeyStep) model.journeyStep = next
             }
+            val noted = current.noted(model.journeyStep, arrivedAt != 0L && atItsEnd(steps, current.resolved, current.chosen, now, fixNow), now)
+            if (noted !== current && model.activeJourney === current) model.activeJourney = noted
             // The trip service tells extensions the arrival (TripEvents.arrival); with notifications off it doesn't run.
             if (!TripService.showing) model.activeJourney?.let { j -> val step = model.journeyStep; val fix = model.fix
                 withContext(Dispatchers.Default) { uk.noammm.kav.ext.TripEvents.arrival(j, step, fix) } }
@@ -1524,7 +1559,20 @@ private fun Shell(model: KavModel) {
     // The report form keeps Kav's own look under a theme (ExtLook); Settings and navigation are in the theme's.
     ExtLook.Protected(model.report != null)
     var exitAsk by remember { mutableStateOf(false) }
-    BackHandler(enabled = !model.navigationShown) {
+    val settingsSlide = remember { androidx.compose.animation.core.Animatable(1f) }
+    val backScope = rememberCoroutineScope()
+    uk.noammm.kav.ui.FollowBack(
+        enabled = !model.navigationShown,
+        // Settings goes down a little with the back gesture, what's under it seen again, and closes from there.
+        start = { (model.settingsOpen && underSettings).also { if (it) underSettings = false } },
+        move = { backScope.launch { settingsSlide.snapTo(uk.noammm.kav.ui.FOLLOW_DOWN * it) } },
+        cancel = {
+            backScope.launch {
+                settingsSlide.animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f))
+                underSettings = model.settingsOpen
+            }
+        },
+    ) {
         when {
             // As Settings' own back button: it closes onto the tab it was opened over.
             model.settingsOpen -> model.settingsOpen = false
@@ -1546,31 +1594,53 @@ private fun Shell(model: KavModel) {
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            // Clear over a skin's topBar, which screens draw on up behind it (topBar).
-            Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing)
-                .background(if (K.skin?.get("topBar") != null) Color.Transparent else K.bg))
+            // Clear over a skin's topBar, which screens draw on up behind it (topBar), and over a page's map (MapTop).
+            val over = model.report != null || model.settingsOpen || uk.noammm.kav.ui.ExtPageNav.overlay.isNotEmpty() || StreetViewer.open != null
+            SideEffect { uk.noammm.kav.ui.MapTop.covered = over }
+            val strip by androidx.compose.animation.core.animateFloatAsState(if (uk.noammm.kav.ui.MapTop.clear) 0f else 1f, tween(200), label = "topStrip")
+            val stripColor = if (K.skin?.get("topBar") != null) Color.Transparent else K.bg
+            // A sheet dims the page, which ends under the status bar; the strip dims with it.
+            val sheet = uk.noammm.kav.ui.Sheets.open > 0
+            val dim by androidx.compose.animation.core.animateFloatAsState(if (sheet) uk.noammm.kav.ui.Sheets.DIM else 0f, tween(if (sheet) 160 else 200), label = "topDim")
+            Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).drawBehind {
+                drawRect(stripColor, alpha = strip)
+                if (dim > 0f) drawRect(Color.Black, alpha = dim)
+            })
         },
         bottomBar = {
             // Settings covers the bar in the overlay above this scaffold; its opening doesn't resize the tabs.
             val covered = model.report != null
             val shown = !model.navigationShown && !covered
-            // While Settings or a sheet is open, the bar keeps its size but isn't placed: hidden only by its alpha it still
-            // took taps, so a sheet's button over it (Done in the time sheet) opened a tab instead.
+            // The bar sinks and fades out of the way as a sheet comes up, and rises again once the sheet has all but gone
+            // down, instead of standing over it. away: how far it has sunk, 1 out of sight.
+            val sheet = uk.noammm.kav.ui.Sheets.open > 0
+            val away = remember { androidx.compose.animation.core.Animatable(if (sheet) 1f else 0f) }
+            LaunchedEffect(sheet) {
+                if (sheet) away.animateTo(1f, tween(150)) else if (away.value > 0f) away.animateTo(0f, tween(180, delayMillis = 120))
+            }
+            // Under Settings or a sheet the bar keeps its size but isn't placed: hidden only by its alpha it still took
+            // taps, so a sheet's button over it (Done in the time sheet) opened a tab instead. Settings covers it as it
+            // comes up, so there it stays until then.
             androidx.compose.ui.layout.Layout({
                 if (!shown) Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.safeDrawing))
+                // The page doesn't show below a sheet, which stands a little over the screen's edge, once the bar has gone.
+                else BarGround(K.gap4, Modifier.layoutId("ground"), androidx.compose.ui.graphics.lerp(K.bg, Color.Black, uk.noammm.kav.ui.Sheets.DIM))
                 androidx.compose.animation.AnimatedVisibility(
                     shown,
-                    enter = androidx.compose.animation.slideInVertically(spring(dampingRatio = 1f, stiffness = 400f)) { it } +
-                        androidx.compose.animation.fadeIn(tween(200)),
-                    exit = androidx.compose.animation.slideOutVertically(tween(200)) { it } +
-                        androidx.compose.animation.fadeOut(tween(150)),
+                    enter = barIn(), exit = barOut(),
                 ) { uk.noammm.kav.ui.KavPart("tabbar", model.tab, { org.json.JSONObject().put("tab", model.tab.name.lowercase()) }) { TabBar(model) } }
             }) { parts, limits ->
-                val placed = parts.map { it.measure(limits.copy(minWidth = 0, minHeight = 0)) }
+                val loose = limits.copy(minWidth = 0, minHeight = 0)
+                val ground = parts.firstOrNull { it.layoutId == "ground" }?.measure(loose)
+                val placed = parts.filter { it.layoutId != "ground" }.map { it.measure(loose) }
                 val width = maxOf(limits.minWidth, placed.maxOfOrNull { it.width } ?: 0)
                 val height = maxOf(limits.minHeight, placed.maxOfOrNull { it.height } ?: 0)
                 layout(width, height) {
-                    if (!model.settingsOpen && uk.noammm.kav.ui.Sheets.open == 0) placed.forEach { it.place(0, 0) }
+                    val gone = away.value
+                    if (gone > 0f) ground?.placeWithLayer(0, height - ground.height) { alpha = gone }
+                    if (!underSettings && gone < 1f) placed.forEach {
+                        if (gone == 0f) it.place(0, 0) else it.placeWithLayer(0, (height * gone).toInt()) { alpha = 1f - gone }
+                    }
                 }
             }
         },
@@ -1580,7 +1650,8 @@ private fun Shell(model: KavModel) {
         Box(Modifier.padding(
             start = pad.calculateStartPadding(direction), top = pad.calculateTopPadding(),
             end = pad.calculateEndPadding(direction),
-        ).fillMaxSize().clipUnderTopBar()) {
+        // A page's map goes on up behind the status bar.
+        ).fillMaxSize().then(if (uk.noammm.kav.ui.MapTop.pages > 0) Modifier else Modifier.clipUnderTopBar())) {
         CompositionLocalProvider(LocalLiquidBackdrop provides null, uk.noammm.kav.ui.LocalMapCovered provides underSettings) {
             // Only the tabs feed the bar's glass.
             Box(Modifier.fillMaxSize()
@@ -1610,7 +1681,6 @@ private fun Shell(model: KavModel) {
             // Prepare Settings after the first screen is drawn, before its first slide.
             var settingsReady by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { delay(500); settingsReady = true }
-            val settingsSlide = remember { androidx.compose.animation.core.Animatable(1f) }
             LaunchedEffect(model.settingsOpen) {
                 underSettings = false
                 settingsSlide.animateTo(if (model.settingsOpen) 0f else 1f, tween(300))
@@ -1639,6 +1709,7 @@ private fun Shell(model: KavModel) {
             StreetViewHost()
         }
     }
+    uk.noammm.kav.ui.BadgeFlightHost()
     // A map drawn out of sight once, so the first screen with a map shows it whole at once.
     uk.noammm.kav.ui.MapWarmUp(model.here)
     }
@@ -1655,15 +1726,35 @@ private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
     val seen = remember { ArrayList<Tab>() }
     val opened = remember(current) { seen.apply { if (current !in this) add(current) }.toList() }
     var visible by remember { mutableStateOf(current) }
-    val fade = remember { androidx.compose.animation.core.Animatable(1f) }
+    val fade = remember { mutableFloatStateOf(1f) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    // A page of the tab in front follows the back gesture off the tab it was opened from, which is seen under it (BackFollow).
+    val follow = uk.noammm.kav.ui.BackFollow.tabs
+    val beneath = follow?.under?.takeIf { it.from == visible }?.tab?.takeIf { it in opened }
     LaunchedEffect(current) {
         focus.clearFocus()
+        // With animations off, the tab left stays until the next one is ready to take its place.
+        if (animationsOff()) { visible = current; fade.floatValue = 1f; return@LaunchedEffect }
+        if (follow != null && current != visible && current == follow.under?.tab) {
+            // Already there: it's in front once the page has gone from over it. A page that came back fades as ever.
+            if (snapshotFlow { if (follow.under == null) false else follow.left }.first { it != null } == true) visible = current
+        }
         if (current != visible) {
-            fade.animateTo(0f, tween((90 * fade.value).toInt(), easing = androidx.compose.animation.core.FastOutLinearInEasing))
+            androidx.compose.animation.core.animate(
+                fade.floatValue, 0f,
+                animationSpec = tween((90 * fade.floatValue).toInt(), easing = androidx.compose.animation.core.FastOutLinearInEasing),
+            ) { v, _ -> fade.floatValue = v }
             visible = current
         }
-        if (fade.value < 1f) fade.animateTo(1f, tween(210, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+        // A tab's first opening is made in one long frame, which would take the whole of a fade timed by the clock.
+        val from = fade.floatValue
+        if (from < 1f) steadily(210f) { fade.floatValue = from + (1f - from) * androidx.compose.animation.core.LinearOutSlowInEasing.transform(it) }
+    }
+    // The page's tab is back at rest once it's out of sight, or in front again; the maps' stills stand a moment more, until
+    // the maps of the tab in front draw again.
+    LaunchedEffect(follow, follow?.left, visible, current) {
+        val from = follow?.under?.from
+        if (follow?.left == true && (visible != from || current == from)) { delay(100); follow.rest() }
     }
     // Fade over the real surface. Fading the tab's layer requires a still, which can show old stops or a former camera.
     Box(Modifier.fillMaxSize()) {
@@ -1672,11 +1763,14 @@ private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
                 key(tab) { TabLifecycle(tab == visible) { Box(Modifier.fillMaxSize()) { content(tab) } } }
             }
         }) { measurables, constraints ->
+            val under = beneath?.let { measurables[opened.indexOf(it)].measure(constraints) }
             val page = measurables[opened.indexOf(visible)].measure(constraints)
-            layout(constraints.maxWidth, constraints.maxHeight) { page.place(0, 0) }
+            layout(constraints.maxWidth, constraints.maxHeight) { under?.place(0, 0); page.place(0, 0) }
         }
+        // Up behind the status bar too, where a page's map is.
+        val up = WindowInsets.safeDrawing.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
         Spacer(Modifier.fillMaxSize().drawBehind {
-            if (fade.value < 1f) drawRect(K.bg, alpha = 1f - fade.value)
+            if (fade.value < 1f) drawRect(K.bg, Offset(0f, -up), size.copy(height = size.height + up), alpha = 1f - fade.value)
         })
     }
 }
@@ -1786,6 +1880,21 @@ private fun ExitPrompt(tripKept: Boolean, onStay: () -> Unit, onExit: () -> Unit
     }
 }
 
+// The tab bar as it comes and goes, by itself or for a view that takes the whole screen.
+private fun barIn() = androidx.compose.animation.slideInVertically(spring(dampingRatio = 1f, stiffness = 400f)) { it } +
+    androidx.compose.animation.fadeIn(tween(200))
+private fun barOut() = androidx.compose.animation.slideOutVertically(tween(200)) { it } + androidx.compose.animation.fadeOut(tween(150))
+
+// The page's ground over the gesture area, the page fading into it over this height.
+@Composable
+private fun BarGround(fade: Dp, modifier: Modifier = Modifier, color: Color = K.bg) {
+    Column(modifier.fillMaxWidth()) {
+        Spacer(Modifier.fillMaxWidth().height(fade)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, color))))
+        Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(color))
+    }
+}
+
 @Composable
 private fun TabBar(model: KavModel) {
     // A glass block floating above the gesture area, which stays outside it, with the cards' corners and no hairline. The
@@ -1796,9 +1905,7 @@ private fun TabBar(model: KavModel) {
     // Street View is a full-screen view of its own: the bar steps down while it's open, and no glass refracts the
     // moving picture.
     androidx.compose.animation.AnimatedVisibility(
-        StreetViewer.open == null,
-        enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
-        exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut(),
+        StreetViewer.open == null, enter = barIn(), exit = barOut(),
     ) {
     // A skin's tabBar goes edge to edge and down behind the gesture area, its chosen tab on tabSelected.
     val bar = K.skin?.get("tabBar")
@@ -1806,11 +1913,7 @@ private fun TabBar(model: KavModel) {
     Box(contentAlignment = Alignment.BottomCenter) {
     // Under Kav's own bar, down to the screen's edge, is the background, as under the status bar: what scrolls behind
     // the bar fades out below it instead of showing under the gesture area (S Y, 13 Dec 2026).
-    if (bar == null) Column(Modifier.fillMaxWidth()) {
-        Spacer(Modifier.fillMaxWidth().height(K.gap2)
-            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, K.bg))))
-        Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(K.bg))
-    }
+    if (bar == null) BarGround(K.gap2)
     BoxWithConstraints(
         if (bar != null) Modifier.skin(bar).navigationBarsPadding().fillMaxWidth().height(56.dp)
         // Beside a camera at the screen's side, on a phone on its side, as the page above it is.
@@ -1840,8 +1943,10 @@ private fun TabBar(model: KavModel) {
                         on, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null, role = Role.Tab,
                     ) {
-                        // The second tap of a double tap on a sheet's button (Done), which the bar is back under as the
-                        // sheet goes down, was meant for the sheet: not a tab's.
+                        // On its way out under a sheet or Settings, the bar takes no taps. Nor the second tap of a double
+                        // tap on a sheet's button (Done), which the bar comes back under as the sheet goes down: it was
+                        // meant for the sheet.
+                        if (model.settingsOpen || uk.noammm.kav.ui.Sheets.open > 0) return@selectable
                         val doubleTap = android.view.ViewConfiguration.getDoubleTapTimeout() + android.view.ViewConfiguration.getTapTimeout()
                         if (uk.noammm.kav.ui.Sheets.justClosed(SystemClock.uptimeMillis(), doubleTap.toLong())) return@selectable
                         // An extension holding "tab.open" goes first (ext/Actions.kt).
@@ -1860,7 +1965,10 @@ private fun TabBar(model: KavModel) {
                         filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                     )
                     Spacer(Modifier.height(2.dp))
-                    Text(t.label, style = K.type.caption, color = ink, maxLines = 1)
+                    Text(
+                        t.label, style = K.type.caption, color = ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.fitWidth(),
+                    )
                 }
             }
         }
@@ -2286,7 +2394,7 @@ object Prefs {
         }
     } catch (e: Exception) { emptyList() }
 
-    private fun tripKey(t: RecentTrip) =
+    internal fun tripKey(t: RecentTrip) =
         "%.4f,%.4f>%.4f,%.4f".format(java.util.Locale.US, t.from?.lat ?: 0.0, t.from?.lon ?: 0.0, t.to.lat, t.to.lon) +
             t.stopovers.joinToString("") { "+%.4f,%.4f".format(java.util.Locale.US, it.lat, it.lon) } +
             t.planner.takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
@@ -2311,6 +2419,15 @@ object Prefs {
         val times = (earlier.firstOrNull { tripKey(it) == tripKey(trip) }?.times ?: 0) + 1
         val kept = (listOf(trip.copy(times = times)) + earlier).distinctBy(::tripKey).take(MAX_TRIPS)
         saveTrips(ctx, kept)
+    }
+
+    // One of them removed; its searches (SearchLog) and its kept route (RecentRoutes) go too, so Home doesn't suggest the
+    // place it went to again.
+    fun forgetTrip(ctx: Context, trip: RecentTrip) {
+        val kept = trips(ctx).filter { tripKey(it) != tripKey(trip) }
+        saveTrips(ctx, kept)
+        uk.noammm.kav.data.SearchLog.forget(ctx, trip.to, kept)
+        kotlin.concurrent.thread { uk.noammm.kav.data.RecentRoutes.keepAmong(ctx.applicationContext, kept) }
     }
 
     fun clearRecents(ctx: Context) = store(ctx).edit().remove(RECENTS).apply()
@@ -2510,6 +2627,11 @@ object Prefs {
     fun setStopPhotos(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("stopPhotos", on).apply()
     fun confirmEndTrip(ctx: Context): Boolean = store(ctx).getBoolean("confirmEndTrip", true)
     fun setConfirmEndTrip(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("confirmEndTrip", on).apply()
+    // When a ride tells the rider to get off (GET_OFF_TIMES), as minutes with commas between; none is empty.
+    fun getOffAt(ctx: Context): Set<Int> = getOffOf(store(ctx).getString("getOffAt", null))
+    fun getOffOf(saved: String?): Set<Int> =
+        saved?.split(',')?.mapNotNull { it.toIntOrNull() }?.filter { it in GET_OFF_TIMES }?.toSet() ?: GET_OFF_DEFAULT
+    fun setGetOffAt(ctx: Context, times: Set<Int>) = store(ctx).edit().putString("getOffAt", times.joinToString(",")).apply()
 
     fun updatePrompts(ctx: Context): Boolean = store(ctx).getBoolean("updatePrompts", true)
     fun setUpdatePrompts(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("updatePrompts", on).apply()
@@ -2879,6 +3001,7 @@ object Prefs {
             .put("spokenTurns", spokenTurns(ctx))
             .put("spokenInCalls", spokenInCalls(ctx))
             .put("confirmEndTrip", confirmEndTrip(ctx))
+            .put("getOffAt", getOffAt(ctx).joinToString(","))
             .put("usualLate", usualLate(ctx))
             .put("mapLabels", mapLabels(ctx).code)
             .put("mapLabelsAdded", mapLabelsAdded(ctx)?.code.orEmpty())
@@ -2951,6 +3074,7 @@ object Prefs {
         for (key in listOf("confirmEndTrip", "usualLate", "ravPass", "updatePrompts", "autoUpdate", "updatesOnMobile", "timetableOnMobile", "everyPlanner", "askOnOpen", "stopPhotos", "houseCheck")) {
             if (o.has(key)) e.putBoolean(key, o.optBoolean(key))
         }
+        if (o.has("getOffAt")) e.putString("getOffAt", getOffOf(o.optString("getOffAt")).joinToString(","))
         if (o.has("spokenAlerts")) e.putBoolean("spokenAlerts", o.optBoolean("spokenAlerts"))
         if (o.has("spokenTurns")) e.putBoolean("spokenTurns", o.optBoolean("spokenTurns"))
         if (o.has("spokenInCalls")) e.putBoolean("spokenInCalls", o.optBoolean("spokenInCalls"))

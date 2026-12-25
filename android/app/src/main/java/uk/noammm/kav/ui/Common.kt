@@ -30,6 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -391,14 +393,17 @@ inline fun DrawScope.mirrorInRtl(crossinline block: DrawScope.() -> Unit) =
     scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) { block() }
 
 // label: a train's number, which the timetable doesn't keep, where a live source has given it. type: the mode of a
-// line the timetable hasn't, as the live source has it, and agency its operator, by the ministry's id.
+// line the timetable hasn't, as the live source has it, and agency its operator, by the ministry's id. spot: the badge can
+// fly from here to the line's page (BadgeFlight), by this key.
 @Composable
 fun LineBadge(
     net: Net, route: Int, modifier: Modifier = Modifier, label: String? = null, type: Int = net.rType.getOrElse(route) { 3 },
-    agency: Int = -1, dense: Boolean = false,
+    agency: Int = -1, dense: Boolean = false, spot: String? = null,
 ) {
     val plate = linePlate(type, -1) { Operators.of(net, route) ?: Operators.ofGtfs(agency) }
-    LinePlateBadge(label?.ifBlank { null } ?: net.rShort.getOrElse(route) { "" }, modeOf(type), plate, modifier, dense)
+    val number = label?.ifBlank { null } ?: net.rShort.getOrElse(route) { "" }
+    val flies = if (spot == null) Modifier else Modifier.badgeSpot(spot, BadgeLook(number, modeOf(type), plate))
+    LinePlateBadge(number, modeOf(type), plate, flies.then(modifier), dense)
 }
 
 @Composable
@@ -1054,14 +1059,28 @@ private fun alertText(a: RideAlerts.Notice): String? {
         .toString().replace(Regex("\n{3,}"), "\n\n").trim().ifBlank { null }
 }
 
-// How many bottom sheets are open. While one is, the tab bar slides away (MainActivity), as it does for paying and
+// A label of one line too wide for its place is drawn smaller there, down to 7 tenths of its size; a longer one ends in "…".
+internal fun Modifier.fitWidth(): Modifier = layout { text, room ->
+    val wide = if (room.hasBoundedWidth) (room.maxWidth / .7f).toInt() else room.maxWidth
+    val line = text.measure(room.copy(minWidth = 0, maxWidth = wide))
+    val width = line.width.coerceAtMost(room.maxWidth)
+    layout(width, line.height) {
+        if (width == line.width) line.place(0, 0)
+        else line.placeWithLayer((width - line.width) / 2, 0) { scaleX = width / line.width.toFloat(); scaleY = scaleX }
+    }
+}
+
+// How many bottom sheets are open. While one is, the tab bar is away (MainActivity), as it is for paying and
 // reports, so a sheet and its scrim are the top of the screen and nothing floats over them.
 internal object Sheets {
     var open by mutableIntStateOf(0)
 
-    // When the last sheet began to close (uptime, in milliseconds). The bar is back at once, under where the sheet's
-    // buttons still are as it goes down, so the second tap of a double tap on Done landed on a tab: for as long as a
-    // double tap takes, the bar's tabs leave taps alone (justClosed).
+    // How dark the page under an open sheet gets.
+    const val DIM = .4f
+
+    // When the last sheet began to close (uptime, in milliseconds). The bar comes back where the sheet's buttons were as
+    // it goes down, so the second tap of a double tap on Done would land on a tab: for as long as a double tap takes, the
+    // bar's tabs leave taps alone (justClosed).
     var closedAt = 0L
     fun justClosed(now: Long, within: Long) = now - closedAt in 0 until within
 }
@@ -1085,8 +1104,6 @@ fun BottomSheet(
     }
     var after by remember { mutableStateOf<(() -> Unit)?>(null) }
     val close: (() -> Unit) -> Unit = { then -> if (after == null) { after = then; state.targetState = false } }
-    // Only while it's open: one closing leaves Back to the screen under it.
-    androidx.activity.compose.BackHandler(enabled = state.targetState) { close(onDismiss) }
     if (state.isIdle && !state.currentState) LaunchedEffect(Unit) { after?.invoke() }
     // Pulled down by its grabber, the sheet follows the finger; let go far enough or fast enough and it closes,
     // otherwise it springs back.
@@ -1097,6 +1114,17 @@ fun BottomSheet(
         else androidx.compose.animation.core.animate(pulled, 0f, speed, spring(dampingRatio = 1f, stiffness = 500f)) { v, _ -> pulled = v }
     }
     val scope = rememberCoroutineScope()
+    // Only while it's open: one closing leaves Back to the screen under it. The back gesture takes it down a little, and
+    // it closes from there.
+    var tall by remember { mutableIntStateOf(0) }
+    FollowBack(
+        enabled = state.targetState,
+        start = { state.isIdle && pulled == 0f },
+        move = { pulled = tall * FOLLOW_DOWN * it },
+        cancel = {
+            scope.launch { androidx.compose.animation.core.animate(pulled, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 500f)) { v, _ -> pulled = v } }
+        },
+    ) { close(onDismiss) }
     androidx.compose.animation.AnimatedVisibility(
         state,
         enter = androidx.compose.animation.EnterTransition.None,
@@ -1109,12 +1137,12 @@ fun BottomSheet(
                         enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),
                         exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
                     )
-                    .background(Color.Black.copy(alpha = .4f))
+                    .background(Color.Black.copy(alpha = Sheets.DIM))
                     .clickable(role = Role.Button, onClickLabel = T("Close", "סגירה")) { close(onDismiss) }
                     .semantics { contentDescription = T("Close", "סגירה") },
             )
             Column(
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth().onSizeChanged { tall = it.height }
                     .animateEnterExit(
                         enter = androidx.compose.animation.slideInVertically(
                             androidx.compose.animation.core.spring(

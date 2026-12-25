@@ -4,11 +4,14 @@ package uk.noammm.kav.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
@@ -61,13 +66,18 @@ import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.Timetable
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.ext.ResultsButtons
+import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.Locale
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
@@ -81,6 +91,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.CircleShape
 
@@ -109,31 +122,7 @@ internal fun ClockGlyph(tint: Color = K.muted, size: androidx.compose.ui.unit.Dp
 
 @Composable
 fun LiveGlyph(tint: Color = K.realtime, size: androidx.compose.ui.unit.Dp = 11.dp) {
-    // Its waves go out to the end side, toward the time it marks.
-    Canvas(Modifier.size(size)) { mirrorInRtl {
-        val w = this.size.width; val h = this.size.height; val sw = w * .11f
-        drawCircle(tint, w * .13f, Offset(w * .24f, h * .80f))
-        for (r in listOf(.42f, .70f)) {
-            drawArc(
-                tint, startAngle = -90f, sweepAngle = 60f, useCenter = false,
-                topLeft = Offset(w * .24f - w * r, h * .80f - w * r),
-                size = androidx.compose.ui.geometry.Size(w * r * 2, w * r * 2),
-                style = Stroke(sw, cap = StrokeCap.Round),
-            )
-        }
-    } }
-}
-
-@Composable
-fun LiveOffGlyph(tint: Color = K.dim, size: androidx.compose.ui.unit.Dp = 11.dp) {
-    Box(contentAlignment = Alignment.Center) {
-        LiveGlyph(tint, size)
-        // Across the waves, which way they face.
-        Canvas(Modifier.size(size)) { mirrorInRtl {
-            val w = this.size.width; val h = this.size.height
-            drawLine(tint, Offset(w * .14f, h * .86f), Offset(w * .86f, h * .14f), w * .11f, StrokeCap.Round)
-        } }
-    }
+    Canvas(Modifier.size(size)) { drawSignal(1f, tint, tint) }
 }
 
 @Composable
@@ -147,22 +136,6 @@ fun WarnGlyph(tint: Color = K.critical, size: androidx.compose.ui.unit.Dp = 11.d
         drawPath(p, tint, style = Stroke(sw, join = StrokeJoin.Round))
         drawLine(tint, Offset(w * .5f, h * .38f), Offset(w * .5f, h * .61f), sw, StrokeCap.Round)
         drawCircle(tint, sw * .60f, Offset(w * .5f, h * .74f))
-    }
-}
-
-@Composable
-fun DepMarkGlyph(d: Transit.Departure, size: androidx.compose.ui.unit.Dp = 11.dp) {
-    // A live time that turns more or less sure eases to its new colour, and a new kind of mark fades in over the old.
-    val tint by androidx.compose.animation.animateColorAsState(depColour(d), tween(220), label = "markTint")
-    androidx.compose.animation.Crossfade(depMark(d), animationSpec = tween(220), label = "mark") { mark ->
-        when (mark) {
-            DepMark.LIVE, DepMark.LIVE_STILL -> LiveGlyph(tint, size)
-            DepMark.LIVE_OFF -> LiveOffGlyph(tint, size)
-            DepMark.WARNING -> WarnGlyph(tint, size)
-            DepMark.DELAY -> ClockGlyph(tint, size)
-            DepMark.CLOCK -> ClockGlyph(K.muted, size)
-            DepMark.NONE -> Unit
-        }
     }
 }
 
@@ -202,19 +175,40 @@ fun PlanHeader(
     button: ResultsButtons.Look? = null,
     onButton: () -> Unit = {},
 ) {
-    Column(Modifier.fillMaxWidth().animateContentSize(tween(260)).padding(horizontal = K.gap4, vertical = K.gap3)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-            if (onBack != null) BackButton(onBack)
+    // The stops just taken off, each folding shut where it stood while everything under it moves up with it. places: how
+    // many stops they and the others make; any other count means the stops changed some other way, and none is shown.
+    val leaving = remember { mutableStateListOf<LeavingStop>() }
+    var places by remember { mutableIntStateOf(0) }
+    val folding = if (leaving.isNotEmpty() && leaving.size + stops.size == places) leaving.sortedBy { it.at } else emptyList()
+    val scope = rememberCoroutineScope()
+    fun remove(row: Int, stop: Int) {
+        val gone = LeavingStop(stops[stop], stays.getOrElse(stop) { 0 }, row)
+        if (folding.isEmpty()) leaving.clear()
+        places = stops.size + leaving.size
+        leaving.add(gone)
+        scope.launch {
+            gone.size.animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f))
+            if (leaving.remove(gone)) { leaving.forEach { if (it.at > gone.at) it.at-- }; places-- }
+        }
+        onRemoveStop(stop)
+    }
+    // A stop that folds takes the card's edge along by itself, on the same spring.
+    Column(
+        Modifier.fillMaxWidth().then(if (folding.isEmpty()) Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = 500f)) else Modifier)
+            .padding(horizontal = K.gap4, vertical = K.gap3),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) { BackButton(onBack); Spacer(Modifier.width(K.gap3)) }
             // The way from start to destination on one card, a hairline between its places. Each place, the start too,
             // is held and dragged into another order; the one held grows a little above the rest, which glide out of
             // its way, as the two ends do when swapped.
             Column(Modifier.weight(1f).glassSurface(K.rCard)) {
                 val way = listOf(from) + stops + listOf(to.orEmpty())
-                val keys = remember(way) {
-                    val seen = HashMap<String, Int>()
-                    way.map { label -> "$label#${seen.merge(label, 1, Int::plus)}" }
-                }
                 val last = way.lastIndex
+                // The way's places, and the stops folding shut among them.
+                val rows = ArrayList<Pair<String, LeavingStop?>>(way.map { it to null })
+                folding.forEach { rows.add(it.at.coerceIn(1, rows.lastIndex), it.label to it) }
+                val keys = uniqueKeys(rows.map { it.first })
                 var dragging by remember { mutableStateOf(-1) }
                 // A handle held until its place lifts starts both drags; the handle's goes on when the held one gives way.
                 var byHandle by remember { mutableStateOf(false) }
@@ -228,9 +222,14 @@ fun PlanHeader(
                     if (dy > rowPx / 2 && at < last) { onMove(at, at + 1); dragging = at + 1; dy -= rowPx }
                     else if (dy < -rowPx / 2 && at > 0) { onMove(at, at - 1); dragging = at - 1; dy += rowPx }
                 }
-                way.forEachIndexed { i, label -> androidx.compose.runtime.key(keys[i]) {
+                rows.forEachIndexed { row, (label, gone) ->
+                    // Its place on the way, those folding shut not counted.
+                    val i = row - folding.count { it.at < row }
+                    // The hairlines stay where they are as the places trade.
+                    if (row > 0) androidx.compose.runtime.key(row) { Box(if (gone != null) Modifier.folded(gone) else Modifier) { Separator(ENDPOINT_INSET) } }
+                    androidx.compose.runtime.key(keys[row]) {
                     val slot by androidx.compose.runtime.rememberUpdatedState(i)
-                    val lifted = dragging == i
+                    val lifted = gone == null && dragging == i
                     val lift by androidx.compose.animation.core.animateFloatAsState(
                         if (lifted) 1f else 0f, spring(dampingRatio = 1f, stiffness = 600f), label = "lift",
                     )
@@ -238,7 +237,8 @@ fun PlanHeader(
                     val movable = to != null
                     Column(
                         Modifier.zIndex(if (lifted) 1f else lift)
-                            .glide(enabled = !lifted)
+                            .then(if (gone != null) Modifier.folded(gone) else Modifier)
+                            .glide(enabled = !lifted && folding.isEmpty(), passing = .7f)
                             .graphicsLayer {
                                 translationY = if (lifted) dy else 0f
                                 scaleX = 1f + .04f * lift; scaleY = 1f + .04f * lift
@@ -246,10 +246,10 @@ fun PlanHeader(
                             }
                             .then(if (lift > 0f) Modifier.background(K.surfaceRaised.copy(alpha = lift)) else Modifier)
                             .onSizeChanged { rowPx = it.height.toFloat().coerceAtLeast(1f) }
-                            .then(if (!movable) Modifier else Modifier.pointerInput(way.size) {
+                            .then(if (!movable || gone != null) Modifier else Modifier.pointerInput(way.size) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
-                                        dragging = slot; dy = 0f
+                                        leaving.clear(); dragging = slot; dy = 0f
                                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                     },
                                     onDragEnd = { if (!byHandle) { dragging = -1; dy = 0f } },
@@ -257,57 +257,79 @@ fun PlanHeader(
                                 ) { change, amount -> change.consume(); drag(amount.y) }
                             }),
                     ) {
-                        if (i > 0) Separator(ENDPOINT_INSET)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
-                                when (i) {
-                                    0 -> Endpoint(from, here = fromIsHere, dot = false, onClick = onFrom)
-                                    last -> Endpoint(to ?: T("Where to?", "לאן?"), here = toIsHere, dot = true, onClick = onTo, placeholder = to == null)
-                                    else -> StopoverRow(label, stays.getOrElse(i - 1) { 0 }, { onStay(i - 1, it) }) { onStop(i - 1) }
-                                }
+                                // One call for both ends, so a place that becomes the other end keeps its row and only its
+                                // mark changes.
+                                if (gone != null) StopoverRow(gone.label, gone.stay, {}) {}
+                                else if (i == 0 || i == last) Endpoint(
+                                    if (i == 0) from else to ?: T("Where to?", "לאן?"), here = if (i == 0) fromIsHere else toIsHere,
+                                    dot = i > 0, onClick = if (i == 0) onFrom else onTo, placeholder = i > 0 && to == null,
+                                )
+                                else StopoverRow(label, stays.getOrElse(i - 1) { 0 }, { onStay(i - 1, it) }) { onStop(i - 1) }
                             }
-                            if (stops.isNotEmpty()) {
-                                if (i in 1 until last) Box(
-                                    Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = T("Remove stop", "הסרת עצירה")) { onRemoveStop(i - 1) },
+                            AnimatedVisibility(
+                                stops.isNotEmpty(),
+                                enter = expandHorizontally(spring(1f, 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                                exit = shrinkHorizontally(spring(1f, 500f)) + fadeOut(tween(120)),
+                            ) { Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (gone != null || i in 1 until last) Box(
+                                    Modifier.size(40.dp).clip(CircleShape).clickable(enabled = gone == null, role = Role.Button, onClickLabel = T("Remove stop", "הסרת עצירה")) { remove(row, i - 1) },
                                     contentAlignment = Alignment.Center,
                                 ) { Icon(Icons.Rounded.Close, contentDescription = T("Remove stop", "הסרת עצירה"), tint = K.textTertiary, modifier = Modifier.size(18.dp)) }
                                 Box(
                                     Modifier.padding(end = K.gap1).size(40.dp).pointerInput(way.size) {
                                         detectVerticalDragGestures(
-                                            onDragStart = { byHandle = true; dragging = slot; dy = 0f },
+                                            onDragStart = { leaving.clear(); byHandle = true; dragging = slot; dy = 0f },
                                             onDragEnd = { byHandle = false; dragging = -1; dy = 0f },
                                             onDragCancel = { byHandle = false; dragging = -1; dy = 0f },
                                         ) { change, amount -> change.consume(); drag(amount) }
                                     }.semantics { contentDescription = T("Drag to reorder", "גררו לשינוי הסדר") },
                                     contentAlignment = Alignment.Center,
                                 ) { Icon(Icons.Rounded.DragHandle, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(20.dp)) }
-                            }
+                            } }
                         }
                     }
                 } }
-                // Up to three stops on the way: a row of the way still to fill in.
-                if (onAddStop != null && stops.size < MAX_STOPOVERS) {
-                    Separator(ENDPOINT_INSET)
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .clickable(role = Role.Button, onClick = onAddStop).padding(horizontal = K.gap4, vertical = K.gap2),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(K.gap3),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(10.dp + 4.dp))
-                        Text(T("Add a stop", "הוספת עצירה"), style = K.type.subhead, color = K.textTertiary)
+                // Up to three stops on the way: a row of the way still to fill in. The first is added by the button beside the
+                // way, so a way with none takes two rows.
+                AnimatedVisibility(
+                    onAddStop != null && stops.isNotEmpty() && stops.size < MAX_STOPOVERS,
+                    enter = expandVertically(spring(1f, 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                    exit = shrinkVertically(spring(1f, 500f)) + fadeOut(tween(120)),
+                ) {
+                    Column {
+                        Separator(ENDPOINT_INSET)
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { onAddStop?.invoke() }.padding(horizontal = K.gap4, vertical = K.gap2),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(K.gap3),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(10.dp + 4.dp))
+                            Text(T("Add a stop", "הוספת עצירה"), style = K.type.subhead, color = K.textTertiary)
+                        }
                     }
                 }
             }
             // An extension's button takes the swap button's place in its column alone, with stops on the way.
             var held by remember { mutableStateOf(button) }
             if (button != null) held = button
-            if (stops.isEmpty() || button != null) Column {
-                if (stops.isEmpty()) {
+            // It fades in as the card makes room for it.
+            AnimatedVisibility(
+                stops.isEmpty() || button != null,
+                enter = expandHorizontally(spring(1f, 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                exit = shrinkHorizontally(spring(1f, 500f)) + fadeOut(tween(120)),
+            ) { Column(Modifier.padding(start = K.gap3)) {
+                AnimatedVisibility(
+                    stops.isEmpty(),
+                    enter = expandVertically(spring(1f, 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                    exit = shrinkVertically(spring(1f, 500f)) + fadeOut(tween(120)),
+                ) { Column {
                     // The button turns as the two ends trade places.
                     var turned by remember { mutableFloatStateOf(0f) }
                     val spin by androidx.compose.animation.core.animateFloatAsState(
-                        turned, spring(dampingRatio = .8f, stiffness = 400f), label = "swap",
+                        turned, spring(dampingRatio = 1f, stiffness = 500f), label = "swap",
                     )
                     Box(Modifier.graphicsLayer { rotationZ = spin }) {
                         KavIconButton(
@@ -315,7 +337,11 @@ fun PlanHeader(
                             { turned += 180f; onSwap() }, floating = true, tint = K.text,
                         )
                     }
-                }
+                    if (onAddStop != null) KavIconButton(
+                        Icons.Rounded.AddLocationAlt, T("Add a stop", "הוספת עצירה"), onAddStop,
+                        Modifier.padding(top = K.gap2), floating = true, tint = K.text,
+                    )
+                } }
                 AnimatedVisibility(
                     button != null,
                     enter = expandVertically(spring(1f, 500f)) + fadeIn(tween(200, delayMillis = 60)),
@@ -323,9 +349,17 @@ fun PlanHeader(
                 ) {
                     held?.let { ResultsButton(it, onButton, Modifier.padding(top = if (stops.isEmpty()) K.gap2 else 0.dp)) }
                 }
-            }
+            } }
         }
     }
+}
+
+// A stop taken off the way, in its row (at) until it has folded shut: size, how much of it is left.
+private class LeavingStop(val label: String, val stay: Int, var at: Int) { val size = Animatable(1f) }
+
+private fun Modifier.folded(stop: LeavingStop): Modifier = clipToBounds().graphicsLayer { alpha = stop.size.value }.layout { m, c ->
+    val p = m.measure(c)
+    layout(p.width, (p.height * stop.size.value).toInt()) { p.place(0, 0) }
 }
 
 // An extension's round button on the results (ResultsButtons), as the swap button above it; its icon is in the accent
@@ -373,8 +407,10 @@ private fun StayPicker(stayMin: Int, onStay: (Int) -> Unit) {
                 .clearAndSetSemantics { contentDescription = said }.padding(horizontal = K.gap2),
             contentAlignment = Alignment.Center,
         ) {
-            if (stayMin > 0) Text(durMinutes(stayMin), style = K.type.subhead, color = K.accentInk, maxLines = 1)
-            else Icon(Icons.Rounded.Schedule, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(18.dp))
+            androidx.compose.animation.AnimatedContent(stayMin, transitionSpec = { swap() }, contentAlignment = Alignment.Center, label = "stay") { minutes ->
+                if (minutes > 0) Text(durMinutes(minutes), style = K.type.subhead, color = K.accentInk, maxLines = 1)
+                else Icon(Icons.Rounded.Schedule, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(18.dp))
+            }
         }
         DropdownMenu(
             open, onDismissRequest = { open = false }, modifier = Modifier.background(K.bg),
@@ -391,7 +427,8 @@ private fun StayPicker(stayMin: Int, onStay: (Int) -> Unit) {
     }
 }
 
-// One place of the way. here: the rider's own position, its ring in the accent like a location dot.
+// One place of the way. here: the rider's own position, its ring in the accent like a location dot. dot: the destination's
+// mark, filled; the start's ring closes into it, and opens again, as the two trade places.
 @Composable
 private fun Endpoint(label: String, here: Boolean, dot: Boolean, onClick: () -> Unit, placeholder: Boolean = false) {
     Row(
@@ -400,10 +437,12 @@ private fun Endpoint(label: String, here: Boolean, dot: Boolean, onClick: () -> 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
+        val filled by androidx.compose.animation.core.animateFloatAsState(if (dot) 1f else 0f, spring(dampingRatio = 1f, stiffness = 500f), label = "endMark")
+        val ink by androidx.compose.animation.animateColorAsState(if (dot) K.text else if (here) K.accentInk else K.textTertiary, tween(220), label = "endInk")
         Canvas(Modifier.size(10.dp)) {
             val w = size.width
-            if (dot) drawCircle(K.text, w * .40f, Offset(w * .5f, w * .5f))
-            else drawCircle(if (here) K.accentInk else K.textTertiary, w * .34f, Offset(w * .5f, w * .5f), style = Stroke(w * .16f))
+            // A ring as thick as it is wide is a dot.
+            drawCircle(ink, w * (.34f - .14f * filled), Offset(w * .5f, w * .5f), style = Stroke(w * (.16f + .24f * filled)))
         }
         Text(
             label, style = K.type.body, color = if (placeholder || label.endsWith("…")) K.textTertiary else K.text,
@@ -412,17 +451,51 @@ private fun Endpoint(label: String, here: Boolean, dot: Boolean, onClick: () -> 
     }
 }
 
+// The results' controls on one line: the time, with Earlier and Later at its two ends, and the order. onEarlier, onLater:
+// null where there's nothing to do there, the arrow then dimmed. arrows: without them where an extension has its own.
+// ordered: an order other than the recommended is on, which its icon shows in the accent.
 @Composable
-fun DepartRow(label: String, onWhen: () -> Unit, order: String, onOrder: () -> Unit) {
-    // The second chip under the first where large text leaves no room beside it.
-    FlowRow(
-        Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, bottom = K.gap2),
-        itemVerticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(K.gap2),
+internal fun TimeAndOrder(
+    label: String, onWhen: () -> Unit, onEarlier: (() -> Unit)?, onLater: (() -> Unit)?, arrows: Boolean,
+    order: String, ordered: Boolean, onOrder: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = K.gap4),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
-        KavChip(label, selected = false, onClick = onWhen, trailing = Icons.Rounded.ExpandMore)
-        KavChip(order, selected = false, onClick = onOrder, trailing = Icons.Rounded.ExpandMore)
+        val piece = K.skin?.get("button")
+        Row(
+            Modifier.weight(1f).clip(K.capsule)
+                .then(if (piece != null) Modifier.skin(piece) else Modifier.background(K.fill).controlOutline()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (arrows) StepArrow(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, T("Earlier", "מוקדם יותר"), onEarlier)
+            // A long time (a day and an hour, at a large text size) takes a second line rather than being cut.
+            Row(
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(K.capsule).clickable(role = Role.Button, onClick = onWhen)
+                    .padding(horizontal = K.gap1),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            ) {
+                ChangingText(label, Modifier.weight(1f, fill = false)) {
+                    Text(it, style = K.type.subhead.tabular, color = K.text, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = K.textSecondary, modifier = Modifier.padding(start = K.gap1).size(18.dp))
+            }
+            if (arrows) StepArrow(Icons.AutoMirrored.Rounded.KeyboardArrowRight, T("Later", "מאוחר יותר"), onLater)
+        }
+        val tint by androidx.compose.animation.animateColorAsState(if (ordered) K.accentInk else K.textSecondary, tween(200), label = "orderInk")
+        KavIconButton(Icons.AutoMirrored.Rounded.Sort, T("Order routes by", "סדר המסלולים") + ": " + order, onOrder, tint = tint)
     }
+}
+
+@Composable
+private fun StepArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: (() -> Unit)?) {
+    val tint by androidx.compose.animation.animateColorAsState(if (onClick != null) K.text else K.textTertiary.copy(alpha = .4f), tween(200), label = "stepInk")
+    Box(
+        Modifier.size(48.dp).clip(K.capsule).semantics { contentDescription = label }
+            .clickable(enabled = onClick != null, role = Role.Button, onClickLabel = label) { onClick?.invoke() },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp)) }
 }
 
 internal class DepLabel(
@@ -476,7 +549,7 @@ internal fun daysAhead(t: Long, now: Long): Long {
 
 private const val NIGHT_BREAK_HOUR = 1L
 
-private fun clockLabel(t: Long, days: Long): String {
+internal fun clockLabel(t: Long, days: Long): String {
     val time = hm.format(Date(t * 1000))
     return when (days) {
         0L -> time
@@ -494,11 +567,19 @@ internal fun departRowTexts(labels: List<DepLabel>, allMinutes: Boolean): List<P
     }
 
 // waited: a trip's own train, listed past its time while it may still stand at the station (Resolved.stillDue).
+// seconds: how many are left to the first one, said in place of its "now" (LastMinute). lead: the first one large, with a
+// unit of its own (withFigures), on the card that waits for it.
 @Composable
-internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Long = 0L) {
-    val (labels, allMinutes) = departLabels(deps, now, waited = waited)
-    val texts = departRowTexts(labels, allMinutes)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap1), verticalArrangement = Arrangement.spacedBy(K.gap1)) {
+internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Long = 0L, seconds: Long? = null, lead: Boolean = false) {
+    val (labels, allMinutes) = departLabels(deps, now, waited = waited).let { (all, minutes) ->
+        val first = all.firstOrNull()
+        if (seconds == null || first == null || !first.isNow) all to minutes
+        else listOf(DepLabel(T("${seconds}s", "$seconds שנ׳"), first.dep, isNow = true)) + all.drop(1) to minutes
+    }
+    val texts = if (!lead) departRowTexts(labels, allMinutes)
+        else departRowTexts(labels.take(1), allMinutes && labels.firstOrNull()?.isNow == false) + departRowTexts(labels.drop(1), allMinutes)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(if (lead) K.gap2 else K.gap1), verticalArrangement = Arrangement.spacedBy(K.gap1),
+        itemVerticalAlignment = if (lead) Alignment.CenterVertically else Alignment.Top) {
         labels.forEachIndexed { index, label ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (index == 0 && depMark(label.dep) != DepMark.NONE) {
@@ -506,7 +587,8 @@ internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Lo
                 }
                 val (words, unit) = texts[index]
                 val dim = K.dim
-                LiveText(
+                if (lead && index == 0) LiveText(withFigures(words + unit, depColour(label.dep), K.textSecondary), style = figureLine)
+                else LiveText(
                     buildAnnotatedString {
                         withStyle(SpanStyle(color = depColour(label.dep), fontWeight = FontWeight.Medium)) { append(words) }
                         if (unit.isNotEmpty()) withStyle(SpanStyle(color = dim)) { append(unit) }

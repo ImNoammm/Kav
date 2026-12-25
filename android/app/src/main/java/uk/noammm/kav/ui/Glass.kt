@@ -50,18 +50,10 @@ fun Modifier.glassBackdrop(liquid: LiquidBackdrop?): Modifier =
 fun Modifier.glassSurface(radius: Dp = K.rCard, glass: (() -> Float)? = null, outline: Boolean = true): Modifier {
     val liquid = LocalLiquidBackdrop.current
     if (radius == K.rCard && (K.skin?.get("card") != null || K.skin?.get("cardTitle") != null)) return panel(radius, outline = outline)
-    if (!liquidGlassReady || !K.liquid || liquid == null) return shade(radius, outline = outline)
-    val pane = liquidPane(liquid, radius, glass).cardPiece()
-    return if (outline) pane.cardOutline(RoundedCornerShape(radius)) else pane
-}
-
-// A floating part over a map as panels over the live map look (liquidPane): the cards' shade, see-through, and its
-// hairline. Solid, the cards' own shade.
-fun Modifier.seeThrough(radius: Dp, outline: Boolean = true): Modifier {
     if (!liquidGlassReady || !K.liquid) return shade(radius, outline = outline)
-    val shape = RoundedCornerShape(radius)
-    val pane = clip(shape).background(K.surface.copy(alpha = LIVE_SHADE)).cardPiece()
-    return if (outline) pane.cardOutline(shape) else pane
+    val pane = (if (liquid != null) liquidPane(liquid, radius, glass)
+        else rememberMapPane(radius)?.let { mapPane(it, radius, glass) } ?: return shade(radius, outline = outline)).cardPiece()
+    return if (outline) pane.cardOutline(RoundedCornerShape(radius)) else pane
 }
 
 // A card on the page: its own shade and a hairline. solid: one that floats over others, a sheet or a menu. A card (one

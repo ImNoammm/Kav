@@ -5,6 +5,7 @@ package uk.noammm.kav.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.*
@@ -19,8 +20,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -29,6 +28,7 @@ import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.RecentTrip
+import uk.noammm.kav.followsBus
 import uk.noammm.kav.requestLocationOnce
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.KavPlan
@@ -39,8 +39,6 @@ import uk.noammm.kav.data.TripLink
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.SentimentDissatisfied
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import uk.noammm.kav.data.RailTrip
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -195,6 +193,8 @@ fun DirectionsOnline(model: KavModel) {
     // What went wrong, and the line on the rules below, are made into words where they're shown, so they follow the
     // language Kav shows then rather than the one at the search.
     var error by remember { mutableStateOf<(() -> String)?>(null) }
+    // What the phone alone can offer for a trip whose planner didn't answer (OfflineOffer.kt), under that error.
+    var offer by remember { mutableStateOf<OfflineOffer?>(null) }
     // The rider's route rules (extensions, ext/Pipeline.kt): a line on what they did to the routes, a required one that
     // failed, Kav's routes kept unchecked for the one fallback the rider may ask for, and whether they're still judging.
     var ruleNote by remember { mutableStateOf<(() -> String?)?>(null) }
@@ -557,7 +557,7 @@ fun DirectionsOnline(model: KavModel) {
             }
         }
         if (!refresh) {
-            raw = emptyList(); resolved = Transit.Resolved(); error = null; refreshFailed = null; popKey = null
+            raw = emptyList(); resolved = Transit.Resolved(); error = null; offer = null; refreshFailed = null; popKey = null
             ruleNote = null; ruleFailure = null; unchecked = emptyList(); checking = false; hiddenRoutes = emptyList(); showHidden = false
             launch { leaving.snapTo(0f); leaving.animateTo(1f, androidx.compose.animation.core.tween(150)) }
         }
@@ -739,6 +739,9 @@ fun DirectionsOnline(model: KavModel) {
             val offline = !uk.noammm.kav.hasNetwork(ctx)
             val asked = planner
             val ownServer = Source.of(asked)?.let(KavLive::serverOf) != KavLive.KAV_SERVER
+            // Found while the search still shows, so the error and what comes under it show as one.
+            if (e !is KavPlan.NoTimetable && timeType == Transit.TIME_DEPARTURE)
+                offer = offlineOffer(ctx, model.savedTrips.map { it.journey }, fromLL, toLL, departAt, through = stopovers.isNotEmpty())
             error = { when {
                 offline -> T(
                     "No connection. The selected planner needs one.",
@@ -810,7 +813,7 @@ fun DirectionsOnline(model: KavModel) {
         if (timeType != Transit.TIME_DEPARTURE || fromLL == null) null
         else nothingOnDaysOff(if (departAt > 0) departAt / 1000 else System.currentTimeMillis() / 1000, fromLL, raw)
     }
-    val shown = remember(raw, plan, sort, filters, resolved, showHidden, hiddenRoutes) {
+    val shown = remember(raw, plan, sort, filters, resolved, showHidden, hiddenRoutes, Shown.fareProfile) {
         val kept = filterResults(if (showHidden) uk.noammm.kav.ext.Pipeline.showOnce(raw, hiddenRoutes) else raw, filters, resolved)
         // By the times and lengths the cards show.
         val now = System.currentTimeMillis() / 1000
@@ -825,12 +828,12 @@ fun DirectionsOnline(model: KavModel) {
             Sort.LEAST_WALKING -> kept.sortedWith(
                 compareBy({ i -> i.legs.filter { it.kind == Transit.LegKind.WALK }.sumOf { it.minutes } }, ::length),
             )
-            Sort.CHEAPEST -> kept.sortedWith(compareBy({ if (it.fare < 0) Int.MAX_VALUE else it.fare }, ::length))
+            Sort.CHEAPEST -> kept.sortedWith(compareBy({ Shown.fareProfile.price(it).let { fare -> if (fare < 0) Int.MAX_VALUE else fare } }, ::length))
             Sort.LOWEST_CO2 -> kept.sortedWith(compareBy({ uk.noammm.kav.data.Emissions.grams(it, resolved).let { g -> if (g < 0) Int.MAX_VALUE else g } }, ::length))
         }
     }
-    // The first route's time to leave, as its card has it, between Earlier and Later once routes show; before that, the
-    // time they are for (loadingTime()).
+    // The first route's time to leave, as its card has it, which extensions' views by Earlier and Later are told once routes
+    // show; before that, the time they are for (loadingTime()).
     val firstTime = shown.firstOrNull()?.let {
         val leave = leaveTime(it, resolved, emptyMap(), System.currentTimeMillis() / 1000, if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L)
         clockFormat().format(java.util.Date((leave?.at ?: it.dep) * 1000))
@@ -842,16 +845,16 @@ fun DirectionsOnline(model: KavModel) {
 
     val under by underSearch(picking != null)
     VeilMaps { under > 0f && under < 1f }
-    androidx.compose.animation.AnimatedContent(
-        targetState = Triple(open, showResults, linkTrip != null || openingLink),
-        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = under },
+    val follow = rememberBackFollow()
+    FollowedContent(
+        targetState = Triple(open, showResults, linkTrip != null || openingLink), follow,
+        modifier = Modifier.behindStatusBar().fillMaxSize().graphicsLayer { alpha = under },
         transitionSpec = {
             if (targetState.first != null || (targetState.second && !initialState.second)) forward()
             else backward()
         },
         label = "directions",
     ) { (chosen, displayingResults, opening) ->
-        VeilMaps()
         if (chosen != null) {
             // A trip under way planned again on the way (Replan) shows its new route in the old one's place.
             var trip by remember(chosen) { mutableStateOf(chosen.trip) }
@@ -861,7 +864,7 @@ fun DirectionsOnline(model: KavModel) {
                 ?: if (!chosen.resume && raw.any { it === chosen.trip }) resolved
                 else openLive?.takeIf { it.first === chosen.trip }?.second ?: chosen.resolved
             LaunchedEffect(trip) {
-                withContext(Dispatchers.IO) {
+                if (!trip.followsBus) withContext(Dispatchers.IO) {
                     uk.noammm.kav.data.RecentRoutes.saveLatest(ctx,
                         ActiveJourney(trip, detailResolved, active?.fromLabel ?: chosen.fromLabel, chosen.toLabel, stopovers = active?.stopovers ?: chosen.stopovers))
                 }
@@ -877,6 +880,9 @@ fun DirectionsOnline(model: KavModel) {
                 // Once started, the trip's times are the journey's, not the search's.
                 asked = if (active == null) chosen.asked else 0L,
                 onBack = { open = null; if (chosen.resume || chosen.backHome) showResults = false },
+                follow = follow,
+                // What onBack leaves, as targetState has it.
+                before = { BackFollow.Under(Triple(null, showResults && !chosen.resume && !chosen.backHome, linkTrip != null || openingLink)) },
                 startInNavigation = chosen.resume || trip !== chosen.trip,
                 onStart = {
                     if (active == null) {
@@ -897,9 +903,11 @@ fun DirectionsOnline(model: KavModel) {
                     if (!replaced()) { open = null; showResults = false }
                 },
             )
-            return@AnimatedContent
+            return@FollowedContent
         }
 
+    // A trip's map goes on up behind the status bar; the rest starts under it.
+    Box(Modifier.fillMaxSize().padding(top = statusBarHeight())) {
     if (!displayingResults) {
         HomeScreen(
             model = model,
@@ -920,14 +928,14 @@ fun DirectionsOnline(model: KavModel) {
             },
             onLatest = ::openKept,
         )
-        return@AnimatedContent
+        return@Box
     }
 
     if (opening) {
         LoadingScreen(T("Finding your route", "מוצאים לכם מסלול")) {
             linkTrip = null; model.pendingLink = null; openingLink = false; showResults = false
         }
-        return@AnimatedContent
+        return@Box
     }
 
     if (linkError != null) {
@@ -935,7 +943,7 @@ fun DirectionsOnline(model: KavModel) {
             ScreenHeader(T("Shared trip", "נסיעה משותפת"), back = { linkError = null; showResults = false })
             PlanFailed(linkError?.invoke().orEmpty(), Modifier.weight(1f).padding(K.gap4), { model.pendingLink = lastLink })
         }
-        return@AnimatedContent
+        return@Box
     }
 
     val resultsState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -1006,67 +1014,38 @@ fun DirectionsOnline(model: KavModel) {
                     )
                 }
             }
+            val listed = error == null && ruleFailure == null && toLL != null && fromLL != null && !planning && plannedFor == planKey
+            // The time, with Earlier and Later at its ends, and the order, on one line. Earlier has nothing to do for a search
+            // that leaves now, and neither has either arrow with no trip to plan yet or for the day's last.
             item(key = "when") {
-                KavPart("results.options", Triple(departAt, timeType, sort), {
-                    JSONObject().put("at", departAt / 1000).put("way", timeWay(timeType)).put("order", sort.name.lowercase())
-                }) {
-                    Column {
-                        DepartRow(
-                            whenLabel(departAt, timeType),
-                            onWhen = { whenOpen = true },
-                            order = sort.labelText(),
-                            onOrder = { orderOpen = true },
+                val shiftable = timeType != Transit.TIME_LAST && fromLL != null && toLL != null && error != TOO_CLOSE
+                val shift = if (timeType == Transit.TIME_LAST) null else (firstTime?.takeIf { listed } ?: loadingTime(departAt)).let { time ->
+                    rememberPart("results.time.shift", time) { JSONObject().put("firstDeparture", time) }
+                }
+                Column {
+                    KavPart("results.options", Triple(departAt, timeType, sort), {
+                        JSONObject().put("at", departAt / 1000).put("way", timeWay(timeType)).put("order", sort.name.lowercase())
+                    }) {
+                        TimeAndOrder(
+                            whenLabel(departAt, timeType), onWhen = { whenOpen = true },
+                            onEarlier = if (!shiftable || departAt == 0L) null else ({
+                                val next = departAt - STEP_MS
+                                if (next < System.currentTimeMillis() + 60_000L) selectTime(0L, Transit.TIME_DEPARTURE) else selectTime(next, timeType)
+                            }),
+                            onLater = if (!shiftable) null else ({
+                                val base = if (departAt == 0L) System.currentTimeMillis() else departAt
+                                selectTime(if (timeType == Transit.TIME_DEPARTURE && listed) laterThan(base, shown) else base + STEP_MS, timeType)
+                            }),
+                            arrows = shift?.replaced == null,
+                            order = sort.labelText(), ordered = sort != Sort.RECOMMENDED, onOrder = { orderOpen = true },
                         )
-                        PreciseLocationNudge()
                     }
+                    // Extensions' views around Earlier and Later, or in their place.
+                    if (shift != null) KavPart(shift) {}
+                    PreciseLocationNudge()
                 }
             }
-            // Earlier and Later, with the first route's time between them. The row comes with the screen and the options
-            // above it, and stays while routes load, so the time rolls to theirs instead of the row coming or going.
-            // With no trip to plan yet, its chips are there but not tappable.
-            fun androidx.compose.foundation.lazy.LazyListScope.shiftRow(time: String, active: Boolean) = item(key = "shift") {
-                KavPart("results.time.shift", time, { JSONObject().put("firstDeparture", time) }) {
-                    val earlier = T("Earlier", "מוקדם יותר")
-                    val later = T("Later", "מאוחר יותר")
-                    val measurer = rememberTextMeasurer()
-                    BoxWithConstraints(
-                        Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(240),
-                            fadeOutSpec = androidx.compose.animation.core.tween(150),
-                            placementSpec = androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f))
-                            .fillMaxWidth().padding(horizontal = K.gap4),
-                    ) {
-                    // Where a large text leaves no room for the words, the arrows stand alone beside the time.
-                    val words = with(LocalDensity.current) {
-                        fun wide(text: String, style: androidx.compose.ui.text.TextStyle) = measurer.measure(text, style, maxLines = 1).size.width.toDp()
-                        wide(earlier, K.type.subhead) + wide(later, K.type.subhead) +
-                            // The widest a time gets, so stepping from 9:45 to 10:00 doesn't change the buttons.
-                            maxOf(wide(time, K.type.caption.tabular), wide(if (Shown.twelveHour) "10:00 AM" else "10:00", K.type.caption.tabular)) +
-                            (18.dp + K.gap2 + K.gap4 * 2) * 2 + K.gap2 * 2 <= maxWidth
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        fun nudge(delta: Long) {
-                            val now = System.currentTimeMillis()
-                            val base = if (departAt == 0L) now else departAt
-                            val next = (base + delta).let { if (it < now + 60_000L) 0L else it }
-                            selectTime(next, if (next == 0L) Transit.TIME_DEPARTURE else timeType)
-                        }
-                        KavChip(earlier, selected = false, onClick = { nudge(-15 * 60_000L) },
-                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft, enabled = active, bare = !words)
-                        Spacer(Modifier.weight(1f))
-                        // The time rolls up for Later and down for Earlier.
-                        RollingText(
-                            time,
-                            style = K.type.caption.tabular,
-                            order = compareBy { t -> t.filter(Char::isDigit).toIntOrNull() ?: 0 },
-                        )
-                        Spacer(Modifier.weight(1f))
-                        KavChip(later, selected = false, onClick = { nudge(15 * 60_000L) },
-                            trailing = Icons.AutoMirrored.Rounded.KeyboardArrowRight, enabled = active, bare = !words)
-                    }
-                    }
-                }
-            }
-            // A tab for each planner under Earlier and Later, when every planner's routes show; over a planner's error
+            // A tab for each planner under the time and the order, when every planner's routes show; over a planner's error
             // or empty answer too, so another can be picked.
             fun androidx.compose.foundation.lazy.LazyListScope.tabsRow() {
                 if (tabs.size > 1) item(key = "planners") {
@@ -1089,10 +1068,6 @@ fun DirectionsOnline(model: KavModel) {
                         }
                     }
                 }
-            }
-            val listed = error == null && ruleFailure == null && toLL != null && fromLL != null && !planning && plannedFor == planKey
-            if (timeType != Transit.TIME_LAST) {
-                shiftRow(firstTime?.takeIf { listed } ?: loadingTime(departAt), active = fromLL != null && toLL != null && error != TOO_CLOSE)
             }
             when {
                 error == TOO_CLOSE -> item(key = "too-close") {
@@ -1120,8 +1095,16 @@ fun DirectionsOnline(model: KavModel) {
                 error != null -> {
                     tabsRow()
                     item(key = "error") {
-                        KavPartRow("results.empty", "error" to error?.invoke(), { emptyArgs("error") }, listMotion().fillParentMaxHeight(.6f).padding(K.gap4)) { m ->
-                            PlanFailed(error?.invoke().orEmpty(), m, { planAgain++ })
+                        val left = offer
+                        KavPartRow("results.empty", "error" to error?.invoke(), { emptyArgs("error") },
+                            listMotion().then(if (left == null) Modifier.fillParentMaxHeight(.6f) else Modifier).padding(K.gap4)) { m ->
+                            val said = error?.invoke().orEmpty()
+                            if (left == null) PlanFailed(said, m, { planAgain++ })
+                            else Column(m.fillMaxWidth(), Arrangement.spacedBy(K.gap4), Alignment.CenterHorizontally) {
+                                Text(said, style = K.type.subhead, color = K.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                OfflineCard(left) { model.openStation(it) }
+                                KavButton(T("Try again", "נסו שוב"), { planAgain++ }, style = ButtonStyle.Secondary)
+                            }
                         }
                     }
                 }
@@ -1168,11 +1151,17 @@ fun DirectionsOnline(model: KavModel) {
                     } else item(key = "empty") {
                         val reason = if (raw.isEmpty() && daysOff != null) "shabbat" else if (raw.isEmpty()) "none" else "filtered"
                         KavPartRow("results.empty", reason, { emptyArgs(reason) }, listMotion().padding(K.gap4)) { m ->
-                        NoteCard(
+                        if (reason == "filtered") Row(
+                            m.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(start = K.gap4, end = K.gap1),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
+                        ) {
+                            Text(T("Every route found is switched off in your filters.", "כל המסלולים שנמצאו הוסתרו על ידי המסננים שלכם."),
+                                style = K.type.subhead, color = K.textSecondary, modifier = Modifier.weight(1f).padding(vertical = K.gap3))
+                            KavButton(T("Turn on", "הפעלה"), { hidingFilters(raw, filters, resolved).forEach { model.setFilter(ctx, it, true) } }, style = ButtonStyle.Plain)
+                        } else NoteCard(
                             if (raw.isEmpty() && daysOff != null) daysOff.note
                             else if (raw.isEmpty() && settings.marked) noMarkedRoutes()
-                            else if (raw.isEmpty()) T("No routes found for this trip.", "לא נמצאו מסלולים לנסיעה הזו.")
-                            else T("Every route found is switched off in your filters.", "כל המסלולים שנמצאו הוסתרו על ידי המסננים שלכם."),
+                            else T("No routes found for this trip.", "לא נמצאו מסלולים לנסיעה הזו."),
                             m,
                         )
                         }
@@ -1196,16 +1185,21 @@ fun DirectionsOnline(model: KavModel) {
                             listMotion().padding(horizontal = K.gap4, vertical = K.gap2),
                         )
                     }
-                    // Israel Railways' own trains for the first route that takes the train.
-                    railPair(shown, resolved, timeType, departAt / 1000, settings.spare)?.takeIf { sort == Sort.RECOMMENDED }?.let { rail ->
+                    // Israel Railways' own trains, under the first route that takes the train.
+                    fun androidx.compose.foundation.lazy.LazyListScope.railRow(rail: RailPair) {
                         item(key = "rail") {
                             val scope = rememberCoroutineScope()
                             // A train journey opens as a trip of its own, like any route, in the railway's name and colours.
                             val railway = shown.firstNotNullOfOrNull { t ->
                                 t.rides.firstOrNull(resolved::isTrain)?.let { resolved.line(it.lineId)?.agencyId }
                             } ?: KavPlan.agencyId(2, 2)
-                            Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = androidx.compose.animation.core.tween(150), placementSpec = null)
-                                .popIn(0, (popKey ?: raw) to sort)) {
+                            Box(Modifier.animateItem(
+                                fadeInSpec = null, fadeOutSpec = androidx.compose.animation.core.tween(150),
+                                placementSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = 1f, stiffness = 500f,
+                                    visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
+                                ),
+                            ).popIn(rail.index + 1, (popKey ?: raw) to sort)) {
                                 // A train route opens from the timetable: tapped once the week is on the phone.
                                 val week = uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready
                                 RailCard(model.net, rail, Modifier.padding(horizontal = K.gap4), onJourney = if (!week) null else { journey ->
@@ -1235,7 +1229,8 @@ fun DirectionsOnline(model: KavModel) {
                     val taxiAt = if (taxiLink != null) taxiSlot(plan, shown) else -1
                     // Each route keeps its row through live updates, and a row that moves glides to its new place.
                     val keys = uniqueKeys(shown.map { "route:${it.guid}" })
-                    items(shown.size, key = { keys[it] }) { i ->
+                    fun androidx.compose.foundation.lazy.LazyListScope.routes(first: Int, count: Int) = items(count, key = { keys[first + it] }) { n ->
+                        val i = first + n
                         val mine = raw
                         Column(
                             Modifier.animateItem(
@@ -1294,6 +1289,11 @@ fun DirectionsOnline(model: KavModel) {
                             }
                         }
                     }
+                    val rail = railPair(shown, resolved, timeType, departAt / 1000, settings.spare).takeIf { sort == Sort.RECOMMENDED }
+                    val above = if (rail != null) rail.index + 1 else shown.size
+                    routes(0, above)
+                    if (rail != null) railRow(rail)
+                    routes(above, shown.size - above)
                     if (taxiLink != null && taxiAt == shown.size) item(key = "taxi") {
                         Column(listMotion().padding(horizontal = K.gap4)) { TaxiRow(taxiLink) }
                     }
@@ -1320,7 +1320,7 @@ fun DirectionsOnline(model: KavModel) {
         ScrollEdge(resultsState.canScrollBackward)
     }
 
-
+    }
     }
 
     val settingFav = model.settingFavourite
@@ -1444,22 +1444,29 @@ private fun sentenceCase(name: String): String =
 private fun whenLabel(departAt: Long, timeType: Int): String {
     if (timeType == Transit.TIME_LAST) return T("Latest departure", "יציאה אחרונה")
     if (departAt <= 0L) return T("Depart now", "יציאה עכשיו")
-    val now = java.util.Calendar.getInstance(ISRAEL)
-    val then = java.util.Calendar.getInstance(ISRAEL).apply { timeInMillis = departAt }
-    val sameDay = now.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) &&
-        now.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR)
-    // The time as Kav writes it everywhere ("2:15 PM"), the day in Kav's language.
-    val time = clockFormat().format(java.util.Date(departAt))
-    val stamp = if (sameDay) time
-        else T.dates("EEE").apply { timeZone = ISRAEL }.format(java.util.Date(departAt)) + " " + time
+    // The time and its day as the cards below say theirs.
+    val stamp = clockLabel(departAt / 1000, daysAhead(departAt / 1000, System.currentTimeMillis() / 1000))
     return when (timeType) {
         Transit.TIME_ARRIVAL -> T("Arrive by $stamp", "הגעה עד $stamp")
         else -> T("Depart $stamp", "יציאה $stamp")
     }
 }
 
-// The time between Earlier and Later while new routes load: the one they are asked for, now when leaving now, not the
-// last list's.
+// How far Earlier and Later move the time asked.
+private const val STEP_MS = 15 * 60_000L
+
+// The time Later asks for: a quarter of an hour on or, where the first ride of the routes shown leaves after that, a minute
+// after the rider could last set out for it, so a tap always brings new routes. By the walk to it alone: the time to spare
+// the planner sets out with is cut short when it's asked just before.
+internal fun laterThan(baseMs: Long, routes: List<Transit.Itinerary>): Long {
+    val legs = routes.firstOrNull { it.rides.isNotEmpty() }?.legs ?: return baseMs + STEP_MS
+    val ride = legs.first { it.kind == Transit.LegKind.RIDE }
+    val walk = legs.takeWhile { it !== ride }.filter { it.kind == Transit.LegKind.WALK }.sumOf { it.arr - it.dep }
+    return maxOf(baseMs + STEP_MS, (ride.dep - walk + 60) * 1000)
+}
+
+// The time extensions are told while new routes load: the one they are asked for, now when leaving now, not the last
+// list's.
 internal fun loadingTime(departAt: Long, nowMs: Long = System.currentTimeMillis()): String =
     clockFormat().format(java.util.Date(if (departAt > 0L) departAt else nowMs))
 

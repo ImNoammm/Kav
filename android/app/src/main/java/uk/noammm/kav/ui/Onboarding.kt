@@ -82,10 +82,20 @@ fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
         if (granted.values.any { it }) uk.noammm.kav.requestLocationOnce(ctx) { model.locate(it.first, it.second) }
         page += 1
     }
+    // Why, in a line over the button; decided once, so it stays put while Android asks.
+    val asks = remember { !uk.noammm.kav.hasPreciseLocation(ctx) && !uk.noammm.kav.locationAskedThisRun }
     val welcomed: @Composable () -> Unit = {
-        OnboardingButton(T("Let's get started", "בואו נתחיל")) {
-            if (uk.noammm.kav.hasPreciseLocation(ctx) || uk.noammm.kav.locationAskedThisRun) page += 1
-            else { uk.noammm.kav.locationAskedThisRun = true; askLocation.launch(uk.noammm.kav.LOCATION_PERMISSIONS) }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (asks) Text(
+                T("Your location finds stops near you and plans trips from where you are.",
+                    "המיקום משמש למציאת תחנות קרובות ולתכנון נסיעות מהמקום שבו אתם נמצאים."),
+                Modifier.padding(horizontal = K.gap4).padding(bottom = K.gap3),
+                style = K.type.subhead, color = K.textSecondary, textAlign = TextAlign.Center,
+            )
+            OnboardingButton(T("Let's get started", "בואו נתחיל")) {
+                if (uk.noammm.kav.hasPreciseLocation(ctx) || uk.noammm.kav.locationAskedThisRun) page += 1
+                else { uk.noammm.kav.locationAskedThisRun = true; askLocation.launch(uk.noammm.kav.LOCATION_PERMISSIONS) }
+            }
         }
     }
     val look: @Composable () -> Unit = {

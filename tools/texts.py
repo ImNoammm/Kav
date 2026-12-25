@@ -356,7 +356,7 @@ def literals(s, a=0, b=None):
 NOT_TEXTS = [
     # What's looked for in other people's words: names in the timetable, addresses, alerts, places, what Rav-Pass shows.
     ("data/Addresses.kt", ""), ("data/GoogleAlerts.kt", ""), ("data/GoogleMaps.kt", ""), ("data/RideAlerts.kt", ""),
-    ("data/Search.kt", ""), ("data/TownHub.kt", ""), ("data/RavPassProfiles.kt", ""), ("data/RavPassTicket.kt", ""),
+    ("data/Search.kt", ""), ("data/TownHub.kt", ""), ("data/Metronit.kt", ""), ("data/RavPassProfiles.kt", ""), ("data/RavPassTicket.kt", ""),
     ("data/KavPlan.kt", "LATE_WORDS"), ("data/PlacePhotos.kt", ""), ("ui/Common.kt", "Regex"), ("ui/LiveText.kt", 's == "now"'),
     ("ui/Lines.kt", r'agencyOf\(route\) ==|^\s*"[^"]+" -> T\('), ("ui/StreetView.kt", "ONE_FINGER"), ("ui/Home.kt", "SAVED_STARTS"),
     # An operator's name (names are not in this list) and Sababus's colors.

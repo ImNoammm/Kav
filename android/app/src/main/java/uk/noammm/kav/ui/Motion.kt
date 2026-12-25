@@ -8,16 +8,19 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.composed
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.IntOffset
@@ -34,20 +37,59 @@ import androidx.compose.animation.core.spring
 private const val FAST = 240
 private const val MED = 360
 
-fun forward(): ContentTransform =
-    (slideInHorizontally(tween(MED)) { it / 6 } + fadeIn(tween(MED))) togetherWith
-        fadeOut(tween(FAST))
+// From one page to the next, as between the tabs (TabStack): the one left is gone first (AWAY), and only then the new one
+// comes in (IN), so their words never show through each other.
+private const val AWAY = 90
+private const val IN = 210
 
-fun backward(): ContentTransform =
-    fadeIn(tween(MED)) togetherWith
-        (slideOutHorizontally(tween(MED)) { it / 6 } + fadeOut(tween(FAST)))
+// side: where the page comes from or goes to, 1 for the right and -1 for the left.
+private fun pageIn(side: Int, wait: Int = AWAY): EnterTransition =
+    slideInHorizontally(tween(IN, wait, LinearOutSlowInEasing)) { side * it / 6 } + fadeIn(tween(IN, wait, LinearOutSlowInEasing))
+
+private fun pageOut(side: Int): ExitTransition =
+    slideOutHorizontally(tween(AWAY, easing = FastOutLinearInEasing)) { side * it / 6 } + fadeOut(tween(AWAY, easing = FastOutLinearInEasing))
+
+// Where the next page is: at the end side, which is the left in Hebrew.
+private val ahead: Int get() = if (T.rtl) -1 else 1
+
+fun forward(): ContentTransform = pageIn(ahead) togetherWith fadeOut(tween(AWAY, easing = FastOutLinearInEasing))
+
+fun backward(): ContentTransform = fadeIn(tween(IN, AWAY, LinearOutSlowInEasing)) togetherWith pageOut(ahead)
+
+// A page that comes over one that stays under it (the trip's plan over navigation): nothing has to leave first.
+fun forwardOver(): EnterTransition = pageIn(ahead, wait = 0)
 
 // Between things picked with chips, as a line's ways: the new one comes in from the side of its chip, the old one leaves
 // the other way.
 fun sideways(next: Boolean): ContentTransform {
-    val from = if (next != T.rtl) 1 else -1
-    return (slideInHorizontally(tween(MED)) { from * it / 6 } + fadeIn(tween(MED))) togetherWith
-        (slideOutHorizontally(tween(MED)) { -from * it / 6 } + fadeOut(tween(FAST)))
+    val from = if (next) ahead else -ahead
+    return pageIn(from) togetherWith pageOut(-from)
+}
+
+// One thing in another's place: the old fades out as the new fades in, and the room eases to the new one's size.
+internal fun inPlace(): ContentTransform = ContentTransform(
+    fadeIn(tween(220, delayMillis = 60)), fadeOut(tween(150)),
+    sizeTransform = SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) },
+)
+
+// Android's setting to remove animations is on: every animation is over in its first frame, so what waits by the clock
+// (a delay) mustn't wait either.
+internal suspend fun animationsOff(): Boolean = (currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f
+
+// From 0 to 1 over ms, frame by frame from a frame of its own, each adding at most two frames' time: what comes in for the
+// first time (a map, a tab) is made in long frames, and timed by the clock alone it was over before it was seen; this way
+// a long frame holds it back instead. With animations off it's a cut.
+internal suspend fun steadily(ms: Float, step: (Float) -> Unit) {
+    val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+    if (scale <= 0f) { step(1f); return }
+    var progress = 0f
+    var last = withFrameNanos { it }
+    while (progress < 1f) {
+        val now = withFrameNanos { it }
+        progress = (progress + minOf((now - last) / 1_000_000f, 33f) / (ms * scale)).coerceAtMost(1f)
+        last = now
+        step(progress)
+    }
 }
 
 private val lift = spring<IntOffset>(dampingRatio = .9f, stiffness = 380f)
@@ -137,7 +179,7 @@ fun Modifier.popIn(index: Int, key: Any?): Modifier {
     val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
         if (progress.value >= 1f) return@LaunchedEffect
-        delay(minOf(index, 7) * 45L)
+        if (!animationsOff()) delay(minOf(index, 7) * 45L)
         progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 420f))
     }
     return graphicsLayer {
@@ -156,9 +198,11 @@ fun uniqueKeys(keys: List<String>): List<String> {
 }
 
 // Eases a move within its parent instead of jumping there: a departure that moves along its row glides over. Off
-// (enabled false), it's placed where it's put, as a row being dragged is, and glides again from there once on.
-fun Modifier.glide(enabled: Boolean = true): Modifier = composed {
+// (enabled false), it's placed where it's put, as a row being dragged is, and glides again from there once on. passing:
+// how much of it fades halfway there, for two that trade places, so their words don't mix as they cross.
+fun Modifier.glide(enabled: Boolean = true, passing: Float = 0f): Modifier = composed {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val far = remember { floatArrayOf(0f) }
     val shift = remember { Animatable(androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset.VectorConverter) }
     val last = remember { arrayOfNulls<androidx.compose.ui.geometry.Offset>(1) }
     layout { measurable, constraints ->
@@ -173,13 +217,17 @@ fun Modifier.glide(enabled: Boolean = true): Modifier = composed {
                 if (enabled && before != null && before != at) {
                     offset += before - at
                     val from = offset
+                    far[0] = from.getDistance()
                     scope.launch {
                         shift.snapTo(from)
                         shift.animateTo(androidx.compose.ui.geometry.Offset.Zero, spring(dampingRatio = 1f, stiffness = 500f))
                     }
                 }
             }
-            p.place(offset.x.roundToInt(), offset.y.roundToInt())
+            if (passing > 0f && offset != androidx.compose.ui.geometry.Offset.Zero && far[0] > 0f) {
+                val left = (offset.getDistance() / far[0]).coerceIn(0f, 1f)
+                p.placeWithLayer(offset.x.roundToInt(), offset.y.roundToInt()) { alpha = 1f - passing * 4f * left * (1f - left) }
+            } else p.place(offset.x.roundToInt(), offset.y.roundToInt())
         }
     }
 }

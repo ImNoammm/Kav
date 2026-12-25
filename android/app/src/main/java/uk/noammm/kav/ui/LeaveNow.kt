@@ -137,10 +137,15 @@ internal class TripTimes(val leave: LeaveTime?, val start: Long, val end: Long, 
     val hoursLater = later != null && later.end >= 3_600
 }
 
+// When a trip not set out on yet gets there: by the bus it leaves on (later), or by how late its last ride runs, as
+// the trip's own screen has it from its first card on (liveArrival).
+internal fun arrivalAhead(trip: Transit.Itinerary, r: Transit.Resolved, chosen: Map<Int, Int>, later: Later?): Long =
+    maxOf(tripEndAt(trip, r, later), tripArrival(trip, r, chosen))
+
 internal fun tripTimes(trip: Transit.Itinerary, r: Transit.Resolved, now: Long, asked: Long = 0): TripTimes {
     val leave = leaveTime(trip, r, emptyMap(), now, asked)
     val later = laterThanPlanned(trip, r, emptyMap(), now, asked)
-    return TripTimes(leave, leave?.at ?: trip.dep, tripEndAt(trip, r, later), later)
+    return TripTimes(leave, leave?.at ?: trip.dep, arrivalAhead(trip, r, emptyMap(), later), later)
 }
 
 // The routes with those that go by a bus an hour or more after the plan's under the rest of their section.

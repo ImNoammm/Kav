@@ -1,5 +1,8 @@
 package uk.noammm.kav.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,85 +88,98 @@ fun WhenSheet(
     var minute by remember(departAt) { mutableIntStateOf(start.get(Calendar.MINUTE)) }
     val ctx = LocalContext.current
     var kept by remember { mutableStateOf(Prefs.savedTimes(ctx)) }
-    // Keep this time as the rider last set it; until then, whether the time typed in is one already kept.
-    var keepAsked by remember(mode) { mutableStateOf<Boolean?>(null) }
+    // The kept times as the sheet opened: one removed closes its row in place.
+    val rows = remember { kept }
 
-    BottomSheet(onDismiss, scrolls = true) { close ->
-        val chosen = mode
+    BottomSheet(onDismiss, scrolls = true, animateSize = false) { close ->
         // Back from setting a time goes to the list it was opened from, as the sheet's own Back does; from the list it
         // closes the sheet.
-        androidx.activity.compose.BackHandler(chosen != null) { mode = null }
-        SheetHeader(
-            when (chosen) {
-                Transit.TIME_ARRIVAL -> T("Arrive by", "הגעה עד")
-                Transit.TIME_DEPARTURE -> T("Depart at", "יציאה בשעה")
-                else -> T("When", "מתי")
+        androidx.activity.compose.BackHandler(mode != null) { mode = null }
+        // The list and the setting of a time change as pages do, the sheet easing to the new one's height.
+        AnimatedContent(
+            mode, Modifier.fillMaxWidth(),
+            transitionSpec = {
+                (if (targetState != null) forward() else backward())
+                    .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) })
             },
-            { close(onDismiss) }, onBack = if (chosen == null) null else ({ mode = null }),
-        )
-        Spacer(Modifier.height(K.gap3))
+            label = "whenPage",
+        ) { chosen ->
+            Column {
+                SheetHeader(
+                    when (chosen) {
+                        Transit.TIME_ARRIVAL -> T("Arrive by", "הגעה עד")
+                        Transit.TIME_DEPARTURE -> T("Depart at", "יציאה בשעה")
+                        else -> T("When", "מתי")
+                    },
+                    { close(onDismiss) }, onBack = if (chosen == null) null else ({ mode = null }),
+                )
+                Spacer(Modifier.height(K.gap3))
 
-        if (chosen == null) {
-            // The kept times, each for its next time: today's while it's still ahead, tomorrow's once it has gone.
-            for (t in kept) {
-                val label = savedLabel(t)
-                WhenRow(label, trailing = {
-                    KavIconButton(Icons.Rounded.Close, T("Remove $label", "הסרת $label"), {
-                        kept = kept - t
-                        Prefs.setSavedTimes(ctx, kept)
-                    }, size = 36.dp)
-                }) {
-                    val (ms, type) = savedPick(t, System.currentTimeMillis())
-                    close { onPick(ms, type) }
+                if (chosen == null) {
+                    // The kept times, each for its next time: today's while it's still ahead, tomorrow's once it has gone.
+                    for (t in rows) Unfolding(t in kept) {
+                        val label = savedLabel(t)
+                        WhenRow(label, trailing = {
+                            KavIconButton(Icons.Rounded.Close, T("Remove $label", "הסרת $label"), {
+                                kept = kept - t
+                                Prefs.setSavedTimes(ctx, kept)
+                            }, size = 36.dp)
+                        }) {
+                            val (ms, type) = savedPick(t, System.currentTimeMillis())
+                            close { onPick(ms, type) }
+                        }
+                    }
+                    WhenRow(T("Set departure time", "קביעת שעת יציאה")) { mode = Transit.TIME_DEPARTURE }
+                    WhenRow(T("Set desired arrival time", "קביעת שעת הגעה רצויה")) { mode = Transit.TIME_ARRIVAL }
+                    WhenRow(T("Latest departure", "היציאה האחרונה")) { close { onPick(0L, Transit.TIME_LAST) } }
+                    val resettable = departAt > 0L || timeType == Transit.TIME_LAST
+                    WhenRow(T("+15 min", "${T.ltr("+15")} דק׳"), last = !resettable) {
+                        close { onPick(System.currentTimeMillis() + 15 * 60_000L, Transit.TIME_DEPARTURE) }
+                    }
+                    if (resettable) WhenRow(T("Depart now", "יציאה עכשיו"), tint = K.accentInk, last = true) { close(onNow) }
+                } else {
+                    TimeEntry(hour, minute) { h, m -> hour = h; minute = m }
+                    Spacer(Modifier.height(K.gap2))
+                    Row(
+                        Modifier.fillMaxWidth().clip(K.capsule).background(K.fill),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Step(true, day > 0, T("Previous day", "היום הקודם")) { day-- }
+                        // The day comes in from the side of the arrow tapped.
+                        AnimatedContent(day, Modifier.weight(1f), transitionSpec = { sideways(targetState > initialState) }, label = "whenDay") { d ->
+                            Text(dayLabel(today, d), style = K.type.body, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        }
+                        Step(false, day < 14, T("Next day", "היום הבא")) { day++ }
+                    }
+                    Spacer(Modifier.height(K.gap3))
+                    val (picked, rolled) = nextPick(today, day, hour, minute, openedMinute)
+                    Unfolding(rolled) {
+                        NoteCard(
+                            T("That time has passed today, this will be for tomorrow.", "השעה הזו כבר עברה היום, הנסיעה תתוכנן למחר."),
+                            Modifier.padding(bottom = K.gap2),
+                        )
+                    }
+                    val time = SavedTime(chosen, hour, minute)
+                    // Keep this time as the rider last set it; until then, whether the time typed in is one already kept.
+                    var keepAsked by remember { mutableStateOf<Boolean?>(null) }
+                    val keep = keepAsked ?: (time in kept)
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(keep, role = Role.Switch) { keepAsked = it },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(T("Keep this time", "לשמור את השעה הזו"), style = K.type.body, modifier = Modifier.weight(1f))
+                        KavSwitch(keep)
+                    }
+                    Spacer(Modifier.height(K.gap2))
+                    KavButton(T("Done", "סיום"), {
+                        // Kept, it joins the times at the top of the first list; turned off, it leaves them.
+                        val after = if (keep) SavedTime.keep(kept, time) else kept - time
+                        if (after != kept) Prefs.setSavedTimes(ctx, after)
+                        val (ms, type) = clampDepart(picked, chosen, System.currentTimeMillis())
+                        close { onPick(ms, type) }
+                    }, wide = true)
                 }
             }
-            WhenRow(T("Set departure time", "קביעת שעת יציאה")) { mode = Transit.TIME_DEPARTURE }
-            WhenRow(T("Set desired arrival time", "קביעת שעת הגעה רצויה")) { mode = Transit.TIME_ARRIVAL }
-            WhenRow(T("Latest departure", "היציאה האחרונה")) { close { onPick(0L, Transit.TIME_LAST) } }
-            val resettable = departAt > 0L || timeType == Transit.TIME_LAST
-            WhenRow(T("+15 min", "${T.ltr("+15")} דק׳"), last = !resettable) {
-                close { onPick(System.currentTimeMillis() + 15 * 60_000L, Transit.TIME_DEPARTURE) }
-            }
-            if (resettable) WhenRow(T("Depart now", "יציאה עכשיו"), tint = K.accentInk, last = true) { close(onNow) }
-        } else {
-            TimeEntry(hour, minute) { h, m -> hour = h; minute = m }
-            Spacer(Modifier.height(K.gap2))
-            Row(
-                Modifier.fillMaxWidth().clip(K.capsule).background(K.fill),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Step(true, day > 0, T("Previous day", "היום הקודם")) { day-- }
-                Text(
-                    dayLabel(today, day),
-                    style = K.type.body,
-                    modifier = Modifier.weight(1f),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-                Step(false, day < 14, T("Next day", "היום הבא")) { day++ }
-            }
-            Spacer(Modifier.height(K.gap3))
-            val (picked, rolled) = nextPick(today, day, hour, minute, openedMinute)
-            if (rolled) {
-                NoteCard(T("That time has passed today, this will be for tomorrow.", "השעה הזו כבר עברה היום, הנסיעה תתוכנן למחר."))
-                Spacer(Modifier.height(K.gap2))
-            }
-            val time = SavedTime(chosen, hour, minute)
-            val keep = keepAsked ?: (time in kept)
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(keep, role = Role.Switch) { keepAsked = it },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(T("Keep this time", "לשמור את השעה הזו"), style = K.type.body, modifier = Modifier.weight(1f))
-                KavSwitch(keep)
-            }
-            Spacer(Modifier.height(K.gap2))
-            KavButton(T("Done", "סיום"), {
-                // Kept, it joins the times at the top of the first list; turned off, it leaves them.
-                val after = if (keep) SavedTime.keep(kept, time) else kept - time
-                if (after != kept) Prefs.setSavedTimes(ctx, after)
-                val (ms, type) = clampDepart(picked, chosen, System.currentTimeMillis())
-                close { onPick(ms, type) }
-            }, wide = true)
         }
     }
 }

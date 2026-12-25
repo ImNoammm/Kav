@@ -216,15 +216,16 @@ frame and fully there in the next, or at one place and then another, fails.
 | Something appears or leaves in place | `AnimatedVisibility` with `expandVertically(spring(1f, 500f)) + fadeIn(tween(200, delayMillis = 60))` and `shrinkVertically(spring(1f, 500f)) + fadeOut(tween(120))` |
 | A box changes size | `Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = 500f))` |
 | Words change in place | `ChangingText` |
-| A number or a time steps | `RollingText`; a live time: `LiveText` |
-| One content replaces another | `AnimatedContent` with a fade (`tween(220, delayMillis = 60)` in, `tween(150)` out) and a `SizeTransform` on the same spring |
+| A number or a time steps | `RollingText`; a live time: `LiveText`, and its mark `DepMarkGlyph` |
+| One content replaces another | `AnimatedContent` with `inPlace()`: a fade (`tween(220, delayMillis = 60)` in, `tween(150)` out) and a `SizeTransform` on the same spring |
 | A row comes, goes or moves in a list | `Modifier.listMotion()` on keyed items (`uniqueKeys`); a first appearance in a column: `popIn` |
 | Something moves within its parent | `Modifier.glide()` |
 | A color changes | `animateColorAsState(..., tween(150 to 250))`; a switch's glyph: `toggleInk` |
 | A page is pushed or popped | `forward()` / `backward()`; between chips: `sideways(next)` |
 | A screen over the tabs | `modalIn()` / `modalOut()` |
 | A sheet | `BottomSheet` |
-| The look, the glass, the accent | `K.restyle { ... }` |
+| The look, the glass, the accent | `K.restyle { ... }`, a fade; a look the rider tapped, with no live map on the page: `K.restyle(from = the tap) { ... }`, which spreads from there |
+| Something is saved or no longer is | `rememberMark` (it bounces and fills, and empties quietly) with `saveTick()`, as `StarButton` and `SaveTile` do |
 | The language | `T.switchTo` (inside `LanguageSwitch`) |
 | A press | the component's own (`KavButton` scales to .97) |
 
@@ -466,6 +467,7 @@ Each job has one component. Use it; don't build a second.
 |---|---|
 | Main, secondary, in-text, destructive button | `KavButton` with `ButtonStyle` (one `Primary` per screen or sheet) |
 | Round icon button, Back | `KavIconButton`, `BackButton` |
+| The star that saves | `StarButton` in a header, `SaveTile` among a stop's actions |
 | A choice among a few | `KavChip`; exclusive, two to five: `KavSegmented` |
 | On or off | `KavSwitch` inside `ToggleRow` / `SwitchRow` |
 | Rows that belong together | `ListGroup { row { ListRow(...) } }`; in a lazy list `Modifier.groupItem()` |
@@ -475,6 +477,7 @@ Each job has one component. Use it; don't build a second.
 | A note that must be seen | `NoteCard` |
 | A text field | `KavField` |
 | A sheet, a popup, a question | `BottomSheet`, `Popup`, `AskPopup` |
+| A page about something on the map (a trip, a line) | `MapPage`: the map fills the screen, its buttons float, the facts are on a sheet that is pulled up |
 | A line's number | `LineBadge` / `LinePlateBadge` |
 | A stop's or a place's picture | `StopGlyphOrPhoto`, `PlaceGlyphOrPhoto` |
 | Loading | `LoadingPulse`, `LoadingBlock`, `LoadingScreen`, `LoadingArrow`, `Spinner` (inside a small control); a download: `DownloadIcon`, `KavButton(download = ...)` |

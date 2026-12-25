@@ -16,7 +16,7 @@ object JourneyFile {
 
     private fun key(journey: ActiveJourney, step: Int): Int = listOf(
         System.identityHashCode(journey.trip), journey.chosen, step,
-        journey.fromLabel, journey.toLabel, journey.cut,
+        journey.fromLabel, journey.toLabel, journey.cut, journey.setOut, journey.arrived,
         journey.resolved.lines.size, journey.resolved.stops.size,
         journey.resolved.routeTypes.size, journey.resolved.shapes.size,
     ).hashCode()
@@ -62,6 +62,7 @@ object JourneyFile {
         .put("to", journey.toLabel)
         .put("chosen", JSONObject().apply { journey.chosen.forEach { (leg, opt) -> put(leg.toString(), opt) } })
         .put("fromHere", journey.fromHere)
+        .put("setOut", journey.setOut).put("arrived", journey.arrived)
         .put("cut", journey.cut?.let { JSONObject().put("leg", it.leg).put("stop", it.stop) })
         .put("stopovers", JSONArray().apply {
             journey.stopovers.forEach {
@@ -100,6 +101,9 @@ object JourneyFile {
             toLabel = o.optString("to"),
             chosen = counts(o.optJSONObject("chosen"), RefTable.Remap.NONE),
             fromHere = o.optBoolean("fromHere", true),
+            // A trip kept before this was: it set out by its plan.
+            setOut = if (o.has("setOut")) o.optLong("setOut") else if (o.optInt("step") > 0) o.getJSONObject("trip").optLong("dep") else 0L,
+            arrived = o.optLong("arrived"),
             cut = o.optJSONObject("cut")?.let { uk.noammm.kav.DestCut(it.optInt("leg", -1), m.id(it.optInt("stop", -1))) }
                 ?.takeIf { it.leg >= 0 && it.stop >= 0 },
             stopovers = o.optJSONArray("stopovers")?.let { a ->

@@ -29,6 +29,13 @@ fun routeTypesFor(on: Set<ResultFilter>): List<Int> {
     return all.filterNot { it in off }
 }
 
+// The filters to switch on again for routes that all of them hide: each that alone would bring one back, or every one
+// that's off, where it takes more than one.
+internal fun hidingFilters(list: List<Transit.Itinerary>, on: Set<ResultFilter>, r: Transit.Resolved): List<ResultFilter> {
+    val off = ResultFilter.entries - on
+    return off.filter { filterResults(list, on + it, r).isNotEmpty() }.ifEmpty { off }
+}
+
 fun filterResults(list: List<Transit.Itinerary>, on: Set<ResultFilter>, r: Transit.Resolved): List<Transit.Itinerary> {
     if (on.size == ResultFilter.entries.size) return list
     return list.filter { it ->

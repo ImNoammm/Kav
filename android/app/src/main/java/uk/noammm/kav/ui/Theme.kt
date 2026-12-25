@@ -1,6 +1,7 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -21,8 +22,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -33,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.noammm.kav.data.MapFile
+import kotlin.math.hypot
 
 enum class Look { DARK, OLED, LIGHT }
 
@@ -137,8 +143,9 @@ object K {
         set(v) { ownBadges = v }
 
     // A change of look for KavTheme to fade to (ThemeFade): Settings' look, glass and colour presets are made through it.
+    // from: where the rider tapped for it, in root coordinates, for one that spreads from there instead of fading.
     var restyling by mutableStateOf<Restyle?>(null)
-    fun restyle(change: () -> Unit) { restyling = Restyle(change) }
+    fun restyle(from: Offset? = null, change: () -> Unit) { restyling = Restyle(from, change) }
 
     // Every colour has to be set for every look, or a switch leaves strays from the last one (Palette has them all).
     // A theme the rider chose gives the colours, the accent, the line badges, the corners, the font, the outlines and the
@@ -374,10 +381,16 @@ private fun scheme() = (if (K.light) lightColorScheme() else darkColorScheme()).
     errorContainer = K.surface3, onErrorContainer = K.critical,
 )
 
-class Restyle(val change: () -> Unit) { var done = false }
+class Restyle(val from: Offset?, val change: () -> Unit) { var done = false }
 
-// A new look fades in over the last: the screen as it stands is drawn once into a picture, the change is made under it,
-// and the picture fades out. Nothing more is drawn on any other frame.
+// How far a circle around from has to reach to cover all of size: to its farthest corner.
+internal fun reach(from: Offset, size: Size): Float =
+    hypot(maxOf(from.x, size.width - from.x), maxOf(from.y, size.height - from.y))
+
+// A new look comes in over the last: the screen as it stands is drawn once into a picture, the change is made under it,
+// and the picture fades out, or, for a look the rider tapped, opens in a circle that grows from the tap. Nothing more is
+// drawn on any other frame. Only looks picked where no live map shows open in a circle: a map takes a moment to come in
+// the new colours, which the fade covers and a circle would show.
 @Composable
 private fun ThemeFade(content: @Composable () -> Unit) {
     val layer = rememberGraphicsLayer()
@@ -385,6 +398,8 @@ private fun ThemeFade(content: @Composable () -> Unit) {
     var recording by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf<ImageBitmap?>(null) }
     val fade = remember { Animatable(0f) }
+    // Where the circle grows from; null for a fade.
+    var from by remember { mutableStateOf<Offset?>(null) }
     val restyle = K.restyling
     LaunchedEffect(restyle) {
         if (restyle == null || restyle.done) return@LaunchedEffect
@@ -397,33 +412,40 @@ private fun ThemeFade(content: @Composable () -> Unit) {
             withFrameNanos {}
             held = runCatching { layer.toImageBitmap() }.getOrNull()
             recording = false
+            from = restyle.from
+            fade.snapTo(1f)
             restyle.change()
             made = true
-            if (held != null) {
-                fade.snapTo(1f)
-                fade.animateTo(0f, tween(300, easing = LinearOutSlowInEasing))
-            }
+            if (held != null) fade.animateTo(0f, if (from == null) tween(300, easing = LinearOutSlowInEasing)
+                else tween(380, easing = FastOutSlowInEasing))
         } finally {
             recording = false
-            // Called off by another change: this one is still made, under the next one's picture.
+            // Called off by another change: this one is still made, and what's left of its picture stays for the next one's.
             if (!made) restyle.change()
-            held = null
+            if (K.restyling === restyle) held = null
         }
+    }
+    // What's left of the last look, over the new one.
+    fun DrawScope.last() {
+        val picture = held ?: return
+        val tap = from
+        // A map on its own surface left a hole in the picture: its still goes in it, and the two go as one.
+        val maps = MAP_ON_SURFACE && MapStills.shown.isNotEmpty()
+        if (tap == null && !maps) { drawImage(picture, alpha = fade.value); return }
+        frozen.alpha = if (tap == null) fade.value else 1f
+        frozen.record {
+            drawImage(picture)
+            if (maps) with(MapStills) { drawUnder(Offset.Zero) }
+            if (tap != null) drawCircle(Color.Black, reach(tap, size) * (1f - fade.value), tap, blendMode = BlendMode.Clear)
+        }
+        drawLayer(frozen)
     }
     Box(
         Modifier.fillMaxSize().drawWithContent {
             if (recording) {
-                layer.record { this@drawWithContent.drawContent() }
+                layer.record { this@drawWithContent.drawContent(); last() }
                 drawLayer(layer)
-            } else drawContent()
-            held?.let { picture ->
-                // A map on its own surface left a hole in the picture: its still goes in it, and the two fade as one.
-                if (MAP_ON_SURFACE && MapStills.shown.isNotEmpty()) {
-                    frozen.alpha = fade.value
-                    frozen.record { drawImage(picture); with(MapStills) { drawUnder(androidx.compose.ui.geometry.Offset.Zero) } }
-                    drawLayer(frozen)
-                } else drawImage(picture, alpha = fade.value)
-            }
+            } else { drawContent(); last() }
         },
     ) { content() }
 }

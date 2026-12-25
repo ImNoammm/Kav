@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -56,6 +59,62 @@ internal fun ActionDivider() {
     Box(Modifier.padding(vertical = 14.dp).width(1.dp).fillMaxHeight().background(K.plateStrong))
 }
 
+// What a mark that is on or off (the star that saves, a stop's bell) shows: how full it is, and its light bounce as the
+// rider turns it on. One that turned on by itself, as a saved trip read a moment after its page opened, only fills, and
+// turning off it empties quietly.
+internal class SavedMark(val fill: State<Float>) {
+    val size = Animatable(1f)
+    var tapped = false
+}
+
+@Composable
+internal fun rememberMark(on: Boolean): SavedMark {
+    val fill = animateFloatAsState(if (on) 1f else 0f, tween(220), label = "fill")
+    val mark = remember { SavedMark(fill) }
+    var was by remember { mutableStateOf(on) }
+    LaunchedEffect(on) {
+        if (on == was) return@LaunchedEffect
+        was = on
+        val bounce = on && mark.tapped
+        mark.tapped = false
+        // One spring, pushed outwards: it grows by a fifth and is back within the same move.
+        mark.size.animateTo(1f, spring(dampingRatio = .4f, stiffness = 500f), initialVelocity = if (bounce) 7.5f else 0f)
+    }
+    return mark
+}
+
+// Android's own light tick, as something is saved.
+internal fun HapticFeedback.saveTick() = performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+// The star that keeps a line or a trip, in its page's header: the same star, with the same bounce, as a stop's (SaveTile).
+@Composable
+internal fun StarButton(saved: Boolean, label: String, onClick: () -> Unit) {
+    val mark = rememberMark(saved)
+    val haptics = LocalHapticFeedback.current
+    KavIconButton(label, {
+        mark.tapped = true
+        if (!saved) haptics.saveTick()
+        onClick()
+    }, floating = true) {
+        Canvas(Modifier.size(24.dp).graphicsLayer { scaleX = mark.size.value; scaleY = mark.size.value }) {
+            starGlyph(K.text, mark.fill.value)
+        }
+    }
+}
+
+// The star that keeps a stop on the Stations tab with its next departures, among its actions.
+@Composable
+internal fun RowScope.SaveTile(saved: Boolean, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    ActionTile(
+        if (saved) T("Saved", "שמורה") else T("Save", "שמירה"),
+        if (saved) T("Saved. Tap to remove it from your stops", "שמורה. הקישו כדי להסיר אותה מהתחנות שלכם")
+        else T("Save this stop", "שמירת התחנה"),
+        lit = saved,
+        onClick = { if (!saved) haptics.saveTick(); onClick() },
+    ) { ink, fill -> starGlyph(ink, fill) }
+}
+
 // lit: on, for a stop that is saved or has alerts. badge: a count on the glyph's corner.
 @Composable
 internal fun RowScope.ActionTile(
@@ -71,17 +130,7 @@ internal fun RowScope.ActionTile(
     val press by animateFloatAsState(
         if (pressed) .9f else 1f, spring(dampingRatio = .55f, stiffness = Spring.StiffnessMedium), label = "press",
     )
-    // Turning on gives the glyph a small pop; turning off just settles.
-    val pop = remember { Animatable(1f) }
-    var was by remember { mutableStateOf(lit) }
-    LaunchedEffect(lit) {
-        if (lit && !was) {
-            pop.animateTo(1.28f, tween(110))
-            pop.animateTo(1f, spring(dampingRatio = .38f, stiffness = 520f))
-        }
-        was = lit
-    }
-    val fill by animateFloatAsState(if (lit) 1f else 0f, tween(220), label = "fill")
+    val mark = rememberMark(lit)
     val shown by animateFloatAsState(if (badge > 0) 1f else 0f, spring(dampingRatio = .5f, stiffness = 600f), label = "badge")
     Column(
         Modifier
@@ -89,15 +138,15 @@ internal fun RowScope.ActionTile(
             .heightIn(min = 64.dp)
             .clip(RoundedCornerShape(maxOf(K.rCard - 4.dp, 0.dp)))
             .semantics(mergeDescendants = true) { contentDescription = description; selected = lit }
-            .clickable(interactionSource = source, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = source, indication = LocalIndication.current, role = Role.Button, onClick = { mark.tapped = true; onClick() })
             .padding(horizontal = 2.dp, vertical = 10.dp)
             .graphicsLayer { scaleX = press; scaleY = press },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(24.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
-                glyph(if (lit) K.text else K.muted, fill)
+            Canvas(Modifier.size(24.dp).graphicsLayer { scaleX = mark.size.value; scaleY = mark.size.value }) {
+                glyph(if (lit) K.text else K.muted, mark.fill.value)
             }
             if (shown > 0f) Box(
                 Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-6).dp)
@@ -113,7 +162,7 @@ internal fun RowScope.ActionTile(
         Spacer(Modifier.height(6.dp))
         Text(
             label, fontSize = 12.sp, lineHeight = 14.sp, color = if (lit) K.text else K.muted,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fitWidth(),
         )
     }
 }

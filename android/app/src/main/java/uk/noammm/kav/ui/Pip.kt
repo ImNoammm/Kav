@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.TripNotice
+import uk.noammm.kav.data.Transit
 import uk.noammm.kav.plateIcon
 import uk.noammm.kav.trackerIcon
 import uk.noammm.kav.tripNotice
@@ -49,7 +50,7 @@ fun PipOverlay(model: KavModel) {
         val n = journey?.let { remember(it, model.journeyStep, model.fix, now, accent, gone) {
             tripNotice(it, model.journeyStep, model.fix, now, accent, gone)
         } }
-        if (n == null) {
+        if (n == null || journey == null) {
             Text(T("Trip ended", "הנסיעה הסתיימה"), style = K.type.body, color = K.dim, modifier = Modifier.padding(K.gap4))
             return@Box
         }
@@ -57,28 +58,44 @@ fun PipOverlay(model: KavModel) {
             Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceEvenly,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val plate = remember(n.glyph, n.tint) { plateIcon(n.glyph, n.tint).asImageBitmap() }
-                Image(plate, contentDescription = null, modifier = Modifier.size(30.dp))
-                // When the bus leaves your stop, or gets you to yours, in the search results' colours for that time.
-                val due = n.due?.let { depColour(it) }
+            // The bar keeps its place under the words however tall the phone's text size makes them.
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // How long or how far first, and large: what the window is glanced at for. When the bus leaves your stop, or
+                // gets you to yours, in the search results' colours for that time.
+                val chip = pipChip(n)
+                Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (chip.isNotBlank()) LiveText(
+                        chip, style = K.type.title.tabular.copy(fontSize = if (chip.length > PIP_LONG) 15.sp else 20.sp, lineHeight = 24.sp),
+                        color = n.due?.let { depColour(it) } ?: K.text, maxLines = 1,
+                    )
+                    val ride = n.line
+                    if (ride != null) PipLine(ride, journey.resolved)
+                    else {
+                        val plate = remember(n.glyph, n.tint) { plateIcon(n.glyph, n.tint).asImageBitmap() }
+                        Image(plate, contentDescription = null, modifier = Modifier.size(if (chip.isBlank()) 34.dp else 24.dp))
+                    }
+                }
                 Column(Modifier.weight(1f)) {
-                    // What the chip beside it already says (the minutes, or how far) is left off the title, which is then
-                    // the line waited for or the place gone to, and gets the room.
-                    FitText(listOf(pipTitle(n)), K.type.subhead.copy(color = K.text, fontWeight = FontWeight.SemiBold))
-                    // The arrival time gives way first: a long stop name with half a time after it says neither.
-                    FitText(listOf(listOf(n.brief, n.arrive), listOf(n.brief)).map { it.filter(String::isNotBlank).joinToString(" · ") }
+                    Text(pipName(n), style = K.type.subhead.copy(color = K.text, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // The arrival time gives way first: half a time says nothing.
+                    val more = n.brief.takeUnless { it in pipName(n) }.orEmpty()
+                    FitText(listOf(listOf(more, n.arrive), listOf(more)).map { it.filter(String::isNotBlank).joinToString(" · ") }
                         .filter { it.isNotEmpty() }.distinct().ifEmpty { listOf(n.arrive) }, K.type.subhead)
                 }
-                val chip = pipChip(n)
-                if (chip.isNotBlank()) LiveText(
-                    chip, style = K.type.caption, color = due ?: K.text, maxLines = 1,
-                    modifier = Modifier.clip(K.capsule).background(K.plate).padding(horizontal = 7.dp, vertical = 2.dp),
-                )
             }
             TripBar(n)
         }
     }
+}
+
+// The line ridden or waited for, on its plate as on the trip's cards.
+@Composable
+private fun PipLine(ride: Transit.Leg, r: Transit.Resolved) {
+    val info = r.line(ride.lineId)
+    val agency = info?.agencyId ?: -1
+    LinePlateBadge(ride.shortName.ifBlank { info?.number.orEmpty() }, legMode(ride, r),
+        linePlate(r.routeType(agency), agency) { Operators.of(r, agency) }, dense = true)
 }
 
 @Composable
@@ -130,6 +147,13 @@ internal fun pipTitle(n: TripNotice): String = when {
     n.chip.isNotEmpty() && n.title.startsWith("${n.chip} · ") -> n.title.removePrefix("${n.chip} · ")
     else -> n.title
 }
+
+// The small window's first words: the stop or place gone to, or waited at, as the figure beside them is about it; else the
+// title.
+internal fun pipName(n: TripNotice): String = n.place.ifEmpty { pipTitle(n) }
+
+// A figure longer than this ("Canceled") is written smaller.
+private const val PIP_LONG = 6
 
 // The chip, left off where the title still says its time ("Leave at 2:47 PM" beside a "2:47 PM" chip said it twice).
 internal fun pipChip(n: TripNotice): String = n.chip.takeUnless { it.isNotEmpty() && it in pipTitle(n) }.orEmpty()

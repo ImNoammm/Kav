@@ -104,9 +104,10 @@ internal fun onScreen(c: Color, light: Boolean = K.light): Color {
 internal fun hued(c: Color): Boolean = max(c.red, max(c.green, c.blue)) - min(c.red, min(c.green, c.blue)) > .15f
 
 // A bus line's plate in its operator's colour, as the map draws that colour, with ink that reads on it. Operators
-// without a hue (black, grey) keep Kav's plain plate.
-internal fun operatorPlate(colour: Color?): ModePlate? {
-    val shown = onScreen(colour?.takeIf(::hued) ?: return null)
+// without a hue (black, grey) keep Kav's plain plate. light: whether what it's drawn on is light, the app's pages by
+// default.
+internal fun operatorPlate(colour: Color?, light: Boolean = K.light): ModePlate? {
+    val shown = onScreen(colour?.takeIf(::hued) ?: return null, light)
     // A middle colour neither ink reads on is deepened a little, until white does.
     var fill = shown
     var t = 0f

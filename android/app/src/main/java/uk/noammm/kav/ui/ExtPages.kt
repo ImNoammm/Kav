@@ -256,7 +256,7 @@ private fun BlockView(b: Blocks.Block, model: KavModel, links: ExtTripLinks, act
             Blocks.TripSource.RECENT -> {
                 val trips = remember { Prefs.trips(ctx) }.take(b.limit)
                 if (trips.isEmpty()) NoteCard(T("No recent trips yet.", "עוד אין נסיעות אחרונות."))
-                else ListGroup { for (t in trips) row { RecentTripRow(t) { links.onTrip(t) } } }
+                else ListGroup { for (t in trips) row { RecentTripRow(t, { links.onTrip(t) }) } }
             }
             Blocks.TripSource.JOURNEY -> {
                 val j = model.activeJourney

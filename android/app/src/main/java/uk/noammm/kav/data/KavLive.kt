@@ -1058,10 +1058,10 @@ object KavLive {
     // shares its number.
     private const val ON_TRIP_M = 1_500.0
 
-    // The stops, in order, of the timetable's trip of this line that left its first stop at first, among those that pass
-    // the bus: of the route the ministry names when the timetable has that name, then of the line's kind (type, -1 when
-    // not known), the one nearest the bus. Empty if it hasn't the trip, rather than another line's of that number.
-    fun tripStops(net: Net, number: String, name: String, first: Long, lat: Double, lon: Double, type: Int = -1, exactName: Boolean = false): List<Int> {
+    // The timetable's trip of this line that left its first stop at first, among those that pass the bus: of the route the
+    // ministry names when the timetable has that name, then of the line's kind (type, -1 when not known), the one nearest
+    // the bus. -1 if it hasn't the trip, rather than another line's of that number.
+    private fun tripFor(net: Net, number: String, name: String, first: Long, lat: Double, lon: Double, type: Int, exactName: Boolean): Int {
         fun away(t: Int) = (net.tripStart[t] until net.tripStart[t + 1]).minOf { k ->
             val s = net.stStop[k]
             uk.noammm.kav.ui.metres(lat, lon, net.lat[s], net.lon[s])
@@ -1071,26 +1071,36 @@ object KavLive {
         }
         val named = near.filter { name.isNotEmpty() && net.rLong[net.tripRoute[it]] == name }.ifEmpty { if (exactName) emptyList() else near }
         fun kind(t: Int) = type < 0 || net.rType[net.tripRoute[t]] == type
-        val trip = named.filter(::kind).ifEmpty { named }.minByOrNull(::away)
+        return named.filter(::kind).ifEmpty { named }.minByOrNull(::away)
             // A trip the timetable hasn't then (the ministry runs some Saturday nights it has none of): any trip of the
             // bus's own line by its full name, which stops where it does, the one passing nearest.
             ?: net.tripRoute.indices.filter { t ->
                 name.isNotEmpty() && net.rShort[net.tripRoute[t]] == number && net.rLong[net.tripRoute[t]] == name && kind(t)
             }.filter { away(it) <= ON_TRIP_M }.minByOrNull(::away)
-            ?: return emptyList()
-        return (net.tripStart[trip] until net.tripStart[trip + 1]).map { net.stStop[it] }
+            ?: -1
     }
+
+    // The trip's stops, in order; none for -1.
+    private fun stopsOf(net: Net, trip: Int): List<Int> =
+        if (trip < 0) emptyList() else (net.tripStart[trip] until net.tripStart[trip + 1]).map { net.stStop[it] }
+
+    fun tripStops(net: Net, number: String, name: String, first: Long, lat: Double, lon: Double, type: Int = -1, exactName: Boolean = false): List<Int> =
+        stopsOf(net, tripFor(net, number, name, first, lat, lon, type, exactName))
 
     // A selected departure may have no GPS yet, or be on an expressway far from its next stop.
     // Its boarding stop and its own route's first point are both timetable locations.
-    internal fun mapTripStops(net: Net, line: Line, first: Long, boarding: Pair<Double, Double>?,
-                              bus: Pair<Double, Double>?, origin: Pair<Double, Double>?): List<Int> {
-        val anchor = boarding ?: bus ?: origin ?: return emptyList()
-        val matched = tripStops(net, line.number, line.name, first, anchor.first, anchor.second, line.type,
+    internal fun mapTrip(net: Net, line: Line, first: Long, boarding: Pair<Double, Double>?,
+                         bus: Pair<Double, Double>?, origin: Pair<Double, Double>?): Int {
+        val anchor = boarding ?: bus ?: origin ?: return -1
+        val matched = tripFor(net, line.number, line.name, first, anchor.first, anchor.second, line.type,
             exactName = origin != null && line.name.isNotEmpty())
-        if (matched.isNotEmpty() || origin == null || origin == anchor || line.name.isBlank()) return matched
-        return tripStops(net, line.number, line.name, first, origin.first, origin.second, line.type, exactName = true)
+        if (matched >= 0 || origin == null || origin == anchor || line.name.isBlank()) return matched
+        return tripFor(net, line.number, line.name, first, origin.first, origin.second, line.type, exactName = true)
     }
+
+    internal fun mapTripStops(net: Net, line: Line, first: Long, boarding: Pair<Double, Double>?,
+                              bus: Pair<Double, Double>?, origin: Pair<Double, Double>?): List<Int> =
+        stopsOf(net, mapTrip(net, line, first, boarding, bus, origin))
 
     // A trip's rides as its live layer has them, from the ministry: each ride's own bus, the one
     // the timetable has leave the boarding stop when the plan says, timed where the rider boards and, on the trip being

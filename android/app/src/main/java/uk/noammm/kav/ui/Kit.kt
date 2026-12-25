@@ -173,7 +173,7 @@ fun KavButton(
             Spacer(Modifier.width(K.gap2))
         }
         // A label that changes (Show, Hide) fades from one to the other while the button eases to its new width.
-        ChangingText(label) { Text(it, style = K.type.bodyStrong, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        ChangingText(label) { Text(it, Modifier.fitWidth(), style = K.type.bodyStrong, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 
@@ -222,6 +222,19 @@ fun KavIconButton(
     floating: Boolean = false,
     tint: Color = K.textSecondary,
     size: Dp = 48.dp,
+): Unit = KavIconButton(label, onClick, modifier, floating, size) {
+    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (size < 44.dp) 20.dp else 24.dp))
+}
+
+// The same button around a mark drawn by hand (StarButton).
+@Composable
+fun KavIconButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    floating: Boolean = false,
+    size: Dp = 48.dp,
+    mark: @Composable () -> Unit,
 ) {
     Box(
         modifier
@@ -231,9 +244,7 @@ fun KavIconButton(
             .semantics { contentDescription = label }
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (size < 44.dp) 20.dp else 24.dp))
-    }
+    ) { mark() }
 }
 
 // A choice among a few, filled with the accent while chosen; a menu with a trailing ExpandMore. check: a tick on a

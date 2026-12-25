@@ -5,10 +5,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.fadeIn
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.graphicsLayer
-import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -106,7 +103,7 @@ fun LoadingScreen(label: String, onBack: (() -> Unit)? = null) {
 // either standing whole over the other. A map drawn before any loading showed comes as it always did. With animations
 // off it's a cut.
 internal object MapReveal {
-    private const val MS = 400f
+    const val MS = 400f
     // The share of the progress the loading takes to go.
     private const val LOADING_PART = .6f
     private val even = CubicBezierEasing(.4f, 0f, .6f, 1f)
@@ -117,21 +114,8 @@ internal object MapReveal {
     fun map(progress: Float) = even.transform(progress)
     fun loading(progress: Float) = 1f - even.transform((progress / LOADING_PART).coerceAtMost(1f))
 
-    // Frame by frame from a frame of its own, each adding at most two frames' time: a map arrives in long frames, and
-    // timed by the clock alone the crossing was over before it was seen (a cut on the phone); this way a long frame
-    // holds it back instead.
-    suspend fun reveal(step: (Float) -> Unit) {
-        val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
-        if (scale <= 0f) { step(1f); return }
-        var progress = 0f
-        var last = withFrameNanos { it }
-        while (progress < 1f) {
-            val now = withFrameNanos { it }
-            progress = (progress + minOf((now - last) / 1_000_000f, 33f) / (MS * scale)).coerceAtMost(1f)
-            last = now
-            step(progress)
-        }
-    }
+    // Held back by the long frames a map arrives in, not over before it's seen.
+    suspend fun reveal(step: (Float) -> Unit) = steadily(MS, step)
 }
 
 // What shows in a map's place while it loads: Kav's loading (its arrow, with words when label is given), or once a try has failed, that it didn't load. It fades in, and goes as the map comes in its place (revealed:

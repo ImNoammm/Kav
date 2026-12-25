@@ -12,20 +12,27 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.maplibre.android.maps.MapView
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -109,9 +116,15 @@ internal class MapStill {
     var turn = 0
 }
 
+internal class MapCover { var box by mutableStateOf(Rect.Zero) }
+
 internal object MapStills {
     // The maps on their own surfaces seen now (started), in root coordinates.
     val shown = mutableStateListOf<MapStill>()
+
+    // Whether each of them has a still to stand in for it: a page whose map has none yet would lose it to plain ground
+    // as it follows the back gesture (BackFollow).
+    val ready: Boolean get() = shown.all { it.image != null || it.size.height == 0 }
 
     // Home's map's last still as Home closed, with its ground and the place it was centered on. A page opened over Home
     // ends its map, and the Home that comes back makes a new one: it stands on this until it has drawn again
@@ -127,8 +140,14 @@ internal object MapStills {
 
     fun dropHome() { home = null }
 
-    // Whether a box at root position at, size size, lies over any map on its own surface in front now.
-    fun over(at: Offset, size: androidx.compose.ui.geometry.Size): Boolean = shown.any { s ->
+    // What lies solid over a map and is seen now, in root coordinates (coversMap).
+    val covers = mutableStateListOf<MapCover>()
+
+    // Whether a box at root position at, size size, lies over any map on its own surface in front now, with no sheet
+    // under the whole of it.
+    fun over(at: Offset, size: androidx.compose.ui.geometry.Size): Boolean = covers.none { c ->
+        at.x >= c.box.left && at.y >= c.box.top && at.x + size.width <= c.box.right && at.y + size.height <= c.box.bottom
+    } && shown.any { s ->
         s.size.width > 0 && s.size.height > 0 && at.x < s.at.x + s.size.width && at.x + size.width > s.at.x &&
             at.y < s.at.y + s.size.height && at.y + size.height > s.at.y
     }
@@ -146,6 +165,19 @@ internal object MapStills {
                 blendMode = BlendMode.DstOver)
         }
     }
+}
+
+// Lies solid over a map: glass over this has it behind, not the map.
+@Composable
+internal fun Modifier.coversMap(): Modifier {
+    val cover = remember { MapCover() }
+    val seen = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
+        .isAtLeast(Lifecycle.State.STARTED)
+    DisposableEffect(seen) {
+        if (seen) MapStills.covers += cover
+        onDispose { MapStills.covers -= cover }
+    }
+    return onGloballyPositioned { cover.box = boxInRoot(it) }
 }
 
 // About a megapixel at most: a whole screen's map at a little under full size, a map card at its own.

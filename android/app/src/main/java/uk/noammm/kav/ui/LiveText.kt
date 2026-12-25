@@ -94,7 +94,7 @@ fun LiveText(
     modifier, style, maxLines, overflow,
 )
 
-private const val MORPH_MS = 320
+internal const val MORPH_MS = 320
 private const val INLINE = "androidx.compose.foundation.text.inlineContent"
 
 private class Morph {
