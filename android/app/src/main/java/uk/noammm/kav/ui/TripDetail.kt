@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import uk.noammm.kav.ext.Actions
+import uk.noammm.kav.followsBus
 import uk.noammm.kav.ext.Slots
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.data.KavLive
@@ -284,7 +285,14 @@ internal fun TripDetailScreen(
     // read again as the sheet opens.
     val share = rememberSharePrep(trip, r, fromLabel, toLabel, active = !navigating && tracking == null, fresh = sharingOpen)
     SharePicture(share, r)
-    if (sharingOpen) ShareSheet(share, r) { sharingOpen = false }
+    // The trip under way (this one, or one it was planned again from) can be shared live too (LiveShare), where the server
+    // its links are made on follows trips: asked as its plan opens. A bus followed with no trip goes nowhere to follow it to.
+    val underWay = model.activeJourney?.takeIf { (it.trip === trip || it.before.any { b -> b === trip }) && !it.trip.followsBus }
+    if (underWay != null && !navigating) LaunchedEffect(uk.noammm.kav.data.TripShare.server) { withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.look() } }
+    val startLive: (suspend () -> String)? = if (underWay == null || !uk.noammm.kav.LiveShare.offered) null else ({
+        withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.start(ctx, model.journeyStep, model.fix) { model.activeJourney } }
+    })
+    if (sharingOpen) ShareSheet(share, r, startLive) { sharingOpen = false }
     }
     }
 }

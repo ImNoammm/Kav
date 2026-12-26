@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -188,52 +189,106 @@ internal fun SharePicture(prep: SharePrep, r: Transit.Resolved) {
 // sheet opens, and its line fills in once it's there: a tap that comes before it is kept, and sent the moment it is. A
 // link that can't be made says so, with a way to try again. More is Android's own chooser. Options, under the card,
 // opens the link's choices in place; the card shows each as it's picked.
+//
+// startLive: for the trip under way, its live link instead (LiveShare), which makes it and gives its message. The sheet
+// opens on it while it's on. One made here and never sent (the sheet closed, or the route sent instead) stops again.
 @Composable
-internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, onDismiss: () -> Unit) {
+internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspend () -> String)? = null, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
     var options by remember { mutableStateOf(false) }
-    // A link made by choice picked, only once the picking has paused, so going through them doesn't make one each.
-    LaunchedEffect(prep) { if (options) delay(LINK_SETTLE_MS); prep.wanted = true }
+    // A link made by choice picked, only once the picking has paused, so going through them doesn't make one each. For
+    // the trip under way, only once one of its targets is tapped: it may be shared live, and then the route isn't kept
+    // on Kav's server at all.
+    LaunchedEffect(prep) { if (startLive != null) return@LaunchedEffect; if (options) delay(LINK_SETTLE_MS); prep.wanted = true }
     val made = prep.kav
     val failed = made?.isFailure == true
+    // Shared live already as the sheet opened: it says so and can be stopped here.
+    var liveWas by remember { mutableStateOf(uk.noammm.kav.LiveShare.on) }
+    var liveChosen by remember { mutableStateOf(liveWas) }
+    val live = liveChosen && startLive != null
+    var liveText by remember { mutableStateOf<Result<String>?>(null) }
+    var liveAttempt by remember { mutableIntStateOf(0) }
+    var liveMade by remember { mutableStateOf(false) }
+    var liveSent by remember { mutableStateOf(false) }
+    LaunchedEffect(live, liveAttempt) {
+        if (!live || startLive == null || liveText?.isSuccess == true) return@LaunchedEffect
+        val was = uk.noammm.kav.LiveShare.on
+        liveText = try {
+            Result.success(startLive()).also { if (!was) liveMade = true }
+        } catch (e: CancellationException) {
+            // The sheet closed, or the route was picked instead, as it was being made.
+            if (!was) uk.noammm.kav.LiveShare.stop(ctx)
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    val liveFailed = liveText?.isFailure == true
+    DisposableEffect(Unit) { onDispose { if (liveMade && !liveSent) uk.noammm.kav.LiveShare.stop(ctx) } }
     BottomSheet(onDismiss, scrolls = true) { close ->
         Column(
             Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
             SheetHeader(T("Share trip", "שיתוף נסיעה"), { close(onDismiss) })
+            AnimatedVisibility(
+                startLive != null,
+                enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
+            ) { KavSegmented(listOf(T("Route", "מסלול"), T("Live", "בזמן אמת")), if (live) 1 else 0, { liveChosen = it == 1 }) }
             ShareCard(prep.trip, r, prep.card, prep.shot, prep.mapShown, Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)),
                 mapAspect = prep.mapSize?.let { it.width / it.height.toFloat() } ?: 4f)
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).clickable { options = !options }
-                        .padding(vertical = K.gap2),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
+            // Under the card, what goes with each kind of link: the route's own choices, or who sees a live one, and its stop.
+            AnimatedContent(if (!live) 0 else if (liveWas) 2 else 1, transitionSpec = { inPlace() }, label = "linkKind") { kind ->
+                if (kind == 0) Column {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).clickable { options = !options }
+                            .padding(vertical = K.gap2),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
+                    ) {
+                        val days = prep.style.expiryDays
+                        Text(T("The link lasts $days days", "הקישור בתוקף $days ימים"), style = K.type.subhead,
+                            modifier = Modifier.weight(1f))
+                        Text(T("Options", "אפשרויות"), style = K.type.subhead, color = K.accentInk)
+                        OptionsChevron(options)
+                    }
+                    AnimatedVisibility(
+                        options,
+                        enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                        exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
+                    ) { Column { LinkOptions { LinkEdits.count++ } } }
+                } else Row(
+                    Modifier.fillMaxWidth().padding(vertical = if (kind == 1) K.gap2 else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
                 ) {
-                    val days = prep.style.expiryDays
-                    Text(T("The link lasts $days days", "הקישור בתוקף $days ימים"), style = K.type.subhead,
-                        modifier = Modifier.weight(1f))
-                    Text(T("Options", "אפשרויות"), style = K.type.subhead, color = K.accentInk)
-                    OptionsChevron(options)
+                    Text(
+                        if (kind == 2) T("Sharing live until you arrive", "השיתוף פעיל עד שתגיעו")
+                        else T("Anyone with the link sees where you are until you arrive.", "כל מי שיש לו את הקישור רואה איפה אתם עד שתגיעו."),
+                        style = K.type.subhead, modifier = Modifier.weight(1f),
+                    )
+                    if (kind == 2) KavButton(T("Stop sharing", "הפסקת השיתוף"), {
+                        uk.noammm.kav.LiveShare.stop(ctx)
+                        liveText = null; liveWas = false; liveChosen = false
+                    }, style = ButtonStyle.Secondary)
                 }
-                AnimatedVisibility(
-                    options,
-                    enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
-                    exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
-                ) { Column { LinkOptions { LinkEdits.count++ } } }
             }
             androidx.compose.animation.AnimatedVisibility(
-                failed,
+                if (live) liveFailed else failed,
                 enter = fadeIn(tween(220, delayMillis = 60)) + expandVertically(spring(dampingRatio = 1f, stiffness = 500f)),
                 exit = fadeOut(tween(150)) + shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                     Text(T("Couldn't make the link.", "לא הצלחנו ליצור את הקישור."), style = K.type.subhead,
                         color = K.critical, modifier = Modifier.weight(1f))
-                    KavButton(T("Try again", "נסו שוב"), { prep.again() }, style = ButtonStyle.Secondary)
+                    KavButton(T("Try again", "נסו שוב"), { if (live) { liveText = null; liveAttempt++ } else prep.again() }, style = ButtonStyle.Secondary)
                 }
             }
-            // Sent, the sheet closes and is gone, so Share opens it again and Back goes on as before.
-            ShareTargets(made?.getOrNull(), failed) { send -> close { send(); onDismiss() } }
+            // Sent, the sheet closes and is gone, so Share opens it again and Back goes on as before. Each kind of link
+            // has its own targets, so a tap held for one is never sent with the other.
+            key(live) {
+                if (live) ShareTargets(liveText?.getOrNull(), liveFailed, onSent = { liveSent = true }) { send -> close { send(); onDismiss() } }
+                else ShareTargets(made?.getOrNull(), failed, onTap = { prep.wanted = true }) { send -> close { send(); onDismiss() } }
+            }
         }
     }
 }
@@ -580,7 +635,9 @@ private val APPS = listOf(
 // kept, its target held a little pressed, and goes the moment the link is; a link that can't be made lets it go, and a
 // tap after that does nothing.
 @Composable
-private fun ShareTargets(text: String?, failed: Boolean, close: (send: () -> Unit) -> Unit) {
+private fun ShareTargets(
+    text: String?, failed: Boolean, onSent: () -> Unit = {}, onTap: () -> Unit = {}, close: (send: () -> Unit) -> Unit,
+) {
     val ctx = LocalContext.current
     val apps = remember {
         val pm = ctx.packageManager
@@ -600,7 +657,11 @@ private fun ShareTargets(text: String?, failed: Boolean, close: (send: () -> Uni
     var waiting by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
     LaunchedEffect(text, waiting) { text?.let { t -> waiting?.let { (_, send) -> waiting = null; send(t) } } }
     LaunchedEffect(failed) { if (failed) waiting = null }
-    fun tap(name: String, send: (String) -> Unit) { if (text != null) send(text) else if (!failed) waiting = name to send }
+    fun tap(name: String, send: (String) -> Unit) {
+        onTap()
+        val sent: (String) -> Unit = { onSent(); send(it) }
+        if (text != null) sent(text) else if (!failed) waiting = name to sent
+    }
     val copy = T("Copy link", "העתקת קישור")
     val more = T("More", "עוד")
     // Kav's own for each target: "copy", "more", or an app by its package.

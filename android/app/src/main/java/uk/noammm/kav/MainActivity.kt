@@ -1503,7 +1503,7 @@ private fun Shell(model: KavModel) {
             // There: the trip shows it's arrived, and ends a little later, as its End trip would.
             if (tripOver(current, steps, next, now, fixNow, TripService.goneNow)) {
                 model.journeyStep = steps.lastIndex
-                if (arrivedAt == 0L) arrivedAt = now
+                if (arrivedAt == 0L) { arrivedAt = now; LiveShare.arriving(current.cutTrip().arr) }
                 else if (now - arrivedAt >= endsAfter(current.trip)) { model.activeJourney = null; break }
             } else {
                 arrivedAt = 0L
@@ -1513,7 +1513,11 @@ private fun Shell(model: KavModel) {
             if (noted !== current && model.activeJourney === current) model.activeJourney = noted
             // The trip service tells extensions the arrival (TripEvents.arrival); with notifications off it doesn't run.
             if (!TripService.showing) model.activeJourney?.let { j -> val step = model.journeyStep; val fix = model.fix
-                withContext(Dispatchers.Default) { uk.noammm.kav.ext.TripEvents.arrival(j, step, fix) } }
+                withContext(Dispatchers.Default) {
+                    uk.noammm.kav.ext.TripEvents.arrival(j, step, fix)
+                    // A live link of the trip, told what's new with the fix the trip already has (LiveShare).
+                    runCatching { LiveShare.tick(ctx, j, step, fix) }
+                } }
             delay(2000)
         }
     }
@@ -1531,6 +1535,15 @@ private fun Shell(model: KavModel) {
             withTimeoutOrNull(30_000) {
                 snapshotFlow { model.activeJourney to model.journeyStep }.drop(1).first()
             }
+        }
+    }
+    // No trip under way, ended here or never brought back, or another one begun: a live link of the one before says it
+    // arrived, or goes (LiveShare).
+    LaunchedEffect(model.restored) {
+        if (!model.restored) return@LaunchedEffect
+        snapshotFlow { model.activeJourney?.trip }.collect {
+            val on = model.activeJourney
+            withContext(Dispatchers.IO) { LiveShare.tripNow(ctx, on) }
         }
     }
     DisposableEffect(model.restored) {

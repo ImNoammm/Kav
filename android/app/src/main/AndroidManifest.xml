@@ -48,6 +48,8 @@
     <!-- Line alerts refresh about every minute; an exact alarm is not held back by the system the way an inexact one is. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- A trip shared live: the phone stays awake for the seconds one of its updates takes to be sent, and no longer. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Kav payments, the second app paying needs (it reads Rav-Pass's tickets and draws the button back to Kav), talks to
          Kav through PayBridge, which answers only an app holding this: only an app signed by Kav's own key can. Kav holds
@@ -270,6 +272,10 @@
                 android:value="ongoing transit trip status" />
         </service>
 
+        <!-- Stop sharing, on a live trip link's notification (LiveShare). -->
+        <receiver
+            android:name=".LiveShareStop"
+            android:exported="false" />
         <!-- line alerts: their alarm, and the restart, update or new clock that sets it again -->
         <receiver
             android:name=".LineAlertReceiver"

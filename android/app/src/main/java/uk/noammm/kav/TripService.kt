@@ -28,6 +28,7 @@ import uk.noammm.kav.ui.noted
 import androidx.core.location.LocationRequestCompat
 import uk.noammm.kav.ui.Step
 import uk.noammm.kav.ui.boardingChoice
+import uk.noammm.kav.ui.cutTrip
 import uk.noammm.kav.ui.cutLostAlert
 import uk.noammm.kav.ui.replanAlert
 import uk.noammm.kav.ui.rideGone
@@ -62,6 +63,7 @@ class TripService : Service() {
             retune()
             post()
             tellArrival()
+            tellLive()
             handler.postDelayed(this, TICK_MS)
         }
     }
@@ -157,6 +159,7 @@ class TripService : Service() {
 
     override fun onDestroy() {
         wakeIn(null)
+        beatIn(null)
         Speaker.shutdown()
         handler.removeCallbacksAndMessages(null)
         arrivals.shutdown()
@@ -213,6 +216,7 @@ class TripService : Service() {
         val shell = TripBridge.fix
         if (shell != null) shell(f) else advance()
         post()
+        tellLiveAgain()
     }
 
     private fun onRough(location: Location) {
@@ -224,6 +228,7 @@ class TripService : Service() {
         val shell = TripBridge.fix
         if (shell != null) shell(f) else advance()
         post()
+        tellLiveAgain()
     }
 
     // How closely the trip needs the rider's position: every second while walking and in the minutes before boarding
@@ -423,7 +428,7 @@ class TripService : Service() {
         )
         // There, as in the app: the trip shows it's arrived, and ends a little later.
         if (tripOver(journey, steps, moved, now, latest, gone)) {
-            if (arrivedAt == 0L) arrivedAt = now
+            if (arrivedAt == 0L) { arrivedAt = now; LiveShare.arriving(journey.cutTrip().arr) }
             else if (now - arrivedAt >= endsAfter(journey.trip)) { arrivedAt = 0L; end(); return }
             moved = steps.lastIndex
         } else arrivedAt = 0L
@@ -455,6 +460,38 @@ class TripService : Service() {
         val (journey, step) = journey() ?: return
         val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
         arrivals.execute { runCatching { uk.noammm.kav.ext.TripEvents.arrival(journey, step, latest) } }
+    }
+
+    // A live link of the trip (LiveShare) is told what's new, with the position the trip already has: none is asked for it.
+    // The tick sleeps with the phone, so a fix that comes a while after it tells the link too, and where none comes the phone
+    // is woken once the link's page has heard nothing for as long as it's promised to (LiveShare.beatIn).
+    private var liveToldAt = 0L
+    private var beatAt = 0L
+    private val beat = AlarmManager.OnAlarmListener {
+        beatAt = 0L
+        if (!ending) tellLive()
+    }
+
+    private fun tellLive() {
+        val (journey, step) = journey() ?: return
+        liveToldAt = SystemClock.elapsedRealtime()
+        val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
+        val awake = if (LiveShare.on) LiveShare.awake(this) else null
+        arrivals.execute {
+            runCatching { LiveShare.tick(this, journey, step, latest) }
+            awake?.let(LiveShare::rest)
+        }
+        beatIn(LiveShare.beatIn())
+    }
+
+    private fun tellLiveAgain() { if (SystemClock.elapsedRealtime() - liveToldAt >= TICK_MS) tellLive() }
+
+    private fun beatIn(seconds: Long?) {
+        val at = if (seconds == null) 0L else SystemClock.elapsedRealtime() + seconds * 1000
+        if (kotlin.math.abs(at - beatAt) < WAKE_SLACK_MS) return
+        val alarms = getSystemService(AlarmManager::class.java) ?: return
+        beatAt = at
+        if (at == 0L) alarms.cancel(beat) else alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, "kav-live-share", beat, handler)
     }
 
     // A trip ended here with Kav's screen gone: extensions following it are told, after any arrival still on its way to
@@ -497,6 +534,7 @@ class TripService : Service() {
         // First, so no fix, tick or alert queued behind this one can post the notification again.
         ending = true
         wakeIn(null)
+        beatIn(null)
         handler.removeCallbacksAndMessages(null)
         tracking?.invoke()
         tracking = null
@@ -513,6 +551,8 @@ class TripService : Service() {
 
     private fun finish() {
         getSharedPreferences("trip-alerts", MODE_PRIVATE).edit().putBoolean(OVER, true).apply()
+        // The trip is over: its live link says it arrived, or goes (LiveShare).
+        LiveShare.tripGone(this)
         NotificationManagerCompat.from(this).cancel(ALERT_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
