@@ -5,6 +5,7 @@ package uk.noammm.kav.ui
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ShareLocation
 import androidx.compose.material3.Icon
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -480,6 +483,7 @@ fun NavigateScreen(
     onStop: () -> Unit,
     onExit: () -> Unit = onStop,
     onPlan: () -> Unit = onExit,
+    onShare: () -> Unit = {},
     // The trip's plan open over it: navigation stays as it is underneath, but no card of it is on screen.
     covered: Boolean = false,
 ) {
@@ -702,6 +706,7 @@ fun NavigateScreen(
         BoxWithConstraints(Modifier.fillMaxSize().background(K.bg)) {
             val contentHeight = (maxHeight - bottomInset).coerceAtLeast(0.dp)
             val compact = contentHeight < 480.dp
+            val narrow = maxWidth < 340.dp
             val panelWidth = (maxWidth * .46f).coerceIn(240.dp, 340.dp).coerceAtMost(maxWidth * .60f)
             // Room for the ride's fixed rows, its stop and the next line, and some of its stops under them on a small screen too.
             val cardHeight = (contentHeight * .30f).coerceIn(200.dp, 240.dp)
@@ -779,8 +784,9 @@ fun NavigateScreen(
                         Spacer(Modifier.width(between))
                     } } }
                     // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
-                    // same way in Hebrew as the one in that sheet.
-                    CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                    // same way in Hebrew as the one in that sheet. On a very narrow screen it makes room for paying: with
+                    // both, where the trip goes had no room to be read.
+                    if (!narrow || barPayNow == null) CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
                         KavIconButton(if (speaks) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                             T("Voice", "הקראה"), { tripSettings = true }, tint = K.text)
                     }
@@ -891,14 +897,17 @@ fun NavigateScreen(
                         }
                     }
                 } }
-                Row(
-                    Modifier.padding(horizontal = K.gap4, vertical = K.gap3).fillMaxWidth().heightIn(min = 52.dp).glassSurface(K.pill(26.dp))
-                        .clickable(role = Role.Button, onClick = onStop),
-                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, tint = K.critical, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(K.gap2))
-                    Text(if (trip.followsBus) stopFollowing() else T("End trip", "סיום נסיעה"), style = K.type.bodyStrong, color = K.critical)
+                Row(Modifier.padding(horizontal = K.gap4, vertical = K.gap3), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
+                    if (!trip.followsBus) ShareTripButton(uk.noammm.kav.LiveShare.on, onShare)
+                    Row(
+                        Modifier.weight(1f).heightIn(min = 52.dp).glassSurface(K.pill(26.dp))
+                            .clickable(role = Role.Button, onClick = onStop),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, tint = K.critical, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(K.gap2))
+                        Text(if (trip.followsBus) stopFollowing() else T("End trip", "סיום נסיעה"), style = K.type.bodyStrong, color = K.critical)
+                    }
                 }
                 }
                 }
@@ -920,6 +929,27 @@ fun NavigateScreen(
                 OnTheWayChoices { voiceChanged++ }
             }
         }
+    }
+}
+
+// The trip's sharing beside End trip: a round button, and while the trip is shared live (LiveShare) a filled one that says
+// so for as long as someone can see where the rider is.
+@Composable
+private fun ShareTripButton(live: Boolean, onClick: () -> Unit) {
+    val fill by animateColorAsState(if (live) K.accent else K.accent.copy(alpha = 0f), tween(220), label = "shareFill")
+    val ink by animateColorAsState(if (live) K.onAccent else K.text, tween(220), label = "shareInk")
+    val label = if (live) T("Sharing live", "משותפת בזמן אמת") else T("Share trip", "שיתוף נסיעה")
+    Row(
+        Modifier.heightIn(min = 52.dp).widthIn(min = 52.dp).glassSurface(K.pill(26.dp)).clip(K.capsule).background(fill)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label }
+            .animateContentSize(spring(dampingRatio = 1f, stiffness = 500f)).padding(horizontal = K.gap4),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        androidx.compose.animation.Crossfade(live, animationSpec = tween(200), label = "shareIcon") {
+            Icon(if (it) Icons.Rounded.ShareLocation else Icons.Rounded.Share, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+        }
+        if (live) Text(T("Sharing", "בשיתוף"), Modifier.padding(start = K.gap2), style = K.type.bodyStrong, color = ink, maxLines = 1)
     }
 }
 
@@ -1393,11 +1423,13 @@ internal fun StepCard(
                                 late?.let { (d, m) -> LateTag(m, d.rtUtc, d.staticUtc) }
                             }
                         }
-                        CrowdMeter(ride, r, lineDeps.firstOrNull())
-                        if (tripArgs != null && navParts) KavPart("nav.wait.details", Triple(step.legIndex, index, ride.tripId), {
-                            tripArgs().put("leg", uk.noammm.kav.ext.Pipeline.legJson(ride, r)).put("index", step.legIndex).put("option", index)
-                        }, ownGap = true) {}
-                        AlertRow(lineAlert(r, ride, wait))
+                        CompositionLocalProvider(LocalOnFill provides choice) {
+                            CrowdMeter(ride, r, lineDeps.firstOrNull())
+                            if (tripArgs != null && navParts) KavPart("nav.wait.details", Triple(step.legIndex, index, ride.tripId), {
+                                tripArgs().put("leg", uk.noammm.kav.ext.Pipeline.legJson(ride, r)).put("index", step.legIndex).put("option", index)
+                            }, ownGap = true) {}
+                            AlertRow(lineAlert(r, ride, wait))
+                        }
                     }
                 }
             }
@@ -1466,9 +1498,11 @@ internal fun StepCard(
                 Row(Modifier.onGloballyPositioned { payRowMid = it.positionInParent().y.toInt() + it.size.height / 2 },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                     Box(Modifier.weight(1f)) { LineRow(ride, r) }
-                    if (payButton) RidePayButton(ride, r)
-                    if (ticket != null) KavIconButton(Icons.Rounded.ConfirmationNumber, T("Show ticket", "הצגת הכרטיס"),
-                        { openTicket(null, ticket.key) }, size = 36.dp)
+                    if (payButton || ticket != null) androidx.compose.animation.AnimatedContent(ticket, contentKey = { it != null },
+                        transitionSpec = { inPlace() }, label = "payTicket") { t ->
+                        if (t == null) RidePayButton(ride, r)
+                        else KavIconButton(Icons.Rounded.ConfirmationNumber, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, t.key) }, size = 36.dp)
+                    }
                     if (report != null) rideReport(ride, r, busOn(ride, r, trip), now)?.let { ReportButton { report(it) } }
                 }
                 if (tripArgs != null && navParts) KavPart("nav.ride.details", step.legIndex to ride.tripId, {
@@ -1979,7 +2013,7 @@ internal fun NavigateMap(
     onFailing: ((Boolean) -> Unit)? = null,
     firstFrame: Boolean = false,
 ) {
-    val picked = chosenLegs(trip, chosen)
+    val picked = remember(trip, chosen, r.stops) { chosenLegs(trip, chosen).let { if (trip.followsBus) it.map { l -> upToStop(l, r) } else it } }
     val legs = picked.filter { it.shape.size >= 2 }
     if (legs.isEmpty() && !still) return
     val rideLegs = picked.filter { it.kind == Transit.LegKind.RIDE }
@@ -2080,14 +2114,15 @@ internal fun NavigateMap(
     val over = arrived && step is Step.Arrive
     val drawn = rememberArrivalDraw(trip, over)
     val base = remember(over, lineRoutes, lineStopPoints, legs, walks, order, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
-        val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
+        val station = tripMarks(marks, if (trip.followsBus) null else legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
             // There, only the trip's own way: its rides in the passed part's grey, for the drawing to go over.
             lines = (if (over) emptyList() else lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true, underRides = true) }) +
-                listOfNotNull(approachLine(approach, approachInk)) +
+                // A followed bus's way to the stop is all there is to look at: in its line's color, as a ride is.
+                listOfNotNull(if (trip.followsBus) approachLine(approach, tints.firstOrNull() ?: approachInk)?.copy(width = 4f, casing = 8f) else approachLine(approach, approachInk)) +
                 walks.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, fades = true) } +
-                order.asReversed().map { i -> MapLine(rideLegsShapes[i].shape, if (over) MapInk.routeIdle else tints[i], 4f, casing = 8f, fades = true) },
+                order.filter { !trip.followsBus }.asReversed().map { i -> MapLine(rideLegsShapes[i].shape, if (over) MapInk.routeIdle else tints[i], 4f, casing = 8f, fades = true) },
             overRides = walks.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true) },
             dots = tripStops(rideLegsShapes, order, tints, r.stops, lineStopPoints,
                 listOfNotNull(legs.firstOrNull()?.shape?.firstOrNull()), stopPoints, passedPoints),
@@ -2327,6 +2362,13 @@ internal fun rideStopPoints(legs: List<Transit.Leg>, stops: Map<Int, Transit.Sto
         )).map { i to it }
     }.distinct()
 
+// A followed bus's ride as the map has it: only the stop it's followed to. The rest of its way isn't the rider's, and the
+// timetable knows it stop to stop, off the roads.
+internal fun upToStop(leg: Transit.Leg, r: Transit.Resolved): Transit.Leg {
+    val at = r.stop(leg.fromStop)?.point ?: leg.shape.firstOrNull()
+    return if (leg.kind != Transit.LegKind.RIDE || at == null) leg else leg.copy(shape = listOf(at, at), stops = listOf(leg.fromStop))
+}
+
 // How far a timetable's stop can be from the grey road and still be drawn on it.
 private const val APPROACH_STOP_M = 40.0
 
@@ -2366,9 +2408,7 @@ internal fun greyStopDots(stops: List<Pair<Double, Double>>): List<MapDot> = sto
 // boarding stop and later where the rider gets off, its stops before the boarding one.
 internal fun approachStops(net: uk.noammm.kav.data.Net?, number: String, from: Int, to: Int): List<Pair<Double, Double>> {
     val n = net ?: return emptyList()
-    val routes = n.rShort.indices.filter { n.rShort[it] == number }.toHashSet()
-    for (t in n.tripRoute.indices) {
-        if (n.tripRoute[t] !in routes) continue
+    for (t in n.tripsOf(n.rShort.indices.filter { n.rShort[it] == number })) {
         val first = n.tripStart[t]
         val end = n.tripStart[t + 1]
         val board = (first until end).firstOrNull { n.code[n.stStop[it]] == from } ?: continue

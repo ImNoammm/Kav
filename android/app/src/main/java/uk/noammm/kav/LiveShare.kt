@@ -321,11 +321,12 @@ object LiveShare {
     // Gone two hours after the trip's arrival at the latest, as the trip itself ends (Progress.kt's arrivedAtEnd).
     private fun until(j: ActiveJourney) = j.cutTrip().arr + LATE_ARRIVAL_S
 
-    // The trip as its link's page reads it: the same as a trip link's (KavPlan.sharePayload), in the link's look.
+    // The trip as its link's page reads it: the same as a trip link's (KavPlan.sharePayload). The page is in its reader's own
+    // language and look unless the rider chose others for their links.
     private fun plan(ctx: Context, j: ActiveJourney): JSONObject {
         val trip = j.cutTrip()
         val r = j.resolved
-        val style = Prefs.linkStyle(ctx).resolved(Prefs.lang(ctx).code, Prefs.stopNamesEnglish(ctx), Prefs.look(ctx).name.lowercase(Locale.US))
+        val style = Prefs.linkStyle(ctx).resolved("auto", Prefs.stopNamesEnglish(ctx), "auto")
         val (fromName, toName) = sharedNames(trip, j.fromLabel, j.endLabel(), Prefs.favourites(ctx))
         val colors = routeTints(trip.legs.filter { it.shape.size >= 2 && it.kind != Transit.LegKind.WALK }, r)
             .map { "#%06x".format(Locale.US, it.toArgb() and 0xffffff) }
@@ -350,7 +351,9 @@ object LiveShare {
         val fresh = fix?.takeIf { it.isFresh(now) }
         val leg = TripEvents.legOf(s, j.chosen)
         val place = TripEvents.stepList(j, steps).optJSONObject(step)?.optString("place")?.takeIf { it.isNotEmpty() && it != "null" }
+        // Its leg of the trip, for the page to show how far along the way they are.
         val o = JSONObject().put("v", 1).put("at", now).put("kind", TripEvents.kind(s)).put("step", step)
+            .put("leg", if (s is Step.Walk) s.legs.first else TripEvents.legIndex(s, j.trip))
             .put("eta", if (s is Step.Arrive && j.arrived > 0) j.arrived else journeyArrival(j, steps, step, fix, now))
         place?.let { o.put("place", it) }
         // There, the page says so with no place, as after the trip's end.

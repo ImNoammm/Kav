@@ -1,0 +1,447 @@
+"""The buses' lines on OpenStreetMap's roads, which the app draws them over. The ministry's own lines lie a few metres
+beside those roads: enough to run between two carriageways or across a roundabout. pfaedle matches them, given places
+along each line as if they were its stops, and where the match goes another way the ministry's line stays.
+
+What was matched is kept in <store>, a row a line: the ministry's exact line (its md5), the day it was matched, and the
+line on the roads as an encoded polyline, empty where the ministry's stays. prepare.py puts them in the timetable.
+bus-lines.sh runs the two steps, for the lines the store hasn't and a fourteenth of the others again:
+
+    python3 bus_shapes.py pick <ministry's zip> <store> <dir> [most]   -> <dir>/feed.zip and picked.json
+    python3 bus_shapes.py keep <store> <dir>                           <dir>/gtfs-out, pfaedle's answer -> <store>
+
+keep needs numpy; the rest only the standard library.
+"""
+import collections
+import csv
+import datetime
+import hashlib
+import io
+import itertools
+import json
+import math
+import os
+import sys
+import zipfile
+
+try:
+    import numpy as np
+except ImportError:
+    np = None  # prepare.py and pick do without it
+
+BUSES = ("3", "715", "8")
+MOST = 1000  # lines matched in one go: under 5 minutes
+AGAIN = 14  # nights in which every line is matched once more, as the map changes
+FORGET = 90  # days a line no timetable has any more stays in the store
+EVERY = 100  # metres between the places along a line pfaedle is given, and the most between two points of a line
+FAR = 25  # metres the match may be from the ministry's line: further off, real buses fit the ministry's better
+JOIN = 10  # metres apart at most where one line takes over from the other
+EASE = 25  # metres of the ministry's line a join is spread over
+SHORTEST = 150  # a matched stretch shorter than this, metres, between two of the ministry's isn't worth its two joins
+KX, KY = 111320 * math.cos(math.radians(31.9)), 110574  # metres a degree: one flat plane for the country
+
+
+def encode(points):
+    """live.py's encode()."""
+    out, last_lat, last_lon = [], 0, 0
+    for lat, lon in points:
+        lat, lon = round(lat * 1e5), round(lon * 1e5)
+        for step in (lat - last_lat, lon - last_lon):
+            v = ~(step << 1) if step < 0 else step << 1
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1f)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        last_lat, last_lon = lat, lon
+    return "".join(out)
+
+
+def decode(text):
+    """live.py's decode()."""
+    points, numbers, which, v, shift = [], [0, 0], 0, 0, 0
+    for c in text:
+        b = ord(c) - 63
+        v |= (b & 0x1f) << shift
+        shift += 5
+        if b < 0x20:
+            numbers[which] += ~(v >> 1) if v & 1 else v >> 1
+            v = shift = 0
+            which = 1 - which
+            if not which:
+                points.append((numbers[0] / 1e5, numbers[1] / 1e5))
+    return points
+
+
+def read(f):
+    """A table's rows, and where each of its columns is."""
+    rows = csv.reader(io.TextIOWrapper(f, encoding="utf-8-sig", newline=""))
+    return rows, {k: i for i, k in enumerate(next(rows))}
+
+
+def lines_of(rows, at):
+    """(shape id, its rows, its key in the store) for each line of shapes.txt, whose points come one after another."""
+    lat, lon, order = at["shape_pt_lat"], at["shape_pt_lon"], at["shape_pt_sequence"]
+    for shape, points in itertools.groupby(rows, key=lambda r: r[at["shape_id"]]):
+        points = sorted(points, key=lambda r: int(r[order]))
+        yield shape, points, hashlib.md5(";".join(r[lat] + "," + r[lon] for r in points).encode()).hexdigest()
+
+
+def load(store):
+    """{key: (day matched, line)}; none without a store."""
+    try:
+        with open(store, encoding="utf-8") as f:
+            rows = (r.rstrip("\n").split("\t") for r in f)
+            return {r[0]: (r[1], r[2]) for r in rows if len(r) == 3}
+    except FileNotFoundError:
+        return {}
+
+
+def lines_ridden(trips, at, routes, kind):
+    """{shape id: {route: its trips}} for the lines only buses ride."""
+    buses = {r[kind["route_id"]] for r in routes if r[kind["route_type"]] in BUSES}
+    seen, others = collections.defaultdict(collections.Counter), set()
+    for r in trips:
+        shape = r[at["shape_id"]]
+        if r[at["route_id"]] in buses:
+            seen[shape][r[at["route_id"]]] += 1
+        else:
+            others.add(shape)
+    return {s: c for s, c in seen.items() if s and s not in others}
+
+
+def put(src, out, store, trips, routes):
+    """The planner's shapes.txt from the ministry's (binary files, src to out) with the lines the store has on the roads;
+    trips and routes are prepare.py's tables, their heads first. Returns
+    {"roads": [line, ...], "routes": {route id: its line's index}} for kav-live: each route's line as live.py's
+    shapes_from() picks it, the one most of its trips take, where it's one of those."""
+    columns = lambda head: {name: i for i, name in enumerate(head)}
+    kept, found = load(store), {}
+    buses = lines_ridden(trips[1:], columns(trips[0]), routes[1:], columns(routes[0]))
+    rows, column = read(src)
+    text = io.StringIO()
+    w = csv.writer(text)
+    w.writerow(column)
+    for shape, points, key in lines_of(rows, column):
+        line = kept.get(key, ("", ""))[1] if shape in buses else ""
+        if line:
+            found[shape] = line
+            points = []
+            for i, (lat, lon) in enumerate(decode(line), 1):
+                its = {"shape_id": shape, "shape_pt_lat": "%.5f" % lat, "shape_pt_lon": "%.5f" % lon, "shape_pt_sequence": i}
+                points.append([its.get(name, "") for name in column])
+        w.writerows(points)
+        out.write(text.getvalue().encode())
+        text.seek(0)
+        text.truncate()
+    most = {}
+    for shape, seen in buses.items():
+        for route, n in seen.items():
+            if n > most.get(route, (0,))[0]:
+                most[route] = n, shape
+    lines = sorted({found[s] for _, s in most.values() if s in found})
+    index = {line: i for i, line in enumerate(lines)}
+    return {"roads": lines, "routes": {r: index[found[s]] for r, (_, s) in most.items() if s in found}}
+
+
+def spaced(path):
+    """The places along a line pfaedle is given, about EVERY apart: (a point's index, how far on to the next one, 0 to 1)."""
+    got, run = [(0, 0.0)], 0.0
+    for i, (a, b) in enumerate(zip(path, path[1:]), 1):
+        far = math.hypot((b[1] - a[1]) * KX, (b[0] - a[0]) * KY)
+        if far > 1.5 * EVERY:
+            if run > EVERY / 2 and got[-1] != (i - 1, 0.0):
+                got.append((i - 1, 0.0))
+            n = round(far / EVERY)
+            got += [(i - 1, j / n) for j in range(1, n)] + [(i, 0.0)]
+            run = 0.0
+            continue
+        run += far
+        if run >= EVERY:
+            got.append((i, 0.0))
+            run = 0.0
+    last = (len(path) - 1, 0.0)
+    if got[-1] != last:
+        if run < EVERY / 2 and len(got) > 1:
+            got.pop()
+        got.append(last)
+    return got
+
+
+def pick(ministry, store, where, most=MOST):
+    """The lines to match tonight: <where>/feed.zip, a trip each whose stops are the places along it, and
+    <where>/picked.json, {key: [its points, its places, its real stops]}."""
+    kept, paths, one = load(store), {}, {}
+    with zipfile.ZipFile(ministry) as src:
+        trips, at = read(src.open("trips.txt"))
+        trips = list(trips)
+        buses = lines_ridden(trips, at, *read(src.open("routes.txt")))
+        rows, column = read(src.open("shapes.txt"))
+        lat, lon = column["shape_pt_lat"], column["shape_pt_lon"]
+        for shape, points, key in lines_of(rows, column):
+            if shape in buses and len(points) > 1 and key not in paths:
+                paths[key] = [(float(r[lat]), float(r[lon])) for r in points]
+                one[shape] = key
+        again = sorted((k for k in paths if k in kept), key=lambda k: (kept[k][0], k))
+        new = [k for k in paths if k not in kept]
+        due = set((new + again[:math.ceil(len(paths) / AGAIN)])[:most])
+        # Each one's stops, from any trip that takes it: the line gets a point at each (pinned()).
+        trip_of = {}
+        for r in trips:
+            if one.get(r[at["shape_id"]]) in due:
+                trip_of.setdefault(one[r[at["shape_id"]]], r[at["trip_id"]])
+        rows, at = read(src.open("stops.txt"))
+        place = {r[at["stop_id"]]: (float(r[at["stop_lat"]]), float(r[at["stop_lon"]])) for r in rows if len(r) == len(at)}
+        rows, at = read(src.open("stop_times.txt"))
+        trip, stop, order, calls = at["trip_id"], at["stop_id"], at["stop_sequence"], {t: [] for t in trip_of.values()}
+        for r in rows:
+            if r[trip] in calls:
+                calls[r[trip]].append((int(r[order]), r[stop]))
+    picked, ids, times = {}, {}, []
+    for key in sorted(due):
+        path, places = paths[key], spaced(paths[key])
+        picked[key] = path, places, [place[s] for _, s in sorted(calls[trip_of[key]]) if s in place]
+        at, before = 0.0, None
+        for n, (i, on) in enumerate(places):
+            p = path[i] if not on else tuple(round(a + (b - a) * on, 6) for a, b in zip(path[i], path[i + 1]))
+            if before:
+                at += max(5, math.hypot((p[1] - before[1]) * KX, (p[0] - before[0]) * KY) / 8)  # some speed or other
+            clock = "%02d:%02d:%02d" % (at // 3600, at // 60 % 60, at % 60)
+            times.append((key, clock, clock, ids.setdefault(p, len(ids)), n))
+            before = p
+    os.makedirs(where, exist_ok=True)
+    with zipfile.ZipFile(os.path.join(where, "feed.zip"), "w", zipfile.ZIP_DEFLATED, compresslevel=1) as dst:
+        for name, head, rows in (
+                ("agency", "agency_id,agency_name,agency_url,agency_timezone", [(1, "a", "http://a.a", "Asia/Jerusalem")]),
+                ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date",
+                 [(1,) * 8 + (20260101, 20991231)]),
+                ("routes", "route_id,agency_id,route_short_name,route_long_name,route_type", [(1, 1, "", "r", 3)]),
+                ("trips", "route_id,service_id,trip_id", [(1, 1, key) for key in picked]),
+                ("stop_times", "trip_id,arrival_time,departure_time,stop_id,stop_sequence", times),
+                ("stops", "stop_id,stop_name,stop_lat,stop_lon", [(i, "s", lat, lon) for (lat, lon), i in ids.items()])):
+            text = io.StringIO()
+            csv.writer(text).writerows([head.split(",")] + rows)
+            dst.writestr(name + ".txt", text.getvalue())
+    with open(os.path.join(where, "picked.json"), "w") as f:
+        json.dump(picked, f)
+    return {"lines": len(paths), "new": len(new), "matched now": len(due), "new left": max(0, len(new) - most)}
+
+
+def flat(points):
+    p = np.asarray(points, float).reshape(-1, 2)
+    return np.column_stack((p[:, 1] * KX, p[:, 0] * KY))
+
+
+def steps(q):
+    return np.hypot(*np.diff(q, axis=0).T)
+
+
+def length(q):
+    return float(steps(q).sum())
+
+
+def places_at(q, along):
+    s = np.r_[0, np.cumsum(steps(q))]
+    return np.column_stack((np.interp(along, s, q[:, 0]), np.interp(along, s, q[:, 1])))
+
+
+def dense(q, step):
+    whole = length(q)
+    return places_at(q, np.linspace(0, whole, max(2, int(whole / step) + 1)))
+
+
+def furthest(a, b):
+    """The furthest any of the places a is from the nearest of b."""
+    return np.hypot(a[:, None, 0] - b[None, :, 0], a[:, None, 1] - b[None, :, 1]).min(1).max()
+
+
+def back(q):
+    """Whether a piece turns back on itself (over 150 degrees at one place)."""
+    d = np.diff(q, axis=0)
+    n = np.hypot(*d.T)
+    d, n = d[n > 0.5], n[n > 0.5]
+    return len(d) > 1 and bool(((d[1:] * d[:-1]).sum(1) / (n[1:] * n[:-1]) < -0.87).any())
+
+
+def spurs(q, least=8.0, reach=4.0):
+    """The places where a line goes out and comes back along itself, over least metres: (place, metres out)."""
+    z, out, last = dense(q, 2.0), [], -99
+    n, step = len(z), length(q) / (len(z) - 1)
+    if n < 9:
+        return out
+    a, b = z[2:-2] - z[:-4], z[4:] - z[2:-2]
+    for i in np.nonzero((a * b).sum(1) / np.maximum(1e-9, np.hypot(*a.T) * np.hypot(*b.T)) < -0.5)[0] + 2:
+        if i - last < 8:
+            continue
+        k = 2
+        while i - k >= 0 and i + k < n and k * step < 400 and np.hypot(*(z[i - k] - z[i + k])) < reach + 0.15 * k * step:
+            k += 1
+        if k * step >= least:
+            out.append((z[i], k * step))
+            last = i + k
+    return out
+
+
+def settle(theirs, ours, ok):
+    """ok with no join where the two lines are over JOIN apart, and no short matched stretch between two of the ministry's."""
+    ok, n = ok.copy(), len(ok)
+    apart = [np.hypot(*(q[-1] - m[-1])) > JOIN for m, q in zip(theirs, ours)]
+    for i in range(n - 1):
+        if not ok[i] and ok[i + 1] and apart[i]:
+            ok[i + 1] = False
+    for i in range(n - 2, -1, -1):
+        if ok[i] and not ok[i + 1] and apart[i]:
+            ok[i] = False
+    for i, j in runs(ok):
+        if ok[i] and j - i < n and sum(length(q) for q in ours[i:j]) < SHORTEST:
+            ok[i:j] = False
+    return ok
+
+
+def runs(ok):
+    """(first, past the last) of each run of the same in ok."""
+    cuts = [0, *(np.nonzero(np.diff(ok.astype(int)))[0] + 1).tolist(), len(ok)]
+    return list(zip(cuts, cuts[1:]))
+
+
+def fits(theirs, ours):
+    """Which pieces of the match can be trusted: near the ministry's, about as long, and turning back only where it does."""
+    n = len(theirs)
+    ok, m, q = np.zeros(n, bool), [dense(x, 4) for x in theirs], [dense(x, 4) for x in ours]
+    for i in range(n):
+        a, b = length(theirs[i]), length(ours[i])
+        if b > 1.3 * a + 20 or b < 0.7 * a - 20 or back(ours[i]) and not back(theirs[i]):
+            continue
+        beside = slice(max(0, i - 1), i + 2)
+        ok[i] = furthest(q[i], np.vstack(m[beside])) <= FAR and furthest(m[i], np.vstack(q[beside])) <= FAR
+    for i in range(n - 1):
+        if ok[i] and ok[i + 1] and back(np.vstack((ours[i][-3:], ours[i + 1][1:3]))) and \
+                not back(np.vstack((m[i][-4:], m[i + 1][1:4]))):
+            ok[i] = ok[i + 1] = False
+    return settle(theirs, ours, ok)
+
+
+def simple(q, off=0.7):
+    """A line without the points it does without, within off metres."""
+    keep, todo = np.zeros(len(q), bool), [(0, len(q) - 1)]
+    keep[[0, -1]] = True
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        d, v = q[b] - q[a], q[a + 1:b] - q[a]
+        t = np.clip(v @ d / max(d @ d, 1e-9), 0, 1)
+        e = np.hypot(*(v - t[:, None] * d).T)
+        k = a + 1 + int(e.argmax())
+        if e.max() > off:
+            keep[k] = True
+            todo += [(a, k), (k, b)]
+    return q[keep]
+
+
+def joined(theirs, ours, ok):
+    """One line of both. At a join the ministry's points within EASE of it are left out, so it runs over, not sideways."""
+    out = []
+    for i, j in runs(ok):
+        pieces = ours[i:j] if ok[i] else theirs[i:j]
+        p = np.vstack([pieces[0]] + [x[1:] for x in pieces[1:]])
+        if not ok[i]:
+            whole = np.r_[0, np.cumsum(steps(p))]
+            ease = min(EASE, whole[-1] / 3)
+            a, b = ease if i else 0.0, whole[-1] - (ease if j < len(ok) else 0.0)
+            p = places_at(p, np.r_[a, whole[(whole > a) & (whole < b)], b])
+        out.append(p)
+    q = np.vstack(out)
+    return simple(q[np.r_[True, steps(q) > 0.05]])
+
+
+def mended(theirs, ours):
+    """The match where it can be trusted and the ministry's line elsewhere, with every place it turns back and the
+    ministry's doesn't given back to the ministry's. None where none of it is the match."""
+    ok, turns = fits(theirs, ours), [p for p, _ in spurs(np.vstack(theirs))]
+    for _ in range(4):
+        if not ok.any():
+            return None
+        line = joined(theirs, ours, ok)
+        bad = [p for p, out in spurs(line) if not any(np.hypot(*(p - t)) < 40 for t in turns)]
+        if not bad:
+            return line
+        for p in bad:
+            for i in np.nonzero(ok)[0]:
+                if min(furthest(p[None], dense(x, 4)) for x in (theirs[i], ours[i])) < 30:
+                    ok[i] = False
+        ok = settle(theirs, ours, ok)
+    return None
+
+
+def pinned(q, stops):
+    """The line with a point at each stop, and none over EVERY apart: live.py's stretch() cuts it at its nearest point."""
+    s, d, since, more = np.r_[0, np.cumsum(steps(q))], np.diff(q, axis=0), 0.0, []
+    n = np.maximum((d * d).sum(1), 1e-9)
+    for p in stops:
+        t = np.clip(((p - q[:-1]) * d).sum(1) / n, 0, 1)
+        off, along = np.hypot(*(p - q[:-1] - t[:, None] * d).T), s[:-1] + t * np.sqrt(n)
+        off[along < since - 1] = 1e9
+        since = along[np.argmax(off <= off.min() + 5)]
+        more.append(since)
+    at = np.union1d(s, more)
+    at = np.r_[np.concatenate([np.linspace(a, b, max(1, math.ceil((b - a) / EVERY)), endpoint=False)
+                               for a, b in zip(at, at[1:])]), at[-1]]
+    return places_at(q, at[np.r_[True, np.diff(at) > 0.5]])
+
+
+def matched(path, places, stops, shape, cuts):
+    """A line on the roads as [(lat, lon)], or None where the ministry's stays. shape: pfaedle's, (metres flat, how far
+    along it says each is); cuts: how far along it has each of the places."""
+    old, (road, along) = flat(path), shape
+    ends = [old[i] + (old[i + 1] - old[i]) * on if on else old[i] for i, on in places]
+    theirs, ours = [], []
+    for (i, _), (j, on), a, b in zip(places, places[1:], ends, ends[1:]):
+        theirs.append(np.vstack((a, old[i + 1:j + bool(on)], b)))
+    for a, b in zip(cuts, cuts[1:]):
+        ends = np.column_stack([np.interp((a, b), along, road[:, k]) for k in (0, 1)])
+        ours.append(np.vstack((ends[0], road[(along > a + 1e-6) & (along < b - 1e-6)], ends[1])))
+    line = mended(theirs, ours)
+    return None if line is None else [(y / KY, x / KX) for x, y in pinned(line, flat(stops))]
+
+
+def keep(store, where):
+    """pfaedle's lines (<where>/gtfs-out) into the store, the ministry's where one didn't work out."""
+    with open(os.path.join(where, "picked.json")) as f:
+        picked = json.load(f)
+
+    def table(name):
+        with open(os.path.join(where, "gtfs-out", name), encoding="utf-8-sig", newline="") as f:
+            yield from csv.DictReader(f)
+
+    shapes, cuts = collections.defaultdict(list), collections.defaultdict(list)
+    for r in table("shapes.txt"):
+        shapes[r["shape_id"]].append((int(r["shape_pt_sequence"]), float(r["shape_pt_lat"]), float(r["shape_pt_lon"]),
+                                      float(r["shape_dist_traveled"])))
+    for r in table("stop_times.txt"):
+        cuts[r["trip_id"]].append((int(r["stop_sequence"]), float(r["shape_dist_traveled"] or -1)))
+    kept, today, done, failed = load(store), datetime.date.today(), 0, 0
+    today, oldest = today.isoformat(), (today - datetime.timedelta(days=FORGET)).isoformat()
+    trips = {r["trip_id"]: r["shape_id"] for r in table("trips.txt")}
+    for key, (path, places, stops) in picked.items():
+        try:
+            shape = np.array([r[1:] for r in sorted(shapes[trips[key]])])
+            line = matched(path, places, stops, (flat(shape[:, :2]), shape[:, 2]), [d for _, d in sorted(cuts[key])])
+        except (KeyError, IndexError, ValueError) as e:
+            failed += 1
+            print("not matched:", key, repr(e), flush=True)
+            kept.setdefault(key, (today, ""))
+            continue
+        done += line is not None
+        kept[key] = today, encode(line) if line else ""
+    if done < len(picked) / 2:
+        raise SystemExit("only %d of %d lines matched: none kept" % (done, len(picked)))
+    with open(store + ".part", "w", encoding="utf-8") as f:
+        f.writelines("%s\t%s\t%s\n" % (key, day, line) for key, (day, line) in kept.items() if day >= oldest)
+    os.replace(store + ".part", store)
+    return {"matched": done, "the ministry's kept": len(picked) - done, "failed": failed, "lines in the store": len(kept)}
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "pick":
+        print("bus lines:", pick(*sys.argv[2:5], *map(int, sys.argv[5:])), flush=True)
+    else:
+        print("bus lines:", keep(*sys.argv[2:]), flush=True)

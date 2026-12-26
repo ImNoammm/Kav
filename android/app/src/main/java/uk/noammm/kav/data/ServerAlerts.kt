@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import uk.noammm.kav.data.RideAlerts.Alert
 import uk.noammm.kav.data.RideAlerts.Detour
@@ -86,9 +87,9 @@ object ServerAlerts {
         }
     }
 
-    // {"at", "lang", "lines": [{"name", "category", "label", "ids"}], "notices": {id: {"category", "label", "title",
-    // "body", "html", "from", "to", "url", "detour": {"skipped", "added"}}}} (server/API.md). A way listed twice keeps
-    // the worse status and every alert behind it.
+    // {"at", "lang", "lines": [{"name", "category", "label", "ids", "skips": {id: [code]}}], "notices": {id: {"category",
+    // "label", "title", "body", "html", "from", "to", "periods": [[from, to]], "url", "detour": {"skipped", "added"}}}}
+    // (server/API.md). A way listed twice keeps the worse status and every alert behind it.
     internal fun parse(o: JSONObject, source: Source = Source.KAV): Pair<Map<String, Alert>, Map<String, Notice>> {
         val lines = HashMap<String, Alert>()
         val list = o.optJSONArray("lines")
@@ -99,11 +100,12 @@ object ServerAlerts {
             val category = a.optInt("category")
             val label = a.optString("label")
             val ids = a.optJSONArray("ids")?.let { l -> (0 until l.length()).map { l.optString(it) } }.orEmpty().filter { it.isNotBlank() }
+            val skips = a.optJSONObject("skips")?.let { s -> s.keys().asSequence().associateWith { codes(s.optJSONArray(it)) } }.orEmpty()
             val had = lines[k]
             lines[k] = when {
-                had == null -> Alert(category, label, ids, source)
-                category > had.category -> Alert(category, label, (ids + had.ids).distinct(), source)
-                else -> Alert(had.category, had.label, (had.ids + ids).distinct(), source)
+                had == null -> Alert(category, label, ids, source, skips)
+                category > had.category -> Alert(category, label, (ids + had.ids).distinct(), source, had.skips + skips)
+                else -> Alert(had.category, had.label, (had.ids + ids).distinct(), source, had.skips + skips)
             }
         }
         val notices = HashMap<String, Notice>()
@@ -111,13 +113,15 @@ object ServerAlerts {
         if (n != null) for (id in n.keys()) {
             val a = n.optJSONObject(id) ?: continue
             val d = a.optJSONObject("detour")
-            fun codes(name: String) = d?.optJSONArray(name)?.let { l -> (0 until l.length()).map { l.optInt(it) }.filter { it > 0 } }.orEmpty()
-            val detour = Detour(codes("skipped"), codes("added")).takeIf { it.skipped.isNotEmpty() || it.added.isNotEmpty() }
+            val detour = Detour(codes(d?.optJSONArray("skipped")), codes(d?.optJSONArray("added"))).takeIf { it.skipped.isNotEmpty() || it.added.isNotEmpty() }
             notices[id] = Notice(
                 id, a.optInt("category"), a.optString("label"), a.optString("title"), a.optString("body"), a.optBoolean("html"),
                 a.optLong("from"), a.optLong("to"), a.optString("url"), detour,
+                a.optJSONArray("periods")?.let { l -> (0 until l.length()).mapNotNull(l::optJSONArray).map { it.optLong(0)..it.optLong(1) } }.orEmpty(),
             )
         }
         return lines to notices
     }
+
+    private fun codes(l: JSONArray?) = l?.let { (0 until l.length()).map(l::optInt).filter { it > 0 } }.orEmpty()
 }

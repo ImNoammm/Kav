@@ -1150,8 +1150,8 @@ private fun Description(text: String, modifier: Modifier = Modifier) {
     var cut by remember(text) { mutableStateOf(false) }
     val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "description")
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile))
-            .then(if (cut || open) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button,
+        modifier.fillMaxWidth().tapRoom(RoundedCornerShape(K.rTile),
+            if (cut || open) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button,
                 onClickLabel = if (open) T("Show less", "הצגת פחות") else T("Show more", "הצגת עוד")) { open = !open } else Modifier)
             .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)),
         horizontalAlignment = Alignment.CenterHorizontally,

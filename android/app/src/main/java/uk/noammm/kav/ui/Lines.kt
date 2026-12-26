@@ -222,6 +222,7 @@ private fun LineList(model: KavModel, net: Net, list: LineListState) {
         else withContext(Dispatchers.Default) { leadSections(ctx, net, here, endpoints) }
         if (here != null || !uk.noammm.kav.hasLocationPermission(ctx)) list.leadReady = true
     }
+    FreshAlerts()
     val soon = rememberSoonNear(net, if (q.isBlank()) lead.filter { it.first == Lead.SAVED || it.first == Lead.NEARBY }.flatMap { it.second } else emptyList(), model.here)
     var waited by remember(net) { mutableStateOf(false) }
     LaunchedEffect(net) { delay(NEARBY_WAIT_MS); waited = true }
@@ -334,20 +335,21 @@ private fun LineRowCard(
         // In large text it goes under the ends, which have too little room beside it.
         val under = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
         if (soon != null) shown[0] = soon
+        val skipped by remember(net, soon) { derivedStateOf { shown[0]?.skips(net, midnightSec()) == true } }
         Column(Modifier.weight(1f)) {
             LineSpan(net, row, twins)
             androidx.compose.animation.AnimatedVisibility(soon != null && row.both && row.a != row.b) {
                 shown[0]?.let { LiveText(T("to ${it.to}", "אל ${it.to}"), style = K.type.subhead, color = K.textSecondary) }
             }
             androidx.compose.animation.AnimatedVisibility(soon != null && under) {
-                shown[0]?.let { BoardTime(it, it.time, K.type.bodyStrong.tabular, 12.dp, Modifier.padding(top = K.gap1)) }
+                shown[0]?.let { BoardTime(it, it.time, K.type.bodyStrong.tabular, 12.dp, Modifier.padding(top = K.gap1), skipped = skipped) }
             }
         }
         androidx.compose.animation.AnimatedVisibility(
             soon != null && !under,
             enter = androidx.compose.animation.fadeIn(tween(200)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
             exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
-        ) { shown[0]?.let { BoardTime(it, it.time, K.type.bodyStrong.tabular, 12.dp) } }
+        ) { shown[0]?.let { BoardTime(it, it.time, K.type.bodyStrong.tabular, 12.dp, skipped = skipped) } }
         RowChevron()
     }
 }
@@ -658,15 +660,13 @@ private fun nearestMatches(net: Net, q: String, types: IntArray, here: Pair<Doub
     if (wanted.isEmpty()) return emptyList()
     val near = HashMap<Int, Double>()
     // One trip a route is enough to place it: its ways and variants share their stops near the rider.
-    for (t in net.tripRoute.indices) {
-        val r = net.tripRoute[t]
-        if (r !in wanted || r in near) continue
+    for (t in wanted.mapNotNull { net.tripsOf(it).firstOrNull() }.sorted()) {
         var best = Double.MAX_VALUE
         for (i in net.tripStart[t] until net.tripStart[t + 1]) {
             val st = net.stStop[i]
             best = minOf(best, metres(here.first, here.second, net.lat[st], net.lon[st]))
         }
-        near[r] = best
+        near[net.tripRoute[t]] = best
     }
     return near.entries.sortedBy { it.value }.map { it.key }
 }
@@ -736,7 +736,7 @@ private fun rememberSoonNear(net: Net, rows: List<LineRow>, here: Pair<Double, D
         }
         soon = withContext(Dispatchers.Default) {
             val now = System.currentTimeMillis() / 1000
-            val said = if (board == null) emptyMap() else stops.associateWith { liveAtStop(net, it, board, now) }
+            val said = if (board == null) emptyMap() else stops.associateWith { StopsSaid.heard(net, it, board, now).live }
             soonNear(net, rows, stops, t0) { said[it].orEmpty() }
                 .mapValues { (_, at) -> boardLine(net, at.first, at.second, TrainsToday(), t0, t0) }.filterValues { !it.tomorrow }
         }
@@ -790,7 +790,7 @@ internal fun operatorLabel(name: String): String = when (name) {
     "כרמלית" -> T("Carmelit", "כרמלית")
     "כבל אקספרס" -> T("Rakavlit (Cable Express)", "רכבלית (כבל אקספרס)")
     "דן נתיבים בעמ" -> T("Dan Nativim", "דן נתיבים")
-    else -> name
+    else -> Operators.english(name)?.let { T(it, name) } ?: name
 }
 
 // A line row's ends as pieces that wrap only between them: the start, then the arrow with the end, so a name that doesn't
@@ -810,7 +810,7 @@ private fun LineSpan(net: Net, row: LineRow, twins: Map<String, Boolean>, modifi
     val line = twinLine(net, row.route)
     // An end that would read the same as another row's of the line: with its town, or as its whole name (twinEnds).
     fun end(s: Int): String = when (twins[twinKey(net, line, s)]) {
-        true -> net.cityName(s).takeIf { it.isNotBlank() }?.let { "${shownEnd(net, s)} · $it" } ?: net.stopName(s)
+        true -> net.cityName(s).takeIf { it.isNotBlank() && it != shownEnd(net, s) }?.let { "${shownEnd(net, s)} · $it" } ?: net.stopName(s)
         false -> net.stopName(s)
         null -> shownEnd(net, s)
     }
@@ -885,6 +885,10 @@ private fun LineAtStop(
         if (last) emptyList()
         else lineNext(net, stop, routes, shownAt, live, java.util.Calendar.getInstance(ISRAEL).get(java.util.Calendar.DAY_OF_WEEK) - 1)
     }
+    // Which of them pass the stop by, as its board says.
+    val skips by remember(net, next, stop) { derivedStateOf {
+        next.map { n -> skipsStop(net, if (n.st >= 0) net.tripRoute[net.tripOf(n.st)] else routes.first(), stop, midnightSec() + n.at) }
+    } }
     Column(
         Modifier.fillMaxWidth().padding(start = K.gap3 + 18.dp + K.gap3, end = K.gap3, bottom = K.gap3),
         verticalArrangement = Arrangement.spacedBy(K.gap2),
@@ -894,8 +898,9 @@ private fun LineAtStop(
             next.isEmpty() && noBoarding -> {}
             next.isEmpty() && train -> LiveText(T("No more trains on this line today.", "אין עוד רכבות בקו הזה היום."), style = K.type.body.tabular)
             next.isEmpty() -> LiveText(T("No more buses on this line today.", "אין עוד יציאות בקו הזה היום."), style = K.type.body.tabular)
-            else -> NextTimes(next, shownAt, now, rememberUsual(late, now))
+            else -> NextTimes(next, skips, shownAt, now, rememberUsual(late, now))
         }
+        NotHere(skips.firstOrNull() == true)
         androidx.compose.animation.AnimatedVisibility(
             all,
             enter = androidx.compose.animation.expandVertically(spring(dampingRatio = 1f, stiffness = 500f), expandFrom = Alignment.Top) +
@@ -936,7 +941,7 @@ private fun LineAtStop(
         // The next departure, or the one of these that is followed already.
         val follow = System.currentTimeMillis().let { ms ->
             val midnight = ms / 1000 - secOfDay(ms)
-            toFollow(net, next.map { it.bus(midnight) }, model.activeJourney, midnight + now)
+            toFollow(net, next.map { it.bus(midnight) }, model.activeJourney, midnight + now) { skipsStop(net, net.tripRoute[net.tripOf(it.st)], stop, it.due) }
         }
         val lastFollow = remember { arrayOf(follow) }
         if (follow != null) lastFollow[0] = follow
@@ -1032,7 +1037,7 @@ internal fun usualTagAt(next: List<LineNext>): Int =
 // "Next:" and a line's next times at a stop, each with its mark as the stop's board has it: the live mark coloured as
 // sure as the time is, else the signal struck through, the time grey.
 @Composable
-private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int? = null) {
+private fun NextTimes(next: List<LineNext>, skips: List<Boolean>, shownAt: Int, clock: Int, usual: Int? = null) {
     // In Hebrew in the header's words: a sign beside a number reads the wrong way round from right to left. Unbroken
     // spaces, so it wraps whole rather than inside its brackets.
     val usualTag = usual?.let { u ->
@@ -1046,7 +1051,7 @@ private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int
             next.forEachIndexed { i, n ->
                 if (i > 0) append(" · ")
                 appendInlineContent("mark$i", "·")
-                withStyle(androidx.compose.ui.text.SpanStyle(color = n.live?.let(::depColour) ?: K.scheduled)) {
+                withStyle(androidx.compose.ui.text.SpanStyle(color = n.live?.takeIf { !skips[i] }?.let(::depColour) ?: K.scheduled)) {
                     append(countdown(n.at, shownAt, clock) ?: hhmm(n.at))
                     if (i == tagAt && usualTag != null) append(usualTag)
                 }
@@ -1058,7 +1063,7 @@ private fun NextTimes(next: List<LineNext>, shownAt: Int, clock: Int, usual: Int
             ) {
                 val size = with(LocalDensity.current) { 12.sp.toDp() }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                    DepMarkGlyph(next[i].live, size)
+                    DepMarkGlyph(next[i].live.takeIf { !skips[i] }, size)
                 }
             }
         },
@@ -1430,8 +1435,8 @@ private fun nextStart(net: Net, routes: Set<Int>): Pair<Int, List<Long>>? {
     val today = java.util.Calendar.getInstance(ISRAEL).get(java.util.Calendar.DAY_OF_WEEK) - 1
     val now = nowSec()
     val found = ArrayList<Pair<Long, Int>>()
-    for (t in net.tripRoute.indices) {
-        if (net.tripRoute[t] !in routes || net.tripStart[t + 1] <= net.tripStart[t]) continue
+    for (t in net.tripsOf(routes)) {
+        if (net.tripStart[t + 1] <= net.tripStart[t]) continue
         val dep = net.stDep[net.tripStart[t]].toLong()
         for (k in -1..7) {
             if (!net.runsOn(t, ((today + k) % 7 + 7) % 7)) continue
@@ -1502,13 +1507,11 @@ private fun LinePage(
         if (net.rType[route] == 2 && net.rShort[route].isBlank()) net.trainLine(route)
         else wayVariants ?: setOf(route)
     }
-    // Found on the page's first frame, one pass over the week's trips, so its stops are there as it opens.
+    // Found on the page's first frame, so its stops are there as it opens.
     val weekStops = remember(route, wayVariants) {
         val t = if (routes.size == 1) net.representativeTrip(route) else {
-            val ids = routes.toIntArray()
             var best = -1; var bestLen = -1
-            for (i in net.tripRoute.indices) {
-                if (net.tripRoute[i] !in ids) continue
+            for (i in net.tripsOf(routes)) {
                 val len = net.tripStart[i + 1] - net.tripStart[i]
                 if (len > bestLen) { bestLen = len; best = i }
             }
@@ -1700,15 +1703,6 @@ private fun LinePage(
     // Detours and other changes on the line, from the list the phone keeps for its trips.
     FreshAlerts()
     val alert by remember(net, routes) { derivedStateOf { routesAlert(net, routes) } }
-    // What names the line and its next departures scrolls away first, then the stops, which have the whole sheet once
-    // they are all that's left.
-    val headerFirst = remember(sheet) {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource) =
-                if (available.y < 0 && sheet.scroll.canScrollForward) androidx.compose.ui.geometry.Offset(0f, -sheet.scroll.dispatchRawDelta(-available.y))
-                else androidx.compose.ui.geometry.Offset.Zero
-        }
-    }
     // The page's own scroll goes with what was tapped on the map: to the stops, or to the bus's card at its top, with
     // the sheet up enough to show it.
     fun scrollPage(to: () -> Int) {
@@ -1771,7 +1765,7 @@ private fun LinePage(
                     Box(Modifier.clearAndSetSemantics { contentDescription = lineDescription(rt, number); heading() }) {
                         LineIdentity(rt, number, busOperator(rt, -1) { Operators.of(net, route) })
                     }
-                    fun weekName(stop: Int): String = net.stopName(stop) + net.cityName(stop).takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                    fun weekName(stop: Int): String = net.stopName(stop).let { name -> net.cityName(stop).takeIf { it.isNotBlank() && it != name }?.let { "$name · $it" } ?: name }
                     val order = weekPick.coerceAtLeast(0)
                     val ends = if (weekStops.isNotEmpty()) PageEnds(listKey, order, weekName(weekStops.last()), weekName(weekStops.first()))
                         else PageEnds(listKey, order, null, null)
@@ -1845,7 +1839,7 @@ private fun LinePage(
         // Another way's stops go as its road starts to change, and its own come once the road and the map have
         // moved (WAY_SWITCH_MS), with the map's circles.
         AnimatedContent(
-            PageList(listKey, rows, keys, busRail), Modifier.fillMaxWidth().height(room).nestedScroll(headerFirst),
+            PageList(listKey, rows, keys, busRail), Modifier.fillMaxWidth().height(room).nestedScroll(sheet.leadFirst),
             transitionSpec = { fadeIn(tween(220, delayMillis = WAY_SWITCH_MS)) togetherWith fadeOut(tween(120)) },
             contentKey = { it.key }, label = "way",
         ) { l ->

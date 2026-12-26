@@ -187,7 +187,8 @@ internal object RavPass {
 
     fun paying(ctx: Context, s: Section, ride: PayFor?) {
         if (EntranceAsk.asks(ctx, s, ride)) return
-        PayHandOff.pending = ride
+        // A train has no line to name on the button back to Kav: its "number" is its route's long name.
+        PayHandOff.pending = if (s == Section.TRAIN) ride?.copy(line = null) else ride
         go(ctx, s)
     }
 
@@ -197,7 +198,11 @@ internal object RavPass {
         // Rav-Pass gone from the phone since paying was set up: the popup that gets it again.
         if (opened == null) PaySetup.show()
         // Opened by its pay link, it has the button back to Kav over it; opened as from its launcher icon, it's on its own.
-        else if (opened == link(s)) { PayOverlay.arm(ctx); Prefs.setPayTappedAt(ctx, System.currentTimeMillis()) }
+        else if (opened == link(s)) {
+            PayOverlay.arm(ctx); Prefs.setPayTappedAt(ctx, System.currentTimeMillis())
+            // The ticket it comes back with has its line's plate and stops from its first frame.
+            TicketRides.warm()
+        }
     }
 
     // Rav-Pass's own places from Settings, by the app_actions links its router knows (read from Rav-Pass 10.2.30): its
@@ -373,12 +378,12 @@ internal fun RidePay(section: RavPass.Section, carmelit: Boolean, board: String?
     if (button && part == null) return
     val ctx = LocalContext.current
     if (!first) Spacer(Modifier.height(K.gap3))
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(controlFill)) {
         if (RideTicketRow(section, line, depMs, exit, plate, stop)) return@Column
         // The pay row itself, which extensions may add to or replace (ride.pay), told the trip, the leg and its index.
         if (button) KavPart(part) {}
-        else if (about != null) KavPart(part ?: rememberPart("ride.pay", of, about)) { PayRow(ctx, section, carmelit, board, line, off, ride) }
-        else PayRow(ctx, section, carmelit, board, line, off, ride)
+        else if (about != null) KavPart(part ?: rememberPart("ride.pay", of, about)) { PayRow(ctx, section, carmelit, board, line, off, ride, depMs) }
+        else PayRow(ctx, section, carmelit, board, line, off, ride, depMs)
     }
     if (first) Spacer(Modifier.height(K.gap3))
 }
@@ -407,7 +412,7 @@ internal fun RidePayButton(ride: Transit.Leg, r: Transit.Resolved) {
     val ctx = LocalContext.current
     val section = RavPass.section(ride, r)
     val about = remember(ride) { RavPass.ride(ride, r).toString() }
-    KavIconButton(Icons.Rounded.QrCodeScanner, payTitle(section, false) + ". " + payHow(section, null), {
+    KavIconButton(Icons.Rounded.QrCodeScanner, payTitle(section, false) + ". " + payHow(section, null, freeUntil(section, ride.dep * 1000)), {
         RavPass.open(ctx, section, PayFor(r.line(ride.lineId)?.number, r.stopName(ride.toStop), about))
     }, size = 36.dp)
 }
@@ -419,12 +424,22 @@ private fun payTitle(section: RavPass.Section, carmelit: Boolean) = when {
     else -> T("Pay for this ride", "תשלום על הנסיעה")
 }
 
-private fun payHow(section: RavPass.Section, board: String?) =
-    if (paidOnBoard(section)) T("Scan the QR code on the bus", "סורקים את קוד הQR באוטובוס")
-    else board ?: T("At the station", "בתחנה")
+// One line: that the ride may be free is worth more than how it's paid, which the row's title and mark say.
+private fun payHow(section: RavPass.Section, board: String?, free: String?) = when {
+    free != null -> T("Free transfers until $free", "מעברים בחינם עד $free")
+    paidOnBoard(section) -> T("Scan the QR code on the bus", "סורקים את קוד הQR באוטובוס")
+    else -> board ?: T("At the station", "בתחנה")
+}
+
+// A bus or light rail ride boarded while an earlier ticket's free transfers last: it's still scanned, and may cost nothing.
+@Composable
+private fun freeUntil(section: RavPass.Section, depMs: Long): String? =
+    if (section != RavPass.Section.BUS && section != RavPass.Section.LIGHT_RAIL) null
+    else uk.noammm.kav.data.TicketTimes.freeAt(liveTickets(), depMs)?.let(uk.noammm.kav.data.TicketTimes::clock)
 
 @Composable
-private fun PayRow(ctx: Context, section: RavPass.Section, carmelit: Boolean, board: String?, line: String?, off: String?, ride: String?) {
+private fun PayRow(ctx: Context, section: RavPass.Section, carmelit: Boolean, board: String?, line: String?, off: String?, ride: String?, depMs: Long) {
+    val free = freeUntil(section, depMs)
     Row(
         Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClickLabel = T("Open the ${PayApp.current.label()} app", "מעבר לאפליקציית ${PayApp.current.he}")) { RavPass.open(ctx, section, PayFor(line, off, ride)) }
@@ -436,7 +451,7 @@ private fun PayRow(ctx: Context, section: RavPass.Section, carmelit: Boolean, bo
         Canvas(Modifier.size(20.dp)) { drawQr() }
         Column(Modifier.weight(1f)) {
             Text(payTitle(section, carmelit), style = K.type.bodyStrong)
-            Text(payHow(section, board), style = K.type.subhead)
+            Text(payHow(section, board, free), style = K.type.subhead)
         }
     }
 }
@@ -467,7 +482,7 @@ internal object PayMode {
         Need.READER.takeIf { TicketView.supported(sdk) && !reader },
     )
 
-    fun missing(ctx: Context) = missing(android.os.Build.VERSION.SDK_INT, KavPay.ready(ctx), TicketView.enabled(ctx), RavPass.installed(ctx))
+    fun missing(ctx: Context) = missing(android.os.Build.VERSION.SDK_INT, KavPay.ready(ctx) || KavPay.updatesItself(ctx), TicketView.enabled(ctx), RavPass.installed(ctx))
 
     // On: turned on, with nothing missing, or an extension that takes over paying (the action "pay"), which needs none
     // of it. What everything about paying checks, in Kav and outside it (PayEntry).
@@ -504,6 +519,12 @@ internal object PayMode {
         // Paying was on before its reader and button moved into Kav payments: once, the popup at that app's install;
         // never over setup.
         if (Need.KAVPAY in lost && Prefs.onboarded(ctx) && !Prefs.kavPayMoveSaid(ctx)) { Prefs.setKavPayMoveSaid(ctx); PaySetup.show(movedHere = true) }
+        // Kav payments older than this Kav's: updated by itself, else the popup at its install step, once for each version.
+        if (chosen) KavPay.update(ctx)
+        val pinned = KavPay.pinned(ctx)?.versionCode?.toInt() ?: 0
+        if (Need.KAVPAY in lost && KavPay.outdated(ctx) && Prefs.kavPayUpdateSaid(ctx) < pinned && !PaySetup.open) {
+            Prefs.setKavPayUpdateSaid(ctx, pinned); PaySetup.show()
+        }
         // Play Protect's scanning still paused or off for Kav payments (Kav ended by Android while the rider was away).
         PaySetup.remindIfDue(ctx)
     }

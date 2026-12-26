@@ -482,11 +482,12 @@ Each job has one component. Use it; don't build a second.
 | A note that must be seen | `NoteCard` |
 | A text field | `KavField` |
 | A sheet, a popup, a question | `BottomSheet`, `Popup`, `AskPopup` |
-| A page about something on the map (a trip, a line, Live) | `MapPage`: the map fills the screen, its buttons float, the facts are on a sheet that is pulled up |
+| A page about something on the map (a trip, a line, a stop, Live) | `MapPage`: the map fills the screen, its buttons float, the facts are on a sheet that is pulled up |
 | A line's number | `LineBadge` / `LinePlateBadge` |
 | A stop's or a place's picture | `StopGlyphOrPhoto`, `PlaceGlyphOrPhoto` |
 | Loading | `LoadingPulse`, `LoadingBlock`, `LoadingScreen`, `LoadingArrow`, `Spinner` (inside a small control); a download: `DownloadIcon`, `KavButton(download = ...)` |
 | A live time | `LiveText` |
+| What a route is best at | the small ovals (`RouteTags`), nothing else in them but the last rides of the day; what is only true of it (wheelchair access, emissions) is one quiet line under its departures (`RouteFacts`) |
 
 **Same thing, same look.** A departure, a line, a stop, a time, a search field or a result is drawn by the same code
 wherever it shows, so it can't differ between the card and the page, between Stops and Lines, between one planner and

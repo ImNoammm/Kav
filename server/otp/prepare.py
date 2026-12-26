@@ -7,7 +7,8 @@ they become buses here; the stations become stops, and those trips' times are pu
 untangle). Trains and light rail take bikes. The Carmelit gets its real ride time (see
 CARMELIT), a train passing Tel Aviv Savidor Center its stop there (see DWELL_AT), and the next days' trains Israel
 Railways' own timetable runs otherwise go its way (see RAILWAY_URL). Tel Aviv and Ramat Gan publish their own
-weekend timetables (NAIM_URL and SABABUS_URL). Everything else streams through untouched.
+weekend timetables (NAIM_URL and SABABUS_URL). The buses' lines matched to the map's roads go in for the ministry's
+(bus_shapes.py). Everything else streams through untouched.
 
 A walk into a train or light rail station goes through its entrances and then spends a fixed time inside
 (stations.tsv). That goes in as GTFS pathways, so trips here start and end at a station that way.
@@ -31,6 +32,8 @@ import time
 import urllib.request
 import zipfile
 from zoneinfo import ZoneInfo
+
+import bus_shapes
 
 GTFS_URL = os.environ.get("GTFS_URL", "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip")
 OSM_URL = os.environ.get("OSM_URL", "https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf")
@@ -937,9 +940,10 @@ def rail_plan(src, stops, routes, trips, railway):
     return out, moved
 
 
-def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None):
+def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None, lines=None):
     """extra: the weekend lines' GTFS (fetch_naim), merged in unless raw has them already. railway: Israel Railways'
-    trains (railway_runs), which put right the ministry's where they differ (rail_plan)."""
+    trains (railway_runs), which put right the ministry's where they differ (rail_plan). lines: the bus lines matched to
+    the roads (bus_shapes.py's store), which go in for the ministry's; bus-shapes.json beside out says which."""
     entrances = read_stations() if entrances is None else entrances
     with zipfile.ZipFile(raw) as src, zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as dst:
         stops = rows(src, "stops.txt")
@@ -1051,6 +1055,7 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None):
         if made:
             dst.writestr("transfers.txt", text([["from_stop_id", "to_stop_id", "transfer_type", "min_transfer_time"]] +
                                                [[x, x, "2", str(TRAIN_CHANGE)] for x in sorted(stops_of_trips(src, rail_trips))]))
+        on_roads = {"roads": [], "routes": {}}
         done = {"stops.txt", "agency.txt", "routes.txt", "trips.txt", "translations.txt", "pathways.txt"}
         unlisted = 0
         for info in src.infolist():
@@ -1060,6 +1065,8 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None):
                 tail = Tail(g)
                 if info.filename == "stop_times.txt":
                     unlisted = retime(f, tail, times, {trip for trip, _ in tangled}, {r[t_id] for r in trips[1:]})
+                elif info.filename == "shapes.txt" and lines:
+                    on_roads = bus_shapes.put(f, tail, lines, trips, routes)
                 else:
                     shutil.copyfileobj(f, tail, 1 << 20)
                 if weekend.get(info.filename):
@@ -1076,14 +1083,15 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None):
                 dst.writestr(name, text([header] + in_order(header, table)))
     # Each route runs one way, which the live updates name the trip by (server/live.py's LiveFeed).
     directions = {r[route]: r[way] for r in trips[1:]}
-    with open(os.path.join(os.path.dirname(out), "directions.json.part"), "w") as f:
-        json.dump(directions, f)
-    os.replace(os.path.join(os.path.dirname(out), "directions.json.part"), os.path.join(os.path.dirname(out), "directions.json"))
+    for name, found in (("directions.json", directions), ("bus-shapes.json", on_roads)):
+        with open(os.path.join(os.path.dirname(out), name + ".part"), "w") as f:
+            json.dump(found, f)
+        os.replace(os.path.join(os.path.dirname(out), name + ".part"), os.path.join(os.path.dirname(out), name))
     os.replace(out + ".part", out)
     copies = sum(1 for r in fixed["trips.txt"] if r["trip_id"].split("~rail")[0] in moved)
     return {"stations turned into stops": len(used), "station entrances": sum(1 for r in added if r[kind] == "2"),
             "trips put in order": len({trip for trip, _ in tangled}), "trips listed twice": repeated,
-            "trips timed but not listed": unlisted,
+            "trips timed but not listed": unlisted, "bus routes on the map's roads": len(on_roads["routes"]),
             "Israel Railways' days": sorted(d.isoformat() for d in railway or {}),
             "train runs put right": copies, "trains added": len(fixed["trips.txt"]) - copies}
 
@@ -1202,7 +1210,7 @@ def main(where):
     railway = railway_runs([today + datetime.timedelta(days=k) for k in range(RAILWAY_DAYS)])
     sababus = fetch_sababus(official)
     print("cleaned:", clean(raw, os.path.join(where, "israel-gtfs.zip"), extra=fetch_naim(official),
-                            railway=railway, sababus=sababus), flush=True)
+                            railway=railway, sababus=sababus, lines=os.path.join(official, "bus-lines.tsv")), flush=True)
     print("trip patterns:", write_patterns(raw, where), flush=True)
     os.replace(raw, os.path.join(official, "mot-gtfs.zip"))
     osm = os.path.join(where, "israel.osm.pbf")

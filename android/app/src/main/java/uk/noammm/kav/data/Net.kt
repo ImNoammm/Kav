@@ -127,11 +127,7 @@ class Net private constructor() {
         val places = HashMap<Int, MutableList<Int>>()
         stops.forEachIndexed { i, s -> places.getOrPut(s) { ArrayList(1) }.add(i) }
         val called = BooleanArray(stops.size); val on = BooleanArray(stops.size); val off = BooleanArray(stops.size)
-        // The line's routes as a flag each: this runs as a line's page opens, over every trip of the week.
-        val mine = BooleanArray(rShort.size)
-        for (r in routes) if (r in mine.indices) mine[r] = true
-        for (t in tripRoute.indices) {
-            if (!mine.getOrElse(tripRoute[t]) { false }) continue
+        for (t in tripsOf(routes)) {
             for (k in tripStart[t] until tripStart[t + 1]) for (i in places[stStop[k]] ?: continue) {
                 called[i] = true
                 if (takesOn(k)) on[i] = true
@@ -140,6 +136,30 @@ class Net private constructor() {
         }
         for (i in out.indices) if (called[i]) out[i] = (if (on[i]) 0 else NO_BOARDING) or (if (off[i]) 0 else NO_ALIGHTING)
         return out
+    }
+
+    // The trips of a line's routes, in the timetable's order, without going through the week's every trip.
+    fun tripsOf(route: Int): IntArray =
+        if (route !in 0 until nRoutes) IntArray(0) else byRoute.copyOfRange(routeStart[route], routeStart[route + 1])
+    fun tripsOf(routes: Collection<Int>): IntArray {
+        routes.singleOrNull()?.let { return tripsOf(it) }
+        val each = routes.map { tripsOf(it) }
+        val out = IntArray(each.sumOf { it.size })
+        var at = 0
+        for (trips in each) { trips.copyInto(out, at); at += trips.size }
+        return out.apply { sort() }
+    }
+
+    // byRoute[routeStart[r] until routeStart[r + 1]] are a route's trips.
+    private val routeStart: IntArray by lazy {
+        IntArray(nRoutes + 1).also { n ->
+            for (r in tripRoute) n[r + 1]++
+            for (r in 0 until nRoutes) n[r + 1] += n[r]
+        }
+    }
+    private val byRoute: IntArray by lazy {
+        val fill = routeStart.copyOf()
+        IntArray(tripRoute.size).also { for (t in tripRoute.indices) it[fill[tripRoute[t]]++] = t }
     }
 
     // Each stop's routes that have a trip taking no one on there.

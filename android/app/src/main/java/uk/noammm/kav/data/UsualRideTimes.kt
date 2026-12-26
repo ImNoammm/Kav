@@ -119,15 +119,14 @@ internal object UsualRideTimes {
         found.kind == Kind.LATE && found.minutes >= told.minutes + LATE_MORE
     private const val LATE_MORE = 15
 
-    // What a notice does to a ride from one stop to another (their codes) at that time. Nothing for one that says hours: Kav
-    // knows only its first and last day, and works at night leave the morning's bus as it is.
-    fun out(n: RideAlerts.Notice, from: Int, to: Int, at: Long): Out? {
-        if (at < n.activeFrom || n.activeTo in 1..at || HOURS.containsMatchIn(n.title + "\n" + n.body)) return null
-        val skipped = n.detour?.skipped.orEmpty()
+    // What a notice does to a ride from one stop to another (their codes) at that time. skipped: the stops the ride's way
+    // surely passes by under it. No service in one that says hours isn't sure: works at night leave the morning's bus as it is.
+    fun out(n: RideAlerts.Notice, skipped: List<Int>, from: Int, to: Int, at: Long): Out? {
         return when {
+            !n.on(at) -> null
             from in skipped -> Out(Kind.SKIPS_START, n.id)
             to in skipped -> Out(Kind.SKIPS_END, n.id)
-            n.detour == null && n.label in NO_SERVICE -> Out(Kind.NO_SERVICE, n.id)
+            n.detour == null && n.label in NO_SERVICE && !HOURS.containsMatchIn(n.title + "\n" + n.body) -> Out(Kind.NO_SERVICE, n.id)
             else -> null
         }
     }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -23,9 +22,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -75,13 +77,16 @@ private fun StopsHeader() = KavPart("stops.header", Unit, { org.json.JSONObject(
 @Composable
 private fun StationsBody(model: KavModel, net: Net) {
     val follow = rememberBackFollow()
-    PageBack(follow, model.stationStop >= 0, { model.under(uk.noammm.kav.Tab.Stations) }) { model.backFromStation() }
+    // Back from a stop to the stop it was opened from moves as any page going back does.
+    val back = remember { booleanArrayOf(false) }
+    LaunchedEffect(model.stationStop) { back[0] = false }
+    PageBack(follow, model.stationStop >= 0, { model.under(uk.noammm.kav.Tab.Stations) }) { back[0] = true; model.backFromStation() }
     TabPage(model, uk.noammm.kav.Tab.Stations, model.stationStop >= 0)
     val list = remember(net) { stationListFor(net) }
     FollowedContent(
         targetState = model.stationStop, follow,
-        modifier = Modifier.fillMaxSize(),
-        transitionSpec = { if (targetState >= 0) forward() else backward() },
+        modifier = Modifier.behindStatusBar().fillMaxSize(),
+        transitionSpec = { if (targetState >= 0 && !back[0]) forward() else backward() },
         label = "station",
     ) { stop ->
         // An extension's stop is a handle (RefTable): its own provider's board, never the timetable's.
@@ -89,7 +94,7 @@ private fun StationsBody(model: KavModel, net: Net) {
             if (RefTable.isHandle(stop)) ExtStopBoard(model, net, stop) { model.backFromStation() }
             else DepartureBoard(model, net, stop) { model.backFromStation() }
         }
-        else StationList(model, net, list)
+        else Box(Modifier.padding(top = statusBarHeight())) { StationList(model, net, list) }
     }
 }
 
@@ -139,6 +144,8 @@ suspend fun warmStops(net: Net, here: Pair<Double, Double>?) {
 @Composable
 private fun StationList(model: KavModel, net: Net, list: StationListState) {
     val listState = list.scroll
+    // For the saved stops' lines a detour takes past them.
+    FreshAlerts()
     TopOnTap(model, uk.noammm.kav.Tab.Stations) { listState.animateScrollToItem(0) }
     val ctx = LocalContext.current
     var q by model::stopQuery
@@ -396,6 +403,8 @@ private fun StopNameEditor(stopName: String, given: String?, onSave: (String) ->
 private fun ownDetail(net: Net, stop: Int, given: String?, town: Boolean = true, way: String? = null): String =
     listOfNotNull(given?.let { net.stopName(stop) }, way?.let(::toward), stopDetail(net, stop, town)).filter { it.isNotBlank() }.joinToString(" · ")
 
+// A stop's page: the stop, the stops around it and its buses on the map, and on the sheet its name, what can be done with
+// it and its board.
 @Composable
 private fun DepartureBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Unit) {
     var t0 by remember(stop) { mutableIntStateOf(nowSec()) }
@@ -420,163 +429,262 @@ private fun DepartureBoard(model: KavModel, net: Net, stop: Int, onBack: () -> U
     // At a train station, what the live source says of the timetable's trains today: where some end early. The
     // ministry's answers can leave out a train that runs, so Kav's own server never says one doesn't.
     val trains = kept.trains
-    val ctx = LocalContext.current
-    val code = net.code.getOrElse(stop) { 0 }
     val groups = remember(stop, shownAt, live, trains) { stopLines(net, stop, shownAt, live, trains) }
 
     var alerting by remember(stop) { mutableStateOf(false) }
-    val alertable = remember(stop) { alertable(net, stop) }
     // The lines' own alerts, which mark their rows.
     FreshAlerts()
     // What the stop's parts are told (ExtParts.kt): which stop this is.
     val about = { stopArgs(net, stop) }
+    val clock = rememberDayClock()
+    val lines = remember(groups, T.said) { groups.map { boardGroup(net, stop, it, trains, shownAt, clock) } }
+    // The bus tapped on the map, by its key.
+    var tapped by remember(stop) { mutableStateOf<String?>(null) }
+    val boardState = androidx.compose.foundation.lazy.rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().background(K.bg)) {
-        ScreenHeader(T("Departures", "יציאות"), back = onBack)
-        KavPart("stop.header", stop, about, inset = K.gap4) {
-        Column(Modifier.padding(horizontal = K.gap4)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StopGlyphOrPhoto(net, stop, null, thumb = 56.dp, kind = stopMode(net, stop))
-                Spacer(Modifier.width(K.gap3))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(net.stopName(stop), style = K.type.headline)
-                    Text(stopDetail(net, stop), style = K.type.subhead)
+        StopPage(
+            model, net, stop, net.lat[stop] to net.lon[stop], onBack,
+            buses = remember(groups) { comingBuses(net, groups, SHOWN_TIMES) }, tapped, { tapped = it }, boardState,
+            top = {
+                StopHeader(rememberPart("stop.header", stop, about), {
+                    StopGlyphOrPhoto(net, stop, null, thumb = 56.dp, kind = stopMode(net, stop))
+                }, net.stopName(stop), ownDetail(net, stop, null, way = rememberWay(net, stop))) {
+                    StopActions(model, net, stop, about) { alerting = true }
                 }
-            }
-            Spacer(Modifier.height(K.gap3))
-            ActionStrip {
-                ActionTile(T("From here", "מכאן"), T("Plan a trip from this stop", "תכנון נסיעה מהתחנה הזו"), onClick = {
-                    planFromStop(model, stop, placeOf(net, stop), "from")
-                }) { ink, _ -> fromHereGlyph(ink) }
-                ActionDivider()
-                ActionTile(T("To here", "לכאן"), T("Plan a trip to this stop", "תכנון נסיעה לתחנה הזו"), onClick = {
-                    planFromStop(model, stop, placeOf(net, stop), "to")
-                }) { ink, _ -> toHereGlyph(ink) }
-                ActionDivider()
-                val ctx = LocalContext.current
-                val key = net.stopKey(stop)
-                val saved = key in model.savedStops
-                SaveTile(saved) { model.saveStops(ctx, if (saved) model.savedStops - key else model.savedStops + key) }
-                val alerts = model.lineAlerts.count { it.stop == key }
-                // Alerts go by line number, or at a train station by where the trains end; a stop nothing leaves has none.
-                if (alerts > 0 || alertable) {
-                    ActionDivider()
-                    ActionTile(
-                        if (alerts > 0) T("Alerts", "התראות") else T("Alert", "התראה"),
-                        if (alerts > 0) T.count(
-                            alerts, "1 line alert at this stop", "התראת קו אחת בתחנה הזו",
-                            "line alerts at this stop", "התראות קווים בתחנה הזו",
-                        ) else T("Get line alerts at this stop", "התראות על קווים בתחנה הזו"),
-                        lit = alerts > 0, badge = alerts,
-                        onClick = { if (!uk.noammm.kav.ext.Actions.take(ctx, "stop.alerts.open") { about() }) alerting = true },
-                    ) { ink, fill -> bellGlyph(ink, fill) }
+                TappedBus(net, tapped?.let { k -> lines.firstNotNullOfOrNull { g -> g.shown.firstOrNull { it.bus?.key == k } } }) {
+                    openTimetableLine(model, it.route, stop)
                 }
-            }
-        }
-        }
-        Spacer(Modifier.height(K.gap3))
-        // The board's notes fade from one to the next, and open and close in their place.
-        val note = if (groups.isEmpty()) T("Nothing more today or tomorrow.", "אין עוד יציאות היום או מחר.") else null
-        androidx.compose.animation.AnimatedContent(
-            note,
-            transitionSpec = {
-                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 60)) togetherWith
-                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)))
-                    .using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f) })
+                // The board's notes fade from one to the next, and open and close in their place.
+                BoardNote(if (groups.isEmpty()) T("Nothing more today or tomorrow.", "אין עוד יציאות היום או מחר.") else null)
             },
-            label = "boardNote",
-        ) { said ->
-            if (said != null) NoteCard(said, Modifier.padding(horizontal = K.gap4, vertical = K.gap2))
-        }
-        val clock = rememberClockSec()
-        val lines = remember(groups, T.said, clock) {
-            groups.map { g ->
-                BoardGroup(g.key, g.rows.take(SHOWN_TIMES).map { boardLine(net, stop, it, trains, shownAt, clock) }, g, g.rows.size > SHOWN_TIMES) {
-                    g.rows.drop(SHOWN_TIMES).map { boardLine(net, stop, it, trains, shownAt, clock) }
-                }
-            }
-        }
-        // The midnight the rows' times count from, for what their parts are told.
-        val base = System.currentTimeMillis() / 1000 - secOfDay(System.currentTimeMillis())
-        val columns = boardColumns(net, lines)
-        // Each line keeps its row as the live times come: one whose bus gets nearer than another's glides to its new place,
-        // one with nothing more fades out as the rest move up, and one that's new fades in.
-        val keys = lines.map { it.key }
-        val unfolded = rememberUnfolded(stop)
-        // At the top, the board stays there as lines come in above its first row, so the soonest are always in
-        // view; a list keyed by line would otherwise keep that row first and push the new ones off the top. "At the
-        // top" can't be read off the list's first index alone: the item before the rows (the extensions' slot) is empty
-        // for most riders, the list then counts the first row as its first visible item, and the board followed that
-        // row down when its live time came in half an hour later. So also: the first item in view is the one the rows
-        // began with (shownLead), with nothing of it scrolled off.
-        val boardState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val board = rememberPart("stop.board", stop, about)
-        val shownKeys = remember { arrayOfNulls<List<String>>(1) }
-        val shownLead = remember { arrayOfNulls<String>(1) }
-        SideEffect {
-            val atTop = boardState.firstVisibleItemScrollOffset == 0 && (boardState.firstVisibleItemIndex == 0 ||
-                boardState.layoutInfo.visibleItemsInfo.firstOrNull()?.key.let { it != null && it == shownLead[0] })
-            if (shownKeys[0] != keys && atTop) boardState.requestScrollToItem(0)
-            shownKeys[0] = keys
-            shownLead[0] = when {
-                lines.isEmpty() -> null
-                lines[0].next.tomorrow -> "tomorrow"
-                else -> keys[0]
-            }
-        }
-        LazyColumn(Modifier.fillMaxSize(), state = boardState, contentPadding = PaddingValues(
-            start = K.gap1, end = K.gap1, bottom = LocalBottomBarInset.current + K.gap4,
-        )) {
-            // Keep extension controls above a departure list that can run into tomorrow.
-            if (code > 0) item(key = "ext-slots") { StopSlots(model, "il.mot/gtfs/stop/$code", net.stopName(stop)) }
-            // Extensions' views on the board (stop.board), after API 3's cards; Kav's rows unless one replaces them.
-            partRows(board, "before")
-            partRows(board, "replace")
-            if (board?.replaced == null) {
-            lines.forEachIndexed { i, g ->
-                if (g.next.tomorrow && (i == 0 || !lines[i - 1].next.tomorrow)) item(key = "tomorrow") {
-                    Text(
-                        T("Tomorrow", "מחר"), style = K.type.caption,
-                        modifier = Modifier.animateItem(boardFadeIn, unfolded.glide, boardFadeOut)
-                            .padding(start = K.gap3, end = K.gap3, top = K.gap4, bottom = K.gap1),
-                    )
-                }
-                item(key = keys[i]) {
-                    // Each line's row is a part of its own (stop.departure), told the stop, the line's next departure and
-                    // the two shown after it.
-                    KavPartRow("stop.departure", g.shown.map { it.key to it.live }, { departureArgs(net, stop, g.shown, groups.getOrNull(i)?.rows.orEmpty(), base) },
-                        Modifier.animateItem(boardFadeIn, unfolded.glide, boardFadeOut)) { m ->
-                    val routes = g.shown.map { it.route }.distinct()
-                    val alert by remember(net, routes) { derivedStateOf { routesAlert(net, routes) } }
-                    val at = base + (groups.getOrNull(i)?.rows?.firstOrNull()?.shown ?: 0)
-                    val skipped by remember(net, g.next.route, code, at) { derivedStateOf {
-                        val a = routesAlert(net, listOf(g.next.route))
-                        a != null && skips(RideAlerts.cachedNotices(a.ids, a.source).orEmpty(), code, at)
-                    } }
-                    // The line's next departure, or the one of its next few that is followed already.
-                    val follow = toFollow(net, groups.getOrNull(i)?.rows.orEmpty().take(FOLLOWED_AMONG).map { it.bus(base) },
-                        model.activeJourney, base + clock)
-                    // A detour that leaves this stop as it is stays off its board: in a big city nearly every line has one.
-                    BoardLineRow(model, net, g, columns, unfolded, m, alert?.takeIf { it.category >= 4 || skipped }, skipped, follow) {
-                        // The line itself, open at this stop, as the Lines tab shows it.
-                        openTimetableLine(model, g.next.route, stop)
-                    }
-                    }
-                }
-            }
-            }
-            partRows(board, "after")
-        }
-    }
-    // Kav's own opening of the stop's line alerts, for an extension's Kav.kavAction while this board is open.
-    SideEffect { uk.noammm.kav.ext.Actions.own("stop.alerts.open") { _, _ -> alerting = true } }
-    if (alerting) AlertSheet(model, net, stop) { alerting = false }
+        ) { modifier, bottom -> BoardRows(model, net, stop, groups, lines, clock, shownAt, about, boardState, modifier, bottom) }
+        // Kav's own opening of the stop's line alerts, for an extension's Kav.kavAction while this board is open.
+        SideEffect { uk.noammm.kav.ext.Actions.own("stop.alerts.open") { _, _ -> alerting = true } }
+        if (alerting) AlertSheet(model, net, stop) { alerting = false }
     }
 }
 
+// What a stop's page is made of, Kav's own or an extension's: the map behind it and the sheet with what names the stop
+// (top) over its board. at: where the stop is; null when nobody said, for a page with no map.
+@Composable
+private fun StopPage(
+    model: KavModel, net: Net, stop: Int, at: Pair<Double, Double>?, onBack: () -> Unit,
+    buses: List<ComingBus>, tapped: String?, onTapped: (String?) -> Unit, boardState: LazyListState,
+    top: @Composable MapSheet.() -> Unit, board: @Composable (Modifier, Dp) -> Unit,
+) {
+    val sheet = rememberMapSheet(stop)
+    // The rider's location and compass while the map is open, as for a line's.
+    DisposableEffect(Unit) { model.stopMaps++; onDispose { model.stopMaps-- } }
+    // Down from its top, the sheet shows the stop and its soonest lines again, wherever its board was scrolled to;
+    // so it does when the phone is turned upright again, from the panel beside the map.
+    LaunchedEffect(sheet.at, LocalConfiguration.current.orientation) {
+        if (sheet.at == SheetAt.FULL) return@LaunchedEffect
+        if (boardState.canScrollBackward) launch { boardState.animateScrollToItem(0) }
+        if (sheet.scroll.value > 0) sheet.scroll.animateScrollTo(0, spring(dampingRatio = 1f, stiffness = 500f))
+    }
+    val place = at?.takeIf { it.first.isFinite() && it.second.isFinite() && it.first != 0.0 }
+    MapPage(
+        sheet,
+        map = if (place == null) null else ({ modifier, room ->
+            StopMap(
+                net, stop, place, buses, modifier, room, model.here?.takeIf { model.hereFresh }, model.heading,
+                onStop = { model.openStation(it) },
+                onBus = {
+                    onTapped(it.takeIf { it != tapped })
+                    if (it != null && sheet.at == SheetAt.LOW) sheet.to(SheetAt.REST)
+                },
+            )
+        }),
+        header = { MapPageHeader(if (place == null) T("Departures", "יציאות") else null, onBack) {} },
+        // The stop, its actions and its next two lines.
+        least = 330.dp * LocalDensity.current.fontScale,
+    ) { room ->
+        Column(with(sheet) { Modifier.lead() }) { sheet.top() }
+        board(Modifier.fillMaxWidth().heightIn(max = room).nestedScroll(sheet.leadFirst), LocalBottomBarInset.current + K.gap4)
+    }
+}
+
+// What names the stop, all the sheet shows at its lowest, over what can be done with it. An extension's views around it
+// are part of what names it.
+@Composable
+private fun MapSheet.StopHeader(part: PartViews?, photo: @Composable () -> Unit, name: String, detail: String, actions: @Composable () -> Unit) {
+    val peek = Modifier.peek()
+    Column(if (part == null) Modifier else peek) {
+        KavPart(part, inset = K.gap4) {
+            Column(Modifier.padding(horizontal = K.gap4)) {
+                Row((if (part == null) peek else Modifier).padding(bottom = K.gap3), verticalAlignment = Alignment.CenterVertically) {
+                    photo()
+                    Spacer(Modifier.width(K.gap3))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(name, Modifier.semantics { heading() }, style = K.type.headline)
+                        if (detail.isNotEmpty()) Text(detail, style = K.type.subhead)
+                    }
+                }
+                actions()
+            }
+        }
+    }
+    Spacer(Modifier.height(K.gap3))
+}
+
+// Which way the stop goes, where one across the road has its name.
+@Composable
+private fun rememberWay(net: Net, stop: Int): String? = remember(net, stop, uk.noammm.kav.data.StopNames.said) {
+    net.ways(net.nearestStops(net.lat[stop], net.lon[stop], radius = SAME_NAME_M).map { it.first }.filter { net.name[it] == net.name[stop] })[stop]
+}
+
+private const val SAME_NAME_M = 400.0
+
+@Composable
+private fun StopActions(model: KavModel, net: Net, stop: Int, about: () -> org.json.JSONObject, onAlerts: () -> Unit) = ActionStrip {
+    ActionTile(T("From here", "מכאן"), T("Plan a trip from this stop", "תכנון נסיעה מהתחנה הזו"), onClick = {
+        planFromStop(model, stop, placeOf(net, stop), "from")
+    }) { ink, _ -> fromHereGlyph(ink) }
+    ActionDivider()
+    ActionTile(T("To here", "לכאן"), T("Plan a trip to this stop", "תכנון נסיעה לתחנה הזו"), onClick = {
+        planFromStop(model, stop, placeOf(net, stop), "to")
+    }) { ink, _ -> toHereGlyph(ink) }
+    ActionDivider()
+    val ctx = LocalContext.current
+    val key = net.stopKey(stop)
+    val saved = key in model.savedStops
+    SaveTile(saved) { model.saveStops(ctx, if (saved) model.savedStops - key else model.savedStops + key) }
+    val alerts = model.lineAlerts.count { it.stop == key }
+    // Alerts go by line number, or at a train station by where the trains end; a stop nothing leaves has none.
+    if (alerts > 0 || remember(stop) { alertable(net, stop) }) {
+        ActionDivider()
+        ActionTile(
+            if (alerts > 0) T("Alerts", "התראות") else T("Alert", "התראה"),
+            if (alerts > 0) T.count(
+                alerts, "1 line alert at this stop", "התראת קו אחת בתחנה הזו",
+                "line alerts at this stop", "התראות קווים בתחנה הזו",
+            ) else T("Get line alerts at this stop", "התראות על קווים בתחנה הזו"),
+            lit = alerts > 0, badge = alerts,
+            onClick = { if (!uk.noammm.kav.ext.Actions.take(ctx, "stop.alerts.open") { about() }) onAlerts() },
+        ) { ink, fill -> bellGlyph(ink, fill) }
+    }
+}
+
+@Composable
+private fun BoardNote(note: String?) = androidx.compose.animation.AnimatedContent(note, transitionSpec = { inPlace() }, label = "boardNote") { said ->
+    if (said != null) NoteCard(said, Modifier.padding(horizontal = K.gap4, vertical = K.gap2))
+}
+
+// The bus tapped on the map: its line and its time as its row has them, and how long ago it said where it is.
+@Composable
+private fun TappedBus(net: Net, line: BoardLine?, onOpen: (BoardLine) -> Unit) = androidx.compose.animation.AnimatedVisibility(
+    line != null, enter = unfold, exit = fold,
+) {
+    var kept by remember { mutableStateOf(line) }
+    if (line != null) kept = line
+    kept?.let { l ->
+        val skipped by remember(net, l) { derivedStateOf { l.skips(net, midnightSec()) } }
+        Row(
+            Modifier.padding(horizontal = K.gap4).padding(bottom = K.gap3).fillMaxWidth().panel(K.rCard)
+                .then(if (l.opens) Modifier.clickable(onClickLabel = T("Show the line", "הצגת הקו")) { onOpen(l) } else Modifier)
+                .padding(horizontal = K.gap4, vertical = K.gap3),
+            horizontalArrangement = Arrangement.spacedBy(K.gap3),
+        ) {
+            LineBadge(net, l.route, Modifier.alignByBaseline(), label = l.label, type = l.type, agency = l.agency)
+            Column(Modifier.weight(1f).alignByBaseline()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+                    Text(l.to, style = K.type.body, modifier = Modifier.weight(1f).alignByBaseline())
+                    BoardTime(l, l.time, K.type.body.tabular, 12.dp, Modifier.alignByBaseline(), Arrangement.End, skipped)
+                }
+                NotHere(skipped)
+                l.bus?.let { BusSeen(it) }
+            }
+        }
+    }
+}
+
+// As a line's page says it of a bus tapped there, counted by the second.
+@Composable
+private fun BusSeen(bus: LiveAt) {
+    val now = rememberNow() / 1000
+    val at = bus.spot?.let { KavLive.latest(bus.key, it).at } ?: return
+    val (headline, ink) = locationHeadline(at, now)
+    LiveText(headline, style = K.type.subhead.tabular, color = ink)
+}
+
+// The board: a row for each line, and what extensions put around them.
+@Composable
+private fun BoardRows(
+    model: KavModel, net: Net, stop: Int, groups: List<LineBoard>, lines: List<BoardGroup>, clock: State<Int>, shownAt: Int,
+    about: () -> org.json.JSONObject, boardState: LazyListState, modifier: Modifier, bottom: Dp,
+) {
+    val code = net.code.getOrElse(stop) { 0 }
+    // The midnight the rows' times count from, for what their parts are told.
+    val base = remember(shownAt) { System.currentTimeMillis().let { it / 1000 - secOfDay(it) } }
+    val columns = boardColumns(net, lines)
+    // Each line keeps its row as the live times come: one whose bus gets nearer than another's glides to its new place,
+    // one with nothing more fades out as the rest move up, and one that's new fades in.
+    val keys = remember(lines) { lines.map { it.key } }
+    val unfolded = rememberUnfolded(stop)
+    // At the top, the board stays there as lines come in above its first row, so the soonest are always in
+    // view; a list keyed by line would otherwise keep that row first and push the new ones off the top. "At the
+    // top" can't be read off the list's first index alone: the item before the rows (the extensions' slot) is empty
+    // for most riders, the list then counts the first row as its first visible item, and the board followed that
+    // row down when its live time came in half an hour later. So also: the first item in view is the one the rows
+    // began with (shownLead), with nothing of it scrolled off.
+    val board = rememberPart("stop.board", stop, about)
+    val shownKeys = remember { arrayOfNulls<List<String>>(1) }
+    val shownLead = remember { arrayOfNulls<String>(1) }
+    SideEffect {
+        val atTop = boardState.firstVisibleItemScrollOffset == 0 && (boardState.firstVisibleItemIndex == 0 ||
+            boardState.layoutInfo.visibleItemsInfo.firstOrNull()?.key.let { it != null && it == shownLead[0] })
+        if (shownKeys[0] != keys && atTop) boardState.requestScrollToItem(0)
+        shownKeys[0] = keys
+        shownLead[0] = when {
+            lines.isEmpty() -> null
+            lines[0].tomorrow -> "tomorrow"
+            else -> keys[0]
+        }
+    }
+    LazyColumn(modifier, state = boardState, contentPadding = PaddingValues(start = K.gap1, end = K.gap1, bottom = bottom)) {
+        // Keep extension controls above a departure list that can run into tomorrow.
+        if (code > 0) item(key = "ext-slots") { StopSlots(model, "il.mot/gtfs/stop/$code", net.stopName(stop)) }
+        // Extensions' views on the board (stop.board), after API 3's cards; Kav's rows unless one replaces them.
+        partRows(board, "before")
+        partRows(board, "replace")
+        if (board?.replaced == null) lines.forEachIndexed { i, g ->
+            if (g.tomorrow && (i == 0 || !lines[i - 1].tomorrow)) item(key = "tomorrow") {
+                TomorrowLabel(Modifier.animateItem(boardFadeIn, unfolded.glide, boardFadeOut))
+            }
+            item(key = keys[i]) {
+                val rows = groups[i].rows
+                // Each line's row is a part of its own (stop.departure), told the stop, the line's next departure and
+                // the two shown after it.
+                KavPartRow("stop.departure", g.shown.map { it.key to it.live }, { departureArgs(net, stop, g.shown, rows, base) },
+                    Modifier.animateItem(boardFadeIn, unfolded.glide, boardFadeOut)) { m ->
+                    val routes = g.shown.map { it.route }.distinct()
+                    val alert by remember(net, routes) { derivedStateOf { routesAlert(net, routes) } }
+                    val named by remember(net, g, base) { derivedStateOf { alert?.let { namesStop(it, code, base + g.next.due) } == true } }
+                    val skips by rememberSkips(net, g, base)
+                    // The line's next departure, or the one of its next few that is followed already.
+                    val follow by remember(net, model, rows, base) {
+                        val buses = rows.take(FOLLOWED_AMONG).map { it.bus(base) }
+                        derivedStateOf { toFollow(net, buses, model.activeJourney, base + clock.value) { skipsStop(net, net.tripRoute[net.tripOf(it.st)], stop, it.due) } }
+                    }
+                    // A detour that leaves this stop as it is stays off its board: in a big city nearly every line has one.
+                    BoardLineRow(model, net, g, columns, unfolded, m, alert?.takeIf { it.category >= 4 || named }, skips, { it.skips(net, base) }, follow) {
+                        // The line itself, open at this stop, as the Lines tab shows it.
+                        openTimetableLine(model, g.next.route, stop)
+                    }
+                }
+            }
+        }
+        partRows(board, "after")
+    }
+}
+
+@Composable
+private fun TomorrowLabel(modifier: Modifier) =
+    Text(T("Tomorrow", "מחר"), style = K.type.caption, modifier = modifier.padding(start = K.gap3, end = K.gap3, top = K.gap4, bottom = K.gap1))
+
 // An extension's stop: its own provider's times, and
 // only its provider's, in Kav's own board rows, every 30 seconds while it's open, with whose they are said at the top.
-// Its provider is the only one asked; nothing about it goes to Kav's server, Google or anyone else.
+// Its provider is the only one asked for its times; nothing about it goes to Kav's server, Google or anyone else.
 @Composable
 private fun ExtStopBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Unit) {
     var t0 by remember(stop) { mutableIntStateOf(nowSec()) }
@@ -605,82 +713,77 @@ private fun ExtStopBoard(model: KavModel, net: Net, stop: Int, onBack: () -> Uni
     }
     val name = ns?.let { Extensions.nameOf(it) }.orEmpty()
     val e = entry
-    Column(Modifier.fillMaxSize().background(K.bg)) {
-        ScreenHeader(T("Departures", "יציאות"), back = onBack)
-        Column(Modifier.padding(horizontal = K.gap4)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StopGlyphOrPhoto(null, thumb = 56.dp, kind = modeOf(e?.mode ?: 3), photo = null)
-                Spacer(Modifier.width(K.gap3))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(e?.name ?: T("Stop", "תחנה"), style = K.type.headline)
-                    e?.code?.takeIf { it.isNotEmpty() }?.let { Text(T.ltr(it), style = K.type.subhead) }
-                }
-            }
-            Spacer(Modifier.height(K.gap3))
-            val ctx = LocalContext.current
-            ActionStrip {
-                val place = e?.let { uk.noammm.kav.data.Transit.Place(name = it.name, detail = "", lat = it.lat, lon = it.lon) }
-                ActionTile(T("From here", "מכאן"), T("Plan a trip from this stop", "תכנון נסיעה מהתחנה הזו"), onClick = {
-                    if (place != null) planFromStop(model, stop, place, "from")
-                }) { ink, _ -> fromHereGlyph(ink) }
-                ActionDivider()
-                ActionTile(T("To here", "לכאן"), T("Plan a trip to this stop", "תכנון נסיעה לתחנה הזו"), onClick = {
-                    if (place != null) planFromStop(model, stop, place, "to")
-                }) { ink, _ -> toHereGlyph(ink) }
-                ActionDivider()
-                // Saved with Kav's other stops by its reference, so it stays its publisher's (Extensions.savedKey).
-                val key = Extensions.savedKey(stop)
-                val saved = key != null && key in model.savedStops
-                SaveTile(saved) { key?.let { model.saveStops(ctx, if (saved) model.savedStops - it else model.savedStops + it) } }
-            }
-        }
-        Spacer(Modifier.height(K.gap3))
-        val a = answer
-        val clock = rememberClockSec()
-        val rows = remember(a, lines, shownAt, clock, T.said) {
-            val departures = ((a as? Outcome.Ok)?.value.orEmpty()).mapNotNull { d ->
-                val at = if (d.estimatedS > 0) d.estimatedS else d.scheduledS
-                val shown = (at - midnight).toInt()
-                if (shown < shownAt - 60) return@mapNotNull null
-                val soon = countdown(shown, shownAt, clock)
-                val line = lines[d.route]
-                shown to BoardLine(
+    val a = answer
+    val clock = rememberDayClock()
+    val rows = remember(a, lines, shownAt, T.said) {
+        // Each departure's time, and its line as said by the clock.
+        val departures = ((a as? Outcome.Ok)?.value.orEmpty()).mapNotNull { d ->
+            val at = if (d.estimatedS > 0) d.estimatedS else d.scheduledS
+            val shown = (at - midnight).toInt()
+            if (shown < shownAt - 60) return@mapNotNull null
+            val line = lines[d.route]
+            shown to { now: Int ->
+                val soon = countdown(shown, shownAt, now)
+                BoardLine(
                     -1, line?.number?.ifEmpty { null } ?: d.route.take(6), line?.mode ?: e?.mode ?: 3, -1,
                     d.headsign.ifEmpty { line?.name.orEmpty() }, d.platform, soon ?: hhmm(shown),
                     if (d.estimatedS > 0) uk.noammm.kav.data.Transit.Departure(-1, d.scheduledS, rtUtc = d.estimatedS, givenUtc = System.currentTimeMillis() / 1000) else null,
                     tomorrow = soon == null && shown >= 86_400, opens = false, key = "x:${d.route}:${d.trip}:${d.scheduledS}", clock = hhmm(shown),
                 )
             }
-            // A row for each line and destination, as on Kav's own board.
-            departures.sortedBy { it.first }.map { it.second }.groupBy { stopLineKey(it.label.orEmpty(), it.type, it.to) }.map { (key, all) ->
-                BoardGroup(key, all.take(SHOWN_TIMES), all.drop(SHOWN_TIMES).map { it.key }, all.size > SHOWN_TIMES) { all.drop(SHOWN_TIMES) }
+        }
+        // A row for each line and destination, as on Kav's own board.
+        departures.sortedBy { it.first }.groupBy { (_, said) -> said(shownAt).let { stopLineKey(it.label.orEmpty(), it.type, it.to) } }.map { (key, all) ->
+            BoardGroup(key, all.take(SHOWN_TIMES).map { it.first }, all.drop(SHOWN_TIMES).map { it.second(shownAt).key }, all.size > SHOWN_TIMES, shownAt, clock) { later, now ->
+                (if (later) all.drop(SHOWN_TIMES) else all.take(SHOWN_TIMES)).map { it.second(now) }
             }
         }
-        val note = when (a) {
-            null -> null
-            is Outcome.Ok -> if (rows.isEmpty()) T("Nothing more today or tomorrow.", "אין עוד יציאות היום או מחר.") else null
-            Outcome.Empty -> T("Nothing more today or tomorrow.", "אין עוד יציאות היום או מחר.")
-            is Outcome.Unavailable -> if (ns != null && !Extensions.registered(ns, uk.noammm.kav.ext.Capabilities.BOARD))
-                T("The extension that gives this stop's times is off or not installed.", "התוסף שנותן את הזמנים של התחנה הזו כבוי או לא מותקן.")
-                else T("\u2068$name\u2069 isn't answering right now.", "\u2068$name\u2069 לא עונה כרגע.")
-            is Outcome.Malformed -> T("\u2068$name\u2069 gave times Kav couldn't read.", "\u2068$name\u2069 נתן זמנים שKav לא הצליחה לקרוא.")
-            else -> T("\u2068$name\u2069 couldn't give its times right now.", "\u2068$name\u2069 לא הצליח לתת את הזמנים שלו כרגע.")
-        }
-        androidx.compose.animation.AnimatedContent(note, transitionSpec = { inPlace() }, label = "extBoardNote") { said ->
-            if (said != null) NoteCard(said, Modifier.padding(horizontal = K.gap4, vertical = K.gap2))
-        }
+    }
+    val boardState = androidx.compose.foundation.lazy.rememberLazyListState()
+    StopPage(
+        model, net, stop, e?.let { it.lat to it.lon }, onBack, emptyList(), null, {}, boardState,
+        top = {
+            StopHeader(null, { StopGlyphOrPhoto(null, thumb = 56.dp, kind = modeOf(e?.mode ?: 3), photo = null) },
+                e?.name ?: T("Stop", "תחנה"), e?.code?.takeIf { it.isNotEmpty() }?.let { T.ltr(it) }.orEmpty()) {
+                val ctx = LocalContext.current
+                ActionStrip {
+                    val place = e?.let { uk.noammm.kav.data.Transit.Place(name = it.name, detail = "", lat = it.lat, lon = it.lon) }
+                    ActionTile(T("From here", "מכאן"), T("Plan a trip from this stop", "תכנון נסיעה מהתחנה הזו"), onClick = {
+                        if (place != null) planFromStop(model, stop, place, "from")
+                    }) { ink, _ -> fromHereGlyph(ink) }
+                    ActionDivider()
+                    ActionTile(T("To here", "לכאן"), T("Plan a trip to this stop", "תכנון נסיעה לתחנה הזו"), onClick = {
+                        if (place != null) planFromStop(model, stop, place, "to")
+                    }) { ink, _ -> toHereGlyph(ink) }
+                    ActionDivider()
+                    // Saved with Kav's other stops by its reference, so it stays its publisher's (Extensions.savedKey).
+                    val key = Extensions.savedKey(stop)
+                    val saved = key != null && key in model.savedStops
+                    SaveTile(saved) { key?.let { model.saveStops(ctx, if (saved) model.savedStops - it else model.savedStops + it) } }
+                }
+            }
+            BoardNote(when (a) {
+                null -> null
+                is Outcome.Ok -> if (rows.isEmpty()) T("Nothing more today or tomorrow.", "אין עוד יציאות היום או מחר.") else null
+                Outcome.Empty -> T("Nothing more today or tomorrow.", "אין עוד יציאות היום או מחר.")
+                is Outcome.Unavailable -> if (ns != null && !Extensions.registered(ns, uk.noammm.kav.ext.Capabilities.BOARD))
+                    T("The extension that gives this stop's times is off or not installed.", "התוסף שנותן את הזמנים של התחנה הזו כבוי או לא מותקן.")
+                    else T("\u2068$name\u2069 isn't answering right now.", "\u2068$name\u2069 לא עונה כרגע.")
+                is Outcome.Malformed -> T("\u2068$name\u2069 gave times Kav couldn't read.", "\u2068$name\u2069 נתן זמנים שKav לא הצליחה לקרוא.")
+                else -> T("\u2068$name\u2069 couldn't give its times right now.", "\u2068$name\u2069 לא הצליח לתת את הזמנים שלו כרגע.")
+            })
+        },
+    ) { modifier, bottom ->
         val columns = boardColumns(net, rows)
         val unfolded = rememberUnfolded(stop)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = K.gap1, end = K.gap1, bottom = LocalBottomBarInset.current + K.gap4)) {
+        LazyColumn(modifier, state = boardState, contentPadding = PaddingValues(start = K.gap1, end = K.gap1, bottom = bottom)) {
             if (a == null) item(key = "loading") {
-                Box(listMotion(glide = false).fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                Box(listMotion(glide = false).fillMaxWidth().padding(vertical = K.gap8), contentAlignment = Alignment.Center) {
                     LoadingPulse(T("Loading the times", "טוענים את הזמנים"))
                 }
             }
             rows.forEachIndexed { i, g ->
-                if (g.next.tomorrow && (i == 0 || !rows[i - 1].next.tomorrow)) item(key = "tomorrow") {
-                    Text(T("Tomorrow", "מחר"), style = K.type.caption, modifier = Modifier.padding(start = K.gap3, end = K.gap3, top = K.gap4, bottom = K.gap1))
-                }
+                if (g.tomorrow && (i == 0 || !rows[i - 1].tomorrow)) item(key = "tomorrow") { TomorrowLabel(Modifier) }
                 item(key = g.key) { BoardLineRow(model, net, g, columns, unfolded, Modifier.animateItem(boardFadeIn, unfolded.glide, boardFadeOut)) {} }
             }
         }
@@ -694,13 +797,31 @@ internal class BoardLine(
     val route: Int, val label: String?, val type: Int, val agency: Int, val to: String, val platform: String,
     val time: String, val live: Transit.Departure?, val tomorrow: Boolean,
     val opens: Boolean, val key: String, val clock: String, val bus: LiveAt? = null,
+    // The stop it leaves, and when, in seconds of the day.
+    val stop: Int = -1, val due: Int = 0,
 )
 
 // A row of the board: a line to one destination, with its next departures (shown), and the ones after them, worked out
 // only once the rider unfolds the row. rest: what those are made from, for making them again only when it changes.
-private class BoardGroup(val key: String, val shown: List<BoardLine>, val rest: Any, val more: Boolean, val later: () -> List<BoardLine>) {
+// The clock is read in here: each second only what the times say by it (words) is worked out again, and what shows them is
+// drawn again only when that changed, a row about once a minute. times: when the shown ones are, in seconds of the day.
+internal class BoardGroup(
+    val key: String, times: List<Int>, val rest: Any, val more: Boolean, shownAt: Int, private val clock: State<Int>,
+    private val lines: (later: Boolean, clock: Int) -> List<BoardLine>,
+) {
+    private val words by derivedStateOf(structuralEqualityPolicy()) { times.map { countdown(it, shownAt, clock.value) } }
+    val shown: List<BoardLine> by derivedStateOf { words; lines(false, unseen()) }
     val next get() = shown.first()
+    // Whether its next one is tomorrow's, for what changes only as that does.
+    val tomorrow by derivedStateOf { next.tomorrow }
+    fun later() = lines(true, unseen())
+    private fun unseen() = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { clock.value }
 }
+
+private fun boardGroup(net: Net, stop: Int, g: LineBoard, trains: TrainsToday, shownAt: Int, clock: State<Int>, more: Boolean = g.rows.size > SHOWN_TIMES) =
+    BoardGroup(g.key, g.rows.take(SHOWN_TIMES).map { it.shown }, g, more, shownAt, clock) { later, now ->
+        (if (later) g.rows.drop(SHOWN_TIMES) else g.rows.take(SHOWN_TIMES)).map { boardLine(net, stop, it, trains, shownAt, now) }
+    }
 
 // How many departures a line's row shows without unfolding it.
 private const val SHOWN_TIMES = 3
@@ -726,9 +847,17 @@ private fun rememberUnfolded(stop: Int): Unfolded {
 // The time of day, every second: the clock a board's minutes count down by, as a trip's page does, so the same bus reads
 // the same minutes on both. The rows themselves stay those of the last live refresh.
 @Composable
-internal fun rememberClockSec(): Int {
-    val ms = rememberNow()
-    return remember(ms / 1000) { secOfDay(ms) }
+internal fun rememberClockSec(): Int = rememberDayClock().value
+
+// The same, to be read only where something is worked out by it.
+@Composable
+internal fun rememberDayClock(): State<Int> {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(remember { secOfDay(System.currentTimeMillis()) }, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { value = secOfDay(System.currentTimeMillis()); delay(1000) }
+        }
+    }
 }
 
 internal fun secOfDay(ms: Long): Int {
@@ -756,7 +885,7 @@ internal fun boardLine(net: Net, stop: Int, row: BoardRow, trains: TrainsToday, 
         return BoardLine(
             route, own.number, own.type, own.agency, to,
             own.platform, time, own.dep, tomorrow, opens = route >= 0,
-            key = "own:${own.number}:${own.dep.tripId}:${own.static}", clock = hhmm(shown), bus = own,
+            key = "own:${own.number}:${own.dep.tripId}:${own.static}", clock = hhmm(shown), bus = own, stop = stop, due = shown,
         )
     }
     val t = net.tripOf(c)
@@ -764,7 +893,7 @@ internal fun boardLine(net: Net, stop: Int, row: BoardRow, trains: TrainsToday, 
     val train = if (net.rType[route] == 2) at?.let { TrainName.of(it.number, it.platform) } ?: trains.named[t] else null
     return BoardLine(
         route, train?.number, net.rType.getOrElse(route) { 3 }, -1, to, train?.platform.orEmpty(),
-        time, at?.dep, tomorrow, opens = true, key = "$c:$dep", clock = hhmm(shown), bus = at,
+        time, at?.dep, tomorrow, opens = true, key = "$c:$dep", clock = hhmm(shown), bus = at, stop = stop, due = shown,
     )
 }
 
@@ -781,25 +910,28 @@ private fun alertable(net: Net, stop: Int): Boolean {
 // The board's column widths, each its widest row's: the line plates and the next departures' times. A line with a name
 // for its number (a train, Sababus) widens its own row only, or every destination on the board loses that room. least: a
 // number the plates are at least as wide as, for boards one under the other.
-private class BoardColumns(val plate: Dp, val time: Dp)
+private class BoardColumns(plate: State<Dp>, time: State<Dp>) {
+    val plate by plate
+    val time by time
+}
 
 @Composable
 private fun boardColumns(net: Net, rows: List<BoardGroup>, least: String = ""): BoardColumns {
     // Big enough for a whole board, so a plate or time is measured once, and a refresh measures only what's new.
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val density = LocalDensity.current
-    val widths = remember(rows, density) {
+    val widths by remember(rows, density) { derivedStateOf(structuralEqualityPolicy()) {
         val lines = rows.map { it.next }
         fun width(text: String, style: TextStyle): Dp = with(density) { measurer.measure(text, style).size.width.toDp() }
         val plate = (lines.mapTo(LinkedHashSet()) { l -> l.label?.ifBlank { null } ?: net.rShort.getOrElse(l.route) { "" } } + listOf(least).filter { it.isNotEmpty() }).filter { it.length <= 4 }
             .maxOfOrNull { n -> linePlateWidth(if (n.isBlank()) 0.dp else width(n, K.type.bodyStrong.tabular)) + 2.dp } ?: 0.dp
         val time = lines.mapTo(LinkedHashSet()) { it.time }.maxOfOrNull { t -> width(t, K.type.body.tabular) + 2.dp + 16.dp } ?: 0.dp
-        BoardColumns(plate, time)
-    }
+        plate to time
+    } }
     // A column that has to widen or narrow for a new time eases there, with everything in its rows.
-    val plate by androidx.compose.animation.core.animateDpAsState(widths.plate, boardSize, label = "plateColumn")
-    val time by androidx.compose.animation.core.animateDpAsState(widths.time, boardSize, label = "timeColumn")
-    return BoardColumns(plate, time)
+    val plate = androidx.compose.animation.core.animateDpAsState(widths.first, boardSize, label = "plateColumn")
+    val time = androidx.compose.animation.core.animateDpAsState(widths.second, boardSize, label = "timeColumn")
+    return remember(plate, time) { BoardColumns(plate, time) }
 }
 
 private val boardSize = androidx.compose.animation.core.spring<Dp>(dampingRatio = 1f, stiffness = 500f)
@@ -816,8 +948,8 @@ private fun platformLabel(platform: String) = T("Platform $platform", "רציף 
 @Composable
 private fun BoardLineRow(
     model: KavModel, net: Net, g: BoardGroup, columns: BoardColumns, unfolded: Unfolded, modifier: Modifier = Modifier,
-    // The line's alert, marked on its plate, and whether its next departure skips this stop.
-    alert: RideAlerts.Alert? = null, skipped: Boolean = false,
+    // The line's alert, marked on its plate, and which of its departures skip this stop: of the ones shown, and of any.
+    alert: RideAlerts.Alert? = null, skips: List<Boolean> = emptyList(), skipping: (BoardLine) -> Boolean = { false },
     // The departure its unfolded row offers to follow, over the later ones.
     follow: BusAt? = null, onOpen: () -> Unit,
 ) {
@@ -854,18 +986,17 @@ private fun BoardLineRow(
         Column(Modifier.weight(1f).alignByBaseline()) {
             Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                 Text(l.to, style = K.type.body, color = K.text, modifier = Modifier.weight(1f).alignByBaseline())
-                BoardTime(l, l.time, K.type.body.tabular, 12.dp, Modifier.alignByBaseline().width(columns.time), Arrangement.End)
+                BoardTime(l, l.time, K.type.body.tabular, 12.dp, Modifier.alignByBaseline().width(columns.time), Arrangement.End, skips.firstOrNull() == true)
             }
-            androidx.compose.animation.AnimatedVisibility(skipped, enter = unfold, exit = fold) {
-                Text(T("Doesn't stop here", "לא עוצר כאן"), style = K.type.subhead, color = K.problem, modifier = Modifier.padding(top = K.gap1))
-            }
+            NotHere(skips.firstOrNull() == true)
             val under = g.shown.size > 1 || l.platform.isNotEmpty() || follow != null
             // Kept while it closes, once a line has only its last departure left.
             var held by remember { mutableStateOf(g) }
             if (under) held = g
             androidx.compose.animation.AnimatedVisibility(under, enter = unfold, exit = fold) {
-                Row(Modifier.fillMaxWidth().padding(top = K.gap1), verticalAlignment = Alignment.CenterVertically) {
-                    SoonTimes(held, Modifier.weight(1f))
+                // As high as the arrow, which is all there is on it where the next departure is the last.
+                Row(Modifier.fillMaxWidth().padding(top = K.gap1).heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SoonTimes(held, Modifier.weight(1f), skips)
                     if (held.more || follow != null) MoreTimes(open) { unfolded.toggle(g.key) }
                 }
             }
@@ -875,7 +1006,7 @@ private fun BoardLineRow(
                         Box(Modifier.padding(top = K.gap3)) { lastFollow[0]?.let { FollowButton(model, net, it) } }
                     }
                     androidx.compose.animation.AnimatedVisibility(g.more, enter = unfold, exit = fold) {
-                        LaterTimes(remember(g.rest) { g.later() }, startsTomorrow = l.tomorrow)
+                        LaterTimes(remember(g.rest) { g.later() }, startsTomorrow = l.tomorrow, skipping)
                     }
                 }
             }
@@ -883,19 +1014,48 @@ private fun BoardLineRow(
     }
 }
 
-// Whether a notice in force at that time (seconds; 0 at either end leaves it open) says this stop, by its code, isn't served.
-internal fun skips(notices: List<RideAlerts.Notice>, code: Int, at: Long): Boolean = code > 0 && notices.any { n ->
-    code in n.detour?.skipped.orEmpty() && at >= n.activeFrom && (n.activeTo <= 0 || at < n.activeTo)
+// Whether a notice in force at that time (seconds) surely has the way pass this stop, by its code. One that may mean other
+// hours or lines doesn't count: the line's own alert mark tells of it.
+internal fun skips(a: RideAlerts.Alert, notices: List<RideAlerts.Notice>, code: Int, at: Long): Boolean =
+    code > 0 && notices.any { code in a.skips[it.id].orEmpty() && it.on(at) }
+
+// Whether a notice in force then names the stop as one not served, if only for another of its lines or at some hours.
+internal fun namesStop(a: RideAlerts.Alert, code: Int, at: Long): Boolean =
+    code > 0 && RideAlerts.cachedNotices(a.ids, a.source).orEmpty().any { code in it.detour?.skipped.orEmpty() && it.on(at) }
+
+// Whether a notice on the line surely has a departure pass the stop by. stop: its place in the timetable.
+internal fun skipsStop(net: Net, route: Int, stop: Int, at: Long): Boolean {
+    val code = net.code.getOrElse(stop) { 0 }
+    val a = (if (code > 0) routesAlert(net, listOf(route)) else null) ?: return false
+    return skips(a, RideAlerts.cachedNotices(a.ids, a.source).orEmpty(), code, at)
+}
+
+// base: the midnight its time counts from.
+internal fun BoardLine.skips(net: Net, base: Long): Boolean = skipsStop(net, route, stop, base + due)
+
+internal fun midnightSec(): Long = System.currentTimeMillis().let { it / 1000 - secOfDay(it) }
+
+@Composable
+private fun rememberSkips(net: Net, g: BoardGroup, base: Long): State<List<Boolean>> =
+    remember(net, g, base) { derivedStateOf(structuralEqualityPolicy()) { g.shown.map { it.skips(net, base) } } }
+
+@Composable
+internal fun NotHere(skipped: Boolean) = androidx.compose.animation.AnimatedVisibility(skipped, enter = unfold, exit = fold) {
+    Text(T("Doesn't stop here", "לא עוצר כאן"), style = K.type.subhead, color = K.problem, modifier = Modifier.padding(top = K.gap1))
 }
 
 // A departure's time after its mark: the live mark when a live one comes, else the signal struck through, grey, the one
-// waking into the other as the time rolls.
+// waking into the other as the time rolls. skipped: it passes the stop by, so nobody is to wait for it, live or not.
 @Composable
-internal fun BoardTime(l: BoardLine, words: String, style: TextStyle, mark: Dp, modifier: Modifier = Modifier, arrangement: Arrangement.Horizontal = Arrangement.Start) {
+internal fun BoardTime(
+    l: BoardLine, words: String, style: TextStyle, mark: Dp, modifier: Modifier = Modifier, arrangement: Arrangement.Horizontal = Arrangement.Start,
+    skipped: Boolean = false,
+) {
+    val live = l.live.takeIf { !skipped }
     Row(modifier, horizontalArrangement = arrangement, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(mark)) { DepMarkGlyph(l.live, mark) }
+        Box(Modifier.size(mark)) { DepMarkGlyph(live, mark) }
         Spacer(Modifier.width(4.dp))
-        LiveText(words, style = style, maxLines = 1, color = if (l.live != null) depColour(l.live) else K.scheduled)
+        LiveText(words, style = style, maxLines = 1, color = if (live != null) depColour(live) else K.scheduled)
     }
 }
 
@@ -903,7 +1063,7 @@ internal fun BoardTime(l: BoardLine, words: String, style: TextStyle, mark: Dp, 
 // one. A departure from another platform says its own, and the first one tomorrow says so in a row that starts today.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SoonTimes(g: BoardGroup, modifier: Modifier) {
+private fun SoonTimes(g: BoardGroup, modifier: Modifier, skips: List<Boolean>) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap1), itemVerticalAlignment = Alignment.CenterVertically) {
         if (g.next.platform.isNotEmpty()) Text(
             platformLabel(g.next.platform), style = K.type.caption, color = K.text, maxLines = 1,
@@ -912,7 +1072,8 @@ private fun SoonTimes(g: BoardGroup, modifier: Modifier) {
         for (i in 1 until g.shown.size) key(i) {
             val l = g.shown[i]
             val time = if (l.tomorrow && !g.shown[i - 1].tomorrow) T("tomorrow ${l.time}", "מחר ${l.time}") else l.time
-            BoardTime(l, if (l.platform.isEmpty() || l.platform == g.next.platform) time else time + " · " + platformLabel(l.platform), K.type.subhead.tabular, 11.dp)
+            BoardTime(l, if (l.platform.isEmpty() || l.platform == g.next.platform) time else time + " · " + platformLabel(l.platform), K.type.subhead.tabular, 11.dp,
+                skipped = skips.getOrElse(i) { false })
         }
     }
 }
@@ -933,30 +1094,32 @@ private fun MoreTimes(open: Boolean, onToggle: () -> Unit) {
 // A line's departures after those its row shows, by the clock, today's and then tomorrow's. A live one has its mark; the
 // rest are the timetable's, in its grey.
 @Composable
-private fun LaterTimes(lines: List<BoardLine>, startsTomorrow: Boolean) {
+private fun LaterTimes(lines: List<BoardLine>, startsTomorrow: Boolean, skipping: (BoardLine) -> Boolean) {
     val (tomorrow, today) = lines.partition { it.tomorrow }
     Column(Modifier.fillMaxWidth().padding(top = K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
-        if (today.isNotEmpty()) TimesOfDay(today)
+        if (today.isNotEmpty()) TimesOfDay(today, skipping)
         if (tomorrow.isNotEmpty()) {
             if (!startsTomorrow) Text(T("Tomorrow", "מחר"), style = K.type.caption)
-            TimesOfDay(tomorrow)
+            TimesOfDay(tomorrow, skipping)
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TimesOfDay(lines: List<BoardLine>) {
+private fun TimesOfDay(lines: List<BoardLine>, skipping: (BoardLine) -> Boolean) {
     FlowRow(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.spacedBy(K.gap4), verticalArrangement = Arrangement.spacedBy(K.gap1),
     ) {
         for (l in lines) key(l.key) {
             Row(Modifier.glide(), verticalAlignment = Alignment.CenterVertically) {
-                l.live?.let { DepMarkGlyph(it, 11.dp); Spacer(Modifier.width(4.dp)) }
+                val skipped by remember(l) { derivedStateOf { l.live != null && skipping(l) } }
+                val live = l.live.takeIf { !skipped }
+                l.live?.let { DepMarkGlyph(live, 11.dp); Spacer(Modifier.width(4.dp)) }
                 Text(
                     if (l.platform.isEmpty()) l.clock else l.clock + " · " + platformLabel(l.platform),
-                    style = K.type.subhead.tabular, color = l.live?.let(::depColour) ?: K.scheduled, maxLines = 1,
+                    style = K.type.subhead.tabular, color = live?.let(::depColour) ?: K.scheduled, maxLines = 1,
                 )
             }
         }
@@ -997,14 +1160,30 @@ internal object StopsSaid {
 
     @Synchronized fun of(net: Net, stop: Int): StopSaid = kept[stop]?.takeIf { from == net to KavLive.origin }?.aged() ?: StopSaid()
 
-    fun heard(net: Net, stop: Int, board: KavLive.Board, now: Long): StopSaid = StopSaid(
-        liveAtStop(net, stop, board, now), if (net.stopType[stop] == 2) KavLive.trainsToday(net, stop, board, now) else TrainsToday(), upSec(),
-    ).also { keep(net, stop, it) }
+    fun heard(net: Net, stop: Int, board: KavLive.Board, now: Long, at: Long = upSec()): StopSaid {
+        val live = liveAtStop(net, stop, board, now)
+        val trains = if (net.stopType[stop] == 2) KavLive.trainsToday(net, stop, board, now) else TrainsToday()
+        return keep(net, stop) { last -> StopSaid(live + leftSince(net, last, live, now), trains, at) }
+    }
 
-    @Synchronized private fun keep(net: Net, stop: Int, said: StopSaid) {
+    @Synchronized private fun keep(net: Net, stop: Int, said: (List<LiveAt>) -> StopSaid): StopSaid {
         val source = net to KavLive.origin
         if (from != source) { from = source; kept.clear() }
-        kept[stop] = said
+        return said(kept[stop]?.live.orEmpty()).also { kept[stop] = it }
+    }
+}
+
+// The buses that have left a stop before their timetabled time there, once its newer live times came (live): those off them
+// now that were there and due by now or within LEFT_AHEAD_S, as a trip's are (Transit.Resolved.leftBy), each at a time gone
+// by until that timetabled time. Without it their trips' rows came back by the timetable. Not a train: it doesn't leave early.
+internal fun leftSince(net: Net, last: List<LiveAt>, live: List<LiveAt>, now: Long): List<LiveAt> {
+    val midnight = now - KavLive.secondOfDay(now)
+    return last.filter { a ->
+        a.trip >= 0 && net.rType[net.tripRoute[a.trip]] != 2 && a.dep.rtUtc in 1..now + Transit.LEFT_AHEAD_S && a.dep.staticUtc > now &&
+            live.none { it.trip == a.trip && it.dep.staticUtc == a.dep.staticUtc }
+    }.map { a ->
+        LiveAt(a.number, (a.dep.staticUtc - midnight).toInt(), (now - KavLive.GONE_S - midnight).toInt(), a.dep.copy(rtUtc = now - KavLive.GONE_S),
+            a.trip, a.to, a.platform, type = a.type, agency = a.agency, key = a.key, spot = a.spot)
     }
 }
 
@@ -1074,7 +1253,7 @@ internal fun lineNext(net: Net, stop: Int, routes: Set<Int>, t0: Int, live: List
 
 // A row's live time: the trip itself where it's known, else the line's number, at about the same time (a train works
 // have moved can be a few minutes off its row).
-private fun List<LiveAt>.at(net: Net, trip: Int, dep: Int): LiveAt? = firstOrNull {
+internal fun List<LiveAt>.at(net: Net, trip: Int, dep: Int): LiveAt? = firstOrNull {
     if (it.own) false
     else if (it.trip >= 0) it.trip == trip && kotlin.math.abs(it.static - dep) <= 2 * uk.noammm.kav.data.MOVED_S
     else it.number == net.rShort[net.tripRoute[trip]] && kotlin.math.abs(it.static - dep) <= 120
@@ -1181,11 +1360,10 @@ private fun SavedStopCard(
     way: String? = null, onClick: () -> Unit,
 ) {
     val boards = remember(stop, t0, said) { stopLines(net, stop, t0, said.live, said.trains, limit = SAVED_AMONG).take(SAVED_LINES) }
-    val clock = rememberClockSec()
-    val lines = remember(boards, T.said, clock) {
-        boards.map { g -> BoardGroup(g.key, g.rows.take(SHOWN_TIMES).map { boardLine(net, stop, it, said.trains, t0, clock) }, g, false) { emptyList() } }
-    }
+    val clock = rememberDayClock()
+    val lines = remember(boards, T.said) { boards.map { boardGroup(net, stop, it, said.trains, t0, clock, more = false) } }
     val columns = boardColumns(net, lines, least = "000")
+    val base = remember(t0) { midnightSec() }
     Column(
         Modifier.fillMaxWidth().panel(K.rCard)
             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
@@ -1205,8 +1383,8 @@ private fun SavedStopCard(
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(K.gap3)) {
                 if (shown.isEmpty()) Text(T("Nothing more today or tomorrow", "אין עוד יציאות היום או מחר"), style = K.type.subhead)
                 shown.forEachIndexed { i, g ->
-                    if (g.next.tomorrow && (i == 0 || !shown[i - 1].next.tomorrow)) Text(T("Tomorrow", "מחר"), style = K.type.caption)
-                    key(g.key) { SavedLineRow(net, g, columns, Modifier.glide()) }
+                    if (g.tomorrow && (i == 0 || !shown[i - 1].tomorrow)) Text(T("Tomorrow", "מחר"), style = K.type.caption)
+                    key(g.key) { SavedLineRow(net, g, columns, base, Modifier.glide()) }
                 }
             }
         }
@@ -1218,8 +1396,9 @@ private fun SavedStopCard(
 
 // A saved stop's line, as BoardLineRow has it: its plate, where it goes and its next departure, over the two after it.
 @Composable
-private fun SavedLineRow(net: Net, g: BoardGroup, columns: BoardColumns, modifier: Modifier) {
+private fun SavedLineRow(net: Net, g: BoardGroup, columns: BoardColumns, base: Long, modifier: Modifier) {
     val l = g.next
+    val skips by rememberSkips(net, g, base)
     // A line with a name for its number (Sababus) leaves its destination too little room in large text: it goes under both.
     val under = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f && (l.label ?: net.rShort.getOrElse(l.route) { "" }).length > 4
     Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
@@ -1228,20 +1407,23 @@ private fun SavedLineRow(net: Net, g: BoardGroup, columns: BoardColumns, modifie
             Column(Modifier.weight(1f).alignByBaseline()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                     Text(if (under) "" else l.to, style = K.type.body, modifier = Modifier.weight(1f).alignByBaseline())
-                    BoardTime(l, l.time, K.type.body.tabular, 12.dp, Modifier.alignByBaseline().width(columns.time), Arrangement.End)
+                    BoardTime(l, l.time, K.type.body.tabular, 12.dp, Modifier.alignByBaseline().width(columns.time), Arrangement.End, skips[0])
                 }
-                if (!under) SavedSoon(g)
+                if (!under) SavedSoon(g, skips)
             }
         }
         if (under) {
             Text(l.to, style = K.type.body, modifier = Modifier.padding(top = K.gap1))
-            SavedSoon(g)
+            SavedSoon(g, skips)
         }
     }
 }
 
 @Composable
-private fun SavedSoon(g: BoardGroup) { if (g.shown.size > 1 || g.next.platform.isNotEmpty()) SoonTimes(g, Modifier.padding(top = K.gap1)) }
+private fun SavedSoon(g: BoardGroup, skips: List<Boolean>) {
+    NotHere(skips[0])
+    if (g.shown.size > 1 || g.next.platform.isNotEmpty()) SoonTimes(g, Modifier.padding(top = K.gap1), skips)
+}
 
 // A stop in a list: its photo, its name over its platform, code and town, and how far it is. The rows of a section
 // share one card, the hairlines between them starting where the text does.

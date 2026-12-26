@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 
 // Kav's controls, one of each: buttons, icon buttons, chips, a segmented control, grouped lists and their rows, section
@@ -111,8 +112,8 @@ fun KavButton(
     val press by animateFloatAsState(if (pressed) .97f else 1f, tween(100), label = "press")
     // Turning on or off, the button eases to its colours.
     val fill by animateColorAsState(when (style) {
-        ButtonStyle.Primary -> if (enabled) K.accent else K.fill
-        ButtonStyle.Secondary, ButtonStyle.Destructive -> K.fill
+        ButtonStyle.Primary -> if (enabled) K.accent else controlFill
+        ButtonStyle.Secondary, ButtonStyle.Destructive -> controlFill
         ButtonStyle.Plain -> Color.Transparent
     }, tween(200), label = "buttonFill")
     // A skin's button piece in place of the fill: pressed, the main one's, or the button's.
@@ -226,6 +227,14 @@ fun KavIconButton(
     Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (size < 44.dp) 20.dp else 24.dp))
 }
 
+// A tap area with rounded corners, a little larger than the words it holds, which stay where they are: on their own edge
+// the corners cut the first letter.
+internal fun Modifier.tapRoom(shape: androidx.compose.ui.graphics.Shape, tap: Modifier): Modifier = layout { measurable, constraints ->
+    val x = K.gap2.roundToPx(); val y = K.gap1.roundToPx()
+    val placed = measurable.measure(constraints.offset(2 * x, 2 * y))
+    layout((placed.width - 2 * x).coerceAtLeast(0), (placed.height - 2 * y).coerceAtLeast(0)) { placed.place(-x, -y) }
+}.clip(shape).then(tap).padding(horizontal = K.gap2, vertical = K.gap1)
+
 // The same button around a mark drawn by hand (StarButton).
 @Composable
 fun KavIconButton(
@@ -240,7 +249,7 @@ fun KavIconButton(
         modifier
             .size(size)
             .then(K.skin?.get("button")?.let { Modifier.clip(K.capsule).skin(it) }
-                ?: if (floating) Modifier.glassSurface(K.pill(size / 2), clear = true) else Modifier.clip(K.capsule).background(K.fill).controlOutline())
+                ?: if (floating) Modifier.glassSurface(K.pill(size / 2), clear = true) else Modifier.clip(K.capsule).background(controlFill).controlOutline())
             .semantics { contentDescription = label }
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,

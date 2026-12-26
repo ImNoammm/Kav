@@ -133,6 +133,7 @@ internal fun TripDetailScreen(
     var tracking by remember { mutableStateOf<Pair<Transit.Leg, Int>?>(null) }
     var navigating by remember(trip) { mutableStateOf(startInNavigation) }
     var planFromNavigation by remember(trip) { mutableStateOf(false) }
+    var sharingOpen by remember(trip) { mutableStateOf(false) }
     LaunchedEffect(navigating) { onNavigating(navigating) }
     DisposableEffect(Unit) { onDispose { onNavigating(false) } }
     fun leavePlan() {
@@ -141,6 +142,7 @@ internal fun TripDetailScreen(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // Leaving navigation for Home, by its back button or Back, and its trip plan shown over it: each by name.
     fun navArgs() = JSONObject().put("trip", Slots.trip(trip, r))
+    fun shareTapped() { if (!Actions.take(ctx, "share") { JSONObject().put("trip", Slots.trip(trip, r)) }) sharingOpen = true }
     fun planShown() { if (navigating) { navigating = false; planFromNavigation = true } }
     val exitNavigation = { if (!Actions.take(ctx, "nav.exit", ::navArgs)) onHome() }
     // Navigation, Live location and the plan over navigation change as ever.
@@ -169,7 +171,6 @@ internal fun TripDetailScreen(
             openTimetableLine(model, net.tripRoute[net.tripOf(st)], net.stStop[st])
         }
     }
-    var sharingOpen by remember(trip) { mutableStateOf(false) }
     val askStart = askBeforeStart(model)
     fun start() = askStart(trip) {
         if (model.activeJourney?.trip !== trip) model.startedAt = android.os.SystemClock.uptimeMillis()
@@ -228,7 +229,7 @@ internal fun TripDetailScreen(
                 if (kept != null) model.removeSavedTrip(ctx, kept.id)
                 else model.saveTrip(ctx, ActiveJourney(trip, r, fromLabel, toLabel, stopovers = stopovers))
             },
-            onShare = { if (!Actions.take(ctx, "share") { JSONObject().put("trip", Slots.trip(trip, r)) }) sharingOpen = true }, asked = asked,
+            onShare = ::shareTapped, asked = asked,
             chosen = journey?.chosen.orEmpty(),
             left = journey != null && model.journeyStep > 0,
             arrival = if (journey == null || steps == null) null else ({ now ->
@@ -264,6 +265,7 @@ internal fun TripDetailScreen(
                     onStop = { if (!Actions.take(ctx, "trip.end") { JSONObject().put("trip", Slots.trip(trip, r)) }) end() },
                     onExit = exitNavigation,
                     onPlan = { if (!Actions.take(ctx, "nav.plan", ::navArgs)) planShown() },
+                    onShare = ::shareTapped,
                     covered = planFromNavigation,
                 ) }
                 }
@@ -283,16 +285,16 @@ internal fun TripDetailScreen(
     }
     // The trip's sharing is made ready while its page shows, so the sheet opens on it done; the Link customization is
     // read again as the sheet opens.
-    val share = rememberSharePrep(trip, r, fromLabel, toLabel, active = !navigating && tracking == null, fresh = sharingOpen)
+    val share = rememberSharePrep(trip, r, fromLabel, toLabel, active = (!navigating || sharingOpen) && tracking == null, fresh = sharingOpen)
     SharePicture(share, r)
     // The trip under way (this one, or one it was planned again from) can be shared live too (LiveShare), where the server
-    // its links are made on follows trips: asked as its plan opens. A bus followed with no trip goes nowhere to follow it to.
+    // its links are made on follows trips. A bus followed with no trip goes nowhere to follow it to.
     val underWay = model.activeJourney?.takeIf { (it.trip === trip || it.before.any { b -> b === trip }) && !it.trip.followsBus }
-    if (underWay != null && !navigating) LaunchedEffect(uk.noammm.kav.data.TripShare.server) { withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.look() } }
+    if (underWay != null) LaunchedEffect(uk.noammm.kav.data.TripShare.server) { withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.look() } }
     val startLive: (suspend () -> String)? = if (underWay == null || !uk.noammm.kav.LiveShare.offered) null else ({
         withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.start(ctx, model.journeyStep, model.fix) { model.activeJourney } }
     })
-    if (sharingOpen) ShareSheet(share, r, startLive) { sharingOpen = false }
+    if (sharingOpen) ShareSheet(share, r, startLive, liveFirst = navigating) { sharingOpen = false }
     }
     }
 }
@@ -397,15 +399,14 @@ private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?,
 }
 
 // What a route is best at, as small ovals on its card and its page: a late train's in red, and a route likely missed.
-// last: one more oval of the caller's after them, as a card's wheelchair accessible. hoursLater: it goes by a much later
-// bus than the plan's (TripTimes), and isn't the first to arrive any more.
+// hoursLater: it goes by a much later bus than the plan's (TripTimes), and isn't the first to arrive any more.
 @Composable
-internal fun RouteTags(trip: Transit.Itinerary, modifier: Modifier = Modifier, last: String? = null, few: List<String> = emptyList(),
+internal fun RouteTags(trip: Transit.Itinerary, modifier: Modifier = Modifier, few: List<String> = emptyList(),
     hoursLater: Boolean = false) {
     // The lines with few departures left come after the rest: they're read from the timetable a moment after the
     // card shows, and a tag at the end moves no other.
     val tags = trip.tags.filterNot { hoursLater && it == "early_arrival" }.mapNotNull { tag -> KavPlan.tagWord(tag)?.let { it to (KavPlan.isLate(tag) || tag == KavPlan.LIKELY_MISSED) } } +
-        listOfNotNull(last?.let { it to false }) + few.map { it to false }
+        few.map { it to false }
     // Tags that come with a later answer open in place, and go the same way.
     var tagged by remember { mutableStateOf(tags) }
     if (tags.isNotEmpty()) tagged = tags
@@ -936,7 +937,7 @@ private fun BoardCard(
         } }
     }
     val options = boardingOrder(depsOf).map { all[it] to depsOf[it] }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(horizontal = K.gap3, vertical = K.gap1)) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalOnFill provides true) { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(horizontal = K.gap3, vertical = K.gap1)) {
         if (options.size > 1) Text(T("Take one of these lines", "בחרו אחד מהקווים האלה"), fontSize = 14.sp, color = K.dim)
         options.forEachIndexed { index, (pair, deps) ->
             val (option, boarding) = pair
@@ -944,7 +945,7 @@ private fun BoardCard(
             BoardOption(option, boarding, r, deps, onTrack, onReport, showPlatform = options.size > 1)
         }
         summary()
-    }
+    } }
 }
 
 // A line's departures as its row shows them: none gone over a minute ago, and leaving at a time (asked), none before its
@@ -1102,7 +1103,7 @@ private fun BoardOption(
 @Composable
 private fun CardButton(label: String, onClick: () -> Unit) {
     Box(
-        Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp).clip(K.capsule).background(K.fill)
+        Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp).clip(K.capsule).background(controlFill)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = K.gap4),
         contentAlignment = Alignment.Center,
     ) {

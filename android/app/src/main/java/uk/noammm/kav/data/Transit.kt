@@ -304,6 +304,8 @@ object Transit {
         boarding: Map<ArrivalKey, Arrival> = emptyMap(),
         // Live times given up as too old while nothing newer came (aged()): their buses go by the plan again, not as gone.
         private val lost: Set<ArrivalKey> = emptySet(),
+        // The buses that have left their stop by its live times (gone).
+        internal val left: Set<ArrivalKey> = emptySet(),
     ) {
         private val origin = KavLive.origin
         private val boardingLocations = boarding
@@ -318,7 +320,14 @@ object Transit {
         fun arrival(ride: Leg): Arrival? = live[ArrivalKey(ride.fromStop, ride.tripId)]
 
         fun withLive(live: Map<ArrivalKey, Arrival>, boarding: Map<ArrivalKey, Arrival> = emptyMap(), lost: Set<ArrivalKey> = this.lost) =
-            Resolved(lines, stops, routeTypes, live, pollSecs, patterns, delays, boarding, lost)
+            Resolved(lines, stops, routeTypes, live, pollSecs, patterns, delays, boarding, lost, left)
+
+        // The buses that have left, once a stop's newer live times came: those off them now that were there and due by now
+        // or within LEFT_AHEAD_S. Without it a bus running early was given by its timetable again once it had gone by.
+        internal fun leftBy(newer: Map<ArrivalKey, Arrival>, now: Long): Set<ArrivalKey> =
+            (left + live.filterValues { it.rtUtc in 1..now + LEFT_AHEAD_S && it.status != 3 }.keys) - newer.keys
+
+        internal fun hasLeft(ride: Leg): Boolean = !isTrain(ride) && ArrivalKey(ride.fromStop, ride.tripId) in left
 
         // After live times that couldn't be refreshed: only those a vehicle reported in the last two minutes stay live.
         // Kept as they were, a minutes-old time would go on showing as live. The timetable's times, of buses not out
@@ -436,6 +445,7 @@ object Transit {
             // a stop it was already past). Not a train: its place is where its times put it, not a report of its own, and
             // runs on from a station while the train may still stand there.
             val gone = if (isTrain(ride)) emptySet<Long>() else liveFor(ride).filter { passedStop(it, ride, now) }.mapTo(HashSet()) { it.tripId }
+                .apply { left.forEach { if (it.stopId == ride.fromStop) add(it.tripId) } }
             fun out(list: List<Departure>) = if (gone.isEmpty()) list else list.filter { it.tripId !in gone }
             val boarding = wait?.options?.firstOrNull { it.lineId == ride.lineId }
             // A planner's own live times, the ride's and its line's others, age as a bus's report does (aged()): past
@@ -521,6 +531,9 @@ object Transit {
     }
 
     private const val PASSED_M = 200.0
+
+    // How long before its live time a bus gone from its stop's live times can have left: they come a minute old or so.
+    internal const val LEFT_AHEAD_S = 90L
 
     // A train has surely left its station this long after the time it has there. That time is when it comes in, by the
     // ministry's lists, and is often a few minutes short: by the ministry's positions of 1,500 stops in December 2026,

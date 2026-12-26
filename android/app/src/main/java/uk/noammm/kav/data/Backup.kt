@@ -51,12 +51,26 @@ object Backup {
         }
     }
 
+    private fun open(ctx: Context, uri: Uri): JSONObject {
+        val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            ?: throw java.io.IOException("no stream")
+        val o = try { JSONObject(text) } catch (e: Exception) { throw NotABackup() }
+        if (o.optInt("kav", -1) !in 1..VERSION) throw NotABackup()
+        return o
+    }
+
+    // The server other than Kav's own that importing the file would have Kav use (Prefs.restoreBackup), by its host's name,
+    // for the rider to know before they do; empty for none and for a file that can't be read, which its import says.
+    suspend fun otherServer(ctx: Context, uri: Uri): String = withContext(Dispatchers.IO) {
+        runCatching { otherServer(open(ctx, uri)) }.getOrDefault("")
+    }
+
+    internal fun otherServer(o: JSONObject): String =
+        KavLive.serverAddress(o.optString("kavServer"))?.takeIf { it != KavLive.KAV_SERVER }?.let { java.net.URI(it).host }.orEmpty()
+
     suspend fun read(ctx: Context, uri: Uri): Result<Restored> = withContext(Dispatchers.IO) {
         runCatching {
-            val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                ?: throw java.io.IOException("no stream")
-            val o = try { JSONObject(text) } catch (e: Exception) { throw NotABackup() }
-            if (o.optInt("kav", -1) !in 1..VERSION) throw NotABackup()
+            val o = open(ctx, uri)
             Prefs.restoreBackup(ctx, o)
             if (o.has("trips")) RecentRoutes.restore(ctx, o.optJSONArray("placeRoutes"))
             o.optJSONArray("usualRides")?.let { UsualRides.restore(ctx, it) }

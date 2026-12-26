@@ -1256,10 +1256,10 @@ private fun LiveMap(
 
 enum class LiveShow { STOPS, TRAFFIC, ALL }
 
-// A picked stop's mark: Kav's own, a full disc of the accent on the map's ground, twice the size of the rings around it;
+// A picked stop's mark: Kav's own, a ring of the accent on the map's ground, larger than the rings around it;
 // an extension's dot, the same in its colour; an extension's icon (a pin, a square), the icon half again as big with the map's ground
 // round its outline, so the mark keeps the shape it has on the map.
-private fun pickedStopMark(x: kav.kavapp.api.KavMap.Look?, density: androidx.compose.ui.unit.Density): Pair<String, androidx.compose.ui.graphics.ImageBitmap> {
+internal fun pickedStopMark(x: kav.kavapp.api.KavMap.Look?, density: androidx.compose.ui.unit.Density): Pair<String, androidx.compose.ui.graphics.ImageBitmap> {
     val d = density.density
     val bg = MapInk.bg.toArgb()
     val icon = x?.icon
@@ -1283,14 +1283,14 @@ private fun pickedStopMark(x: kav.kavapp.api.KavMap.Look?, density: androidx.com
     }
     val fill = x?.let { Color(it.fill) } ?: MapInk.accent
     val name = "kav-stop-picked-dot-${fill.toArgb()}-$bg"
-    val r = 14f * d
+    val r = 10.5f * d
     val out = android.graphics.Bitmap.createBitmap((2 * r).toInt() + 2, (2 * r).toInt() + 2, android.graphics.Bitmap.Config.ARGB_8888)
     val c = android.graphics.Canvas(out)
     val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     val mid = out.width / 2f
     p.color = bg; c.drawCircle(mid, mid, r, p)
-    p.color = fill.toArgb(); c.drawCircle(mid, mid, 11.5f * d, p)
-    p.color = bg; c.drawCircle(mid, mid, 4f * d, p)
+    p.color = fill.toArgb(); c.drawCircle(mid, mid, 8.5f * d, p)
+    p.color = bg; c.drawCircle(mid, mid, 5.5f * d, p)
     return name to out.asImageBitmap()
 }
 
@@ -1356,8 +1356,10 @@ private fun LiveList(
         }
         return
     }
-    // The freshest positions first: green, then yellow, then red, each kept in its own order.
-    val sorted = vehicles.sortedBy { freshnessOf(it.arrival.sampleUtc, now).ordinal }
+    // The freshest positions first: green, then yellow, then red, each kept in its own order. Put in order again only
+    // when a report comes or one turns, not at every second's count.
+    val fresh = vehicles.map { freshnessOf(it.arrival.sampleUtc, now) }
+    val sorted = remember(vehicles, fresh) { vehicles.indices.sortedBy { fresh[it].ordinal }.map(vehicles::get) }
     // The list keeps its place as vehicles change order. Kept by vehicle, it would follow the first one down the list
     // as its position aged, and scroll on by itself.
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -1365,7 +1367,7 @@ private fun LiveList(
         if (sheet.at == SheetAt.FULL) sheet.lower()
         state.animateScrollToItem(0)
     }
-    val order = sorted.map { it.tripId }
+    val order = remember(sorted) { sorted.map { it.tripId } }
     val shownOrder = remember { arrayOfNulls<List<Long>>(1) }
     SideEffect {
         if (shownOrder[0] != order && !state.isScrollInProgress) {
@@ -1467,8 +1469,9 @@ private fun CardClose(onClose: () -> Unit) {
 @Composable
 private fun CardLink(label: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
-        modifier.clip(RoundedCornerShape(K.rTile)).heightIn(min = 48.dp)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier),
+        modifier.tapRoom(RoundedCornerShape(K.rTile),
+            if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         content()

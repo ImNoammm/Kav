@@ -12,6 +12,7 @@ import uk.noammm.kav.ui.Step
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.arrivedAtEnd
 import uk.noammm.kav.ui.bearingAt
+import uk.noammm.kav.ui.clockFormat
 import uk.noammm.kav.ui.cutTrip
 import uk.noammm.kav.ui.feminine
 import uk.noammm.kav.ui.goneTitle
@@ -56,11 +57,12 @@ private fun listed(trip: Transit.Itinerary, r: Transit.Resolved, now: Long): Tra
 internal fun busDue(trip: Transit.Itinerary, r: Transit.Resolved, now: Long): Transit.Departure =
     listed(trip, r, now) ?: trip.rides.first().let { Transit.Departure(it.tripId, it.dep) }
 
-// Whether the followed bus has gone from its stop: seen past it, off the stop's live times around its time, or over a
-// minute past its time. gone: the bus seen leaving without the rider (rideGone), by its trip.
+// Whether the followed bus has gone from its stop: seen past it, off the stop's live times once they had it due
+// (Resolved.left) or around its timetabled time, or over a minute past its time. gone: the bus seen leaving without the
+// rider (rideGone), by its trip.
 internal fun busLeft(trip: Transit.Itinerary, r: Transit.Resolved, now: Long, gone: Long = 0): Boolean {
     val ride = trip.rides.first()
-    if (gone == ride.tripId || !r.isTrain(ride) && r.arrival(ride)?.let { Transit.passedStop(it, ride, now) } == true) return true
+    if (gone == ride.tripId || r.hasLeft(ride) || !r.isTrain(ride) && r.arrival(ride)?.let { Transit.passedStop(it, ride, now) } == true) return true
     val due = listed(trip, r, now) ?: return now >= ride.dep - LEFT_EARLY_S
     return !r.stillDue(ride, due, now)
 }
@@ -154,7 +156,9 @@ internal fun followAlert(journey: ActiveJourney, fix: Fix?, now: Long, fired: Se
     if (key in fired || busLeft(trip, r, now) || due.timeUtc - now > closeIn(journey, fix, now)) return null
     val title = T("Time to be at the stop", "הגיע הזמן להיות בתחנה")
     val name = rideName(ride, r)
-    return TripAlert(key, title, listOfNotNull(name, whenLabel(due.timeUtc, now), r.stopName(ride.fromStop)).joinToString(" · "),
+    // The hour, not minutes: it stays in the shade until the bus leaves.
+    val time = clockFormat().format(java.util.Date(due.timeUtc * 1000))
+    return TripAlert(key, title, listOfNotNull(name, time, r.stopName(ride.fromStop)).joinToString(" · "),
         "$title${T.comma}$name", due.timeUtc)
 }
 
@@ -178,10 +182,10 @@ internal fun follows(trip: Transit.Itinerary?, net: Net, bus: BusAt): Boolean = 
     trip.guid == OnBoard.followId(net.tripOf(bus.st), bus.st) && abs(trip.dep - bus.dep) < 3600
 
 // Of a line's departures at a stop, soonest first, the one its follow button is for: the one already followed, else the
-// next one, unless it is hours away or the trip under way takes it already. Null for none.
-internal fun toFollow(net: Net, buses: List<BusAt>, on: ActiveJourney?, now: Long): BusAt? =
+// next one, unless it is hours away, passes the stop by (a detour) or the trip under way takes it already. Null for none.
+internal fun toFollow(net: Net, buses: List<BusAt>, on: ActiveJourney?, now: Long, skips: (BusAt) -> Boolean = { false }): BusAt? =
     buses.firstOrNull { follows(on?.trip, net, it) }
-        ?: buses.firstOrNull()?.takeIf { it.st >= 0 && it.due - now <= FOLLOW_AHEAD_S && (on == null || !takes(on, net, it)) }
+        ?: buses.firstOrNull()?.takeIf { it.st >= 0 && it.due - now <= FOLLOW_AHEAD_S && (on == null || !takes(on, net, it)) && !skips(it) }
 
 // Whether the trip under way boards this very bus at this stop.
 private fun takes(on: ActiveJourney, net: Net, bus: BusAt): Boolean {

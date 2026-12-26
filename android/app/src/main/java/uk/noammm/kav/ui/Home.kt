@@ -57,7 +57,8 @@ internal fun HomeScreen(
     onSetFavourite: (Favourite) -> Unit,
     onTrip: (RecentTrip) -> Unit,
     onSavedTrip: (SavedTrips.Entry) -> Unit,
-    onResume: () -> Unit,
+    // pulled: by the handle over the cards, which Home fades from.
+    onResume: (pulled: Boolean) -> Unit,
     onLatest: (ActiveJourney) -> Unit,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -176,6 +177,7 @@ internal fun HomeScreen(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val onMap = remember(listState, density, rests) { MapGlassArea { rests() && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < with(density) { 60.dp.toPx() } } }
     TopOnTap(model, uk.noammm.kav.Tab.Directions) { listState.animateScrollToItem(0) }
+    val pull = rememberHomePull()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // No title: where to is what this screen is for, so it leads, with Settings beside it.
@@ -238,7 +240,7 @@ internal fun HomeScreen(
                         .glassBackdrop(mapLiquid))
                 } } else if (payButton) item(key = "pay-room") { Spacer(Modifier.height(48.dp)) }
                 if (ext != null && ext.covers(journey != null)) {
-                    extHomeItems(model, ext, journey?.let { j -> { JourneyCard(model, j, onResume) } })
+                    extHomeItems(model, ext, journey?.let { j -> { JourneyCard(model, j) { onResume(false) } } })
                     return@LazyColumn
                 }
                 ext?.let { extHomeStrip(it) }
@@ -264,35 +266,47 @@ internal fun HomeScreen(
                     )
                   }
                 } }
+                if (!OldHome.on) item(key = "handle") {
+                    val trip = model.activeJourney
+                    HomeHandle(pull, when {
+                        trip == null -> T("Open Live", "מעבר ללשונית בזמן אמת")
+                        trip.trip.followsBus -> followTitle(trip.trip, trip.resolved)
+                        else -> T("Resume trip", "המשך נסיעה")
+                    }, onUp = { listState.dispatchRawDelta(-it) }) {
+                        if (model.activeJourney != null) onResume(true) else model.tab = uk.noammm.kav.Tab.Live
+                    }
+                }
+                // A card's own motion, and down with the handle.
+                fun androidx.compose.foundation.lazy.LazyItemScope.cardMotion() = with(pull) { listMotion().pulled() }
                 fun section(id: String) {
                     when (id) {
                         // Each card comes, goes and moves with a fade and a glide: a trip starting or ending, the first recent trip.
                         HomeOrder.TRIP -> {
                             model.activeJourney?.let { journey -> item(key = "journey") {
                                 KavPart("home.journey", journey, { JSONObject().put("trip", Slots.trip(journey.cutTrip(), journey.resolved)) }, ownGap = true) {
-                                    Box(listMotion().padding(top = K.gap4)) { JourneyCard(model, journey, onResume) }
+                                    Box(cardMotion().padding(top = K.gap4)) { JourneyCard(model, journey) { onResume(false) } }
                                 }
                             } }
                             // Where the rider is likely going now, from their past searches (RoutePredictor).
                             if (model.activeJourney == null) item(key = "predicted") {
-                                PredictedTrip(model, onTrip, onLatest, listMotion().padding(top = K.gap4))
+                                PredictedTrip(model, onTrip, onLatest, cardMotion().padding(top = K.gap4))
                             }
                             if (model.activeJourney == null) item(key = "suggestions") {
-                                KavPart("home.suggestions", Unit, { JSONObject() }, ownGap = true) { HomeSuggestions(model, onLatest, onTrip, listMotion().padding(top = K.gap4)) }
+                                KavPart("home.suggestions", Unit, { JSONObject() }, ownGap = true) { HomeSuggestions(model, onLatest, onTrip, cardMotion().padding(top = K.gap4)) }
                             }
                         }
                         // The bus the phone travels with, to follow (OnBus.kt).
-                        HomeOrder.ON_BUS -> item(key = "on-bus") { OnBusCard(model, listMotion()) }
+                        HomeOrder.ON_BUS -> item(key = "on-bus") { OnBusCard(model, cardMotion()) }
                         HomeOrder.PAYMENTS -> {
                             if ((showPay || TicketStore.kept.any { it.key.startsWith("ext:") } || TicketStore.history.any { it.key.startsWith("ext:") }) &&
                                 (OldHome.on || TicketStore.kept.isNotEmpty() || TicketStore.history.isNotEmpty())) item(key = "payments") {
-                                KavPart("home.pay", Unit, { JSONObject() }, ownGap = true) { PayCard(listMotion().padding(top = K.gap4), showPay) }
+                                KavPart("home.pay", Unit, { JSONObject() }, ownGap = true) { PayCard(cardMotion().padding(top = K.gap4), showPay) }
                             }
                         }
                         // Its caption and See all inside the card, as the suggestions card has its pages' captions. See all always, as
                         // its page is where a trip is removed.
                         HomeOrder.RECENT -> if (recents.isNotEmpty()) item(key = "recent") { KavPart("home.recent", recents, { JSONObject() }, ownGap = true) {
-                            Column(listMotion().padding(top = K.gap4).fillMaxWidth().panel(K.rCard)
+                            Column(cardMotion().padding(top = K.gap4).fillMaxWidth().panel(K.rCard)
                                 .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f))) {
                                 Row(Modifier.fillMaxWidth()) {
                                     Text(T("Recent trips", "נסיעות אחרונות"), style = K.type.caption, color = K.textSecondary,
@@ -314,7 +328,7 @@ internal fun HomeScreen(
                         // and they are put in order, so the card always leads to it.
                         HomeOrder.SAVED -> if (savedTrips.isNotEmpty()) item(key = "saved") {
                             val shown = if (model.activeJourney != null) 2 else 3
-                            Column(listMotion().padding(top = K.gap4).fillMaxWidth().panel(K.rCard)
+                            Column(cardMotion().padding(top = K.gap4).fillMaxWidth().panel(K.rCard)
                                 .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f))) {
                                 Row(Modifier.fillMaxWidth()) {
                                     Text(T("Saved trips", "נסיעות שמורות"), style = K.type.caption, color = K.textSecondary,
@@ -332,7 +346,7 @@ internal fun HomeScreen(
                             }
                         }
                         else -> if (id.startsWith("ext:")) item(key = id) {
-                            HomeSlot(model, id.removePrefix("ext:"), listMotion())
+                            HomeSlot(model, id.removePrefix("ext:"), cardMotion())
                         }
                     }
                 }

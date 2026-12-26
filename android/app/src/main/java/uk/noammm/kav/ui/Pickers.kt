@@ -670,8 +670,8 @@ private const val PICKER_MIN_KM = 0.6
 private const val PICKER_MARGIN_M = 300.0
 private const val PICKER_MOVE_M = 150.0
 private const val PICKER_ZOOM_SHARE = 0.25
-private const val PICKER_STOPS_MAX = 5000
-private const val PICKER_LOOK_DELAY_MS = 150L
+internal const val PICKER_STOPS_MAX = 5000
+internal const val PICKER_LOOK_DELAY_MS = 150L
 private const val PICKER_MAX_BADGES = 8
 
 internal fun pickerStopsOff(reach: Double?, wasOff: Boolean): Boolean =
@@ -788,23 +788,7 @@ private fun StopMapBody(
     }
     // The stops' own marks, made again only when the stops change: there can be well over a thousand, and the rider's
     // place and the pick change under them.
-    val stopMarks = remember(net, stops, density.density, MapInk.bg, MapInk.muted, MapInk.icons) {
-        val dots = ArrayList<MapDot>(stops.size * 2)
-        val markers = ArrayList<MapMarker>()
-        val images = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
-        for (i in stops) {
-            val look = stationLook(net, i)
-            if (look != null) {
-                val (iconName, bmp) = stationMark(look, density.density)
-                images[iconName] = bmp
-                markers += MapMarker(net.lat[i], net.lon[i], iconName)
-            } else {
-                dots += MapDot(net.lat[i], net.lon[i], MapInk.bg, 6f, fade = FADE_STOPS)
-                dots += MapDot(net.lat[i], net.lon[i], androidx.compose.ui.graphics.Color.Transparent, 4.2f, MapInk.muted, 1.6f, fade = FADE_STOPS)
-            }
-        }
-        MapGeometry(dots = dots, markers = markers, images = images)
-    }
+    val stopMarks = remember(net, stops, density.density, MapInk.bg, MapInk.muted, MapInk.icons) { stopMarks(net, stops, density.density) }
     val geometry = remember(stopMarks, ringAt, MapInk.bg, MapInk.accent) {
         val pick = ringAt
         val dots = ArrayList<MapDot>(2)
@@ -817,9 +801,9 @@ private fun StopMapBody(
                     dots += MapDot(at.first, at.second, androidx.compose.ui.graphics.Color.Transparent, 14f, MapInk.accent, 2.4f, id = "pick-ring", fade = FOCUS_IN)
                 } else {
                     // As on Live (pickedStopMark).
-                    dots += MapDot(at.first, at.second, MapInk.bg, 14f, id = "pick-fill", fade = FOCUS_IN)
-                    dots += MapDot(at.first, at.second, MapInk.accent, 11.5f, id = "pick-ring", fade = FOCUS_IN)
-                    dots += MapDot(at.first, at.second, MapInk.bg, 4f, id = "pick-core", fade = FOCUS_IN)
+                    dots += MapDot(at.first, at.second, MapInk.bg, 10.5f, id = "pick-fill", fade = FOCUS_IN)
+                    dots += MapDot(at.first, at.second, MapInk.accent, 8.5f, id = "pick-ring", fade = FOCUS_IN)
+                    dots += MapDot(at.first, at.second, MapInk.bg, 5.5f, id = "pick-core", fade = FOCUS_IN)
                 }
             }
             is MapPick.Point -> {

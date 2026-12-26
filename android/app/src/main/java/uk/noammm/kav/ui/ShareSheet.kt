@@ -191,9 +191,10 @@ internal fun SharePicture(prep: SharePrep, r: Transit.Resolved) {
 // opens the link's choices in place; the card shows each as it's picked.
 //
 // startLive: for the trip under way, its live link instead (LiveShare), which makes it and gives its message. The sheet
-// opens on it while it's on. One made here and never sent (the sheet closed, or the route sent instead) stops again.
+// opens on it while it's on, and where liveFirst (on the way, that's what a rider shares). It's made only once one of its
+// targets is tapped, so looking at it shares nothing; one that then wasn't sent (the sheet closed first) stops again.
 @Composable
-internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspend () -> String)? = null, onDismiss: () -> Unit) {
+internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspend () -> String)? = null, liveFirst: Boolean = false, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var options by remember { mutableStateOf(false) }
     // A link made by choice picked, only once the picking has paused, so going through them doesn't make one each. For
@@ -204,14 +205,15 @@ internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspen
     val failed = made?.isFailure == true
     // Shared live already as the sheet opened: it says so and can be stopped here.
     var liveWas by remember { mutableStateOf(uk.noammm.kav.LiveShare.on) }
-    var liveChosen by remember { mutableStateOf(liveWas) }
+    var liveChosen by remember { mutableStateOf(liveWas || liveFirst) }
+    var liveWanted by remember { mutableStateOf(liveWas) }
     val live = liveChosen && startLive != null
     var liveText by remember { mutableStateOf<Result<String>?>(null) }
     var liveAttempt by remember { mutableIntStateOf(0) }
     var liveMade by remember { mutableStateOf(false) }
     var liveSent by remember { mutableStateOf(false) }
-    LaunchedEffect(live, liveAttempt) {
-        if (!live || startLive == null || liveText?.isSuccess == true) return@LaunchedEffect
+    LaunchedEffect(live, liveWanted, liveAttempt) {
+        if (!live || !liveWanted || startLive == null || liveText?.isSuccess == true) return@LaunchedEffect
         val was = uk.noammm.kav.LiveShare.on
         liveText = try {
             Result.success(startLive()).also { if (!was) liveMade = true }
@@ -268,7 +270,7 @@ internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspen
                     )
                     if (kind == 2) KavButton(T("Stop sharing", "הפסקת השיתוף"), {
                         uk.noammm.kav.LiveShare.stop(ctx)
-                        liveText = null; liveWas = false; liveChosen = false
+                        liveText = null; liveWas = false; liveWanted = false
                     }, style = ButtonStyle.Secondary)
                 }
             }
@@ -286,8 +288,8 @@ internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspen
             // Sent, the sheet closes and is gone, so Share opens it again and Back goes on as before. Each kind of link
             // has its own targets, so a tap held for one is never sent with the other.
             key(live) {
-                if (live) ShareTargets(liveText?.getOrNull(), liveFailed, onSent = { liveSent = true }) { send -> close { send(); onDismiss() } }
-                else ShareTargets(made?.getOrNull(), failed, onTap = { prep.wanted = true }) { send -> close { send(); onDismiss() } }
+                if (live) ShareTargets(liveText?.getOrNull(), liveFailed, onSent = { liveSent = true }, onTap = { liveWanted = true; if (liveFailed) { liveText = null; liveAttempt++ } }) { send -> close { send(); onDismiss() } }
+                else ShareTargets(made?.getOrNull(), failed, onTap = { prep.wanted = true; if (failed) prep.again() }) { send -> close { send(); onDismiss() } }
             }
         }
     }
@@ -660,7 +662,7 @@ private fun ShareTargets(
     fun tap(name: String, send: (String) -> Unit) {
         onTap()
         val sent: (String) -> Unit = { onSent(); send(it) }
-        if (text != null) sent(text) else if (!failed) waiting = name to sent
+        if (text != null) sent(text) else waiting = name to sent
     }
     val copy = T("Copy link", "העתקת קישור")
     val more = T("More", "עוד")

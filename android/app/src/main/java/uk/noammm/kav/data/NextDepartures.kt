@@ -79,7 +79,8 @@ internal fun Net.nextDepartures(
                         } ?: return@any false
                     (st + 1..end).any { code[stStop[it]] == to && letsOff(it) }
                 } == true
-                if (!reaches && time.to != null && time.trip in byTrip)
+                // Or one that has gone by before its time (Board.past).
+                if (time.due.expected < now - 60 || !reaches && time.to != null && time.trip in byTrip)
                     excluded += time.trip to (now - KavLive.secondOfDay(now) + time.static)
                 time.due.expected >= now - 60 && reaches
             }

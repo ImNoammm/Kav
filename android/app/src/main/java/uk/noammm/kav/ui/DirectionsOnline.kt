@@ -9,6 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.*
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.core.VisibilityThreshold
@@ -16,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -77,6 +81,8 @@ private data class OpenTrip(
     val stopovers: List<Transit.Place> = emptyList(),
     // Opened from a list leaving at a time: that time, whose minute its boarding times start from as the card's; else 0.
     val asked: Long = 0,
+    // Home fades into it (HomePull) rather than it coming in from the side.
+    val fades: Boolean = false,
 )
 
 private enum class Sort(val labelText: () -> String) {
@@ -667,7 +673,7 @@ fun DirectionsOnline(model: KavModel) {
                     it.resolved.routeTypes + resolved.routeTypes,
                     resolved.live + it.resolved.live,
                     it.resolved.pollSecs, it.resolved.patterns + resolved.patterns,
-                    it.resolved.delays + resolved.delays,
+                    it.resolved.delays + resolved.delays, left = it.resolved.left,
                 ))
             }
             // Every search that found routes becomes a recent trip with them,
@@ -766,7 +772,7 @@ fun DirectionsOnline(model: KavModel) {
                     refreshed.lines + resolved.lines, refreshed.stops + resolved.stops,
                     refreshed.routeTypes + resolved.routeTypes, refreshed.live,
                     refreshed.pollSecs, refreshed.patterns + resolved.patterns,
-                    resolved.delays + refreshed.delays,
+                    resolved.delays + refreshed.delays, left = refreshed.left,
                 )
             }
         }
@@ -827,11 +833,17 @@ fun DirectionsOnline(model: KavModel) {
     val under by underSearch(picking != null)
     VeilMaps { under > 0f && under < 1f }
     val follow = rememberBackFollow()
+    // What Home fades out under and the trip its handle was pulled to in from under. The trip's page is made in one long frame,
+    // which took the whole of a transition's fade: here it comes while nothing shows (steadily).
+    var cover by remember { mutableFloatStateOf(0f) }
+    val covering = rememberCoroutineScope()
     FollowedContent(
         targetState = Triple(open, showResults, linkTrip != null || openingLink), follow,
-        modifier = Modifier.behindStatusBar().fillMaxSize().graphicsLayer { alpha = under },
+        modifier = Modifier.behindStatusBar().fillMaxSize().graphicsLayer { alpha = under }
+            .drawWithContent { drawContent(); if (cover > 0f) drawRect(K.bg, alpha = cover) },
         transitionSpec = {
-            if (targetState.first != null || (targetState.second && !initialState.second)) forward()
+            if (targetState.first?.fades == true && initialState.first == null) EnterTransition.None togetherWith ExitTransition.None
+            else if (targetState.first != null || (targetState.second && !initialState.second)) forward()
             else backward()
         },
         label = "directions",
@@ -905,9 +917,18 @@ fun DirectionsOnline(model: KavModel) {
             onSetFavourite = { f -> model.settingFavourite = f },
             onTrip = ::planRecent,
             onSavedTrip = { openKept(it.journey) },
-            onResume = {
-                model.activeJourney?.let { journey ->
-                    openTrip(OpenTrip(journey.trip, journey.resolved, journey.fromLabel, journey.toLabel, resume = true, stopovers = journey.stopovers))
+            onResume = { pulled ->
+                fun resume() {
+                    model.activeJourney?.let { journey ->
+                        openTrip(OpenTrip(journey.trip, journey.resolved, journey.fromLabel, journey.toLabel, resume = true, stopovers = journey.stopovers, fades = pulled))
+                    }
+                }
+                if (!pulled) resume() else covering.launch {
+                    try {
+                        steadily(120f) { cover = it }
+                        resume()
+                        steadily(240f) { cover = 1f - it }
+                    } finally { cover = 0f }
                 }
             },
             onLatest = ::openKept,

@@ -114,7 +114,7 @@ object ExtApp {
         uk.noammm.kav.ui.ExtNative.started()
         uk.noammm.kav.ui.ExtShown.publish()
         // A Kav installed or updated since the last start asks every source once, at once: its extensions may need a release built for it.
-        val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { "${it.longVersionCode}:${it.lastUpdateTime}" } }.getOrDefault("")
+        val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { "${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it)}:${it.lastUpdateTime}" } }.getOrDefault("")
         val seen = File(dir(ctx), "kav-version")
         val updated = version.isNotEmpty() && runCatching { seen.readText() }.getOrDefault("") != version
         if (updated) runCatching { seen.writeText(version) }

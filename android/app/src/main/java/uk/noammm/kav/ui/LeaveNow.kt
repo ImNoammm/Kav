@@ -132,7 +132,8 @@ internal fun laterThanPlanned(trip: Transit.Itinerary, r: Transit.Resolved, chos
 // When a trip leaves and gets there as its card and its page show it, and its length in whole minutes from the one to the
 // other, so the three always agree.
 internal class TripTimes(val leave: LeaveTime?, val start: Long, val end: Long, later: Later?) {
-    val minutes get() = (end / 60 - start / 60).toInt()
+    // Never "0 min": a ride of 50 seconds takes a minute.
+    val minutes get() = (end / 60 - start / 60).toInt().coerceAtLeast(1)
     // It goes by a bus an hour or more after the plan's: no longer what the planner recommended it for.
     val hoursLater = later != null && later.end >= 3_600
 }

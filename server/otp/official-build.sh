@@ -45,7 +45,10 @@ keep() {
 prepare() {
   W=data/official-work
   rm -rf $W $B && mkdir -p $W/in $W/build $B
-  cp prepare.py stations.tsv $W/
+  cp prepare.py bus_shapes.py stations.tsv $W/
+  # And the bus lines on the map's roads, which prepare.py takes from beside the build's folder.
+  mkdir $W/official
+  [ ! -f data/official/bus-lines.tsv ] || cp data/official/bus-lines.tsv $W/official/
   cp -p data/official/mot-gtfs.zip data/official/naim-gtfs.zip $W/in/
   sababus=
   if [ -f data/official/sababus-gtfs.zip ]; then

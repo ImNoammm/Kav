@@ -54,8 +54,8 @@ internal fun exitTicketDue(journey: ActiveJourney, current: Int, kept: List<Tick
     return RavPass.section(ride, journey.resolved) == RavPass.Section.TRAIN && TicketTimes.openEntrance(kept, nowMs) != null
 }
 
-// Ten minutes before the free transfers of the ticket a trip rides on run out (Ticket.validUntil, Kav's estimate for a
-// purchase it saw), while a bus or light rail ride is still to be boarded: that one may cost again. Old Kav's
+// Ten minutes before the free transfers of the ticket a trip rides on run out (Ticket.validUntil, for a purchase Kav
+// saw), while a bus or light rail ride is still to be boarded: that one may cost again. Old Kav's
 // transferAlert (before 4.3.2), with the read ticket in place of HopOn's.
 internal fun transferAlert(journey: ActiveJourney, current: Int, kept: List<Ticket>, nowMs: Long): TripAlert? {
     val ends = TicketTimes.transferTicket(kept, journey.trip.dep * 1000, nowMs)?.validUntil ?: return null
@@ -76,7 +76,7 @@ internal fun transferAlert(journey: ActiveJourney, current: Int, kept: List<Tick
     val left = TicketTimes.minutesLeft(ends, nowMs)
     return TripAlert(
         "transfer-$ends", T("Free transfer ends in $left min", "המעבר בחינם מסתיים בעוד $left דק׳"),
-        T("A ride you board after that may be paid again (Kav's estimate)", "ייתכן שנסיעה שתעלו אליה אחרי זה תשולם מחדש (הערכה של Kav)"),
+        T("A ride you board after that may be paid again", "ייתכן שנסיעה שתעלו אליה אחרי זה תשולם מחדש"),
         if (left == 1L) T("Your free transfer ends in 1 minute", "המעבר בחינם מסתיים בעוד דקה אחת")
         else T("Your free transfer ends in $left minutes", "המעבר בחינם מסתיים בעוד $left דקות"),
     )

@@ -14,8 +14,7 @@ private val stops = Collections.synchronizedMap(WeakHashMap<Net, Set<Int>>())
 internal fun Net.metronitStops(): Set<Int> = stops.getOrPut(this) {
     val called = HashMap<Int, HashSet<Int>>()
     for (r in 0 until nRoutes) if (rType[r] == 3 && NUMBERS.matches(rShort[r]) && uk.noammm.kav.ui.Operators.gtfsOf(agencyOf(r)) == SUPERBUS) called[r] = HashSet()
-    if (called.isNotEmpty()) for (t in tripRoute.indices) {
-        val at = called[tripRoute[t]] ?: continue
+    for ((r, at) in called) for (t in tripsOf(r)) {
         for (k in tripStart[t] until tripStart[t + 1]) at += stStop[k]
     }
     called.values.filter { at -> at.any { cityOf(it) == "חיפה" } }.flatMapTo(HashSet()) { it }

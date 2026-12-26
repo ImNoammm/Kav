@@ -57,6 +57,9 @@ internal object Operators {
     // The ministry's id for an operator by its name in the timetable, for a trip Kav makes from it (OnBoard).
     fun gtfsOf(name: String?): Int? = named(name)?.gtfs
 
+    // Its name in English, by its name in the timetable; null where none is known.
+    fun english(name: String?): String? = named(name)?.english
+
     private fun named(name: String?): Operator? {
         if (name.isNullOrBlank()) return null
         val hebrew = flat(name.substringBefore('('))

@@ -22,6 +22,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +85,8 @@ internal object BackButton {
     const val WAIT_MS = 15_000L
     const val AWAY_MS = 60_000L
     const val GIVE_UP_MS = 5 * 60_000L
+    // How long "Got it" stays as Kav comes back in front with the ticket: read before it's gone.
+    const val GOT_MS = 500L
 
     // What Kav payments can see at one look.
     data class Seen(
@@ -185,8 +189,8 @@ internal object BackButton {
         main.removeCallbacks(look)
         if (armedAt != 0L) doneWith = armedAt
         armedAt = 0L
-        reading = Reading.NO
-        hide()
+        // Its last word stays as it was while it fades (watch() starts the next one afresh).
+        hide(if (reading == Reading.GOT) GOT_MS else 0)
         service = null
     }
 
@@ -199,7 +203,7 @@ internal object BackButton {
             if (s.front) seenApp = true
             if (shows(s)) { show(reader); hiddenSince = now; window?.keepClear() } else hide()
             if (!watches(s, now - armedAt, seenApp, if (window != null) 0 else now - hiddenSince)) { disarm(); return }
-            main.postDelayed(this, if (window != null) 250 else 500)
+            main.postDelayed(this, if (window != null) 250 else if (seenApp) 500 else 100)
         }
     }
 
@@ -223,8 +227,9 @@ internal object BackButton {
         window = runCatching { Shown(reader) }.getOrNull()
     }
 
-    private fun hide() {
-        window?.remove()
+    // stay: how long it's still there first, over what comes in front.
+    private fun hide(stay: Long = 0) {
+        window?.leave(stay)
         window = null
     }
 
@@ -339,9 +344,16 @@ internal object BackButton {
             }
         }
 
-        fun remove() {
+        // Fades out, and lets every touch through from now on.
+        fun leave(stay: Long) {
             gliding?.cancel()
             main.removeCallbacks(tick)
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            runCatching { wm.updateViewLayout(frame, params) }
+            frame.animate().alpha(0f).setStartDelay(stay).setDuration(150).withEndAction(::remove).start()
+        }
+
+        private fun remove() {
             owner.down()
             runCatching { wm.removeViewImmediate(frame) }
         }
@@ -415,7 +427,8 @@ private fun Pill(icon: ImageBitmap?, look: BackButton.Look, reading: BackButton.
     val capsule = RoundedCornerShape(50)
     CompositionLocalProvider(LocalLayoutDirection provides if (look.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         Row(
-            Modifier.clip(capsule).background(look.surface).border(1.dp, look.border, capsule)
+            // Measured by its words alone: a window is measured again within the size it still has, which cut them as it grew.
+            Modifier.wrapContentSize(unbounded = true).clip(capsule).background(look.surface).border(1.dp, look.border, capsule)
                 .heightIn(min = 44.dp).padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp)
                 .animateContentSize(spring(dampingRatio = 1f, stiffness = 500f)),
             verticalAlignment = Alignment.CenterVertically,
@@ -439,10 +452,10 @@ private fun Pill(icon: ImageBitmap?, look: BackButton.Look, reading: BackButton.
                     BackButton.Reading.READING -> look.readingText
                     BackButton.Reading.GOT -> look.got
                 }
-                // The old words fade out as the new fade in, and the button eases to its new size.
-                AnimatedContent(words, transitionSpec = {
-                    (fadeIn(tween(220)) togetherWith fadeOut(tween(150)))
-                        .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) })
+                // The old words fade out as the new fade in, and the button (alone: animateContentSize) eases to its new size.
+                // The side is told by name: AnimatedContent takes "start" for the left in Hebrew too, and put the old words over the mark.
+                AnimatedContent(words, contentAlignment = if (look.rtl) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft, transitionSpec = {
+                    (fadeIn(tween(220)) togetherWith fadeOut(tween(150))).using(SizeTransform(clip = false) { _, _ -> snap() })
                 }, label = "pillText") { Text(it, style = strong, maxLines = 1) }
                 if (reading == BackButton.Reading.NO) look.line?.let {
                     // The ride and the stop to get off at: a long stop name takes a second line rather than being cut.

@@ -374,8 +374,8 @@ class MainActivity : ComponentActivity() {
                         if (splashStill == null) eased = minOf(1f, eased + minOf(sinceLast, 33L) / 240f)
                         val color = androidx.core.graphics.ColorUtils.blendARGB(launchBg, pageBg, eased * eased * (3 - 2 * eased))
                         // Let Home's local map draw behind the launch screen before revealing it. A failed map
-                        // must not keep the rest of Kav covered.
-                        if (uk.noammm.kav.ui.HomeMap.pending && elapsed < 4000) {
+                        // must not keep the rest of Kav covered. A ticket Kav is opened for covers Home: it waits for no map.
+                        if (uk.noammm.kav.ui.HomeMap.pending && TicketStore.opened == null && elapsed < 4000) {
                             splash.setBackgroundColor(color)
                             return@setTimeListener
                         }
@@ -462,6 +462,7 @@ class MainActivity : ComponentActivity() {
         if (fresh && !PendingSavedTrip.offer(intent) && !uk.noammm.kav.ui.PendingExtension.offer(intent) && !PendingBackup.offer(this, intent?.data)) linkOf(intent)?.let { PendingLink.plan = it }
         if (fresh) intent?.getStringExtra(LineAlerts.EXTRA_STOP)?.let { PendingStop.key = it }
         if (fresh && intent?.getBooleanExtra(TripService.EXTRA_TRIP, false) == true) PendingTrip.asked = true
+        if (fresh) ticketFirst(intent)
         if (fresh) intent?.getStringExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET)?.let { TicketStore.opened = it }
         if (fresh) PayEntry.take(this, intent)
         if (fresh) ExtWidgets.take(this, intent)
@@ -520,6 +521,13 @@ class MainActivity : ComponentActivity() {
         // Kav is in front again after every location prompt, so it sees each refusal here.
         uk.noammm.kav.ui.LocationTap.note(this)
         SavedTripReminders.reschedule(this)
+        away = false
+    }
+
+    // Kav isn't on the screen yet, or was left for another app: what it's opened for is there from its first frame.
+    private var away = true
+    private fun ticketFirst(intent: Intent?) {
+        TicketStore.inPlace = away && (intent?.action == PayEntry.ACTION_TICKET || intent?.hasExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET) == true)
     }
 
     override fun onPause() {
@@ -530,6 +538,7 @@ class MainActivity : ComponentActivity() {
     // Kav out of sight, with paying maybe switched in its settings: the shortcuts, tile and ticket notification follow.
     override fun onStop() {
         super.onStop()
+        away = true
         Openings.leftAt = android.os.SystemClock.elapsedRealtime()
         PayEntry.sync(this)
         // The next launch screen in the look the rider may have changed.
@@ -579,6 +588,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (uk.noammm.kav.ext.SafeStart.take(this, intent)) return
+        ticketFirst(intent)
         if (PayEntry.take(this, intent)) return
         if (ExtWidgets.take(this, intent)) return
         if (PendingSavedTrip.offer(intent)) return
@@ -806,7 +816,8 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     )
     private val returns = ArrayDeque<ReturnPage>()
     fun rememberReturn(destination: Tab) {
-        if (tab != destination) returns.addLast(ReturnPage(destination, tab, stationStop, lineRoute, lineFocusStop))
+        // A stop opened from another stop's page (its map) goes back to that one.
+        if (tab != destination || destination == Tab.Stations && stationStop >= 0) returns.addLast(ReturnPage(destination, tab, stationStop, lineRoute, lineFocusStop))
     }
     private fun returnTo(destination: Tab): Boolean {
         val page = returns.lastOrNull()?.takeIf { it.destination == destination } ?: return false
@@ -818,9 +829,12 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     fun backFromLine() { if (!returnTo(Tab.Lines)) lineRoute = -1 }
     // Whether back from the tab goes to where it was opened from (a line found from an alert, say).
     fun returnsTo(destination: Tab) = returns.lastOrNull()?.destination == destination
-    // What back from the tab's page uncovers: the tab it was opened from, or its own list.
-    internal fun under(destination: Tab) =
-        uk.noammm.kav.ui.BackFollow.Under(-1, returns.lastOrNull()?.takeIf { it.destination == destination }?.tab, destination)
+    // What back from the tab's page uncovers: the tab it was opened from, the stop's page it was, or the tab's own list.
+    internal fun under(destination: Tab): uk.noammm.kav.ui.BackFollow.Under {
+        val page = returns.lastOrNull()?.takeIf { it.destination == destination }
+        return if (page?.tab == destination) uk.noammm.kav.ui.BackFollow.Under(page.stationStop)
+        else uk.noammm.kav.ui.BackFollow.Under(-1, page?.tab, destination)
+    }
     fun backFromStation() { if (!returnTo(Tab.Stations)) stationStop = -1 }
     // A stop's board opened by a tap: an extension holding "stop.open" goes first (ext/Actions.kt).
     fun openStation(stop: Int) { if (!uk.noammm.kav.ui.stopTaken(this, stop)) openStationOwn(stop) }
@@ -860,6 +874,8 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     var tripMapShown by mutableStateOf(false)
     // A line's page is open, with its map: the same, for where you are on the line.
     var lineMapShown by mutableStateOf(false)
+    // And so many stops' pages: two while one opens from another's map.
+    var stopMaps by mutableIntStateOf(0)
     // Home's map is on screen: it turns with the way you face.
     var homeMapShown by mutableStateOf(false)
 
@@ -1577,7 +1593,7 @@ private fun Shell(model: KavModel) {
     // Starting the compass or the location is a few calls into the system that hold the main thread, frames missed,
     // so a map scrolled out of view or a tab left keeps them a while: scrolling back to it starts nothing.
     var tripMapKept by remember { mutableStateOf(false) }
-    val mapShown = model.tripMapShown || model.lineMapShown
+    val mapShown = model.tripMapShown || model.lineMapShown || model.stopMaps > 0
     LaunchedEffect(mapShown) {
         if (mapShown) tripMapKept = true else { delay(MAP_SENSORS_KEPT_MS); tripMapKept = false }
     }
@@ -1658,12 +1674,12 @@ private fun Shell(model: KavModel) {
             SideEffect { uk.noammm.kav.ui.MapTop.covered = over }
             val strip by androidx.compose.animation.core.animateFloatAsState(if (uk.noammm.kav.ui.MapTop.clear) 0f else 1f, tween(200), label = "topStrip")
             val stripColor = if (K.skin?.get("topBar") != null) Color.Transparent else K.bg
-            // A sheet dims the page, which ends under the status bar; the strip dims with it.
+            // A sheet dims the page, which ends under the status bar unless it's a map page (overTop); the strip dims with it.
             val sheet = uk.noammm.kav.ui.Sheets.open > 0
             val dim by androidx.compose.animation.core.animateFloatAsState(if (sheet) uk.noammm.kav.ui.Sheets.DIM else 0f, tween(if (sheet) 160 else 200), label = "topDim")
             Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).drawBehind {
                 drawRect(stripColor, alpha = strip)
-                if (dim > 0f) drawRect(Color.Black, alpha = dim)
+                if (dim > 0f && !uk.noammm.kav.ui.Sheets.overTop) drawRect(Color.Black, alpha = dim)
             })
         },
         bottomBar = {
@@ -1863,6 +1879,9 @@ internal fun ImportPrompt(model: KavModel) {
     val uri = PendingBackup.uri ?: return
     var failed by remember(uri) { mutableStateOf<String?>(null) }
     var busy by remember(uri) { mutableStateOf(false) }
+    // The other server the backup moves Kav to, null until its file was read.
+    var server by remember(uri) { mutableStateOf<String?>(null) }
+    LaunchedEffect(uri) { server = Backup.otherServer(ctx, uri) }
     val scope = rememberCoroutineScope()
     uk.noammm.kav.ui.StartDialog(onDismissRequest = { if (!busy) PendingBackup.uri = null }) {
         Column(
@@ -1870,13 +1889,24 @@ internal fun ImportPrompt(model: KavModel) {
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
             Text(T("Import this backup?", "לייבא את הגיבוי הזה?"), style = K.type.title)
-            // A failed import fades in over what the import does, in red, and the dialog eases to its new height.
-            uk.noammm.kav.ui.ChangingText(
-                failed ?: T(
-                    "It replaces your saved places, trips, searches and settings.",
-                    "הוא מחליף את המקומות השמורים, הנסיעות, החיפושים וההגדרות שלכם.",
-                ),
-            ) { said -> Text(said, style = K.type.subhead, color = if (said == failed) K.critical else K.textSecondary) }
+            Column {
+                // A failed import fades in over what the import does, in red, and the dialog eases to its new height.
+                uk.noammm.kav.ui.ChangingText(
+                    failed ?: T(
+                        "It replaces your saved places, trips, searches and settings.",
+                        "הוא מחליף את המקומות השמורים, הנסיעות, החיפושים וההגדרות שלכם.",
+                    ),
+                ) { said -> Text(said, style = K.type.subhead, color = if (said == failed) K.critical else K.textSecondary) }
+                androidx.compose.animation.AnimatedVisibility(
+                    !server.isNullOrEmpty(),
+                    enter = androidx.compose.animation.expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) +
+                        androidx.compose.animation.fadeIn(tween(200, delayMillis = 60)),
+                    exit = androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + androidx.compose.animation.fadeOut(tween(120)),
+                ) {
+                    Text(T.ltr(server.orEmpty()).let { T("Kav will use the server $it", "Kav תשתמש בשרת $it") },
+                        style = K.type.subhead, color = K.text, modifier = Modifier.padding(top = K.gap2))
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                 KavButton(
                     T("Cancel", "ביטול"), { if (!busy) PendingBackup.uri = null }, Modifier.weight(1f).heightIn(min = 52.dp),
@@ -1885,6 +1915,11 @@ internal fun ImportPrompt(model: KavModel) {
                 KavButton(T("Import", "ייבוא"), {
                     busy = true
                     scope.launch {
+                        // Tapped before the file was read (a cloud's can take seconds): another server is said first.
+                        if (server == null) {
+                            server = Backup.otherServer(ctx, uri)
+                            if (server != "") { busy = false; return@launch }
+                        }
                         Backup.read(ctx, uri)
                             .onSuccess { r ->
                                 model.reloadPrefs(ctx)
@@ -2440,8 +2475,16 @@ object Prefs {
         .put("n", p.name).put("d", p.detail).put("lat", p.lat).put("lon", p.lon)
         .put("t", p.type).put("m", p.mode).apply { if (p.stayMin > 0) put("s", p.stayMin) }
 
-    fun trips(ctx: Context): List<RecentTrip> = try {
-        val raw = store(ctx).getString(TRIPS, "[]")
+    // What a kept text was last read as: screens ask on every redraw, and it's read again only once the text is another
+    // one, whoever wrote it.
+    private class Parsed<A>(private val parse: (String?) -> A) {
+        @Volatile private var last: Pair<String?, A>? = null
+        fun of(raw: String?): A = (last?.takeIf { it.first == raw } ?: (raw to parse(raw)).also { last = it }).second
+    }
+
+    fun trips(ctx: Context): List<RecentTrip> = parsedTrips.of(store(ctx).getString(TRIPS, "[]"))
+    private val parsedTrips = Parsed(::readTrips)
+    private fun readTrips(raw: String?): List<RecentTrip> = try {
         val arr = org.json.JSONArray(raw)
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -2663,6 +2706,9 @@ object Prefs {
     // Paying's move into Kav payments said once, to a rider whose paying was on before it (PayMode.refresh).
     fun kavPayMoveSaid(ctx: Context): Boolean = store(ctx).getBoolean("kavPayMoveSaid", false)
     fun setKavPayMoveSaid(ctx: Context) = store(ctx).edit().putBoolean("kavPayMoveSaid", true).apply()
+    // The version of Kav payments setup last came up to update to (PayMode.refresh).
+    fun kavPayUpdateSaid(ctx: Context): Int = store(ctx).getInt("kavPayUpdateSaid", 0)
+    fun setKavPayUpdateSaid(ctx: Context, version: Int) = store(ctx).edit().putInt("kavPayUpdateSaid", version).apply()
     // A live ticket's quiet notification (TicketNotice): on until the rider turns it off.
 
     // How busy a ride usually is (CrowdChoice): from Kav's server (KavCrowd), from Google (GoogleCrowd), or not shown. A new
@@ -3184,8 +3230,10 @@ object Prefs {
         o.optJSONArray("homeOrder")?.let { a -> uk.noammm.kav.ui.HomeOrder.run { load(ctx); set(ctx, (0 until a.length()).map(a::optString)) } }
     }
 
-    fun favourites(ctx: Context): List<Favourite> = try {
-        val arr = org.json.JSONArray(store(ctx).getString("favourites", "[]"))
+    fun favourites(ctx: Context): List<Favourite> = parsedFavourites.of(store(ctx).getString("favourites", "[]"))
+    private val parsedFavourites = Parsed(::readFavourites)
+    private fun readFavourites(raw: String?): List<Favourite> = try {
+        val arr = org.json.JSONArray(raw)
         val saved = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             Favourite(

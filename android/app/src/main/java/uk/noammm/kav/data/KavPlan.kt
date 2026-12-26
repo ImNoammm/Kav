@@ -233,7 +233,7 @@ object KavPlan {
         val theirs = Extensions.arrivals(list)
         if (theirs.live.isEmpty()) return kav
         return Transit.Resolved(kav.lines, kav.stops, kav.routeTypes, kav.live + theirs.live, 15,
-            kav.patterns + theirs.patterns, kav.delays + Transit.delaysOf(list, theirs.live))
+            kav.patterns + theirs.patterns, kav.delays + Transit.delaysOf(list, theirs.live), left = kav.left - theirs.live.keys)
     }
 
     private fun kavLive(list: List<Transit.Itinerary>, r: Transit.Resolved, ending: Boolean): Transit.Resolved {
@@ -250,7 +250,7 @@ object KavPlan {
         }
         if (origin != KavLive.origin) return r
         return Transit.Resolved(r.lines, r.stops, r.routeTypes, rides.live, 15, r.patterns + rides.patterns,
-            r.delays + Transit.delaysOf(list, rides.live))
+            r.delays + Transit.delaysOf(list, rides.live), left = r.leftBy(rides.live, System.currentTimeMillis() / 1000) + rides.left)
     }
 
     // A trip from several places at once (Kav.plan's "starts"), each the soonest the rider can set out from it: the best

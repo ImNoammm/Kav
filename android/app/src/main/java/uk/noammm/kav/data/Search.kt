@@ -114,8 +114,7 @@ fun Net.searchRoutes(q: String, types: IntArray = intArrayOf()): IntArray {
 
 fun Net.representativeTrip(route: Int): Int {
     var best = -1; var bestLen = -1
-    for (t in tripRoute.indices) {
-        if (tripRoute[t] != route) continue
+    for (t in tripsOf(route)) {
         val len = tripStart[t + 1] - tripStart[t]
         if (len > bestLen) { bestLen = len; best = t }
     }

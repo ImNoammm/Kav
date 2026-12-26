@@ -45,11 +45,9 @@ internal fun MapBus.fix(): BusFix? = with(arrival) {
 // Match the timetable's trip by the ministry's full route name, departure and service day. No network requests.
 private fun Net.road(name: String, first: Long, path: List<Pair<Double, Double>>, profile: BusProfile?): BusRoad? {
     val route = rLong.indices.singleOrNull { rLong[it] == name } ?: return null
-    val trip = tripRoute.indices.firstOrNull { t ->
-        if (tripRoute[t] != route) false else {
-            val start = stDep[tripStart[t]]
-            KavLive.startsAt(start, first) && runsOn(t, KavLive.dayOf(first - start + 43_200))
-        }
+    val trip = tripsOf(route).firstOrNull { t ->
+        val start = stDep[tripStart[t]]
+        KavLive.startsAt(start, first) && runsOn(t, KavLive.dayOf(first - start + 43_200))
     } ?: return null
     return BusRoad(path, (tripStart[trip] until tripStart[trip + 1]).map { k ->
         val s = stStop[k]

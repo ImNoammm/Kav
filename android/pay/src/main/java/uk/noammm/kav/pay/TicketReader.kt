@@ -122,18 +122,31 @@ class TicketReader : AccessibilityService() {
         if (front && Bridge.state(this).fareAsked) readFare(viewed)
         val seen = if (front) TicketScreens.seen(viewed) else TicketScreens.Seen.NONE
         if (front) backFromPlace(viewed)
-        if (seen == TicketScreens.Seen.INSPECT) inspectedAt = System.currentTimeMillis()
         // Not right after the drawer's list was open: its "Show ticket" reopens the Done screen of a ticket already bought
         // (Rav-Pass has two ways into its Done screen: that button, and the approve screen of a real purchase). The Done
         // screen straight after the open list is never a purchase (before is INSPECT); the wait covers a look in between
         // that caught Rav-Pass mid-change. It is short on purpose: a real purchase can't be scanned with the list open
         // over the camera, and closing it, scanning, approving and Rav-Pass's own answer take longer than this.
-        val witnessed = TicketScreens.witnessed(before, seen) && System.currentTimeMillis() - inspectedAt > INSPECT_MS
-        if (seen != TicketScreens.Seen.NONE) before = seen
-        // The fare's reach on the Approve screen, held in memory for the purchase that follows it.
-        if (front) TicketScreens.band(viewed)?.let { band = it; bandAt = System.currentTimeMillis() }
-        if (front) TicketScreens.price(viewed)?.let { price = it; priceAt = System.currentTimeMillis() }
-        if (witnessed) TicketScreens.done(viewed)?.let { seenDone(it) }
+        // From 10.2.39 a ride just paid opens the drawer by itself on its ticket instead (opened). The ticket it was last open
+        // on, seen again after a message over it, isn't another.
+        val at = System.currentTimeMillis()
+        val opened = if (seen == TicketScreens.Seen.INSPECT) TicketScreens.opened(viewed, at) else null
+        // Straight after an Approve screen it is: a friend's ride on the same bus, paid in the same minute. The scan screen
+        // is up for a moment in between; for longer, the rider canceled and opened the drawer.
+        val approved = rideAt > inspectedAt && (before == TicketScreens.Seen.OTHER || before == TicketScreens.Seen.BAR && at - barAt < BAR_MS)
+        val again = opened != null && !approved && (opened == inspected && at - inspectedAt < TicketScreens.JUST_MS ||
+            before != TicketScreens.Seen.OTHER && TicketScreens.sameRide(opened, bought, boughtAt))
+        val witnessed = TicketScreens.witnessed(before, seen, told = opened?.time != null) && at - inspectedAt > INSPECT_MS && !again
+        // The drawer open with its ticket still coming up: looked at again before it counts as seen.
+        val coming = seen == TicketScreens.Seen.INSPECT && TicketScreens.filling(viewed)
+        if (seen == TicketScreens.Seen.BAR && before != seen) barAt = at
+        if (seen != TicketScreens.Seen.NONE && !coming) before = seen
+        if (seen == TicketScreens.Seen.INSPECT && !coming) { inspectedAt = at; inspected = opened ?: inspected }
+        // The fare's reach, its price and the ride on the Approve screen, held in memory for the purchase that follows it.
+        if (front) TicketScreens.band(viewed)?.let { band = it; bandAt = at }
+        if (front) TicketScreens.price(viewed)?.let { price = it; priceAt = at }
+        if (front) TicketScreens.approving(viewed)?.let { ride = it; rideAt = at }
+        if (witnessed) (TicketScreens.done(viewed) ?: opened?.let { TicketScreens.paid(it, ride?.takeIf { at - rideAt < BAND_MS }) })?.let { seenDone(it) }
         // Rav-Pass's "No active ticket" bar, up and in front for NO_TICKET_MS: the tickets of that family end.
         val gone = if (front) TicketScreens.noTicket(viewed) else null
         val now0 = System.currentTimeMillis()
@@ -194,7 +207,13 @@ class TicketReader : AccessibilityService() {
                 if (stored.key == waiting) {
                     waiting = null; main.removeCallbacks(deadline)
                     BackButton.reading = BackButton.Reading.GOT
-                    returnIfStillThere(stored.key)
+                    // Rav-Pass was in front when the code came up: the second look counts from then.
+                    returnIfStillThere(stored.key, wait = CONFIRM_MS - (System.currentTimeMillis() - codeAreasSince))
+                } else if (stored.key == gate) {
+                    // A gate ticket stays in Rav-Pass, where it's scanned: the button says Kav has it, then goes back to its words.
+                    gate = null
+                    BackButton.reading = BackButton.Reading.GOT
+                    main.postDelayed(settled, GOT_MS)
                 }
             }
         }
@@ -227,33 +246,48 @@ class TicketReader : AccessibilityService() {
     // The last kind of Rav-Pass screen looked at; null until the first look (a Done screen already up isn't witnessed).
     private var before: TicketScreens.Seen? = null
     private var inspectedAt = 0L
+    private var barAt = 0L
+    // The last ride seen bought.
+    private var bought: TicketScreens.Done? = null
+    private var boughtAt = 0L
+    private var inspected: TicketScreens.Opened? = null
     private var band: Int? = null
     private var bandAt = 0L
     private var price: Int? = null
     private var priceAt = 0L
+    private var ride: TicketScreens.Done? = null
+    private var rideAt = 0L
     private var noTicketSince = 0L
 
-    // Rav-Pass's Done screen seen to appear: the purchase Kav saw; for a bus, after a hand-off from Kav, back to Kav two
-    // seconds on.
     // Rav-Pass's Done screen seen to appear: the purchase Kav saw. Then the reader taps its inspection drawer open (once,
     // that bar alone) so the code is read; for a bus, after a hand-off from Kav, the rider comes back once the code is
     // kept, or after CODE_WAIT_MS without it (the ticket then says its code is in Rav-Pass).
     private var waiting: String? = null
     private var deadline = Runnable {}
+    // A train or light rail ticket just bought, its code still to be read.
+    private var gate: String? = null
+    private val settled = Runnable { gate = null; if (waiting == null) BackButton.reading = BackButton.Reading.NO }
 
     private fun seenDone(d: TicketScreens.Done) {
         val now = System.currentTimeMillis()
+        bought = d; boughtAt = now
         timing("done-seen")
         val reach = band.takeIf { now - bandAt < BAND_MS }
         val quoted = price.takeIf { now - priceAt < BAND_MS }
-        band = null; price = null; pages = 0
+        band = null; price = null; ride = null; pages = 0; gate = null
+        main.removeCallbacks(settled)
         // The drawer tapped open first, before the purchase is kept (saving it brings Kav's shortcuts and notification up
         // to date, which took the main thread 0.4 s on the emulator): its code is what the rider waits for.
-        val bought = Ticket.purchase(d, now, reach, quoted)
-        if (Bridge.on(this) && bought.overAt > now) runCatching { tapDrawer(bought.key) }
-        val (stored, new) = Bridge.add(this, bought) ?: return
+        val ticket = Ticket.purchase(d, now, reach, quoted)
+        if (Bridge.on(this) && ticket.overAt > now) runCatching { tapDrawer(ticket.key) }
+        val (stored, new) = Bridge.add(this, ticket) ?: return
         if (!new) return
-        if (Tickets.handedOff(now, Bridge.state(this).payTapped) && Tickets.returns(stored, new)) {
+        if (!Tickets.handedOff(now, Bridge.state(this).payTapped)) return
+        if (!Tickets.returns(stored, new)) {
+            gate = stored.key
+            BackButton.reading = BackButton.Reading.READING
+            main.postDelayed(settled, 2 * CODE_WAIT_MS)
+        } else {
             waiting = stored.key
             // The button over Rav-Pass says Kav has it, until the code is kept (BackButton.reading).
             BackButton.reading = BackButton.Reading.READING
@@ -338,13 +372,13 @@ class TicketReader : AccessibilityService() {
     // Only if Rav-Pass is still what is in front, on its Done or ticket screen: never over another screen or app.
     // Looked at twice, CONFIRM_MS apart: an app the rider opened a moment before can still be starting, with Rav-Pass
     // in front until it has drawn; the second look sees it then. (An app slower than that still isn't caught.)
-    private fun returnIfStillThere(key: String, confirmed: Boolean = false) {
+    private fun returnIfStillThere(key: String, confirmed: Boolean = false, wait: Long = CONFIRM_MS) {
         val root = rootInActiveWindow ?: return
         if (root.packageName != TicketScreens.PACKAGE || !inFront(root)) { timing("no-return-not-in-front"); return }
         val viewed = Viewed(root)
         if (TicketScreens.done(viewed) == null && TicketScreens.read(viewed) == null) return
         if (!Bridge.on(this) || Bridge.returnedBefore(this, key)) return
-        if (!confirmed) { main.postDelayed({ runCatching { returnIfStillThere(key, true) } }, CONFIRM_MS); return }
+        if (!confirmed) { main.postDelayed({ runCatching { returnIfStillThere(key, true) } }, wait.coerceAtLeast(0)); return }
         Bridge.markReturned(this, key)
         timing("back-to-kav")
         back(this, key)
@@ -360,8 +394,13 @@ class TicketReader : AccessibilityService() {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun picture(root: AccessibilityNodeInfo, screen: TicketScreens.Screen, done: (List<Pair<String, String>?>) -> Unit) {
         val none = screen.cards.map { null }
+        // Android forgets a picture whose answer comes as this app's memory is being cleaned: asked for again, instead of
+        // waited for while the rider is taken back without the code.
+        var over = false
+        val lost = Runnable { over = true; timing("picture-lost"); done(none) }
         val callback = object : TakeScreenshotCallback {
             override fun onSuccess(shot: ScreenshotResult) {
+                main.removeCallbacks(lost)
                 timing("picture-got")
                 val offset = if (Build.VERSION.SDK_INT >= 34) Rect().also { root.window?.getBoundsInScreen(it) } else Rect()
                 val codes = runCatching {
@@ -384,12 +423,13 @@ class TicketReader : AccessibilityService() {
                         now?.packageName == TicketScreens.PACKAGE && inFront(now) && (Build.VERSION.SDK_INT >= 34 ||
                             TicketScreens.read(Viewed(now))?.cards?.map { it.code?.toList() } == screen.cards.map { it.code?.toList() })
                     }.getOrDefault(false)
-                    done(if (same) codes else none)
+                    if (!over) done(if (same) codes else none)
                 }
             }
 
-            override fun onFailure(errorCode: Int) { main.post { done(none) } }
+            override fun onFailure(errorCode: Int) { main.post { main.removeCallbacks(lost); if (!over) done(none) } }
         }
+        main.postDelayed(lost, LOST_MS)
         if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(root.windowId, work, callback)
         else takeScreenshot(Display.DEFAULT_DISPLAY, work, callback)
     }
@@ -409,12 +449,17 @@ class TicketReader : AccessibilityService() {
     companion object {
         // The second look before Kav comes back (returnIfStillThere).
         const val CONFIRM_MS = 400L
+        // How long the button says a gate ticket was read.
+        const val GOT_MS = 3_000L
         // The tap a moment after the Done screen is seen; the code given this long to be read before the rider comes back.
         // How long a code's place must hold still before its picture (not a drawer still sliding open).
         const val STILL_MS = 150L
         const val CODE_WAIT_MS = 3_000L
         const val PICTURE_WAIT_MS = 2_000L
+        // How long Android's picture may take to come (some 15 ms): after it, it's lost.
+        const val LOST_MS = 1_000L
         const val INSPECT_MS = 1_500L
+        const val BAR_MS = 1_000L
         // How long the Approve screen's fare reach waits for its Done screen; how long "No active ticket" must stay up.
         const val BAND_MS = 5 * 60_000L
         const val NO_TICKET_MS = 5_000L
@@ -440,13 +485,16 @@ class TicketReader : AccessibilityService() {
         }.getOrNull()
 
         // Kav's own screen to the front of its task, opened on the ticket (or as it was left, for none); nothing is pressed
-        // in Rav-Pass. Android lets an accessibility service start another app's screen from the background.
+        // in Rav-Pass. Android lets an accessibility service start another app's screen from the background. A Kav that
+        // Android ended meanwhile starts with its own launch screen, not an empty page (Android 13 on).
         fun back(ctx: Context, key: String?) {
             BackButton.disarm()
             runCatching {
                 ctx.startActivity(Intent().setClassName(BuildConfig.KAV_PACKAGE, "uk.noammm.kav.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .apply { key?.let { putExtra(PayCalls.EXTRA_TICKET, it) } })
+                    .apply { key?.let { putExtra(PayCalls.EXTRA_TICKET, it) } },
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) null
+                    else android.app.ActivityOptions.makeBasic().setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_ICON).toBundle())
             }
         }
     }

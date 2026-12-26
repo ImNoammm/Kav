@@ -125,11 +125,12 @@ object RailTrip {
         }.timeInMillis / 1000
         val fromSet = from.toHashSet()
         val toSet = to.toHashSet()
+        val trains = net.trainTrips()
         for ((runDay, shift) in listOf(day to 0L, (day + 6) % 7 to 86_400L)) {
             val dep = train.dep - midnight + shift
             val arr = train.arr - midnight + shift
-            for (t in 0 until net.tripRoute.size) {
-                if (net.rType[net.tripRoute[t]] != 2 || !net.runsOn(t, runDay)) continue
+            for (t in trains) {
+                if (!net.runsOn(t, runDay)) continue
                 val end = net.tripStart[t + 1]
                 var i = net.tripStart[t]
                 while (i < end && !(net.stStop[i] in fromSet && kotlin.math.abs(net.stDep[i] - dep) <= 120)) i++

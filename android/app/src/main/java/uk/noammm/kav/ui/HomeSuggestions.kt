@@ -569,14 +569,16 @@ private fun stationLines(net: Net, stops: List<Int>, live: Boolean = true): List
         })
     val all = stops.flatMap { stop ->
         val live = board?.let { b -> runCatching { KavLive.boardTimes(net, stop, b, now) }.getOrNull() }.orEmpty()
+        val said = StopsSaid.of(net, stop).live
         val used = HashSet<KavLive.BoardTime>()
         // From half an hour back: a late bus is still to come after its timetabled time.
         val planned = net.departuresAt(stop, second - 1800, day, limit = 120).map { (c, dep) ->
             val trip = net.tripOf(c)
             val route = net.tripRoute[trip]
             val bus = live.firstOrNull { it !in used && it.trip == trip && abs(it.static - dep) <= 2 * MOVED_S }?.also { used.add(it) }
-            StationDeparture(stop, net.rShort[route], route, net.rType[route], -1, bus?.to ?: net.name[net.tripLast(trip)], bus?.rt ?: dep,
-                bus?.let(::departureOf))
+            StationDeparture(stop, net.rShort[route], route, net.rType[route], -1, bus?.to ?: net.name[net.tripLast(trip)],
+                // One that has left before its time, as the stop's board has it (leftSince).
+                bus?.rt ?: said.at(net, trip, dep)?.rt?.takeIf { it < second } ?: dep, bus?.let(::departureOf))
         }
         val own = live.filter { it !in used && it.trip < 0 }.map { b ->
             val line = board?.lines?.get(b.due.route)
@@ -619,7 +621,10 @@ private fun NearestStation(net: Net, station: Station, planned: List<StationLine
     }
     // When the lines were last worked out: each row counts down from it by the clock now (LineRow, countdown()).
     val second = remember(lines) { nowSec() }
-    val shown = lines?.take(SHOWN_LINES)
+    // Not one a detour takes past its stop: there's no room here to say so, as its board does. Its list is most of a
+    // megabyte to read, so not while Kav opens.
+    FreshAlerts(after = 4_000)
+    val shown by remember(net, lines) { derivedStateOf { lines?.filterNot { skipsStop(net, it.route, it.stop, midnightSec() + it.at) }?.take(SHOWN_LINES) } }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val minimum = plateMinimum()

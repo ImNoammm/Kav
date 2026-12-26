@@ -64,7 +64,7 @@ object OnBoard {
         }
         val runs = ArrayList<Run>()
         // The line's own trips, not the stop's departures (Net.dConn), which leave out where a trip ends.
-        val trips = net.tripRoute.indices.filter { net.tripRoute[it] in lines }
+        val trips = net.tripsOf(lines)
         for (back in 0L..1L) {
             val day = today.minusDays(back)
             val base = Schedules.base(day)

@@ -48,7 +48,8 @@ internal object TicketView {
 
     // A ticket for a ride on the trip page: its kind, its line where both are known, paid around the ride's time. A train
     // entrance still open goes with every train ride, whenever it was paid: one entrance is all the trains until the exit,
-    // changes and a later train than planned included (callers only pass tickets not yet over). Where the ticket says the
+    // changes and a later train than planned included (callers only pass tickets not yet over), up to when the entrance
+    // itself ends. An exit ticket goes with the ride before it, however long that was. Where the ticket says the
     // bus it was paid on and Kav knows the ride's bus (its live vehicle), the same plate; else, where both know the
     // boarding stop, the same stop. So a second bus of the same line soon after, or the same line back from the other side
     // of the street, isn't shown the first bus's ticket. plate: the ride's bus, as KavLive.plateOf writes it; stop: its
@@ -60,12 +61,14 @@ internal object TicketView {
             TicketScreens.Kind.LIGHT_RAIL -> RavPass.Section.LIGHT_RAIL
         }
         if (kind != section) return false
-        if (t.kind == TicketScreens.Kind.TRAIN_ENTRANCE) return true
+        if (t.kind == TicketScreens.Kind.TRAIN_ENTRANCE) return dep < t.overAt
+        val at = t.paidAt ?: t.shownAt ?: t.readAt
+        if (t.kind == TicketScreens.Kind.TRAIN_EXIT) return at in dep..(dep + 4 * Ticket.HOUR)
         if (t.line != null && !line.isNullOrBlank() && t.line != line) return false
         val ridePlate = plate?.filter(Char::isDigit)?.ifEmpty { null }
         if (t.plate != null && ridePlate != null) { if (t.plate != ridePlate) return false }
         else if (t.stop != null && stop != null && t.stop != stop) return false
-        return (t.paidAt ?: t.shownAt ?: t.readAt) in (dep - 60 * Ticket.MINUTE)..(dep + 60 * Ticket.MINUTE)
+        return at in (dep - 60 * Ticket.MINUTE)..(dep + 60 * Ticket.MINUTE)
     }
 
     // The code as a grid of modules, drawn by Kav (TicketCode).
@@ -137,16 +140,17 @@ private fun paidLine(t: Ticket): String? {
     return if (day == null) T("Paid at $time", "שולם ב-$time") else T("Paid $day at $time", "שולם ב-$day בשעה $time")
 }
 
-// The fare's reach, for a bus or light rail ticket: what Rav-Pass's Approve screen named, or, unseen, the reach Kav's
-// estimate of its time counts on.
+// The fare's reach, for a bus or light rail ticket: what Rav-Pass named, or, unseen, the reach Kav's estimate of its time
+// counts on; none when its ticket has no free transfers.
 private fun bandLine(t: Ticket): String? = when {
     t.kind != TicketScreens.Kind.BUS && t.kind != TicketScreens.Kind.LIGHT_RAIL -> null
+    t.band == null && t.windowFrom == Ticket.NO_WINDOW -> null
     t.band == null -> T("If up to ${Ticket.NEAR_KM} km", "אם עד ${Ticket.NEAR_KM} ק״מ")
     else -> T("Up to ${t.band} km", "עד ${t.band} ק״מ")
 }
 
 // How long the ticket is good for, as old Kav's tickets said it ("Valid until 12:39"), and whether it still is: a bus or
-// light rail fare up to 15 km until its free transfers end (Kav's estimate, Ticket.validUntil); a longer fare, this ride;
+// light rail fare up to 15 km until its free transfers end (Ticket.validUntil); a longer fare, this ride;
 // a train ticket, until the exit. short: the row's few words ("Until 12:39").
 internal fun validity(t: Ticket, now: Long, short: Boolean = false): Pair<String, Boolean> {
     val until = t.validUntil
@@ -155,7 +159,7 @@ internal fun validity(t: Ticket, now: Long, short: Boolean = false): Pair<String
         t.kind == TicketScreens.Kind.TRAIN_ENTRANCE -> T("Until you exit", "עד היציאה") to true
         t.kind == TicketScreens.Kind.TRAIN_EXIT -> T("For the exit gate", "לשער היציאה") to true
         until == null && short -> T("This ride", "לנסיעה הזאת") to true
-        (t.band ?: 0) > Ticket.NEAR_KM -> T("This ride, no transfers", "לנסיעה הזאת, ללא מעברים") to true
+        (t.band ?: 0) > Ticket.NEAR_KM || t.windowFrom == Ticket.NO_WINDOW -> T("This ride, no transfers", "לנסיעה הזאת, ללא מעברים") to true
         until == null -> T("Valid for this ride", "בתוקף לנסיעה הזאת") to true
         now < until -> (if (short) T("Until $at", "עד $at") else T("Valid until $at", "בתוקף עד $at")) to true
         else -> (if (short) T("Expired", "פג תוקף") else T("No longer valid", "כבר לא בתוקף")) to false
@@ -197,7 +201,11 @@ internal object TicketRides {
     private var namesOf: Net? = null
     private var names: Map<String, IntArray> = emptyMap()
 
-    @Synchronized private fun names(net: Net): Map<String, IntArray> {
+    fun warm() { uk.noammm.kav.Loaded.net?.let { kotlin.concurrent.thread { runCatching { names(it) } } } }
+
+    // Under a lock of its own: a ticket being drawn asks cached() and never waits for this.
+    private val naming = Any()
+    private fun names(net: Net): Map<String, IntArray> = synchronized(naming) {
         if (namesOf === net) return names
         val all = HashMap<String, MutableList<Int>>(net.nStops * 4)
         fun add(key: String, s: Int) {
@@ -216,7 +224,7 @@ internal object TicketRides {
         }
         names = all.mapValues { it.value.toIntArray() }
         namesOf = net
-        return names
+        names
     }
 
     // As Rav-Pass's words are compared: no spaces at the ends, each run of spaces one space, no space around a slash, and in
@@ -293,12 +301,17 @@ private fun TicketBadge(t: Ticket, net: Net?, ride: TicketRide?, modifier: Modif
 private fun stopName(net: Net?, stop: Int, text: String?): String? =
     if (net != null && stop >= 0) net.stopName(stop) else text
 
-// A ticket's row: the line's plate and where the ride goes, the fare's reach under it, and on the end until when it's
-// good. A ticket whose code isn't read yet opens the same way: its page sends the rider to Rav-Pass's drawer.
+// A ticket's row: the line's plate and where the ride goes, the fare's reach and a group's size under it, and on the end
+// until when it's good (under them in large text and on a very narrow screen: beside them it left a stop's name no room).
+// A ticket whose code isn't read yet opens the same way: its page sends the rider to Rav-Pass's drawer. In its own ride,
+// with the ride's stops around it, it's named as a ticket.
 @Composable
-internal fun TicketRow(t: Ticket, inset: androidx.compose.ui.unit.Dp = K.gap4, onClick: () -> Unit) {
+internal fun TicketRow(t: Ticket, inset: androidx.compose.ui.unit.Dp = K.gap4, inRide: Boolean = false, onClick: () -> Unit) {
     val (until, fresh) = validity(t, rememberClock(), short = true)
     val (net, ride) = rememberRide(t)
+    val under = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f ||
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 340
+    val valid = @Composable { LiveText(until, style = K.type.bodyStrong.tabular, color = if (fresh) good else K.dim, maxLines = 1) }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .padding(horizontal = inset, vertical = K.gap3),
@@ -307,11 +320,12 @@ internal fun TicketRow(t: Ticket, inset: androidx.compose.ui.unit.Dp = K.gap4, o
     ) {
         TicketBadge(t, net, ride)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text((stopName(net, ride?.to ?: -1, t.to) ?: kindName(t.kind)) + if (t.passengers.size > 1) "  ×${t.passengers.size}" else "",
-                style = K.type.body, color = K.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            bandLine(t)?.let { Text(it, style = K.type.subhead, color = K.textSecondary, maxLines = 1) }
+            Text(stopName(net, ride?.to ?: -1, t.to).takeIf { !inRide } ?: kindName(t.kind), style = K.type.body, color = K.text)
+            listOfNotNull(bandLine(t), if (t.riders > 1) T("${t.riders} passengers", "${t.riders} נוסעים") else null)
+                .takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" · "), style = K.type.subhead, color = K.textSecondary) }
+            if (under) valid()
         }
-        LiveText(until, style = K.type.bodyStrong.tabular, color = if (fresh) good else K.dim, maxLines = 1)
+        if (!under) valid()
     }
 }
 
@@ -369,12 +383,15 @@ internal fun TicketScreen(t: Ticket, model: uk.noammm.kav.KavModel?, onClose: ()
                     }
                     // Under the code, what Rav-Pass prints under it: whose it is in a group, and the ticket's number.
                     listOfNotNull(
-                        if (codes.size > 1) "${pager.currentPage + 1} / ${codes.size}" else null,
+                        if (codes.size > 1) T("${pager.currentPage + 1} of ${codes.size}", "${pager.currentPage + 1} מתוך ${codes.size}") else null,
                         codes.getOrNull(pager.currentPage)?.name,
                         t.number,
                     ).takeIf { it.isNotEmpty() }?.let {
                         Text(it.joinToString("  ·  "), style = K.type.subhead.tabular, color = K.textTertiary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
+                    // A group whose every code Kav couldn't read: never shown as whole.
+                    if (!t.complete) Text(T("The other codes are in ${PayApp.current.label()}", "שאר הקודים ${PayApp.current.heIn}"),
+                        style = K.type.subhead, color = K.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
             Column(Modifier.fillMaxWidth().panel(K.rCard)) {
@@ -388,7 +405,7 @@ internal fun TicketScreen(t: Ticket, model: uk.noammm.kav.KavModel?, onClose: ()
     }
 }
 
-// Until when it's good, big, with Kav's estimate behind a small (i) as Settings' are (InfoHeader); the fare's reach and
+// Until when it's good, big, with where that comes from behind a small (i) as Settings' are (InfoHeader); the fare's reach and
 // when it was paid under it.
 @Composable
 private fun TicketValidity(t: Ticket, now: Long) {
@@ -400,13 +417,13 @@ private fun TicketValidity(t: Ticket, now: Long) {
             // An extension's ticket ends when it says: no estimate of Kav's to explain.
             if (t.validUntil != null && !uk.noammm.kav.ExtTickets.mine(t)) Box(
                 Modifier.padding(start = K.gap1).size(40.dp).clip(CircleShape)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = T("Kav's estimate", "הערכה של Kav")) { why = !why },
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = T("About this time", "על השעה הזאת")) { why = !why },
                 contentAlignment = Alignment.Center,
             ) {
                 val tint by androidx.compose.animation.animateColorAsState(if (why) K.accentInk else K.textTertiary,
                     androidx.compose.animation.core.tween(200), label = "infoTint")
                 androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Info,
-                    contentDescription = T("Kav's estimate", "הערכה של Kav"), tint = tint, modifier = Modifier.size(18.dp))
+                    contentDescription = T("About this time", "על השעה הזאת"), tint = tint, modifier = Modifier.size(18.dp))
             }
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -416,8 +433,8 @@ private fun TicketValidity(t: Ticket, now: Long) {
             exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) +
                 androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)),
         ) {
-            NoteCard(T("Kav's estimate: free transfers for 90 minutes from the first validation. ${PayApp.current.label()} keeps its own time.",
-                "הערכה של Kav: מעברים בחינם במשך 90 דקות מהתיקוף הראשון. ${PayApp.current.heWith("ל")} יש שעה משלה."),
+            NoteCard(T("Free transfers end then, by ${PayApp.current.label()}'s own count. Where it shows none, Kav counts 90 minutes from the first validation.",
+                "עד אז המעברים בחינם, לפי הספירה של ${PayApp.current.he}. כשהיא לא מוצגת, Kav סופרת 90 דקות מהתיקוף הראשון."),
                 Modifier.padding(end = K.gap2, top = K.gap1, bottom = K.gap2))
         }
         listOfNotNull(bandLine(t), paidLine(t)).takeIf { it.isNotEmpty() }?.let {
@@ -525,7 +542,7 @@ internal fun RideTicketRow(section: RavPass.Section, line: String?, depMs: Long,
         ExitTicketRow(t, inset = K.gap3) { RavPass.open(ctx, RavPass.Section.TRAIN) }
         return true
     }
-    TicketRow(t, inset = K.gap3) { openTicket(null, t.key) }
+    TicketRow(t, inset = K.gap3, inRide = true) { openTicket(null, t.key) }
     return true
 }
 
@@ -581,7 +598,9 @@ internal fun TicketOpenHost(model: uk.noammm.kav.KavModel? = null) {
     TicketStore.opened?.let { key -> if (shown == null) LaunchedEffect(key) { kotlinx.coroutines.delay(2_000); if (TicketStore.opened == key) TicketStore.opened = null } }
     var last by remember { mutableStateOf(shown) }
     if (shown != null) last = shown
-    androidx.compose.animation.AnimatedVisibility(shown != null, enter = modalIn(), exit = modalOut()) {
+    val enter = if (TicketStore.inPlace) androidx.compose.animation.EnterTransition.None else modalIn()
+    if (shown != null) SideEffect { TicketStore.inPlace = false }
+    androidx.compose.animation.AnimatedVisibility(shown != null, enter = enter, exit = modalOut()) {
         last?.let { TicketScreen(it, model) { TicketStore.opened = null } }
     }
 }
@@ -603,7 +622,7 @@ internal fun LiveTicketsRow() {
         T("Live tickets", "כרטיסים בתוקף"),
         subtitle = if (live.isEmpty()) null else live.joinToString(" · ") { t ->
             (t.line?.let { T("Line $it", "קו $it") } ?: T("Ticket", "כרטיס")) + (t.shown?.let { T(" at $it", " ב-$it") } ?: "") +
-                if (t.passengers.size > 1) T(", ${t.passengers.size} passengers", ", ${t.passengers.size} נוסעים") else ""
+                if (t.riders > 1) T(", ${t.riders} passengers", ", ${t.riders} נוסעים") else ""
         },
         leading = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ConfirmationNumber, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(22.dp)) },
         subtitleMaxLines = 3,

@@ -10,9 +10,12 @@ import java.util.TimeZone
 // (Rav-Pass's Done screen right after a Pay tap in Kav, Tickets.purchase), a code only as Rav-Pass's drawer showed it.
 
 // THE matching rules: Rav-Pass's ticket screens by their view ids, nothing else. When Rav-Pass updates, check this file
-// against its layouts. Verified against Rav-Pass 10.2.16 and 10.2.30 (layouts ipsdk_fragment_done_ticket,
+// against its layouts. Verified against Rav-Pass 10.2.16, 10.2.30 and 10.2.39 (layouts ipsdk_fragment_done_ticket,
 // ipsdk_fragment_train_entrance, ipsdk_fragment_train_exit, ipsdk_fragment_other_trains_entrance and the boarding pass
 // list items). A screen that doesn't match exactly is not a ticket screen.
+// From 10.2.39 a paid ride has no Done screen: Rav-Pass goes back to its scan screen (or its train screen) with the
+// inspection drawer already open on the new ticket, whatever the ride (ScanBarcodeFragment, "busTicketValidated",
+// "lightRailTicketValidated", "trainTicketValidated"). Its bus card is a new one, and a train's card is told by its frame.
 internal object TicketScreens {
     // The app whose ticket screens are read: the rider's chosen payment app (PayTarget). Rav-Pass and egg are the same
     // HopOn platform, so the screens are the same and only the package (the view ids' prefix), the signer and the
@@ -35,14 +38,17 @@ internal object TicketScreens {
         val itemCount: Int? get() = null
     }
 
-    data class Card(val code: IntArray?, val number: String?, val passenger: String?, val title: String?, val time: String?)
+    // line, station and freeMinutes: what 10.2.39's cards have in views of their own. noFree: its bus card, with no free
+    // rides left to count.
+    data class Card(val code: IntArray?, val number: String?, val passenger: String?, val title: String?, val time: String?,
+                    val line: String? = null, val station: String? = null, val freeMinutes: Int? = null, val noFree: Boolean = false)
     // The cards on screen with a code, and how many tickets the screen holds as far as Kav can tell: the cards it sees,
     // or the list's own count where that is larger (a card scrolled out of sight).
     data class Screen(val kind: Kind, val cards: List<Card>, val expected: Int = cards.size)
 
     private val PREFIX: String get() = "$PACKAGE:id/"
     private val CARDS = setOf("boarding_pass_bus_card", "boarding_pass_train_card")
-    private val CODES = setOf("boarding_pass_qr", "boarding_pass_train_qr", "boarding_pass_train")
+    private val CODES = setOf("boarding_pass_qr", "boarding_pass_train_qr", "boarding_pass_train", "ticket_qr")
 
     // Rav-Pass's Profile tab (ipsdk_fragment_profile): the only screen with both its payment and coupons rows.
     fun profileTab(root: Node): Boolean {
@@ -57,7 +63,7 @@ internal object TicketScreens {
     val PROFILE_TYPE_TITLE: String get() = "${PREFIX}profile_type_title"
 
     val NO_GO = CODES + setOf("cv_barcode_view_wrapper", "h_barcode_scanner", "toolbar_cancel", "toolbar_search_button",
-        "toolbar_menu_button", "toolbar_route_card", "account_selection_button")
+        "toolbar_menu_button", "toolbar_route_card", "account_selection_button", "card_validity_open_close")
     val LISTS = setOf("boarding_pass_recycler", "boarding_pass_recycler_entrance", "boarding_pass_recycler_exit")
 
     private fun name(n: Node) = n.id?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
@@ -75,7 +81,8 @@ internal object TicketScreens {
         walk(root) { n -> name(n)?.let { ids += it } }
         return when {
             // The inspection drawer open, over the Done screen or the scan screen (Rav-Pass 10.2.30 on Noam's phone): its list
-            // with a bus card. Closed, the list is GONE and Android leaves it out of what a service sees.
+            // with a card. Every kind of ride has the bus card's id there; read() tells them apart. Closed, the list is GONE
+            // and Android leaves it out of what a service sees.
             "boarding_pass_recycler" in ids && "boarding_pass_bus_card" in ids -> Kind.BUS
             "tv_train_arrival_station_name" in ids && "boarding_pass_recycler_exit" in ids -> Kind.TRAIN_EXIT
             "train_entrance_card_title" in ids && "boarding_pass_recycler_entrance" in ids ->
@@ -100,11 +107,17 @@ internal object TicketScreens {
     // already showing: DONE; OTHER, a screen with content of its own; or NONE, only Rav-Pass's frame (its toolbar, tabs,
     // the empty drawer holder), as while a screen is being rebuilt (a rotation), which says nothing either way.
     // INSPECT: the inspection drawer's list open on a screen that isn't a Done screen. Its "Show ticket" opens the Done
-    // screen again (ScanBarcodeFragment to DoneTicketFragment, fromApprove=false): that's no purchase.
-    enum class Seen { DONE, OTHER, NONE, INSPECT }
+    // screen again (ScanBarcodeFragment to DoneTicketFragment, fromApprove=false): that's no purchase. 10.2.39's question
+    // before it opens a train entrance's drawer ("Show QR for inspection" or "Create exit ticket") counts as it.
+    // BAR: the drawer's bar on a screen where the rider can tap it open, and nothing being paid there.
+    enum class Seen { DONE, OTHER, NONE, INSPECT, BAR }
     private val FRAME = setOf("action_bar_root", "action_mode_bar_stub", "activity_main_include", "toolbar_include", "main_toolbar_include",
         "toolbar_pay", "toolbar_cancel", "toolbar_search_button", "toolbar_menu_button", "toolbar_route_card", "profile_toolbar_include",
-        "profile_toolbar", "nav_host_fragment", "tabs_container", "tabs_include", "popup_container")
+        "profile_toolbar", "nav_host_fragment", "tabs_container", "tabs_include", "popup_container",
+        // The little animation shown once over a train's first ticket, in a window of its own.
+        "tooltip_animation")
+    // The scan screen's spinners, up while a train or light rail ride is paid right on it.
+    private val PAYING = setOf("train_scan_progress", "other_scan_progress", "bus_scan_progress")
     private fun frame(id: String) = id in FRAME || id.startsWith("navigation_bar_item_") || id.startsWith("rp_bottom_bar_item_") ||
         id.startsWith("small_") || id.startsWith("profile_toolbar_")
 
@@ -113,15 +126,77 @@ internal object TicketScreens {
         walk(root) { n -> name(n)?.let { ids += it } }
         return when {
             doneKind(ids) != null -> Seen.DONE
-            ids.any { it in LISTS || it == "card_validity_show_ticket" } -> Seen.INSPECT
+            ids.any { it in LISTS || it == "card_validity_show_ticket" } || "create_exit_ticket" in ids && "show_ticket" in ids -> Seen.INSPECT
+            "show_tickets_wrapper" in ids && ids.none { it in PAYING } -> Seen.BAR
             ids.any { !frame(it) } -> Seen.OTHER
             else -> Seen.NONE
         }
     }
 
     // A purchase Kav saw: the Done screen right after another Rav-Pass screen with content, however the rider got into
-    // Rav-Pass. Not one already up when the reader first looked (before is null), nor the same one seen again.
-    fun witnessed(before: Seen?, now: Seen) = now == Seen.DONE && before == Seen.OTHER
+    // Rav-Pass. Not one already up when the reader first looked (before is null), nor the same one seen again. From 10.2.39
+    // it's the drawer opening by itself: after a screen with no bar to open it from (opened() then checks its ticket). Or,
+    // told: on a ticket whose own time is these minutes' and that the reader hasn't seen before (sameRide), whatever it was
+    // last seen on: a phone that is busy can keep the reader from the screens in between.
+    fun witnessed(before: Seen?, now: Seen, told: Boolean = false) = when (now) {
+        Seen.DONE -> before == Seen.OTHER || before == Seen.BAR
+        Seen.INSPECT -> before == Seen.OTHER || told && (before == Seen.BAR || before == Seen.INSPECT)
+        else -> false
+    }
+
+    // The ride whose ticket the drawer opened on, and the time on it.
+    data class Opened(val ride: Done, val time: String?)
+
+    // The drawer's ticket as a ride just paid: by the time on its card, this minute's or a few back, and for a train, whose
+    // card has no time, by 10.2.39's own card, which that version alone opens by itself. Null for any other.
+    const val JUST_MS = 5 * 60_000L
+    fun opened(root: Node, now: Long): Opened? {
+        val screen = read(root) ?: return null
+        val card = screen.cards.first()
+        val time = card.time ?: title(card.title).second
+        val just = if (time != null) kotlin.math.abs(Ticket.shownAt(time, now) - now) <= JUST_MS else screen.kind in TRAINS && card.station != null
+        if (!just) return null
+        val exit = screen.kind == Kind.TRAIN_EXIT
+        return Opened(Done(screen.kind, card.line ?: title(card.title).first, card.station.takeIf { !exit }, card.station.takeIf { exit }), time)
+    }
+
+    // The drawer's ticket is the ride bought at boughtAt: its line, and the minute on it.
+    fun sameRide(o: Opened, bought: Done?, boughtAt: Long): Boolean = bought != null && o.time != null &&
+        Tickets.family(o.ride.kind) == Tickets.family(bought.kind) && (o.ride.line == null || bought.line == null || o.ride.line == bought.line) &&
+        kotlin.math.abs(Ticket.shownAt(o.time, boughtAt) - boughtAt) < 2 * 60_000L
+
+    // The drawer open with its ticket still coming up: no code yet, or only the card's top on the screen, with its time
+    // still below the edge.
+    fun filling(root: Node): Boolean {
+        val ids = HashSet<String>()
+        walk(root) { n -> name(n)?.let { ids += it } }
+        if (ids.none { it in LISTS }) return false
+        val screen = read(root) ?: return true
+        val card = screen.cards.first()
+        return screen.kind !in TRAINS && (card.time ?: title(card.title).second) == null
+    }
+
+    // The ride on Rav-Pass's Approve screen (ipsdk_fragment_approve_ride_card), which comes right before a bus is paid:
+    // its line and stations, that 10.2.39's ticket doesn't name. Null on every other screen.
+    fun approving(root: Node): Done? {
+        val ids = HashSet<String>()
+        walk(root) { n -> name(n)?.let { ids += it } }
+        if ("approve_container" !in ids || "estimated_price_title" !in ids) return null
+        var line: String? = null; var from: String? = null; var to: String? = null
+        walk(root) { n ->
+            when (name(n)) {
+                "route_number" -> line = clean(n.text)?.takeIf { it.isNotEmpty() }
+                "departure_station" -> from = clean(n.text)?.takeIf { it.isNotEmpty() }
+                "arrive_station" -> to = clean(n.text)?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return Done(Kind.BUS, line, from, to)
+    }
+
+    // The ride just paid, with the stations of the one approved right before it when that's the same bus line.
+    fun paid(o: Opened, approved: Done?): Done =
+        if (approved == null || o.ride.kind != Kind.BUS || (approved.line != null && o.ride.line != null && approved.line != o.ride.line)) o.ride
+        else approved.copy(line = o.ride.line ?: approved.line)
 
     fun done(root: Node): Done? {
         val ids = HashSet<String>()
@@ -202,7 +277,7 @@ internal object TicketScreens {
         walk(root) { n -> name(n)?.let { ids += it; if (it == "no_tickets_status" && bar == null) bar = n } }
         if (clean(bar?.text) !in NO_TICKET) return null
         return when {
-            "bus_scan_layout" in ids || "other_scan_layout" in ids -> setOf(Kind.BUS, Kind.LIGHT_RAIL)
+            "bus_scan_layout" in ids || "other_scan_layout" in ids -> setOf(Kind.BUS, Kind.LIGHT_RAIL, Kind.TRAIN_ENTRANCE)
             "train_scan_layout" in ids -> setOf(Kind.TRAIN_ENTRANCE, Kind.TRAIN_EXIT)
             else -> null
         }
@@ -218,6 +293,7 @@ internal object TicketScreens {
         Regex("נסיעה פעילה בקו (.+)"),
         Regex("رحلة نشطة على خط (.+)"),
         Regex("Активная поездка на маршруте (.+)"),
+        Regex("การเดินทางที่ใช้งานอยู่ในเส้นทาง (.+)"),
     )
 
     // The ticket screen's cards, each with the code's bounds (for the picture, cropped to it) and the card's own texts.
@@ -225,29 +301,53 @@ internal object TicketScreens {
         var kind = kind(root) ?: return null
         val cards = ArrayList<Card>()
         var listed = 0
+        var busCards = false
         walk(root) { n ->
             if (name(n) in LISTS) n.itemCount?.let { listed = maxOf(listed, it) }
             if (name(n) !in CARDS) return@walk
             var code: IntArray? = null; var number: String? = null; var passenger: String? = null
-            var title: String? = null; var time: String? = null
+            var title: String? = null; var time: String? = null; var line: String? = null; var station: String? = null
+            var free: Int? = null; var bus = false; var train = false
             walk(n) { c ->
                 when (name(c)) {
                     in CODES -> c.bounds.takeIf { it[2] > it[0] && it[3] > it[1] }?.let { code = it }
                     "barcode_text" -> number = c.text?.trim()?.takeIf { it.isNotEmpty() }
-                    "ticket_passenger_name" -> passenger = c.text?.trim()?.takeIf { it.isNotEmpty() }
+                    "ticket_passenger_name", "passenger_name" -> passenger = c.text?.trim()?.takeIf { it.isNotEmpty() }
                     "card_validity_title" -> title = c.text?.trim()
-                    "entrance_time" -> time = c.text?.trim()?.takeIf { TIME.matches(it) }
+                    "entrance_time", "bus_entrance_time" -> time = c.text?.trim()?.takeIf { TIME.matches(it) }
+                    "route_number" -> line = clean(c.text)?.takeIf { it.isNotEmpty() }
+                    "entrance_station" -> station = clean(c.text)?.takeIf { it.isNotEmpty() && it != "\u2014" }
+                    "transfer_countdown", "transfer_countdown_solo" -> free = c.text?.let { NUMBER.find(it)?.value?.toIntOrNull() }
+                    "bus_ticket_content" -> bus = true
+                    "other_ticket_content" -> train = true
                 }
             }
-            cards += Card(code, number, passenger, title, time)
+            // A train's card in the drawer: 10.2.39's own frame, or an earlier version's words for its entrance.
+            if (kind == Kind.BUS && !bus && time == null) {
+                val at = clean(title)?.let { t -> ENTRANCES.firstNotNullOfOrNull { it.matchEntire(t)?.groupValues?.get(1)?.trim() } }
+                if (at != null) station = station ?: at
+                if (train || at != null) kind = if (clean(title) in EXITS) Kind.TRAIN_EXIT else Kind.TRAIN_ENTRANCE
+            }
+            busCards = busCards || bus
+            cards += Card(code, number, passenger, title, time, line, station, free, bus && free == null)
         }
-        // Tel Aviv's light rail shows its tickets on the bus screen's cards, with an entrance time and no ticket number.
-        if (kind == Kind.BUS && cards.isNotEmpty() && cards.all { it.number == null && it.time != null }) kind = Kind.LIGHT_RAIL
+        // Light rail shows its tickets on the bus screen's cards, with an entrance time and no ticket number (as 10.2.39's bus
+        // card has, which has its own frame).
+        if (kind == Kind.BUS && !busCards && cards.isNotEmpty() && cards.all { it.number == null && it.time != null }) kind = Kind.LIGHT_RAIL
         val withCode = cards.filter { it.code != null }
         return Screen(kind, withCode, maxOf(cards.size, listed)).takeIf { withCode.isNotEmpty() }
     }
 
     private val TIME = Regex("\\d{1,2}:\\d{2}")
+    private val NUMBER = Regex("\\d+")
+    private val TRAINS = setOf(Kind.TRAIN_ENTRANCE, Kind.TRAIN_EXIT)
+
+    // ravpass_train_exit_title in the languages Rav-Pass ships: the title of a train's exit ticket.
+    private val EXITS = setOf("Exit Ticket", "כרטיס יציאה מהתחנה", "تذكرة خروج من المحطة", "Выходной билет со станции", "ตั๋วทางออก")
+
+    // ravpass_entrance_to in the languages Rav-Pass ships: a train entrance's title in the drawer before 10.2.39.
+    private val ENTRANCES = listOf("Entrance ticket to", "כרטיס כניסה לתחנת", "تذكرة دخول المحطة", "Входной билет в", "ตั๋วทางเข้าไปยัง")
+        .map { Regex("$it\\s+(.+)") }
 
     // "Ticket for route 21 at 10:42" in the languages Rav-Pass ships: the line and the time.
     private val TITLES = listOf(
@@ -255,6 +355,7 @@ internal object TicketScreens {
         Regex("כרטיס נסיעה בקו (.+?) בשעה (\\d{1,2}:\\d{2})"),
         Regex("تذكرة سفر على خط (.+?) الساعة (\\d{1,2}:\\d{2})"),
         Regex("Билет для проезда на (.+?) маршруте в (\\d{1,2}:\\d{2})"),
+        Regex("ตั๋วสำหรับเส้นทาง (.+?) เวลา (\\d{1,2}:\\d{2})"),
     )
 
     fun title(text: String?): Pair<String?, String?> {
@@ -290,9 +391,11 @@ internal data class Ticket(
     // It already brought the rider back to Kav once. Kept with the ticket and gone with it; only a purchase just seen
     // brings the rider back (Tickets.returns), so a ticket opened again never does.
     val returned: Boolean = false,
-    // The fare's reach in km as Rav-Pass's Approve screen named it during the purchase Kav saw; null when Kav didn't see it.
+    // The fare's reach in km as Rav-Pass's Approve screen named it during the purchase Kav saw, or 15 when its ticket counts
+    // free minutes, which it does up to there alone; null when neither was seen.
     val band: Int? = null,
-    // Where its free-transfer window began, when that was an earlier ticket's (a transfer inside its window: Tickets.current).
+    // Where its free-transfer window began, when that was an earlier ticket's (a transfer inside its window: Tickets.current)
+    // or when Rav-Pass's card counts the minutes left of it; NO_WINDOW when that card says there's none.
     val windowFrom: Long? = null,
     // Rav-Pass's quoted price in agorot on its Approve screen during the purchase Kav saw (TicketScreens.price); null when Kav
     // didn't see it.
@@ -315,19 +418,21 @@ internal data class Ticket(
     }
 
     // When it was paid or validated, for which ticket of a family is the newer: when Kav saw it bought, else the end of the
-    // minute Rav-Pass shows (a code read from the drawer is Rav-Pass's current ticket), else when it was read.
-    val start: Long get() = paidAt ?: shownAt?.plus(MINUTE - 1) ?: readAt
+    // minute Rav-Pass shows (a code read from the drawer is Rav-Pass's current ticket), never later than it was read.
+    val start: Long get() = paidAt ?: shownAt?.let { minOf(it + MINUTE - 1, readAt) } ?: readAt
 
-    // Kav's own estimate from its fares rule (server/live.py, FARE_NEAR and TRANSFER_WINDOW), not Rav-Pass's time: a fare
+    // By the minutes Rav-Pass's own ticket counts, where Kav read them (windowFrom). Else Kav's own estimate from its fares
+    // rule (server/live.py, FARE_NEAR and TRANSFER_WINDOW), not Rav-Pass's time: a fare
     // up to 15 km includes rides by bus, light rail or cable car boarded within 90 minutes of its validation; a longer fare
     // includes none (null). From when Kav saw it bought, else Rav-Pass's shown time; null with neither, or for a train.
     val validUntil: Long? get() {
         endsAt?.let { return it }
-        if (kind != TicketScreens.Kind.BUS && kind != TicketScreens.Kind.LIGHT_RAIL || (band ?: NEAR_KM) > NEAR_KM) return null
+        if (kind != TicketScreens.Kind.BUS && kind != TicketScreens.Kind.LIGHT_RAIL || (band ?: NEAR_KM) > NEAR_KM || windowFrom == NO_WINDOW) return null
         return (windowFrom ?: paidAt ?: shownAt)?.plus(TRANSFER_WINDOW)
     }
 
     val complete: Boolean get() = passengers.size >= expected
+    val riders: Int get() = maxOf(expected, passengers.size)
 
     fun json() = JSONObject().put("key", key).put("kind", kind.name).put("line", line).put("shown", shown).put("number", number)
         .put("paidAt", paidAt).put("readAt", readAt).put("shownAt", shownAt).put("expected", expected).put("returned", returned).put("from", from).put("to", to)
@@ -339,6 +444,7 @@ internal data class Ticket(
         const val HOUR = 60 * MINUTE
         const val NEAR_KM = 15
         const val TRANSFER_WINDOW = 90 * MINUTE
+        const val NO_WINDOW = 0L
         // Rav-Pass is an Israeli app and shows Israel's time.
         val ISRAEL: TimeZone get() = TimeZone.getTimeZone("Asia/Jerusalem")
 
@@ -380,13 +486,20 @@ internal data class Ticket(
             val passengers = screen.cards.zip(codes).mapNotNull { (card, code) -> code?.let { Passenger(card.passenger, it.first, it.second) } }
                 .distinctBy { it.code }
             if (passengers.isEmpty()) return null
-            val (line, titled) = TicketScreens.title(screen.cards.firstNotNullOfOrNull { it.title })
+            val (named, titled) = TicketScreens.title(screen.cards.firstNotNullOfOrNull { it.title })
+            val station = screen.cards.firstNotNullOfOrNull { it.station }
+            val exit = screen.kind == TicketScreens.Kind.TRAIN_EXIT
             val shown = titled ?: screen.cards.firstNotNullOfOrNull { it.time }
             val number = screen.cards.firstNotNullOfOrNull { it.number }
+            val free = screen.cards.firstNotNullOfOrNull { it.freeMinutes }
             return Ticket(
-                key = number ?: passengers.first().code, kind = screen.kind, line = line, shown = shown, number = number,
+                key = number ?: passengers.first().code, kind = screen.kind, line = named ?: screen.cards.firstNotNullOfOrNull { it.line }, shown = shown, number = number,
                 passengers = passengers, paidAt = null, readAt = readAt, shownAt = shown?.let { shownAt(it, readAt, zone) },
-                expected = maxOf(screen.expected, passengers.size),
+                expected = maxOf(screen.expected, passengers.size), from = station.takeIf { !exit }, to = station.takeIf { exit },
+                band = free?.let { NEAR_KM },
+                // The rider's own minutes; one of several passengers may have none, so only a card alone says there are none.
+                windowFrom = free?.let { readAt + it * MINUTE - TRANSFER_WINDOW }
+                    ?: NO_WINDOW.takeIf { screen.expected == 1 && screen.cards.all { c -> c.noFree } },
             )
         }
     }
@@ -430,7 +543,8 @@ internal object Tickets {
         for (p in kept.filter { it.paidAt != null && it.passengers.isEmpty() }.sortedBy { it.paidAt }) {
             val read = out.filter { it.paidAt == null && it.passengers.isNotEmpty() && belongs(p, it) }.minByOrNull { it.readAt } ?: continue
             val withCode = p.copy(kind = read.kind, passengers = read.passengers, number = read.number, shown = read.shown,
-                expected = read.expected, line = p.line ?: read.line)
+                expected = read.expected, line = p.line ?: read.line, from = p.from ?: read.from, to = p.to ?: read.to,
+                band = p.band ?: read.band, windowFrom = read.windowFrom ?: p.windowFrom)
             out = out.filter { it !== read }.map { if (it === p) withCode else it }
         }
         return out
@@ -480,11 +594,15 @@ internal object Tickets {
             val ride = rest.filter { belongs(it, read) }.maxByOrNull { it.paidAt!! }
                 ?: return (rest + read) to true
             val withCode = ride.copy(kind = read.kind, passengers = read.passengers, number = read.number, shown = read.shown,
-                expected = read.expected, line = ride.line ?: read.line)
+                expected = read.expected, line = ride.line ?: read.line, from = ride.from ?: read.from, to = ride.to ?: read.to,
+                band = ride.band ?: read.band, windowFrom = read.windowFrom ?: ride.windowFrom)
             return rest.map { if (it === ride) withCode else it } to false
         }
         val more = read.passengers.filter { p -> old.passengers.none { it.code == p.code } }
-        val merged = old.copy(passengers = old.passengers + more, expected = maxOf(old.expected, read.expected, old.passengers.size + more.size))
+        // Rav-Pass's minutes left of the free transfers: the first passenger's, the rider.
+        val window = read.windowFrom.takeIf { read.passengers.first().code == old.passengers.firstOrNull()?.code } ?: old.windowFrom
+        val merged = old.copy(passengers = old.passengers + more, expected = maxOf(old.expected, read.expected, old.passengers.size + more.size),
+            band = old.band ?: read.band, windowFrom = window)
         return fold(rest.map { if (it === old) merged else it }) to false
     }
 

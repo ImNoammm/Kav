@@ -355,17 +355,10 @@ class TripService : Service() {
         gone = missed
         val getOff = Prefs.getOffAt(this)
         val closeKey = (journey.steps().getOrNull(step) as? Step.Ride)?.let { "ride-${it.legIndex}" }
-        fun alerts() = listOfNotNull(
-            cutLostAlert(journey),
-            replanAlert(journey, step, latest, now, gone),
-            leaveAlert(journey, step, latest, now, fired),
-            tripAlert(journey, step, latest, now, gone)?.takeIf { it.key != closeKey || GET_OFF_CLOSE in getOff },
-            getOffSoon(journey, step, latest, now, fired, getOff),
-            transferAlert(journey, step, TicketStore.kept, now * 1000),
-        )
-        val due = alerts().firstOrNull { it.key !in fired } ?: run { wakeIn(getOffWake(journey, step, latest, now, fired, getOff)); return }
+        val (due, again) = nextAlertOf(journey, step, latest, now, gone, fired, getOff, TicketStore.kept)
+            ?: run { wakeIn(getOffWake(journey, step, latest, now, fired, getOff)); return }
         // As Kav's own language says it, for a phone with no voice for an added one.
-        val own = if (T.words == null) due.spoken else T.inOwn { alerts().firstOrNull { it.key == due.key }?.spoken } ?: due.spoken
+        val own = if (T.words == null) due.spoken else T.inOwn { again()?.spoken } ?: due.spoken
         fired.add(due.key)
         wakeIn(getOffWake(journey, step, latest, now, fired, getOff))
         lastAlert = due.key
@@ -701,8 +694,11 @@ class TripService : Service() {
                 textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12f, m)
             }
             return arrivalLine(n, paint::measureText, android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, 72f, m),
-                rtlRow = system.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
+                rtlRow = systemRtl())
         }
+
+        private fun systemRtl() =
+            android.content.res.Resources.getSystem().configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
 
         // "Pay" or "Show ticket", through Kav's own screen (PayEntry).
         private fun payAction(ctx: Context, pay: TripPay): Pair<String, PendingIntent> =
@@ -736,10 +732,12 @@ class TripService : Service() {
 
         @RequiresApi(Build.VERSION_CODES.BAKLAVA)
         private fun live(ctx: Context, n: TripNotice, accent: Int, pay: TripPay?): Notification {
+            // Android runs the bar the phone's language's way: turned around where Kav's reads the other way.
+            val turned = T.rtl != systemRtl()
             val style = Notification.ProgressStyle()
                 .setStyledByProgress(false)
-                .setProgressSegments(n.parts.map { (length, colour) -> Notification.ProgressStyle.Segment(length).setColor(colour) })
-                .setProgress(n.progress)
+                .setProgressSegments((if (turned) n.parts.reversed() else n.parts).map { (length, colour) -> Notification.ProgressStyle.Segment(length).setColor(colour) })
+                .setProgress(if (turned) n.max - n.progress else n.progress)
                 .setProgressTrackerIcon(Icon.createWithBitmap(trackerIcon(n.glyph, n.tint)))
             return Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_trip_notice)

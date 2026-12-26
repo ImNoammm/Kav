@@ -2,7 +2,7 @@ package uk.noammm.kav.data
 
 // The rider's discount profile as Rav-Pass's Profile tab names it (its view profile_type: the approved profiles, joined by
 // "/"), matched only against Rav-Pass's own fixed list of profile names, profile_0 to profile_63 in every language
-// Rav-Pass 10.2.30 ships (read from its decompiled copy by kav5-pay2-work/tools/profiles.py), never guessed. The match
+// Rav-Pass 10.2.30 and 10.2.39 ship (read from their decompiled copies by kav5-pay2-work/tools/profiles.py), never guessed. The match
 // gives Rav-Pass's profile number, and the number Kav's fare profile.
 object RavPassProfiles {
     // Rav-Pass's number for each of its profile names.
@@ -12,7 +12,7 @@ object RavPassProfiles {
         2 to listOf("Child profile", "Льготная категория - ребёнок", "פרופיל ילד", "ملف تعريف الطفل", "โปรไฟล์เด็ก"),  // values values-ar values-en values-iw values-ru values-th values-uk
         3 to listOf("Extended student profile", "Льготная категория - студент расширенный", "פרופיל סטודנט מורחב", "الملف الشخصي الممتد للطالب", "โปรไฟล์นักศึกษาแบบขยาย"),  // values values-ar values-en values-iw values-ru values-th values-uk
         4 to listOf("Senior Women profile", "Senior citizen profile", "Льготная категория - пенсионер", "Пенсионерка профиль", "פרופיל אזרחית ותיקה", "الملف الشخصي النساء المسنات", "โปรไฟล์สตรีสูงอายุ"),  // values values-ar values-en values-iw values-ru values-th values-uk
-        5 to listOf("Handicapped profile", "Льготная категория - инвалид", "פרופיל נכה", "ملف تعريف معطل", "โปรไฟล์ผู้พิการ"),  // values values-ar values-en values-iw values-ru values-th values-uk
+        5 to listOf("Disabled profile", "Handicapped profile", "Льготная категория - инвалид", "פרופיל נכה", "ملف تعريف معطل", "โปรไฟล์ผู้พิการ"),  // values values-ar values-en values-iw values-ru values-th values-uk
         6 to listOf("Blind profile", "Льготная категория - слепой", "פרופיל כבד ראיה/עיוור", "ضعاف البصر / الأعمى", "โปรไฟล์ผู้พิการทางสายตา"),  // values values-ar values-en values-iw values-ru values-th values-uk
         7 to listOf("Deaf-Mute profile", "Льготная категория - глухой/немой", "פרופיל חרש/אילם", "الصم / البكم الشخصي", "โปรไฟล์ผู้พิการทางการได้ยินและการพูด"),  // values values-ar values-en values-iw values-ru values-th values-uk
         8 to listOf("Unemployed profile", "Льготная категория - безработный", "פרופיל מובטל", "الملف الشخصي عاطل عن العمل", "โปรไฟล์ผู้ว่างงาน"),  // values values-ar values-en values-iw values-ru values-th values-uk
@@ -44,7 +44,7 @@ object RavPassProfiles {
         47 to listOf("Youngster (age 18-26)", "Молодые люди (18-26 лет)", "צעיר (גיל 18-26)", "الشباب (من 18 إلى 26 سنة)", "เยาวชน (อายุ 18-26)"),  // values values-ar values-en values-iw values-ru values-th values-uk
         48 to listOf("Geographic", "Географический", "גאוגרפי", "يف جغرافي"),  // values values-ar values-en values-iw values-ru values-th values-uk
         49 to listOf("Ex-serviceman", "Освобожденный солдат", "חייל משוחרר", "جندي مسرّح"),  // values values-ar values-en values-iw values-ru values-th values-uk
-        51 to listOf("Rail handicapped profile", "Rail неверный профиль", "פרופיל נכה ברכבת ישראל", "لمحة عن شخص معاق في قطار اسرائيل", "โปรไฟล์ผู้พิการสำหรับรถไฟ"),  // values values-ar values-en values-iw values-ru values-th values-uk
+        51 to listOf("Rail Disabled profile", "Rail handicapped profile", "Rail неверный профиль", "פרופיל נכה ברכבת ישראל", "لمحة عن شخص معاق في قطار اسرائيل", "โปรไฟล์ผู้พิการสำหรับรถไฟ"),  // values values-ar values-en values-iw values-ru values-th values-uk
         52 to listOf("Golan regional council profile", "Профиль Голанского регионального совета", "פרופיל מועצה אזורית גולן", "لمحة عن مجلس الجولان الإقليمي", "โปรไฟล์สภาภูมิภาคโกลัน"),  // values values-ar values-en values-iw values-ru values-th values-uk
         53 to listOf("South settlement resident rail profile", "Профиль железной дороге для жителей южных населенных", "פרופיל נסיעה ברכבת לתושב ישובי הדרום", "ملف سفر القطار لسكان المستوطنات الجنوبية", "โปรไฟล์รถไฟสำหรับผู้อยู่อาศัยในนิคมภาคใต้"),  // values values-ar values-en values-iw values-ru values-th values-uk
         54 to listOf("Valley resident rail profile", "Профиль железной дороге для жителей долины", "פרופיל נסיעה ברכבת לתושב העמק", "ملف تعريف السفر بالسكك الحديدية لسكان الوادي", "โปรไฟล์รถไฟสำหรับผู้อยู่อาศัยในหุบเขา"),  // values values-ar values-en values-iw values-ru values-th values-uk

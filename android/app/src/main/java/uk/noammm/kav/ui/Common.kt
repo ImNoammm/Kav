@@ -31,7 +31,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -112,12 +114,12 @@ internal fun lineAlert(r: Transit.Resolved, ride: Transit.Leg?, wait: Transit.Le
 // Keeps line alerts fresh while a screen with rides is open. rides: the ones a trip page shows, which Google is asked
 // about; a list of trips passes none.
 @Composable
-internal fun FreshAlerts(rides: List<Pair<Transit.Leg, Transit.Resolved>> = emptyList()) {
+internal fun FreshAlerts(rides: List<Pair<Transit.Leg, Transit.Resolved>> = emptyList(), after: Long = 900) {
     val shown by androidx.compose.runtime.rememberUpdatedState(rides)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(T.hebrew, RideAlerts.source, RideAlerts.language, lifecycle) {
         // Once the screen has come in, so the first ask doesn't share its opening's frames.
-        kotlinx.coroutines.delay(900)
+        kotlinx.coroutines.delay(after)
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 RideAlerts.refresh(shown)
@@ -235,7 +237,7 @@ internal fun CrowdLevel(crowd: uk.noammm.kav.data.GoogleCrowd.Crowd) {
             tint = K.dim, modifier = Modifier.size(18.dp).padding(end = 3.dp),
         )
         for (i in 1..bars) {
-            val fill by androidx.compose.animation.animateColorAsState(if (i <= level) K.textSecondary else K.fill, tween(260), label = "crowdBar")
+            val fill by androidx.compose.animation.animateColorAsState(if (i <= level) K.textSecondary else controlFill, tween(260), label = "crowdBar")
             Box(
                 Modifier.size(width = 5.dp, height = 12.dp).clip(RoundedCornerShape(2.dp))
                     .drawBehind {
@@ -722,7 +724,7 @@ private fun AlertTile(alert: RideAlerts.Alert) {
     Row(
         Modifier.fillMaxWidth().padding(top = K.gap2)
             .clip(RoundedCornerShape(K.rTile))
-            .background(K.fill)
+            .background(controlFill)
             .then(if (opens) Modifier.clickable(role = Role.Button) { open(alert) } else Modifier)
             .padding(horizontal = K.gap3, vertical = K.gap2),
         verticalAlignment = Alignment.CenterVertically,
@@ -1097,6 +1099,10 @@ internal object Sheets {
     // How dark the page under an open sheet gets.
     const val DIM = .4f
 
+    // Whether the last sheet's page goes on up behind the status bar, as a map page does: its scrim covers that strip
+    // too, and nothing else is to dim it (topBar in MainActivity).
+    var overTop by mutableStateOf(false)
+
     // When the last sheet began to close (uptime, in milliseconds). The bar comes back where the sheet's buttons were as
     // it goes down, so the second tap of a double tap on Done would land on a tab: for as long as a double tap takes, the
     // bar's tabs leave taps alone (justClosed).
@@ -1152,6 +1158,7 @@ fun BottomSheet(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             Box(
                 Modifier.fillMaxSize()
+                    .onPlaced { Sheets.overTop = it.positionInWindow().y <= 0f }
                     .animateEnterExit(
                         enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),
                         exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),

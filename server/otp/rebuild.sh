@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 OTP=opentripplanner/opentripplanner:2.10.0
 mkdir -p data/build data/serve
+sh ./bus-lines.sh || echo "bus lines not matched tonight: the last ones kept"
 docker run --rm --user 1000:1000 -v "$PWD:/otp" -w /otp python:3.12-slim python3 prepare.py data/build
 # The app's own timetable for the seven days from today, from tonight's timetable with its real calendars and the weekend
 # lines, for phones to take in place of the week they shipped with (export_web_bundle.py beside prepare.py). Its manifest
@@ -72,6 +73,8 @@ cp router-config.json data/serve/
 mv data/build/graph.obj data/serve/graph.obj
 # The live updates name trips by their route's direction in this very timetable, and find each trip's stops in it.
 mkdir -p realtime && cp data/build/directions.json data/build/trip-patterns.json realtime/
+# The bus lines this planner has on the map's roads: kav-live takes them up at once, so both show the same.
+cp data/build/bus-shapes.json realtime/bus-shapes.json.part && mv realtime/bus-shapes.json.part realtime/bus-shapes.json
 # The weekend lines' timetable too, for kav-live's catalog: the city's site turns a server abroad away.
 if [ -f data/official/naim-gtfs.zip ]; then cp data/official/naim-gtfs.zip realtime/; fi
 if [ -f data/official/sababus-live.zip ]; then cp data/official/sababus-live.zip realtime/; fi

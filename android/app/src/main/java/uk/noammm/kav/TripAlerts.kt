@@ -1,6 +1,7 @@
 package uk.noammm.kav
 
 import androidx.core.app.NotificationManagerCompat
+import uk.noammm.kav.data.Ticket
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.ui.CHANGE_LATE_S
 import uk.noammm.kav.ui.Fix
@@ -8,11 +9,13 @@ import uk.noammm.kav.ui.Step
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.aboard
 import uk.noammm.kav.ui.boardingChoice
+import uk.noammm.kav.ui.cutLostAlert
 import uk.noammm.kav.ui.cutTrip
 import uk.noammm.kav.ui.distanceLabel
 import uk.noammm.kav.ui.isFresh
 import uk.noammm.kav.ui.legMode
 import uk.noammm.kav.ui.modeName
+import uk.noammm.kav.ui.replanAlert
 import uk.noammm.kav.ui.secondsToAlight
 import uk.noammm.kav.ui.steps
 import uk.noammm.kav.ui.walkBetween
@@ -41,6 +44,24 @@ private const val GET_OFF_EARLY_S = 15L
 private const val GET_OFF_LEAST_S = 120L
 // How long a minutes alert stays in the shade: later its minutes are wrong.
 private const val GET_OFF_KEPT_S = 120L
+
+// The trip's next alert to give, the first not told yet by what matters most, and what makes it again (for its words in
+// another language). Asked every few seconds with mostly nothing to tell, so each is worked out only once those before it
+// have none, and a ride's stop, all tripAlert tells on a ride, only while it's wanted and not told.
+internal fun nextAlertOf(
+    journey: ActiveJourney, current: Int, fix: Fix?, now: Long, gone: Long, fired: Set<String>, times: Set<Int>, tickets: List<Ticket>,
+): Pair<TripAlert, () -> TripAlert?>? = sequenceOf(
+    { cutLostAlert(journey) },
+    { replanAlert(journey, current, fix, now, gone) },
+    { leaveAlert(journey, current, fix, now, fired) },
+    {
+        val ride = journey.steps().getOrNull(current) as? Step.Ride
+        if (ride != null && (GET_OFF_CLOSE !in times || "ride-${ride.legIndex}" in fired)) null
+        else tripAlert(journey, current, fix, now, gone)
+    },
+    { getOffSoon(journey, current, fix, now, fired, times) },
+    { transferAlert(journey, current, tickets, now * 1000) },
+).firstNotNullOfOrNull { make -> make()?.takeIf { it.key !in fired }?.let { it to make } }
 
 private val EARLY_KEY = Regex("ride-\\d+-\\d+")
 

@@ -12,7 +12,10 @@ object RideAlerts {
     // category: 3 a change of service, 4 a disruption. label: what it is, "Detour", as its source says it, in Hebrew or
     // English; shown: in the language Kav is in, for the server's labels (server/alerts.py WORDS) and Google's in English
     // (GoogleAlerts.englishLabel).
-    class Alert(val category: Int, val label: String, val ids: List<String>, val source: Source) {
+    // skips: the stops, by code, that this way surely passes by under each notice (its id) in force. Only a server's list says.
+    class Alert(
+        val category: Int, val label: String, val ids: List<String>, val source: Source, val skips: Map<String, List<Int>> = emptyMap(),
+    ) {
         val shown: String get() = when (label) {
             "No service", "אין שירות" -> T("No service", "אין שירות")
             "Reduced service", "שירות מצומצם" -> T("Reduced service", "שירות מצומצם")
@@ -32,13 +35,17 @@ object RideAlerts {
         if (planned == null) return listed
         if (listed != null && planned.source != listed.source) return listed
         return Alert(maxOf(planned.category, listed?.category ?: 0), planned.label,
-            (planned.ids + listed?.ids.orEmpty()).distinct(), planned.source)
+            (planned.ids + listed?.ids.orEmpty()).distinct(), planned.source)  // of several ways: no one's skips
     }
 
     class Notice(
         val id: String, val category: Int, val label: String, val title: String, val body: String, val html: Boolean,
         val activeFrom: Long, val activeTo: Long, val url: String, val detour: Detour? = null,
-    )
+        val periods: List<LongRange> = emptyList(),
+    ) {
+        // In force then (seconds; 0 at either end leaves it open): in one of its periods where it has several.
+        fun on(at: Long) = periods.ifEmpty { listOf(activeFrom..activeTo) }.any { at >= it.first && (it.last <= 0 || at < it.last) }
+    }
 
     // A detour's stops by their public codes, where the source says: the ones not served, and the ones added.
     class Detour(val skipped: List<Int>, val added: List<Int>)
@@ -168,7 +175,7 @@ object RideAlerts {
         val title = englishOf[n.title] ?: n.title
         val body = englishOf[plain(n)]
         return Notice(n.id, n.category, n.label, title, body ?: n.body, if (body != null) false else n.html,
-            n.activeFrom, n.activeTo, n.url, n.detour)
+            n.activeFrom, n.activeTo, n.url, n.detour, n.periods)
     }
 
     private fun translate(texts: List<String>): List<String> {

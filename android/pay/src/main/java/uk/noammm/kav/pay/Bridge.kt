@@ -51,7 +51,9 @@ internal object Bridge {
 
     // Asked of Kav alone. No provider for a moment (Kav being updated) is no answer; a stranger turns the reader off.
     fun call(ctx: Context, method: String, extras: Bundle? = null): Bundle? = when (kav(ctx)) {
-        Answerer.KAV -> runCatching { ctx.contentResolver.call(uri, method, null, extras) }.getOrNull()
+        // Unstable: with the usual kind Android ends this app along with a Kav that's ended as it answers (updated, or out
+        // of memory), and keeps the reader off after that.
+        Answerer.KAV -> runCatching { ctx.contentResolver.acquireUnstableContentProviderClient(uri)?.use { it.call(method, null, extras) } }.getOrNull()
         Answerer.NONE -> null
         Answerer.STRANGER -> { (ctx as? AccessibilityService)?.disableSelf(); null }
     }

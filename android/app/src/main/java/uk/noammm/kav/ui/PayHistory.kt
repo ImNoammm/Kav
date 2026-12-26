@@ -193,9 +193,11 @@ internal fun RideSummary() {
         horizontalArrangement = Arrangement.spacedBy(K.gap4),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(T("This month", "החודש"), style = K.type.subhead)
-            val month = by[current].orEmpty()
-            RollingText(listOfNotNull(quoted(month)?.let(T::ltr), rides(counts.last())).joinToString(" · "), style = K.type.headline)
+            val price = quoted(by[current].orEmpty())
+            val count = rides(counts.last())
+            // The price alone in the large line: with the rides beside it, a narrow screen cut the end off.
+            Text(listOfNotNull(T("This month", "החודש"), price?.let { count }).joinToString(" · "), style = K.type.subhead)
+            RollingText(price?.let(T::ltr) ?: count, style = K.type.headline)
         }
         RideBars(keys, counts, Modifier.semantics {
             contentDescription = T("Rides per month: ", "נסיעות לפי חודש: ") + keys.zip(counts).joinToString(T.comma) { (m, n) -> shortMonth(m) + " " + n }

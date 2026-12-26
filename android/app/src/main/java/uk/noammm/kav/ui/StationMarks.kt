@@ -31,6 +31,25 @@ internal fun stationLook(net: Net, stop: Int): StationLook? {
 
 private fun plainPlate() = MapInk.icons.let { ModePlate(it.textSecondary, it.textSecondary, it.bg) }
 
+// A map's stops as they are marked: a ring, or a station's own mark. They fade as one (TileMap's outStops).
+internal fun stopMarks(net: Net, stops: List<Int>, density: Float): MapGeometry {
+    val dots = ArrayList<MapDot>(stops.size * 2)
+    val markers = ArrayList<MapMarker>()
+    val images = HashMap<String, ImageBitmap>()
+    for (i in stops) {
+        val look = stationLook(net, i)
+        if (look != null) {
+            val (name, image) = stationMark(look, density)
+            images[name] = image
+            markers += MapMarker(net.lat[i], net.lon[i], name)
+        } else {
+            dots += MapDot(net.lat[i], net.lon[i], MapInk.bg, 6f, fade = FADE_STOPS)
+            dots += MapDot(net.lat[i], net.lon[i], Color.Transparent, 4.2f, MapInk.muted, 1.6f, fade = FADE_STOPS)
+        }
+    }
+    return MapGeometry(dots = dots, markers = markers, images = images)
+}
+
 private const val STATION_R = 8.75f
 private const val STATION_EDGE = 1.25f
 private const val PICKED_R = 14f

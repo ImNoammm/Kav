@@ -273,8 +273,9 @@ internal object UsualRides {
         runBlocking { runCatching { ServerAlerts.refresh() } }
         return timetable.groupBy { it.line }.mapNotNull { (line, buses) ->
             val outs = buses.map { it.way }.distinct().map { way ->
-                ServerAlerts.of(Transit.LineInfo(0, "", -1, "", "", "", way))?.let { ServerAlerts.notices(it.ids) }.orEmpty()
-                    .firstNotNullOfOrNull { Times.out(it, ride.from, ride.to, at) }
+                val alert = ServerAlerts.of(Transit.LineInfo(0, "", -1, "", "", "", way))
+                alert?.let { ServerAlerts.notices(it.ids) }.orEmpty()
+                    .firstNotNullOfOrNull { Times.out(it, alert?.skips?.get(it.id).orEmpty(), ride.from, ride.to, at) }
             }
             if (null in outs) null else line to outs.first()!!
         }.toMap()

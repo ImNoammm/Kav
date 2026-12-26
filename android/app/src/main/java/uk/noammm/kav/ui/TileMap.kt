@@ -1797,6 +1797,39 @@ private fun MapLibreMap.driveTo(cam: Camera, anchor: Offset, w: Float, h: Float,
     ))
 }
 
+// MapLibre starting or stopping holds the main thread a while (265 and 131 ms on the emulator), and run in the frame a tab
+// switch draws, the tab bar's pill and the page waited for it (Noam: stuck for a second on the Live tab). It's told just
+// after that frame; closing (end), at once. started/resumed: what it's been told.
+private class MapRun(private val view: MapView) : LifecycleEventObserver {
+    private var want = Lifecycle.State.CREATED
+    private var started = false
+    private var resumed = false
+    private var queued = false
+    private var gone = false
+
+    private fun sync() {
+        if (gone) return
+        if (want.isAtLeast(Lifecycle.State.STARTED) && !started) { view.onStart(); started = true }
+        if (want.isAtLeast(Lifecycle.State.RESUMED) && !resumed) { view.onResume(); resumed = true }
+        if (!want.isAtLeast(Lifecycle.State.RESUMED) && resumed) { view.onPause(); resumed = false }
+        if (!want.isAtLeast(Lifecycle.State.STARTED) && started) { view.onStop(); started = false }
+    }
+
+    override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: Lifecycle.Event) {
+        want = event.targetState
+        if (!queued) {
+            queued = true
+            android.view.Choreographer.getInstance().postFrameCallback { view.post { queued = false; sync() } }
+        }
+    }
+
+    fun end() {
+        want = Lifecycle.State.CREATED
+        sync()
+        gone = true
+    }
+}
+
 // A map kept after its screen closed, with the style it has, for the next screen's map.
 private class KeptMap(val view: MapView, val map: MapLibreMap, val style: Style, val json: String) {
     var observer: androidx.lifecycle.DefaultLifecycleObserver? = null
@@ -2126,31 +2159,11 @@ fun TileMap(
         wholly = true
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(mapView, lifecycle) {
+    val run = remember { MapRun(mapView) }
+    // The map is the page's for as long as the page is there: not keyed on the lifecycle, which changes as a page seen
+    // under a back gesture comes in front (BackFollow). Given back then, the next page took the map this one still drew on.
+    DisposableEffect(mapView) {
         if (pooled == null) mapView.onCreate(null)
-        // MapLibre starting or stopping holds the main thread a while (265 and 131 ms on the emulator), and run in the
-        // frame a tab switch draws, the tab bar's pill and the page waited for it (Noam: stuck for a second on the Live
-        // tab). It's told just after that frame; closing, at once. started/resumed: what it's been told.
-        var want = Lifecycle.State.CREATED
-        var started = false
-        var resumed = false
-        var queued = false
-        var gone = false
-        fun sync() {
-            if (gone) return
-            if (want.isAtLeast(Lifecycle.State.STARTED) && !started) { mapView.onStart(); started = true }
-            if (want.isAtLeast(Lifecycle.State.RESUMED) && !resumed) { mapView.onResume(); resumed = true }
-            if (!want.isAtLeast(Lifecycle.State.RESUMED) && resumed) { mapView.onPause(); resumed = false }
-            if (!want.isAtLeast(Lifecycle.State.STARTED) && started) { mapView.onStop(); started = false }
-        }
-        val observer = LifecycleEventObserver { _, event ->
-            want = event.targetState
-            if (!queued) {
-                queued = true
-                android.view.Choreographer.getInstance().postFrameCallback { mapView.post { queued = false; sync() } }
-            }
-        }
-        lifecycle.addObserver(observer)
         if (map == null) mapView.getMapAsync { m ->
             m.uiSettings.setAllGesturesEnabled(false)
             val densityShift = ln(ctx.resources.displayMetrics.density.toDouble()) / ln(2.0)
@@ -2164,15 +2177,12 @@ fun TileMap(
         }
         onDispose {
             mapView.setMaximumFps(60)
-            lifecycle.removeObserver(observer)
             val m = map
             val st = style
             val json = held[0] as String?
             map = null
             style = null
-            want = Lifecycle.State.CREATED
-            sync()
-            gone = true
+            run.end()
             // Kept, without this screen's lines and marks, for the next map; else let go.
             if (m != null && st != null && st.isFullyLoaded && json != null && arrival.clean) {
                 st.removeKavLayers()
@@ -2180,6 +2190,10 @@ fun TileMap(
                 MapPool.give(KeptMap(mapView, m, st, json))
             } else mapView.onDestroy()
         }
+    }
+    DisposableEffect(run, lifecycle) {
+        lifecycle.addObserver(run)
+        onDispose { lifecycle.removeObserver(run) }
     }
     // Holds back the next warm-up map while this screen, which took the kept one, is in front (MapPool.holders).
     if (pooled != null && !warming) DisposableEffect(lifecycle) {

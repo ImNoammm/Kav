@@ -114,7 +114,9 @@ object KavLive {
 
     class Area(val buses: List<Bus>, val lines: Map<Int, Line>, val next: Long)
 
-    class Board(val due: List<Due>, val lines: Map<Int, Line>, val next: Long)
+    // past: the buses that have gone by one of the stops before their timetabled time there or about it (aimed), by the
+    // server; none from a server that doesn't say.
+    class Board(val due: List<Due>, val lines: Map<Int, Line>, val next: Long, val past: List<Due> = emptyList())
 
     fun routeOf(vehicleId: String): Int? = vehicleId.substringBefore('_', "").toIntOrNull()?.takeIf { it > 0 }
 
@@ -624,7 +626,12 @@ object KavLive {
                 spotOf(r, 7)?.let { latest(key, it) }, r.optInt(12, -1), r.optString(13, ""),
             )
         }
-        return Board(due, parseLines(o.optJSONObject("lines")), o.optLong("next"))
+        val lines = parseLines(o.optJSONObject("lines"))
+        val gone = o.optJSONArray("past") ?: JSONArray()
+        val past = (0 until gone.length()).mapNotNull { gone.optJSONArray(it) }.map { r ->
+            Due(r.optInt(0), r.optInt(1), "", lines[r.optInt(1)]?.number.orEmpty(), r.optLong(2), r.optLong(3), 0, null, -1)
+        }
+        return Board(due, lines, o.optLong("next"), past)
     }
 
     // What the server says, in the shape the screens take (Transit.Arrival). Ids made up here are negative, so they never
@@ -681,7 +688,11 @@ object KavLive {
 
     // What a trip's live layer from the ministry holds: the arrivals, and for the line's next buses at a boarding stop
     // a made-up pattern of the two stops they're known to serve.
-    class Rides(val live: Map<Transit.ArrivalKey, Transit.Arrival>, val patterns: Map<Int, List<Int>>)
+    // left: the trips whose buses have gone by the stop, by the server (Board.past).
+    class Rides(
+        val live: Map<Transit.ArrivalKey, Transit.Arrival>, val patterns: Map<Int, List<Int>>,
+        val left: Set<Transit.ArrivalKey> = emptySet(),
+    )
 
     private val israel = java.util.TimeZone.getTimeZone("Asia/Jerusalem")
 
@@ -804,6 +815,8 @@ object KavLive {
     // station's platforms share its code, so
     // there one of a line the platform's timetable has. Not one of a line that only lets riders off at the stop: it
     // takes no one from there, as a bus at its last stop doesn't.
+    // After them the buses that have gone by (Board.past), each at a time GONE_S ago on its trip's row, so the row isn't
+    // one still to come; first those due, so a bus due there after all wins.
     fun boardTimes(net: Net, stop: Int, board: Board, now: Long): List<BoardTime> {
         val midnight = now - secondOfDay(now)
         val code = net.code.getOrElse(stop) { 0 }
@@ -835,8 +848,18 @@ object KavLive {
             }
             val to = net.cutShort(st, ends) ?: dest.takeIf { it.isNotEmpty() && !ends(net.name[net.tripLast(t)]) }
             BoardTime(d, t, static, rt, to)
+        } + board.past.filter { it.stop == code }.mapNotNull { p ->
+            val t = net.tripOf(stopTimeAt(net, stop, p.number, p.first, board.lines[p.route]?.name.orEmpty()) ?: return@mapNotNull null)
+            // A loop calls there twice: the call at about that time.
+            fun off(st: Int) = Math.floorMod(net.stDep[st] - secondOfDay(p.aimed) + 43_200, 86_400) - 43_200
+            val st = (net.tripStart[t] until net.tripStart[t + 1]).filter { net.stStop[it] == stop }.minBy { abs(off(it)) }
+            BoardTime(Due(p.stop, p.route, p.key, p.number, p.first, p.aimed, now - GONE_S, null, -1), t,
+                (p.aimed + off(st) - midnight).toInt(), (now - GONE_S - midnight).toInt())
         }
     }
+
+    // How long ago a bus that has left its stop is given as due there: past any clock a board is drawn at.
+    internal const val GONE_S = 600L
 
     // Whether the timetable has the line of that number leave the stop on any day.
     private fun Net.serves(stop: Int, number: String): Boolean =
@@ -950,11 +973,10 @@ object KavLive {
         val due = secondOfDay(expected)
         var found: Int? = null
         var best = Int.MAX_VALUE
-        for (t in net.tripRoute.indices) {
+        for (t in net.trainTrips()) {
             val end = net.tripStart[t + 1] - 1
             if (end <= net.tripStart[t] || net.stStop[end] != stop) continue
-            val route = net.tripRoute[t]
-            if (net.rType[route] != 2 || net.rShort[route].isNotEmpty()) continue
+            if (net.rShort[net.tripRoute[t]].isNotEmpty()) continue
             if (!startsAt(net.stDep[net.tripStart[t]], first)) continue
             val late = abs(Math.floorMod(net.stDep[end] - due + 43_200, 86_400) - 43_200)
             if (late > 3_600) continue
@@ -1066,17 +1088,16 @@ object KavLive {
             val s = net.stStop[k]
             uk.noammm.kav.ui.metres(lat, lon, net.lat[s], net.lon[s])
         }
-        val near = net.tripRoute.indices.filter { t ->
-            net.rShort[net.tripRoute[t]] == number && startsAt(net.stDep[net.tripStart[t]], first) && away(t) <= ON_TRIP_M
+        val trips = net.tripsOf(net.rShort.indices.filter { net.rShort[it] == number })
+        val near = trips.filter { t ->
+            startsAt(net.stDep[net.tripStart[t]], first) && away(t) <= ON_TRIP_M
         }
         val named = near.filter { name.isNotEmpty() && net.rLong[net.tripRoute[it]] == name }.ifEmpty { if (exactName) emptyList() else near }
         fun kind(t: Int) = type < 0 || net.rType[net.tripRoute[t]] == type
         return named.filter(::kind).ifEmpty { named }.minByOrNull(::away)
             // A trip the timetable hasn't then (the ministry runs some Saturday nights it has none of): any trip of the
             // bus's own line by its full name, which stops where it does, the one passing nearest.
-            ?: net.tripRoute.indices.filter { t ->
-                name.isNotEmpty() && net.rShort[net.tripRoute[t]] == number && net.rLong[net.tripRoute[t]] == name && kind(t)
-            }.filter { away(it) <= ON_TRIP_M }.minByOrNull(::away)
+            ?: trips.filter { t -> name.isNotEmpty() && net.rLong[net.tripRoute[t]] == name && kind(t) }.filter { away(it) <= ON_TRIP_M }.minByOrNull(::away)
             ?: -1
     }
 
@@ -1128,7 +1149,8 @@ object KavLive {
                 pool.shutdown()
             }
         }
-        val all = Board(boards.flatMap { it.due }, boards.fold(HashMap<Int, Line>()) { m, b -> m.apply { putAll(b.lines) } }, 0)
+        val all = Board(boards.flatMap { it.due }, boards.fold(HashMap<Int, Line>()) { m, b -> m.apply { putAll(b.lines) } }, 0,
+            boards.flatMap { it.past })
         // The line's departures each ride's card lists, from the wait before it.
         val waits = list.flatMap { i -> i.legs.filter { it.kind == Transit.LegKind.WAIT }.flatMap { it.options } }
         return rideArrivals(rides, all, stops, lines, ending, net, System.currentTimeMillis() / 1000) { ride ->
@@ -1156,6 +1178,7 @@ object KavLive {
         val patterns = HashMap<Int, List<Int>>()
         // Each ride's own bus, there under its plan's trip: not again among its line's others (one bus shown twice).
         val owned = ArrayList<Triple<Int, Due, Int>>()
+        val left = HashSet<Transit.ArrivalKey>()
         for ((ride, timetabled) in rides) {
             // A ride hours from now, another day's maybe: the buses due now aren't its.
             if (ride.dep - now > FAR || now - ride.arr > FAR) continue
@@ -1175,9 +1198,18 @@ object KavLive {
                 if (net == null || stop < 0) null else if (train) trainAt(net, stop, d.first, d.expected)
                 else stopTimeAt(net, stop, number, d.first, board.lines[d.route]?.name.orEmpty())
             }
-            val (bus, ridden) = riderBus(ride, same, chooseBus(same, planned, slack, ride.dep) { d ->
+            val (bus, ridden) = riderBus(ride, same, chooseBus(same, planned, slack, ride.dep, net != null && stop >= 0 && net.hasTripAt(stop, number, planned)) { d ->
                 atStop(d)?.let { net!!.stDep[it] }
             }, now)
+            // The plan's trips of the line gone by that stop: its own, found as its bus is, and its card's others, by the
+            // planner's time there, which both have.
+            val gone = sameLine(board.past, code, ride, number).filter { p -> same.none { sameTrip(it, p) } }
+            if (bus == null && timetabled != null && chooseBus(gone, planned, 60, ride.dep) { d -> atStop(d)?.let { net!!.stDep[it] } } != null)
+                left += Transit.ArrivalKey(ride.fromStop, ride.tripId)
+            if (gone.isNotEmpty()) for (d in others(ride)) {
+                if (d.tripId != 0L && d.tripId != ride.tripId && gone.any { abs(it.aimed - d.staticUtc) <= 60 })
+                    left += Transit.ArrivalKey(ride.fromStop, d.tripId)
+            }
             // The line's buses that go on to where the rider gets off: the plan's own bus's route, and any route the
             // timetable has get there, even once the plan's bus has gone.
             val to = net?.let { stopOfCode(it, codeOf(ride.toStop)) } ?: -1
@@ -1233,7 +1265,7 @@ object KavLive {
             val key = Transit.ArrivalKey(stop, tripIdOf(bus.key))
             if (out[key]?.lineId == line) out.remove(key)
         }
-        return Rides(out, patterns)
+        return Rides(out, patterns, left)
     }
 
     // The platform each ride last had live. A station's board drops a train as it comes in, and its platform with it,
@@ -1257,15 +1289,20 @@ object KavLive {
     // ministry's own time from before it set out. Failing that (a trip Kav's timetable lacks, trains mostly, or a plan
     // whose time is the planner's predicted one, read before Kav's timetable had loaded) it goes by its live time against
     // the plan's, which counts the delay expected. Times of day alone took last night's 00:09 for tonight's, which the stop
-    // lists too: a bus due half a day or more from the plan's time is another day's.
-    internal fun chooseBus(all: List<Due>, planned: Int, slack: Int, dep: Long, scheduled: (Due) -> Int?): Due? {
+    // lists too: a bus due half a day or more from the plan's time is another day's. listed: the timetable has a trip of
+    // the line at the plan's time, so a bus it has at another time is another trip, however near the plan's time it comes.
+    internal fun chooseBus(all: List<Due>, planned: Int, slack: Int, dep: Long, listed: Boolean = false, scheduled: (Due) -> Int?): Due? {
         val same = all.filter { it.expected <= 0 || abs(it.expected - dep) < 43_200 }
         fun gap(d: Due) = (scheduled(d) ?: d.aimed.takeIf { it > 0 }?.let(::secondOfDay))
             ?.let { abs(Math.floorMod(it - planned + 43_200, 86_400) - 43_200) }
         val timed = same.mapNotNull { d -> gap(d)?.let { d to it } }
         timed.minByOrNull { it.second }?.takeIf { it.second <= slack }?.let { return it.first }
-        return same.filter { it.expected > 0 }.minByOrNull { abs(it.expected - dep) }
+        return same.filter { it.expected > 0 && !(listed && scheduled(it) != null) }.minByOrNull { abs(it.expected - dep) }
             ?.takeIf { abs(it.expected - dep) <= 300 }
+    }
+
+    private fun Net.hasTripAt(stop: Int, number: String, at: Int): Boolean = (dStart[stop] until dStart[stop + 1]).any {
+        abs(stDep[dConn[it]] % 86_400 - at) < 60 && rShort[tripRoute[tripOf(dConn[it])]] == number
     }
 
     // The bus each ride was found to take, by where the rider boards and the plan's trip, kept until two hours after

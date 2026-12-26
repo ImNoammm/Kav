@@ -696,31 +696,12 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
                 LiveText(arr, style = K.type.subhead.tabular, color = K.text)
             }
         }
-        RouteStrip(it, r)
-        DepartureLine(it, r, now, asked)
-        val notes = cardNotes(it, r)
-        var noted by remember { mutableStateOf(notes) }
-        if (notes.isNotEmpty()) noted = notes
-        androidx.compose.animation.AnimatedVisibility(
-            notes.isNotEmpty(),
-            enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), expandFrom = androidx.compose.ui.Alignment.Top) +
-            androidx.compose.animation.fadeIn(tween(200, delayMillis = 60)),
-        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = androidx.compose.ui.Alignment.Top) +
-            androidx.compose.animation.fadeOut(tween(120)),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-                noted.forEachIndexed { i, (_, label) ->
-                    // The fare's dot parts them, as on the line above.
-                    if (i > 0) Text("•", style = K.type.subhead, color = K.dim)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap1)) {
-                        GlobeGlyph()
-                        Text(label, style = K.type.subhead)
-                    }
-                }
-            }
+        Column {
+            RouteStrip(it, r)
+            DepartureLine(it, r, now, asked, Modifier.padding(top = K.gap3))
+            RouteFacts(it, r)
         }
-        // What the timetable says of a wheelchair on the route's lines: a tag after the planner's.
-        RouteTags(it, last = accessWord(it, r), few = fewLeftTags(it, r), hoursLater = times.hoursLater)
+        RouteTags(it, few = fewLeftTags(it, r), hoursLater = times.hoursLater)
         footer?.invoke()
     }
 }
@@ -1006,7 +987,7 @@ internal fun cardPlatform(ride: Transit.Leg?, wait: Transit.Leg?, r: Transit.Res
     if (ride != null && r.isTrain(ride) && labels.firstOrNull()?.let { it.dep.tripId == ride.tripId } != false) r.platform(ride, wait) else ""
 
 @Composable
-private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long, asked: Long) {
+private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long, asked: Long, modifier: Modifier) {
     val taxi = it.legs.take(2).firstOrNull { l -> l.kind == Transit.LegKind.TAXI }
     if (taxi != null) {
         val mins = minsLeft(taxi.dep - now)
@@ -1015,7 +996,7 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
                 "Pickup in $mins min",
                 "איסוף בעוד $mins דק׳",
             ),
-            style = K.type.subhead,
+            modifier, style = K.type.subhead,
         )
         return
     }
@@ -1023,7 +1004,7 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
     // minutes unless they are the whole route's, which the card's time says.
     val shared = it.legs.firstOrNull { l -> l.shared != 0 }
     if (shared != null && it.legs.none { l -> l.kind == Transit.LegKind.RIDE }) {
-        Text(cycleLabel(shared, minutes = shared.minutes != it.durationMin), style = K.type.subhead)
+        Text(cycleLabel(shared, minutes = shared.minutes != it.durationMin), modifier, style = K.type.subhead)
         return
     }
     val rideIndex = it.legs.indexOfFirst { leg -> leg.kind == Transit.LegKind.RIDE }
@@ -1042,7 +1023,7 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
     // The line opens once its departures or stop come in, and a new live time rolls in where the old one was, the rest
     // of the line staying put or sliding over to make room.
     androidx.compose.animation.AnimatedVisibility(
-        labels.isNotEmpty() || stop != null || fare != null || platform.isNotBlank(),
+        labels.isNotEmpty() || stop != null || fare != null || platform.isNotBlank(), modifier,
         enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), expandFrom = androidx.compose.ui.Alignment.Top) +
         androidx.compose.animation.fadeIn(tween(200, delayMillis = 60)),
         exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = androidx.compose.ui.Alignment.Top) +
@@ -1103,13 +1084,44 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
 
 private const val MARK = "mark"
 
-private fun cardNotes(it: Transit.Itinerary, r: Transit.Resolved): List<Pair<String, String>> {
-    val out = ArrayList<Pair<String, String>>(1)
-    val g = if (Shown.co2) uk.noammm.kav.data.Emissions.grams(it, r) else -1
-    if (g >= 0) out.add("co2" to co2(g))
-    return out
+// What else is true of a route, right under its departures and as quiet as they are: what the timetable says of a
+// wheelchair and its emissions, each with its small mark. The ovals under it are for what a route is best at.
+@Composable
+private fun RouteFacts(it: Transit.Itinerary, r: Transit.Resolved) {
+    val grams = if (Shown.co2) uk.noammm.kav.data.Emissions.grams(it, r) else -1
+    val facts = listOfNotNull(accessWord(it, r)?.let { said -> ACCESS to said }, grams.takeIf { g -> g >= 0 }?.let { g -> CO2 to co2(g).replace(' ', '\u00A0') })
+    var shown by remember { mutableStateOf(facts) }
+    if (facts.isNotEmpty()) shown = facts
+    androidx.compose.animation.AnimatedVisibility(
+        facts.isNotEmpty(), Modifier.padding(top = K.gap1),
+        enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), expandFrom = androidx.compose.ui.Alignment.Top) +
+            androidx.compose.animation.fadeIn(tween(200, delayMillis = 60)),
+        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = androidx.compose.ui.Alignment.Top) +
+            androidx.compose.animation.fadeOut(tween(120)),
+    ) {
+        val size = with(androidx.compose.ui.platform.LocalDensity.current) { 13.sp.toDp() }
+        fun mark(glyph: @Composable () -> Unit) = InlineTextContent(Placeholder(17.sp, 13.sp, PlaceholderVerticalAlign.TextCenter)) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { glyph() }
+        }
+        LiveText(
+            buildAnnotatedString {
+                shown.forEachIndexed { i, (mark, said) ->
+                    // The fare's dot parts them, as on the line above.
+                    if (i > 0) append(" • ")
+                    appendInlineContent(mark, "·")
+                    // Never parted from its mark at a line's end.
+                    append("\u2060$said")
+                }
+                addStyle(SpanStyle(color = K.dim), 0, length)
+            },
+            style = K.type.subhead,
+            inlineContent = mapOf(ACCESS to mark { AccessibleGlyph(K.dim, size) }, CO2 to mark { GlobeGlyph(K.dim, size = size) }),
+        )
+    }
 }
 
+private const val ACCESS = "access"
+private const val CO2 = "co2"
 
 @Composable
 internal fun GlobeGlyph(

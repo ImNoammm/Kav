@@ -78,6 +78,9 @@ class TrainName(val number: String, val platform: String) {
     }
 }
 
+// Every trip of a train.
+fun Net.trainTrips(): IntArray = tripsOf(rType.indices.filter { rType[it] == 2 })
+
 // A train's line as people mean it: every train the timetable runs between the same two stations the same way, each
 // of which it keeps as a route of its own.
 fun Net.trainLine(route: Int): Set<Int> =

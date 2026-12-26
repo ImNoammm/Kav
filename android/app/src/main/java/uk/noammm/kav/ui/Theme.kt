@@ -129,7 +129,7 @@ object K {
     var problem by mutableStateOf(Color(0xFFE7C17A))
     var critical by mutableStateOf(Color(0xFFEE929A))
     // Green for a time or position measured live, and nothing else.
-    var realtime by mutableStateOf(Color(0xFF04C876))
+    var realtime by mutableStateOf(Color(0xFF22E574))
     val scheduled get() = textSecondary
 
     val gap1 = 4.dp; val gap2 = 8.dp; val gap3 = 12.dp
@@ -189,7 +189,7 @@ fun palette(look: Look): Palette = when (look) {
         text = Color(0xFFF5F5F7), textSecondary = Color(0xFFC7C7CE), textTertiary = Color(0xFF9C9CA5),
         surface2 = Color(0xFF2B2B30), surface3 = Color(0xFF343439), surface4 = Color(0xFF44444A),
         borderStrong = Color(0xFF74747D), sunken = Color(0xFF19191C), routeIdle = Color(0xFF7E7E87),
-        problem = Color(0xFFE7C17A), critical = Color(0xFFEE929A), realtime = Color(0xFF04C876),
+        problem = Color(0xFFE7C17A), critical = Color(0xFFEE929A), realtime = Color(0xFF22E574),
     )
     Look.OLED -> Palette(
         bg = Color(0xFF000000), surface = Color(0xFF0E0E10), surfaceRaised = Color(0xFF17171A),
@@ -197,7 +197,7 @@ fun palette(look: Look): Palette = when (look) {
         text = Color(0xFFF5F5F7), textSecondary = Color(0xFFC7C7CE), textTertiary = Color(0xFF9C9CA5),
         surface2 = Color(0xFF1C1C1F), surface3 = Color(0xFF26262A), surface4 = Color(0xFF38383E),
         borderStrong = Color(0xFF6C6C75), sunken = Color(0xFF000000), routeIdle = Color(0xFF7E7E87),
-        problem = Color(0xFFE7C17A), critical = Color(0xFFEE929A), realtime = Color(0xFF04C876),
+        problem = Color(0xFFE7C17A), critical = Color(0xFFEE929A), realtime = Color(0xFF22E574),
     )
     Look.LIGHT -> Palette(
         bg = Color(0xFFF2F2EF), surface = Color(0xFFFFFFFF), surfaceRaised = Color(0xFFFFFFFF),
@@ -205,12 +205,17 @@ fun palette(look: Look): Palette = when (look) {
         text = Color(0xFF16161A), textSecondary = Color(0xFF494951), textTertiary = Color(0xFF6F6F78),
         surface2 = Color(0xFFE6E6E2), surface3 = Color(0xFFD9D9D5), surface4 = Color(0xFFC3C3BF),
         borderStrong = Color(0xFF97979F), sunken = Color(0xFFEAEAE6), routeIdle = Color(0xFFA6A6AE),
-        problem = Color(0xFF9A6A00), critical = Color(0xFFB3424E), realtime = Color(0xFF00804C),
+        problem = Color(0xFF9A6A00), critical = Color(0xFFB3424E), realtime = Color(0xFF007F36),
     )
 }
 
 // The look a part of the screen is drawn in where it isn't the app's: a shared trip's card, in its link's.
 val LocalLook = staticCompositionLocalOf<Palette?> { null }
+
+// Whether what's drawn is in a box of K.fill. A theme's fill can be solid, and a button of the same color wouldn't be seen
+// in it: there it takes the stronger one (controlFill).
+val LocalOnFill = androidx.compose.runtime.compositionLocalOf { false }
+internal val controlFill: Color @Composable @ReadOnlyComposable get() = if (LocalOnFill.current) K.fillStrong else K.fill
 
 // K's colours for what a shared trip's card shows as the rest of the app does (a route's strip): the card's own look
 // inside it, K's everywhere else.
@@ -240,7 +245,7 @@ object MapInk {
     var routeIdle by mutableStateOf(Color(0xFF7E7E87))
     var problem by mutableStateOf(Color(0xFFE7C17A))
     var critical by mutableStateOf(Color(0xFFEE929A))
-    var realtime by mutableStateOf(Color(0xFF04C876))
+    var realtime by mutableStateOf(Color(0xFF22E574))
     val muted get() = textSecondary
     // Whether the map under it is a light one.
     val light get() = bg.luminance() > .5f
@@ -264,7 +269,7 @@ object MapInk {
         return when (type) {
             // Their water and woods are mid tones: the driven road and the vehicles' colours deepened to read there too.
             MapFile.Type.LIBERTY, MapFile.Type.BRIGHT, MapFile.Type.GOVMAP -> base.copy(
-                routeIdle = Color(0xFF65656A), problem = Color(0xFF895E00), realtime = Color(0xFF007646),
+                routeIdle = Color(0xFF65656A), problem = Color(0xFF895E00), realtime = Color(0xFF007632),
                 critical = Color(0xFFAF414C),
             )
             // Its blue grey ground swallows the dark looks' grey: a lighter one for the driven road.

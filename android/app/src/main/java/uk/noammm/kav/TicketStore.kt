@@ -20,6 +20,8 @@ internal object TicketStore {
         private set
     // The ticket Kav was brought back to show (Kav payments' TicketReader.back), until its sheet is closed.
     var opened by mutableStateOf<String?>(null)
+    // It's what Kav comes to the front for: on the screen from the first frame, with no page seen before it.
+    var inPlace = false
     // When the rider last tapped a ticket's "Open in Rav-Pass": the reader opens Rav-Pass's inspection drawer for them.
     @Volatile var showAsked = 0L
     // When Kav last opened one of Rav-Pass's places that sit over its Profile tab (RavPass.place): one Back from it comes

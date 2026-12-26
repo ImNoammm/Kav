@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +69,7 @@ internal object KavPay {
     }.getOrNull()?.also { pin = it }
 
     private fun version(ctx: Context): Long? = runCatching {
-        ctx.packageManager.getPackageInfo(BuildConfig.PAY_PACKAGE, 0).longVersionCode
+        PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(BuildConfig.PAY_PACKAGE, 0))
     }.getOrNull()
 
     fun installed(ctx: Context) = version(ctx) != null
@@ -87,6 +88,29 @@ internal object KavPay {
     // There and signed by Kav's key, but older than this Kav's: an update, which Android's installer makes without asking
     // (Kav installed it).
     fun outdated(ctx: Context) = installed(ctx) && sameSigner(ctx) && !ready(ctx)
+
+    // The older one brought up to this Kav's version by itself, as Kav comes to the front (PayMode.refresh): from Android 12
+    // its installer needs no tap for it. It goes on working meanwhile, so paying stays on; only an update Android asks
+    // about, or refuses, is left to the rider (setup's install step).
+    private var updating = false
+    private var asksRider = false
+
+    fun updatesItself(ctx: Context) = !asksRider && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mayInstall(ctx) && outdated(ctx)
+
+    fun update(ctx: Context) {
+        if (updating || step != Step.Idle || !updatesItself(ctx)) return
+        updating = true
+        install(ctx)
+    }
+
+    // The update answered: in, or for the rider to make.
+    private fun updated(ctx: Context) {
+        if (!updating) return
+        updating = false
+        if (ready(ctx)) return
+        asksRider = true; step = Step.Idle
+        PayMode.refresh(ctx)
+    }
 
     // An app under Kav payments' name signed by another key (another build's, or not Kav's at all): Kav can't use it,
     // and Android won't install Kav's own over it until it's removed.
@@ -159,7 +183,7 @@ internal object KavPay {
         Thread {
             val next = runCatching { installPacked(app) }.getOrElse { Log.w("KavPay", "install: $it"); Step.Failed(it.message) }
             // Handed over: Android's answer (Status) says what comes next.
-            if (next != Step.Installing) main.post { step = next; changes++ }
+            if (next != Step.Installing) main.post { step = next; changes++; updated(app) }
         }.start()
     }
 
@@ -225,7 +249,7 @@ internal object KavPay {
                 // The rider has left setup: Android's prompt doesn't come up over whatever they're doing now.
                 if (!PaySetup.open) {
                     runCatching { ctx.packageManager.packageInstaller.abandonSession(id) }
-                    step = Step.Idle; changes++; return
+                    step = Step.Idle; changes++; updated(ctx.applicationContext); return
                 }
                 val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
@@ -233,6 +257,7 @@ internal object KavPay {
             }
             step = stepOf(status, message)
             changes++
+            updated(ctx.applicationContext)
         }
     }
 

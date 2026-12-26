@@ -19,6 +19,11 @@ internal object TicketTimes {
         until != null && until > now && paid != null && paid >= tripDep - 30 * Ticket.MINUTE
     }.maxByOrNull { it.validUntil!! }
 
+    // Until when a ticket's free transfers cover a ride leaving at dep: only with its reach known (Ticket.band), so one that
+    // may have none is never promised.
+    fun freeAt(kept: List<Ticket>, dep: Long): Long? =
+        kept.filter { it.endsAt == null && it.band != null && it.start <= dep }.mapNotNull { it.validUntil }.filter { it > dep }.maxOrNull()
+
     // The alert comes in the last ten minutes of the transfers, as old Kav's did.
     const val TRANSFER_WARN = 10 * Ticket.MINUTE
 

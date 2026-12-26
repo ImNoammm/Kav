@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// A page about something on the map (a trip, a line, Live): the map fills the screen, on up behind the status bar, its buttons
+// A page about something on the map (a trip, a line, a stop, Live): the map fills the screen, on up behind the status bar, its buttons
 // float over it, and the facts are on a sheet over its lower part, pulled up over the map and back down.
 
 // Whether such a page is on the screen, for the parts of the window it goes on up behind: the strip behind the status
@@ -214,6 +214,13 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt) {
             if (source == NestedScrollSource.UserInput && available.y > 0) Offset(0f, drag(available.y)) else Offset.Zero
 
         override suspend fun onPreFling(available: Velocity): Velocity = if (letGo(available.y)) available else Velocity.Zero
+    }
+
+    // For a list on it (a line's stops, a stop's departures): what's above the list scrolls away first, then the list, which
+    // has the whole sheet once it is all that's left.
+    val leadFirst = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+            if (available.y < 0 && scroll.canScrollForward) Offset(0f, -scroll.dispatchRawDelta(-available.y)) else Offset.Zero
     }
 }
 

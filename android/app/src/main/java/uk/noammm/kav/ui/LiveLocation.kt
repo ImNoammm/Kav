@@ -40,7 +40,7 @@ fun whenLabel(t: Long, now: Long = System.currentTimeMillis() / 1000): String {
 @Composable
 fun LiveLocationButton(live: Boolean, tint: Color = K.realtime, onClick: () -> Unit) {
     Row(
-        Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp).clip(K.capsule).background(K.fill)
+        Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp).clip(K.capsule).background(controlFill)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = K.gap4),
         verticalAlignment = Alignment.CenterVertically,

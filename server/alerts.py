@@ -180,6 +180,40 @@ def plain(text):
     return re.sub(r"\n{3,}", "\n\n", html.unescape(re.sub(r"<[^>]+>", "", text))).strip()
 
 
+# Words of a notice that holds only at some hours or on some days.
+SOMETIMES = re.compile(r"שעה|שעות|לילה|לילות|ערב|בימי|בימים|מדי|כל יום|שבת|שישי|\d:\d\d\s*(?:-|–|ועד|עד)\s*\d")
+LISTED = re.compile(r"\d{4,6}(?!\d)")
+DAY = 24 * 3600
+
+
+def cancelled_lists(text):
+    """The stop codes under each of a notice's "cancelled stops" headings: one a line, at its start."""
+    lists, into = [], None
+    for line in filter(None, map(str.strip, text.split("\n"))):
+        code = LISTED.match(line)
+        if "מבוטל" in line and "תחנ" in line and not code:
+            into = set()
+            lists.append(into)
+        elif code and into is not None:
+            into.add(int(code[0]))
+        else:
+            into = None
+    return [codes for codes in lists if codes]
+
+
+def sure_skips(ways, periods, text):
+    """What each way ({name: its cancelled stops}) surely passes by whenever the notice is in force; nothing where the
+    notice may mean only some of the time or some of its lines. A phone tells a rider a bus won't stop by it."""
+    if any(not 0 < end - start <= DAY for start, end in periods or [(0, 0)]) and SOMETIMES.search(text):
+        return {}
+    lists = cancelled_lists(text)
+    # Lists for several lines, and the feed giving every line all of them: only what all the lists have.
+    if lists and len({frozenset(codes) for codes in ways.values() if codes}) == 1:
+        both = set.intersection(*lists)
+        ways = {name: [code for code in codes if code in both] for name, codes in ways.items()}
+    return {name: codes for name, codes in ways.items() if codes}
+
+
 def from_feed(alerts, route_name, stop_code, now):
     """The board of a GTFS-Realtime feed: alerts on routes, found by the ministry's name for each way, each notice once.
     An alert for a whole operator, a region or stops alone names no line, and isn't listed. Over ones are left out; ones
@@ -189,13 +223,14 @@ def from_feed(alerts, route_name, stop_code, now):
         if a["periods"] and all(0 < end < now for _, end in a["periods"]):
             continue
         kind, category = KINDS.get(a["effect"], ("alert", 3))
-        skipped, added, named = [], [], False
+        skipped, added, named, ways = [], [], False, {}
         for _agency, route, stop in a["entities"]:
             if route:
                 name = route_name(route)
                 if name:
                     named = True
-                    held = lines.setdefault(name, {"category": 0, "kind": kind, "ids": []})
+                    held = lines.setdefault(name, {"category": 0, "kind": kind, "ids": [], "skips": {}})
+                    ways.setdefault(name, [])
                     if category > held["category"]:
                         held["category"], held["kind"] = category, kind
                     if a["id"] not in held["ids"]:
@@ -204,6 +239,8 @@ def from_feed(alerts, route_name, stop_code, now):
                     code = stop_code(stop)
                     if code and code not in skipped:
                         skipped.append(code)
+                    if code and name and code not in ways[name]:
+                        ways[name].append(code)
         if not named:
             continue
         for command in oar_commands(a["body"].get("oar", "")):
@@ -212,11 +249,15 @@ def from_feed(alerts, route_name, stop_code, now):
                 added.append(code)
         starts = [s for s, _ in a["periods"] if s]
         ends = [e for _, e in a["periods"]]
+        title, body = (t.get("he") or t.get("", "") for t in (a["title"], a["body"]))
+        for name, codes in sure_skips(ways, a["periods"], title + "\n" + body).items():
+            lines[name]["skips"][a["id"]] = codes
         notices[a["id"]] = {
             "category": category, "kind": kind,
-            "title": a["title"].get("he") or a["title"].get("", ""), "body": a["body"].get("he") or a["body"].get("", ""),
+            "title": title, "body": body,
             "title_en": a["title"].get("en", ""), "body_en": a["body"].get("en", ""), "html": False,
             "from": min(starts) if starts else 0, "to": 0 if not ends or 0 in ends else max(ends),
+            "periods": sorted(a["periods"]) if len(a["periods"]) > 1 else [],
             "url": a["url"].get("he") or a["url"].get("en") or a["url"].get("", ""),
             "detour": {"skipped": skipped, "added": added} if skipped or added else None,
         }
@@ -615,12 +656,15 @@ class Alerts:
                       "from": n["from"], "to": n["to"], "url": n["url"]}
             if n["detour"]:
                 notice["detour"] = n["detour"]
+            if n["periods"]:
+                notice["periods"] = n["periods"]
             notices[id_] = notice
         # Only alerts whose notice is in: a phone can't open the rest. A line whose alerts all wait still shows what it
         # has, without opening.
         out = {
             "at": at, "lang": lang, "source": self.source,
-            "lines": [{"name": name, "category": e["category"], "label": label(e), "ids": [i for i in e["ids"] if i in notices]}
+            "lines": [{"name": name, "category": e["category"], "label": label(e), "ids": [i for i in e["ids"] if i in notices],
+                       **({"skips": e["skips"]} if e["skips"] else {})}
                       for name, e in board["lines"].items()],
             "notices": notices,
         }

@@ -1065,6 +1065,7 @@ def load_shapes():
     found = shapes_from(zipfile.ZipFile(Remote(GTFS_URL, chunk=4 << 20)))
     # The feed has no road for any train: the planner's rebuild matches them to OpenStreetMap's tracks (otp/rail_shapes.py).
     found.update({r: p for r, p in rail_shapes().items() if r not in found})
+    found.update(bus_shapes())
     # Weekend routes use the city's GTFS, with route ids shifted by NAIM_OFFSET.
     try:
         found.update(naim_shapes(naim_gtfs()))
@@ -1098,6 +1099,27 @@ def rail_shapes():
         return {}
     roads = [encode(r) for r in doc["roads"]]
     return {int(route): roads[i] for route, i in doc["routes"].items()}
+
+
+def bus_shapes():
+    """route id: its line on the map's roads, encoded, as the planner has it (otp/bus_shapes.py), from REALTIME/bus-shapes.json;
+    none without it."""
+    if not REALTIME:
+        return {}
+    try:
+        with open(os.path.join(REALTIME, "bus-shapes.json"), encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {int(route): doc["roads"][i] for route, i in doc["routes"].items()}
+
+
+def bus_shapes_written():
+    """When REALTIME/bus-shapes.json was written, None without it: the planner's rebuild writes it as the planner starts anew."""
+    try:
+        return os.stat(os.path.join(REALTIME, "bus-shapes.json")).st_mtime
+    except OSError:
+        return None
 
 
 catalog = {"lines": {}, "numbers": {}, "shapes": {}}
@@ -1220,9 +1242,14 @@ def keep_rail_copies():
 def keep_shapes():
     while True:
         try:
+            written = bus_shapes_written()
             catalog["shapes"] = load_shapes()
             log("shapes loaded:", len(catalog["shapes"]))
-            time.sleep(24 * 3600)
+            until = time.time() + 24 * 3600
+            while time.time() < until and bus_shapes_written() == written:
+                time.sleep(10)
+            # The planner's new ones at once; the ministry's, asked for again next, may take a while to come.
+            catalog["shapes"] = {**catalog["shapes"], **bus_shapes()}
         except Exception as e:
             log("shapes failing:", e)
             time.sleep(300)
@@ -3469,6 +3496,26 @@ def gone_by(rows, now, trips=None, reached=None, buses=None, along=None, naming=
             continue
         out.append(r)
     return out
+
+
+def gone_early(rows, codes, now, buses, ask=None):
+    """The buses that have gone by those stops with their timetabled time there still to come, up to FOLLOWED_AHEAD on, or
+    not long past: [stop, route, first departure, that time]. The app has the timetable too, and would show each as a bus
+    on its way again once the ministry's list drops it. Told by gone_by(), as a row without a vehicle, but not of a bus
+    still at the stop, nor of one rows have there."""
+    have = {(str(r[0]), r[1], r[4], r[12]) for r in rows}
+    timetable = []
+    for code, trips in starting_at([str(int(c)) for c in codes], now, ask).items():
+        for route, first, at, place, _, _, _ in trips:
+            if (first <= now and now - LATE_START <= at <= now + FOLLOWED_AHEAD and (code, route, first, place) not in have
+                    and (catalog["lines"].get(route) or [None] * 7)[6] in BUSES and not at_stop(buses.get((route, first)), code)):
+                start = datetime.datetime.fromtimestamp(first, ISRAEL).isoformat()
+                timetable.append([int(code), route, "%d_%s_" % (route, start), "", first, at, at, None, None, 0, None, None, place, ""])
+    # Only the buses on their routes: going through all 6,000 again took as long as the rest of this.
+    routes = {str(r[1]) for r in timetable}
+    trips = {k: v for k, v in list(recorder.trips.items()) if k[0] in routes}
+    coming = {id(r) for r in gone_by(timetable, now, trips, buses=buses)}
+    return [[r[0], r[1], r[4], r[5]] for r in timetable if id(r) not in coming]
 
 
 UNTIMETABLED_STALE = 400  # seconds since a bus on a trip the timetable doesn't run there last reported (timetabled())
@@ -8823,16 +8870,11 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
 .badge:empty::before{content:"";width:10px;height:10px;border-radius:50%;background:currentColor}
 .step b{display:block;font-size:16px;font-weight:650;overflow-wrap:anywhere}
 .step small{display:block;color:var(--muted);font-size:14px;margin-top:2px;overflow-wrap:anywhere}
-#live{width:100%;flex-shrink:0;margin:0 0 12px;padding:14px 16px;border-radius:18px;background:var(--card);border:1px solid var(--edge)}
-#live-now{margin:0;font-size:19px;font-weight:650;overflow-wrap:anywhere}#live-when{margin:4px 0 0;font-size:14px;color:var(--muted)}
-#live-now:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#30d158;margin-inline-end:8px;vertical-align:2px}
-#live.still #live-now:before{background:var(--muted)}
 </style></head><body><main>
 <header class="brand"><img class="icon" alt="" src="data:image/png;base64,KAV_ICON">
 <div><h1>Kav</h1><p class="via" id="via">Shared via Kav</p></div><a class="github" href="https://github.com/ImNoammm/kav" aria-label="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.8.1-.8.1-.8 1.2.1 1.8 1.3 1.8 1.3 1 1.8 2.8 1.3 3.4 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6a4.7 4.7 0 0 1 1.2-3.2c-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17 5.1 18 5.4 18 5.4c.6 1.6.2 2.9.1 3.2a4.7 4.7 0 0 1 1.2 3.2c0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.1c0 .3.2.7.8.6A12 12 0 0 0 12 .3z"/></svg></a></header>
 <h2 id="title"></h2>
 <div id="apps" style="width:100%"></div>
-<section id="live" hidden aria-live="polite"><p id="live-now" dir="auto"></p><p id="live-when" dir="auto"></p></section>
 <section id="preview" hidden><div id="map" aria-label="Trip map"></div></section>
 <section id="steps" hidden aria-label="Trip steps"><p class="sum" id="steps-sum"></p><ol id="steps-list"></ol></section>
 <p id="trip-note" role="status" hidden></p>
@@ -8844,32 +8886,7 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
 <script>
 (async function () {
   var p = {}, unavailable = false, code = location.pathname.slice(1);
-  // A live trip (/f/<id>#<key>): the trip and its updates come locked, and the key after the "#" never leaves this page.
-  var liveId = code.slice(0, 2) === "f/" && /^[A-Za-z0-9]{16}$/.test(code.slice(2)) ? code.slice(2) : null, live = null, liveWhy = "";
-  function bytes(text) {
-    text = text.replace(/-/g, "+").replace(/_/g, "/");
-    while (text.length % 4) text += "=";
-    return Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); });
-  }
-  async function unlock(key, box, what) {
-    var b = bytes(box);
-    var plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: b.slice(0, 12), additionalData: new TextEncoder().encode("kav-live-" + what)}, key, b.slice(12));
-    return JSON.parse(new TextDecoder().decode(plain));
-  }
-  if (liveId) {
-    try {
-      var secret = location.hash.slice(1);
-      if (!/^[A-Za-z0-9_-]{43}$/.test(secret) || !window.crypto || !crypto.subtle) { liveWhy = "key"; throw new Error("No key"); }
-      var liveKey = await crypto.subtle.importKey("raw", bytes(secret), "AES-GCM", false, ["decrypt"]);
-      var answer = await fetch("/api/live/" + liveId, {cache: "no-store"});
-      if (answer.status === 410 || answer.status === 404) { liveWhy = "ended"; throw new Error("Ended"); }
-      if (!answer.ok) throw new Error("Live trip unavailable");
-      var doc = await answer.json();
-      try { p = await unlock(liveKey, doc.plan, "plan"); } catch (e) { liveWhy = "key"; throw e; }
-      live = {id: liveId, key: liveKey, mark: doc.mark, status: null};
-      if (doc.status) live.status = await unlock(liveKey, doc.status, "status").catch(function () { return null; });
-    } catch (e) { unavailable = true; p = {}; }
-  } else if (/^[A-Za-z0-9]{7}$/.test(code)) {
+  if (/^[A-Za-z0-9]{7}$/.test(code)) {
     try {
       var response = await fetch("/api/share/" + code, {cache: "no-store"});
       if (!response.ok) throw new Error("Shared trip unavailable");
@@ -8886,119 +8903,16 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
   var root = document.documentElement, theme = /^(oled|dark|light)$/.test(p.theme || "") ? p.theme : "oled";
   root.dataset.theme = theme; root.style.colorScheme = theme === "light" ? "light" : "dark";
   document.querySelector('meta[name="theme-color"]').content = theme === "light" ? "#f2f2ef" : theme === "dark" ? "#101012" : "#000000";
-  // Kav opens trip links, not live ones: a live trip is followed here.
-  var shownApps = liveId ? [] : ["kav"];
+  var shownApps = ["kav"];
   var fromName = (p.fromName || "").slice(0, 120), toName = (p.toName || "").slice(0, 120);
   function t(en, hb) { return he ? hb : en; }
-  // A live trip as it goes: what the rider is doing and when they get there, said over the trip, and where they are, or
-  // their bus, on its map. Asked again every 15 seconds while the page is in sight, once a minute while it isn't.
-  function following(live) {
-    var box = document.getElementById("live"), now = document.getElementById("live-now"), when = document.getElementById("live-when");
-    var locale = he ? "he-IL" : "en-GB", status = live.status, ended = false, map = null, me = null, bus = null, busAt = null;
-    var dragged = false, timer = 0, seenAt = 0, route = null;
-    box.hidden = false;
-    function clock(sec) { return new Date(sec * 1000).toLocaleTimeString(locale, {hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jerusalem"}); }
-    // "bus 18", or "the bus" where the line has no number.
-    function ride(s) {
-      var kind = s.mode === 2 ? t("train", "רכבת") : s.mode === 0 || s.mode === 12 ? t("light rail", "רכבת קלה") : t("bus", "אוטובוס");
-      return s.line ? kind + " " + String(s.line).slice(0, 8) : t("the " + kind, kind);
-    }
-    function said(s) {
-      var place = String(s.place || "").slice(0, 80);
-      if (s.end === "arrived" || s.kind === "arrive") return t("Arrived at " + toName, "הגעה ל" + toName);
-      if (s.end) return t("Sharing ended", "השיתוף הסתיים");
-      switch (s.kind) {
-        case "start": return t("About to set out", "לפני היציאה");
-        case "walk": return place ? t("Walking to " + place, "בהליכה אל " + place) : t("Walking", "בהליכה");
-        case "wait": return t("Waiting for " + ride(s), "ממתינים ל" + ride(s)) + (place ? t(" at " + place, " ב" + place) : "");
-        case "ride": return s.off ? t("Off " + ride(s) + ", at the blue dot on the map", "לא ב" + ride(s) + ", בנקודה הכחולה במפה")
-          : t("On " + ride(s), "ב" + ride(s)) + (place ? t(", getting off at " + place, ", ירידה ב" + place) : "");
-        case "taxi": return t("In a taxi", "במונית") + (place ? t(" to " + place, " אל " + place) : "");
-        case "cycle": return t("Cycling", "ברכיבה") + (place ? t(" to " + place, " אל " + place) : "");
-      }
-      return t("On the way to " + toName, "בדרך ל" + toName);
-    }
-    function show() {
-      var s = status;
-      box.classList.toggle("still", ended || !s || !!s.end || Date.now() / 1000 - (s.at || 0) >= 570);
-      if (ended && !(s && (s.end === "arrived" || s.kind === "arrive"))) {
-        now.textContent = t("This trip isn't shared anymore", "הנסיעה הזו כבר לא משותפת"); when.textContent = "";
-      } else if (!s) {
-        now.textContent = t("Waiting for the first update…", "ממתינים לעדכון הראשון…"); when.textContent = "";
-      } else {
-        now.textContent = said(s);
-        var mins = Math.max(0, Math.round((Date.now() / 1000 - (s.at || 0)) / 60));
-        if (s.end === "arrived" || s.kind === "arrive") when.textContent = s.eta > 0 ? t("At " + clock(s.eta), "ב-" + clock(s.eta)) : "";
-        else if (s.end) when.textContent = "";
-        else if (mins >= 10) when.textContent = t("No update for " + mins + " min. Their phone may be offline.", "אין עדכון כבר " + mins + " דק׳. ייתכן שהטלפון לא מחובר.");
-        else when.textContent = (s.eta > 0 ? t("Arrives about " + clock(s.eta), "הגעה משוערת " + clock(s.eta)) + " · " : "") +
-          (mins < 1 ? t("Updated just now", "עודכן הרגע") : t("Updated " + mins + " min ago", "עודכן לפני " + mins + " דק׳"));
-      }
-      if (!map) return;
-      var gone = ended || !s || !!s.end;
-      var mine = !gone && s.me && s.me.length === 2 ? s.me : null;
-      var theirs = !gone && s.bus ? (busAt || (s.bus.lat ? [s.bus.lat, s.bus.lon] : null)) : null;
-      me = place(me, mine, {radius: 8, color: "#fff", weight: 3, fillColor: "#0a84ff", fillOpacity: 1}, t("Here now", "כאן עכשיו"));
-      bus = place(bus, theirs, {radius: 9, color: "#fff", weight: 3, fillColor: "#30d158", fillOpacity: 1}, s ? ride(s) : "");
-      // Out of sight: the map shows the trip and them together, unless it's been moved by hand.
-      var at = mine || theirs;
-      if (at && !dragged && !map.getBounds().pad(-0.1).contains(at))
-        map.fitBounds(L.latLngBounds(route || [at]).extend(at), {padding: [32, 32], maxZoom: 16});
-    }
-    function place(mark, at, look, label) {
-      if (!at) { if (mark) mark.remove(); return null; }
-      if (mark) { mark.setLatLng(at); return mark; }
-      var span = document.createElement("span"); span.dir = "auto"; span.textContent = label;
-      // Over the stops' icons (600), so whoever waits at one is still seen.
-      if (!map.getPane("live")) map.createPane("live").style.zIndex = 620;
-      look.pane = "live";
-      return L.circleMarker(at, look).bindTooltip(span).addTo(map);
-    }
-    // The rider's bus by the buses on its route, the newest of what this page and the phone last said.
-    async function follow() {
-      var b = status && !status.end && status.bus;
-      if (!b || !b.route || !b.journey) { busAt = null; return; }
-      try {
-        var answer = await fetch("/api/live/" + live.id + "/line/" + encodeURIComponent(b.route), {cache: "no-store"});
-        if (!answer.ok) return;
-        var found = ((await answer.json()).v || []).filter(function (v) { return v[0] === b.journey; })[0];
-        busAt = found && found[3] > (b.at || 0) && Math.abs(found[1]) <= 90 && Math.abs(found[2]) <= 180 ? [found[1], found[2]] : null;
-      } catch (ignored) {}
-    }
-    async function ask() {
-      clearTimeout(timer);
-      try {
-        var answer = await fetch("/api/live/" + live.id + "/now", {cache: "no-store"});
-        if (answer.status === 410 || answer.status === 404) ended = true;
-        else if (answer.ok) {
-          var doc = await answer.json();
-          // Planned again on the way: the page shows the new trip.
-          if (doc.mark !== live.mark) { location.reload(); return; }
-          if (doc.status && doc.at !== seenAt) { seenAt = doc.at; status = await unlock(live.key, doc.status, "status").catch(function () { return status; }); }
-        }
-      } catch (ignored) {}
-      if (!ended) await follow();
-      show();
-      if (!ended && !(status && status.end)) timer = setTimeout(ask, document.hidden ? 60000 : 15000);
-      else if (!ended) timer = setTimeout(ask, 60000);
-    }
-    document.addEventListener("visibilitychange", function () { if (!document.hidden && !ended) ask(); });
-    show();
-    ask();
-    return function (m, all) { map = m; route = all; map.on("dragstart", function () { dragged = true; }); show(); };
-  }
   var releases = "RELEASES";
   if (he) { document.documentElement.lang = "he"; document.documentElement.dir = "rtl"; }
   document.getElementById("via").textContent = t("Shared via Kav", "\\u05e9\\u05d5\\u05ea\\u05e3 \\u05d3\\u05e8\\u05da Kav");
   var title = document.getElementById("title");
-  if (!to) {
-    title.textContent = liveWhy === "ended" ? t("This trip isn't shared anymore", "הנסיעה הזו כבר לא משותפת")
-      : liveWhy === "key" ? t("Part of this link is missing. Ask for the link again.", "חלק מהקישור חסר. בקשו את הקישור שוב.")
-      : unavailable ? t("This link has expired or is unavailable", "הקישור הזה פג תוקף או אינו זמין") : t("Get Kav", "\\u05dc\\u05d4\\u05d5\\u05e8\\u05d3\\u05ea Kav");
-    return;
-  }
+  if (!to) { title.textContent = unavailable ? t("This link has expired or is unavailable", "הקישור הזה פג תוקף או אינו זמין") : t("Get Kav", "\\u05dc\\u05d4\\u05d5\\u05e8\\u05d3\\u05ea Kav"); return; }
   title.hidden = true;
-  document.title = (live ? t("Live: ", "בזמן אמת: ") : "") + fromName + " → " + toName + " · Kav";
+  document.title = fromName + " → " + toName + " · Kav";
   var tripUrl = "PUBLIC_URL/" + code;
   var android = /Android/.test(navigator.userAgent);
   var kav = android ? "APP_OPEN".replace("CODE", code) : null;
@@ -9083,7 +8997,6 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
   link.href = releases;
   link.textContent = t("Get it: free, no ads, open source", "\\u05dc\\u05d4\\u05d5\\u05e8\\u05d3\\u05d4: \\u05d7\\u05d9\\u05e0\\u05dd, \\u05d1\\u05dc\\u05d9 \\u05e4\\u05e8\\u05e1\\u05d5\\u05de\\u05d5\\u05ea, \\u05d1\\u05e7\\u05d5\\u05d3 \\u05e4\\u05ea\\u05d5\\u05d7");
   get.appendChild(link);
-  var onMap = live ? following(live) : null;
   if (!p.data || p.map === "0") return;
   var note = document.getElementById("trip-note");
   document.getElementById("preview").hidden = false;
@@ -9223,12 +9136,11 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
     L.marker(all[all.length - 1], {title: toName, icon: L.divIcon({html: '<div class="end-icon"></div>', className: "", iconSize: [24, 24], iconAnchor: [12, 24]})})
       .bindTooltip(tooltip(toName)).addTo(map);
     map.fitBounds(L.latLngBounds(all), {padding: [32, 32], maxZoom: 16, animate: false});
-    if (onMap) onMap(map, all);
     note.hidden = true; document.getElementById("map").classList.add("ready");
     document.querySelectorAll(".leaflet-marker-icon[title]").forEach(function (mark) { mark.setAttribute("aria-label", mark.title); });
   } catch (error) {
     note.hidden = false;
-    note.textContent = live ? t("Couldn't load the map.", "לא ניתן לטעון את המפה.") : t("Couldn't load the trip preview. You can still open the trip in Kav.", "לא ניתן לטעון את התצוגה המקדימה. עדיין אפשר לפתוח את הנסיעה בKav.");
+    note.textContent = t("Couldn't load the trip preview. You can still open the trip in Kav.", "לא ניתן לטעון את התצוגה המקדימה. עדיין אפשר לפתוח את הנסיעה בKav.");
   }
 })();
 </script></body></html>
@@ -9492,8 +9404,6 @@ LIVE_PAGE = re.compile(r"^/f/([A-Za-z0-9]{16})$")
 # A live trip's page asks for its ride's buses where the ministry names the line. Only for a trip that is on, and only from
 # the snapshot the server has anyway: a page is open to anyone, so it never makes the server ask the ministry.
 LIVE_LINE = re.compile(r"^/api/live/([A-Za-z0-9]{16})/line/([0-9]{1,9})$")
-LIVE_TITLE = "Follow a trip live · Kav"
-LIVE_DESCRIPTION = "See where they are and when they'll get there, until they arrive."
 SHORT_LINK = re.compile(r"^/[A-Za-z0-9]{7}$")
 SHARE_API = re.compile(r"^/api/share/([A-Za-z0-9]{7})$")
 SHARE_CARD = re.compile(r"^/t/([A-Za-z0-9]{7})\.jpg$")
@@ -9507,13 +9417,518 @@ TRIP_OG_DESCRIPTION = b'<meta property="og:description" content="See the route a
 TRIP_OG_IMAGE = b'<meta property="og:image" content="%s/t/preview.png">' % PUBLIC_URL.encode()
 TRIP_OG_ALT = b'<meta property="og:image:alt" content="Kav. Your trip, ready to go.">'
 
-# A live trip's page: the trip page, which reads the trip itself (it's locked, and only the page has the key), with words
-# of its own for a chat's preview. The rider's own message says where to and when.
-LIVE_TRIP_PAGE = TRIP_PAGE.replace(TRIP_TITLE, b"<title>" + html.escape(LIVE_TITLE).encode() + b"</title>", 1) \
-    .replace(TRIP_DESCRIPTION, b'<meta name="description" content="' + html.escape(LIVE_DESCRIPTION).encode() + b'">', 1) \
-    .replace(TRIP_OG_TITLE, b'<meta property="og:title" content="' + html.escape(LIVE_TITLE).encode() + b'">', 1) \
-    .replace(TRIP_OG_DESCRIPTION, b'<meta property="og:description" content="' + html.escape(LIVE_DESCRIPTION).encode() + b'">', 1) \
-    .replace(TRIP_OG_ALT, b'<meta property="og:image:alt" content="' + html.escape(LIVE_TITLE).encode() + b'">', 1)
+# A live trip's page (/f/<id>#<key>): a map with a sheet over it, in its reader's language and look. The trip and its updates
+# come locked and only the page has the key, so it reads and draws them itself; what a chat shows of the link says no more
+# than this. The rider's own message says where to and when.
+LIVE_TRIP_PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark"><meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Follow a trip live · Kav</title>
+<meta name="description" content="See where they are and when they'll get there, until they arrive.">
+<meta name="theme-color" content="#101012">
+<meta property="og:type" content="website"><meta property="og:title" content="Follow a trip live · Kav">
+<meta property="og:description" content="See where they are and when they'll get there, until they arrive.">
+<meta property="og:image" content="PUBLIC_URL/t/preview.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Follow a trip live · Kav">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+<style>
+:root{--page:#101012;--card:#19191c;--ink:#f5f5f7;--muted:#a9a9b2;--edge:#ffffff1f;--fill:#ffffff14;--live:#22e574;--me:#2f8cff;--end:#c8a6ff;--peek:270px;color-scheme:dark}
+:root[data-theme=oled]{--page:#000;--card:#111113}
+:root[data-theme=light]{--page:#f2f2ef;--card:#fff;--ink:#16161a;--muted:#5b5b63;--edge:#0000001c;--fill:#0000000d;--live:#007f36;--me:#0a6fe8;--end:#7a4fc9;color-scheme:light}
+*{box-sizing:border-box}html,body{margin:0;background:var(--page)}
+body{color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Hebrew","Noto Sans Arabic",Arial,sans-serif;-webkit-text-size-adjust:100%}
+p,h1,ol{margin:0;padding:0}[hidden]{display:none!important}
+#map{position:fixed;inset:0;background:var(--page);z-index:0;isolation:isolate}
+/* The sheet comes up over the map with the page's own scroll: what isn't the sheet is still the map under the finger. */
+main{position:relative;z-index:1;margin-top:calc(100vh - var(--peek));margin-top:calc(100dvh - var(--peek));background:var(--card);border-radius:28px 28px 0 0;
+box-shadow:0 -1px 0 var(--edge),0 -12px 40px #0004;padding:0 20px max(20px,env(safe-area-inset-bottom))}
+#peek{padding:10px 0 18px}
+.grip{width:36px;height:4px;border-radius:2px;background:var(--edge);margin:0 auto 14px}
+.to{font-size:15px;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.when{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+#clock{font-size:44px;line-height:1.15;font-weight:700;letter-spacing:-1.2px;font-variant-numeric:tabular-nums;transition:color .3s}
+#left{font-size:19px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+.old #clock{color:var(--muted)}
+#tick{align-self:center;width:34px;height:34px;border-radius:50%;background:var(--live);color:var(--card);padding:6px;display:none}.over #tick{display:block}
+/* The way itself: each part as long as it takes, the walks dotted, and what's behind them paler. */
+#way{position:relative;display:flex;gap:4px;margin:14px 0 16px;height:26px;align-items:center}
+.part{position:relative;height:26px;display:flex;align-items:center;justify-content:center;min-width:26px;flex-basis:0}
+.part i{position:absolute;inset-inline:0;top:10px;height:6px;border-radius:3px;background:var(--c);opacity:.28}
+.part i+i{opacity:1;inset-inline-end:auto;width:var(--left,100%);transition:width 1.2s ease}
+.part.walk i{background:radial-gradient(circle,var(--muted) 2px,transparent 2.4px) 0 50%/8px 6px repeat-x;border-radius:0}
+.part b{position:relative;font-size:13px;line-height:22px;padding:0 8px;border-radius:7px;background:var(--c);color:var(--on);font-weight:700;box-shadow:0 0 0 3px var(--card);max-width:100%;overflow:hidden;white-space:nowrap}
+.part.gone b{opacity:.5}
+#here{position:absolute;top:3px;width:20px;height:20px;margin-inline-start:-10px;border-radius:50%;background:var(--me);border:3px solid #fff;box-shadow:0 1px 5px #0007;inset-inline-start:0;transition:inset-inline-start 1.2s ease;z-index:2}
+.now{display:flex;gap:12px;align-items:center;min-height:46px}
+#badge{flex:none;display:grid;place-items:center;min-width:46px;height:46px;border-radius:14px;padding:0 10px;font-weight:700;font-size:18px;background:var(--c,var(--fill));color:var(--on,var(--ink))}
+#badge svg{width:24px;height:24px;display:block}
+#doing{font-size:18px;line-height:1.3;font-weight:650;overflow-wrap:anywhere}
+#more{font-size:15px;color:var(--muted)}#doing,#more{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.fresh{display:flex;align-items:center;gap:7px;margin-top:14px;font-size:13px;color:var(--muted)}
+.fresh:before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--live)}
+.old .fresh:before,.lost .fresh:before{background:var(--muted)}
+.over #way,.over .now,.over .fresh{display:none}
+#steps{list-style:none;border-top:1px solid var(--edge);padding:18px 0 4px}
+.step{display:flex;gap:14px;position:relative;padding-bottom:20px;transition:opacity .3s}
+.step:before{content:"";position:absolute;inset-inline-start:13px;top:14px;bottom:-14px;width:4px;border-radius:2px;background:var(--c)}
+.step.walk:before{background:radial-gradient(circle,var(--muted) 1.8px,transparent 2.2px) 50% 0/4px 9px repeat-y;border-radius:0}
+.step:last-child:before{display:none}.step:last-child{padding-bottom:10px}
+.dot{position:relative;flex:none;width:30px;display:flex;justify-content:center;padding-top:5px}
+.dot:before{content:"";width:16px;height:16px;border-radius:50%;background:var(--card);border:4px solid var(--c)}
+.step.walk .dot:before{border-color:var(--muted)}.step:last-child{--c:var(--end)}
+.step.done{opacity:.45}.step.on .dot:before{background:var(--me);border-color:#fff;box-shadow:0 0 0 2px var(--me)}
+.step h2{font-size:16px;font-weight:600;margin:0;overflow-wrap:anywhere;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.step h2 b{font-size:13px;line-height:22px;padding:0 8px;border-radius:7px;background:var(--c);color:var(--on)}
+.step p{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.kav{border-top:1px solid var(--edge);padding-top:20px}
+.kav .name{display:flex;align-items:center;gap:10px;font-size:19px}.kav .name img{width:36px;height:36px;border-radius:10px}
+.slogan{color:var(--muted);font-size:15px;margin-top:8px;text-wrap:balance}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.links a{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 16px;border-radius:24px;background:var(--fill);color:var(--ink);font-size:15px;font-weight:600;text-decoration:none;white-space:nowrap;transition:transform .15s,filter .15s}
+.links svg{width:20px;height:20px;flex:none}.links a:active{transform:scale(.97)}.links a:hover{filter:brightness(1.12)}
+.links .apk{flex-basis:100%;background:#8e3cc4;color:#fff}
+#follow{position:fixed;z-index:1;top:max(14px,env(safe-area-inset-top));inset-inline-end:14px;width:48px;height:48px;border-radius:50%;border:1px solid var(--edge);background:var(--card);color:var(--ink);display:grid;place-items:center;
+opacity:0;transform:scale(.9);pointer-events:none;transition:opacity .2s,transform .2s;padding:0;cursor:pointer}
+#follow.on{opacity:1;transform:none;pointer-events:auto}#follow svg{width:22px;height:22px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--me);outline-offset:3px;border-radius:12px}
+/* Nothing to follow: still coming, over, or a link with a part missing. */
+#blank{position:fixed;inset:0;z-index:2;background:var(--page);overflow:auto;display:flex;flex-direction:column;align-items:center;text-align:center;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));transition:opacity .3s,visibility .3s}
+#blank:before,#blank:after{content:"";flex:1}
+#blank h1{font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.3px;text-wrap:balance}#whymore{color:var(--muted);font-size:16px;margin-top:8px;text-wrap:balance}
+/* Kav's arrow at the end of its line. */
+.line{position:relative;width:100vw;height:84px;margin-bottom:26px;flex:none}
+.line:before{content:"";position:absolute;inset-inline:0 50%;top:39px;height:6px;background:linear-gradient(to left,#8e3cc4,#8e3cc400)}[dir=rtl] .line:before{background:linear-gradient(to right,#8e3cc4,#8e3cc400)}
+.line i{position:absolute;top:34px;width:16px;height:16px;border-radius:50%;background:var(--page);border:4px solid #8e3cc4;inset-inline-start:calc(50% - 104px)}.line i+i{inset-inline-start:calc(50% - 160px);opacity:.55}
+.line img{position:absolute;left:50%;top:0;width:84px;height:84px;margin-left:-42px;border-radius:24px}
+#blank .kav{width:100%;max-width:400px;margin-top:36px;padding:24px 20px 20px;border:0;border-radius:28px;background:var(--card);box-shadow:0 0 0 1px var(--edge)}#blank .kav .name{display:none}#blank .slogan{margin:0;color:var(--ink);font-size:16px}
+#blank.gone{opacity:0;visibility:hidden}.wait #blank .kav{visibility:hidden}.wait .line i,.wait .line:before{opacity:0}.line i,.line:before{transition:opacity .4s}
+.leaflet-container{font-family:inherit;background:var(--page)}
+.leaflet-control-attribution{font-size:10px!important;background:none!important;color:var(--muted)!important;padding:0 8px 4px!important}
+.leaflet-control-attribution a{color:inherit!important}
+.leaflet-bottom{bottom:var(--peek)!important}
+.leaflet-tooltip{background:var(--card);color:var(--ink);border:1px solid var(--edge);border-radius:9px;box-shadow:none;font-size:13px}.leaflet-tooltip:before{display:none}
+.leaflet-tile-pane{filter:brightness(.72)}[data-theme=light] .leaflet-tile-pane{filter:none}
+.glide{transition:transform 1.2s linear}.still .glide,.glide.road{transition:none}.leaflet-map-pane.leaflet-zoom-anim .glide.leaflet-zoom-animated{transition:transform .25s cubic-bezier(0,0,.25,1)}
+.me{width:22px;height:22px;border-radius:50%;background:var(--me);border:3px solid #fff;box-shadow:0 1px 6px #0008;position:relative}
+.me:after{content:"";position:absolute;inset:-3px;border-radius:50%;background:var(--me);z-index:-1}
+.bus{position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;height:32px;padding:0 9px 0 7px;border-radius:11px;background:var(--c);color:var(--on);border:2px solid #fff;box-shadow:0 2px 8px #0008;font-weight:700;font-size:15px;white-space:nowrap}
+.bus svg{width:17px;height:17px}
+.pin{width:26px;height:26px;background:var(--end);border:3px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 1px 6px #0006}
+.pin:after{content:"";display:block;width:8px;height:8px;border-radius:50%;background:#fff;margin:6px}
+@media(prefers-reduced-motion:no-preference){
+.me:after{animation:pulse 2.4s ease-out infinite}@keyframes pulse{from{transform:scale(1);opacity:.6}to{transform:scale(2.8);opacity:0}}
+.wait .line img{animation:breathe 1.6s ease-in-out infinite}@keyframes breathe{50%{opacity:.45;transform:scale(.94)}}
+main{animation:up .45s cubic-bezier(.2,.8,.2,1) both}@keyframes up{from{transform:translateY(60px);opacity:0}}.wait main{animation:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(min-width:760px){
+main{position:fixed;top:20px;inset-inline-start:20px;width:380px;max-height:calc(100vh - 40px);overflow:auto;margin:0;border-radius:28px;box-shadow:0 0 0 1px var(--edge),0 12px 40px #0004}
+.grip{display:none}#peek{padding-top:20px}.leaflet-bottom{bottom:0!important}}
+</style></head><body class="wait">
+<div id="map"></div>
+<button id="follow" aria-label="Show the trip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+<main hidden><div id="peek"><div class="grip"></div>
+<p class="to" id="to" dir="auto"></p><div class="when"><span id="clock"></span><span id="left"></span><svg id="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg></div>
+<div id="way" aria-hidden="true"></div>
+<div class="now" aria-live="polite"><span id="badge" aria-hidden="true"></span><div><p id="doing" dir="auto"></p><p id="more" dir="auto"></p></div></div>
+<p class="fresh" id="fresh"></p></div>
+<ol id="steps"></ol>
+<section class="kav" id="kav"></section></main>
+<div id="blank"><div class="line" aria-hidden="true"><i></i><i></i><img alt="" src="data:image/png;base64,KAV_ICON"></div>
+<div role="status"><h1 id="why"></h1><p id="whymore"></p></div></div>
+<template id="about"><p class="name"><img alt="" src="data:image/png;base64,KAV_ICON"><b>Kav</b></p><p class="slogan"></p>
+<p class="links"><a class="apk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-4.500 5 5 5-5M5 20h14"/></svg><span></span></a>
+<a class="code" href="https://github.com/ImNoammm/kav"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.8.1-.8.1-.8 1.2.1 1.8 1.3 1.8 1.3 1 1.8 2.8 1.3 3.4 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6a4.7 4.7 0 0 1 1.2-3.2c-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17 5.1 18 5.4 18 5.4c.6 1.6.2 2.9.1 3.2a4.7 4.7 0 0 1 1.2 3.2c0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.1c0 .3.2.7.8.6A12 12 0 0 0 12 .3z"/></svg><span></span></a>
+<a class="site"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3.500 6 3.500 9s-.5 6-3.500 9c-3-3-3.500-6-3.500-9S9 6 12 3"/></svg><span></span></a></p></template>
+<script>
+(async function () {
+  var $ = function (id) { return document.getElementById(id); };
+  // In the reader's own language: the one who opens the link isn't the one who shared it.
+  var WORDS = {
+    en: {to: "Arriving at {0}", got: "Arrived at {0}", mins: "in {0} min", hours: "in {0} hr {1} min", soon: "any minute now", start: "Not on the way yet", walk: "Walking", walkTo: "To {0}",
+      wait: "Waiting for {0}", at: "At {0}", ride: "On {0}", get: "Getting off at {0}", left1: "1 stop to go", left: "{0} stops to go", off: "Not on {0}", offMore: "The blue dot shows where they are",
+      taxi: "In a taxi", cycle: "Cycling", car: "In a car", going: "On the way", bus: "bus {0}", train: "the train", tram: "light rail {0}", aBus: "the bus", aTram: "the light rail",
+      now: "Updated just now", ago: "Updated {0} min ago", quiet: "Nothing new for {0} min. Their phone may be offline.", offline: "You're offline. This is the last thing Kav knew.",
+      first: "Waiting for the first update", over: "This trip isn't shared anymore", key: "Part of this link is missing", fail: "Couldn't load this trip. Trying again…",
+      sWalk: "Walk {0}", sTaxi: "Taxi", sBike: "Bike", sCar: "Car ride", from: "From {0}", until: "To {0}", stops1: "1 stop", stops: "{0} stops", m: "{0} m", km: "{0} km", min: "{0} min",
+      via: "Shared with Kav", slogan: "Public transport in Israel, without the ads, the account or the tracking.", apk: "Download for Android", code: "GitHub", site: "Website", overMore: "It ends when they arrive, or when they stop sharing.", keyMore: "Copy the whole link, or have it sent once more.", here: "Here now", show: "Show the trip"},
+    he: {to: "הגעה ל{0}", got: "הגיעו ל{0}", mins: "בעוד {0} דק׳", hours: "בעוד {0} שע׳ ו-{1} דק׳", soon: "ממש עכשיו", start: "עוד לא יצאו לדרך", walk: "הולכים ברגל", walkTo: "אל {0}",
+      wait: "ממתינים ל{0}", at: "ב{0}", ride: "נוסעים ב{0}", get: "יורדים ב{0}", left1: "נשארה תחנה אחת", left: "נשארו {0} תחנות", off: "לא ב{0}", offMore: "הנקודה הכחולה מראה איפה הם",
+      taxi: "נוסעים במונית", cycle: "רוכבים על אופניים", car: "נוסעים ברכב", going: "בדרך", bus: "אוטובוס {0}", train: "רכבת", tram: "רכבת קלה {0}", aBus: "אוטובוס", aTram: "רכבת קלה",
+      now: "עודכן הרגע", ago: "עודכן לפני {0} דק׳", quiet: "אין עדכון כבר {0} דק׳. אולי הטלפון שלהם לא מחובר.", offline: "אין לכם חיבור. זה הדבר האחרון שידוע לKav.",
+      first: "ממתינים לעדכון הראשון", over: "הנסיעה הזאת כבר לא משותפת", key: "חלק מהקישור חסר", fail: "לא הצלחנו לטעון את הנסיעה. מנסים שוב…",
+      sWalk: "הליכה של {0}", sTaxi: "מונית", sBike: "אופניים", sCar: "נסיעה ברכב", from: "מ{0}", until: "עד {0}", stops1: "תחנה אחת", stops: "{0} תחנות", m: "{0} מ׳", km: "{0} ק״מ", min: "{0} דק׳",
+      via: "שותף עם Kav", slogan: "תחבורה ציבורית בישראל, בלי פרסומות, בלי הרשמה ובלי מעקב.", apk: "להורדה לאנדרואיד", code: "GitHub", site: "לאתר", overMore: "השיתוף נגמר כשמגיעים ליעד, או כשמפסיקים אותו.", keyMore: "העתיקו את כל הקישור, או בקשו שישלחו אותו שוב.", here: "כאן עכשיו", show: "הצגת הנסיעה"},
+    ar: {to: "الوصول إلى {0}", got: "تم الوصول إلى {0}", mins: "بعد {0} د", hours: "بعد {0} س و{1} د", soon: "في أي لحظة", start: "قبل الانطلاق", walk: "في الطريق سيرًا", walkTo: "إلى {0}",
+      wait: "بانتظار {0}", at: "في {0}", ride: "على متن {0}", get: "النزول في {0}", left1: "بقيت محطة واحدة", left: "المحطات المتبقية: {0}", off: "ليس على متن {0}", offMore: "النقطة الزرقاء تُظهر المكان",
+      taxi: "في سيارة أجرة", cycle: "على الدراجة", car: "في سيارة", going: "في الطريق", bus: "الحافلة {0}", train: "القطار", tram: "القطار الخفيف {0}", aBus: "الحافلة", aTram: "القطار الخفيف",
+      now: "تم التحديث الآن", ago: "آخر تحديث قبل {0} د", quiet: "لا تحديث منذ {0} د. ربما الهاتف غير متصل.", offline: "لا يوجد اتصال لديكم. هذا آخر ما عرفته Kav.",
+      first: "بانتظار التحديث الأول", over: "هذه الرحلة لم تعد مشتركة", key: "جزء من الرابط ناقص", fail: "تعذّر تحميل الرحلة. نحاول مجددًا…",
+      sWalk: "سير {0}", sTaxi: "سيارة أجرة", sBike: "دراجة", sCar: "رحلة بالسيارة", from: "من {0}", until: "إلى {0}", stops1: "محطة واحدة", stops: "المحطات: {0}", m: "{0} م", km: "{0} كم", min: "{0} د",
+      via: "تمت المشاركة عبر Kav", slogan: "مواصلات عامة في إسرائيل، بلا إعلانات ولا تسجيل ولا تتبّع.", apk: "تنزيل لأندرويد", code: "GitHub", site: "الموقع", overMore: "تنتهي المشاركة عند الوصول أو عند إيقافها.", keyMore: "انسخوا الرابط كاملًا أو اطلبوا إرساله مجددًا.", here: "هنا الآن", show: "عرض الرحلة"},
+    ru: {to: "Прибытие: {0}", got: "На месте: {0}", mins: "через {0} мин", hours: "через {0} ч {1} мин", soon: "с минуты на минуту", start: "Ещё не в пути", walk: "Пешком", walkTo: "До: {0}",
+      wait: "Ожидание: {0}", at: "Остановка: {0}", ride: "В пути: {0}", get: "Выход: {0}", left1: "Осталась 1 остановка", left: "Осталось остановок: {0}", off: "Не в транспорте: {0}", offMore: "Синяя точка показывает место",
+      taxi: "В такси", cycle: "На велосипеде", car: "В машине", going: "В пути", bus: "автобус {0}", train: "поезд", tram: "трамвай {0}", aBus: "автобус", aTram: "трамвай",
+      now: "Обновлено только что", ago: "Обновлено {0} мин назад", quiet: "Нет новостей {0} мин. Возможно, телефон не в сети.", offline: "Нет связи. Это последнее, что знает Kav.",
+      first: "Ждём первого обновления", over: "Этой поездкой больше не делятся", key: "Часть ссылки потерялась", fail: "Не удалось загрузить поездку. Пробуем снова…",
+      sWalk: "Пешком {0}", sTaxi: "Такси", sBike: "Велосипед", sCar: "На машине", from: "От: {0}", until: "До: {0}", stops1: "1 остановка", stops: "Остановок: {0}", m: "{0} м", km: "{0} км", min: "{0} мин",
+      via: "Отправлено из Kav", slogan: "Общественный транспорт Израиля без рекламы, регистрации и слежки.", apk: "Скачать для Android", code: "GitHub", site: "Сайт", overMore: "Доступ закрывается по прибытии или когда его отключают.", keyMore: "Скопируйте ссылку целиком или попросите прислать её снова.", here: "Сейчас здесь", show: "Показать поездку"}
+  };
+  var root = document.documentElement, W, lang;
+  function speak(want) {
+    lang = String(want || navigator.language || "").slice(0, 2).toLowerCase(); if (lang === "iw") lang = "he";
+    if (!WORDS[lang]) lang = "en";
+    W = WORDS[lang]; root.lang = lang; root.dir = lang === "he" || lang === "ar" ? "rtl" : "ltr";
+    about($("kav")); $("follow").setAttribute("aria-label", W.show);
+  }
+  // What Kav is, and where to get it: at the end of the page, and where there's nothing to follow.
+  function about(into) {
+    into.textContent = ""; into.appendChild($("about").content.cloneNode(true));
+    var at = "https://kavapp.link" + (lang === "he" ? "" : "/en");
+    into.querySelector(".slogan").textContent = W.slogan; into.querySelector(".apk").href = at + "/download"; into.querySelector(".site").href = at + "/";
+    [["apk", W.apk], ["code", W.code], ["site", W.site]].forEach(function (x) { into.querySelector("." + x[0] + " span").textContent = x[1]; });
+  }
+  // A name put into the words keeps its own direction.
+  function say(key, a, b) { return W[key].replace("{0}", a === undefined ? "" : "\u2068" + a + "\u2069").replace("{1}", b === undefined ? "" : b).trim(); }
+  function look(want) {
+    var light = matchMedia("(prefers-color-scheme: light)");
+    function put() {
+      var theme = /^(oled|dark|light)$/.test(want || "") ? want : light.matches ? "light" : "dark";
+      root.dataset.theme = theme;
+      document.querySelector('meta[name="theme-color"]').content = {oled: "#000000", dark: "#101012", light: "#f2f2ef"}[theme];
+      if (tiles) lay();
+    }
+    put(); light.onchange = put;
+  }
+  function blank(why, more) {
+    var had = document.querySelector("#blank .kav"); if (had) had.remove();
+    document.body.classList.remove("wait"); $("why").textContent = why; $("whymore").textContent = more || ""; document.title = why + " · Kav";
+    if (more) about($("blank").appendChild(put("section", "kav"))); $("blank").classList.remove("gone"); document.querySelector("main").hidden = true;
+  }
+  var map = null, tiles = null, drawn = null;
+  speak(); look();
+
+  var id = (/^\/f\/([A-Za-z0-9]{16})$/.exec(location.pathname) || [])[1], secret = location.hash.slice(1), key;
+  // A link followed and then another opened in the same tab: only what's after the "#" changed.
+  addEventListener("hashchange", function () { location.reload(); });
+  function bytes(text) {
+    text = text.replace(/-/g, "+").replace(/_/g, "/"); while (text.length % 4) text += "=";
+    return Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); });
+  }
+  async function unlock(box, what) {
+    var b = bytes(box);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(
+      {name: "AES-GCM", iv: b.slice(0, 12), additionalData: new TextEncoder().encode("kav-live-" + what)}, key, b.slice(12))));
+  }
+  async function unpack(data) {
+    var reader = new Blob([bytes(data)]).stream().pipeThrough(new DecompressionStream("gzip")).getReader(), out = new TextDecoder(), text = "", size = 0;
+    for (;;) {
+      var part = await reader.read(); if (part.done) break;
+      if ((size += part.value.length) > 2000000) throw new Error("Too large");
+      text += out.decode(part.value, {stream: true});
+    }
+    return JSON.parse(text + out.decode());
+  }
+  if (!id || !/^[A-Za-z0-9_-]{43}$/.test(secret) || !window.crypto || !crypto.subtle) return blank(say("key"), W.keyMore);
+  try { key = await crypto.subtle.importKey("raw", bytes(secret), "AES-GCM", false, ["decrypt"]); } catch (e) { return blank(say("key"), W.keyMore); }
+
+  function good(p) { return p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180; }
+  function path(flat) { var out = []; for (var i = 0; i + 1 < (flat || []).length; i += 2) if (good([flat[i], flat[i + 1]])) out.push([flat[i], flat[i + 1]]); return out; }
+  function apart(a, b) { var x = (b[1] - a[1]) * Math.cos((a[0] + b[0]) / 2 * Math.PI / 180), y = b[0] - a[0]; return Math.sqrt(x * x + y * y) * 111320; }
+  // Where on a road a place is: how far along it, in meters, and how far off it.
+  function along(road, at) {
+    var best = {off: Infinity, m: 0, i: 0, p: road[0]}, m = 0, k = Math.cos(at[0] * Math.PI / 180);
+    for (var i = 0; i + 1 < road.length; i++) {
+      var a = road[i], b = road[i + 1], dx = (b[1] - a[1]) * k, dy = b[0] - a[0], n = dx * dx + dy * dy;
+      var t = n ? Math.max(0, Math.min(1, ((at[1] - a[1]) * k * dx + (at[0] - a[0]) * dy) / n)) : 0;
+      var p = [a[0] + dy * t, a[1] + (b[1] - a[1]) * t], off = apart(p, at), long = apart(a, b);
+      if (off < best.off) best = {off: off, m: m + long * t, i: i, p: p};
+      m += long;
+    }
+    best.all = m; return best;
+  }
+  // The place that many meters along a road.
+  function point(road, m) {
+    for (var i = 0; i + 1 < road.length; i++) {
+      var long = apart(road[i], road[i + 1]);
+      if (m <= long || i + 2 === road.length) { var f = long ? Math.max(0, Math.min(1, m / long)) : 0; return {i: i, p: [road[i][0] + (road[i + 1][0] - road[i][0]) * f, road[i][1] + (road[i + 1][1] - road[i][1]) * f]}; }
+      m -= long;
+    }
+    return {i: 0, p: road[0]};
+  }
+  function inkOn(hex) {
+    var lum = function (h) { return [1, 3, 5].map(function (i) { var v = parseInt(h.substr(i, 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); })
+      .reduce(function (sum, v, i) { return sum + v * [0.2126, 0.7152, 0.0722][i]; }, 0); };
+    var fill = lum(hex), white = 1.05 / (fill + .05);
+    return white >= 4.5 || white >= (fill + .05) / (lum("#16160f") + .05) ? "#fff" : "#16160f";
+  }
+  function put(tag, cls, text, parent) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) { e.textContent = text; e.dir = "auto"; } if (parent) parent.appendChild(e); return e; }
+  function glyph(paths, box) {
+    var s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", box); s.setAttribute("fill", "currentColor");
+    paths.forEach(function (d) { var e = document.createElementNS("http://www.w3.org/2000/svg", "path"); e.setAttribute("d", d); s.appendChild(e); }); return s;
+  }
+  var MODES = MODE_PATHS;
+  var WALKER = ["M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.800 12 16.800 13 19 13v-2c-1.900 0-3.500-1-4.300-2.400l-1-1.600c-.4-.6-1-1-1.700-1-.3 0-.5.1-.8.1L6 8.300V13h2V9.600l1.800-.7"];
+  var FLAG = ["M12 2C8.130 2 5 5.130 5 9c0 5.250 7 13 7 13s7-7.750 7-13c0-3.870-3.130-7-7-7zm0 9.500a2.500 2.500 0 1 1 0-5 2.500 2.500 0 0 1 0 5z"];
+
+  // The trip as the page tells it: its parts (walks one after another are one), each with its road, its color and its line.
+  var plan, mark, parts, toName, planned = 0, status = null, heard = 0, skew = 0, busAt = null, over = false, lost = 0, dragged = false;
+  function nowS() { return (Date.now() + skew) / 1000; }
+  async function read(box) {
+    plan = await unlock(box, "plan");
+    if (/^(en|he|ar|ru)$/.test(plan.lang || "")) speak(plan.lang);
+    look(plan.theme); toName = String(plan.toName || "").slice(0, 120);
+    var doc = await unpack(plan.data), legs = doc.trips[0].legs || [], ink = 0; parts = []; planned = doc.trips[0].arr || 0;
+    var name = function (stop) { var s = (doc.stops || {})[stop] || {}; return String(s.displayName || s.name || "").replace(/_/g, "-").slice(0, 120); };
+    legs.forEach(function (leg, i) {
+      var road = path(leg.shape), walk = leg.kind === "WALK", color = null;
+      if (!walk && (leg.shape || []).length >= 4) color = (doc.colors || [])[ink++];
+      if (leg.kind === "WAIT") return;
+      var last = parts[parts.length - 1];
+      if (walk && last && last.walk && last.until === i) { last.until++; last.road = last.road.concat(road); last.m += leg.m || 0; last.s += leg.arr - leg.dep; return; }
+      if (!/^#[0-9a-f]{6}$/i.test(color || "")) color = "#8a5cf0";
+      var line = (doc.lines || {})[leg.line] || {}, type = (doc.types || {})[line.agency];
+      var stops = leg.kind === "RIDE" ? (leg.stops || []).map(function (s) { var a = (doc.stops || {})[s] || {}; return {name: name(s), at: good([a.lat, a.lon]) ? [a.lat, a.lon] : null}; }) : [];
+      parts.push({i: i, until: i + 1, kind: leg.kind, walk: walk, road: road, m: leg.m || 0, s: Math.max(0, leg.arr - leg.dep), color: color, on: inkOn(color), type: type,
+        line: String(line.number || "").slice(0, 8), dest: String(line.dest || "").slice(0, 80), from: name(leg.fromStop), end: name(leg.toStop), stops: stops, a: 0});
+    });
+    parts = parts.filter(function (p) { return !p.walk || p.m > 30 || p.s >= 60; });
+    if (!parts.some(function (p) { return p.road.length; })) throw new Error("No way");
+    steps(); if (map) draw();
+  }
+
+  function steps() {
+    var way = $("way"), list = $("steps"); way.textContent = ""; list.textContent = "";
+    parts.forEach(function (p) {
+      p.bar = put("div", "part" + (p.walk ? " walk" : ""), "", way); p.bar.style.flexGrow = Math.max(60, p.s);
+      put("i", "", "", p.bar); put("i", "", "", p.bar);
+      if (p.line) put("b", "", p.line, p.bar);
+      p.row = put("li", "step" + (p.walk ? " walk" : ""), "", list); put("span", "dot", "", p.row);
+      [p.bar, p.row].forEach(function (e) { e.style.setProperty("--c", p.color); e.style.setProperty("--on", p.on); });
+      var body = put("div", "", "", p.row), h = put("h2", "", "", body), mins = say("min", Math.max(1, Math.round(p.s / 60)));
+      if (p.kind === "RIDE") {
+        put("b", "", p.line || say(p.type === 2 ? "train" : p.type === 0 ? "aTram" : "aBus"), h); if (p.dest) put("span", "", p.dest, h);
+        put("p", "", say("from", p.from), body); put("p", "", say("until", p.end), body);
+        var n = p.stops.length - 1; put("p", "", (n > 0 ? (n === 1 ? say("stops1") : say("stops", n)) + " · " : "") + mins, body);
+      } else {
+        put("span", "", p.walk ? say("sWalk", p.m >= 1000 ? say("km", (p.m / 1000).toFixed(1)) : say("m", Math.max(10, Math.round(p.m / 10) * 10))) : say(p.kind === "TAXI" ? "sTaxi" : p.kind === "BIKE" ? "sBike" : "sCar"), h);
+        put("p", "", mins, body);
+      }
+    });
+    here = put("span", "", "", way); here.id = "here";
+    var end = put("li", "step", "", list); put("span", "dot", "", end); put("h2", "", toName, put("div", "", "", end));
+  }
+  var here;
+
+  function vehicle(p, s) {
+    var line = String((s && s.line) || p.line || "").slice(0, 8), type = s && s.mode !== undefined ? s.mode : p.type;
+    return type === 2 ? say("train") : type === 0 || type === 12 ? line ? say("tram", line) : say("aTram") : line ? say("bus", line) : say("aBus");
+  }
+
+  function show() {
+    var s = status, done = s && (s.end === "arrived" || s.kind === "arrive");
+    if (over && !done) return blank(say("over"), W.overMore);
+    var body = document.body, age = heard ? Math.max(0, Math.floor((nowS() - heard) / 60)) : 0, cur = -1, frac = 0, p = null;
+    body.classList.toggle("over", !!done); body.classList.toggle("old", !done && !!s && age >= 10); body.classList.toggle("lost", lost > 1);
+    var at = s && !done ? (s.me && good(s.me) ? s.me : null) : null, bus = s && !done && s.bus ? busAt || (good([s.bus.lat, s.bus.lon]) ? [s.bus.lat, s.bus.lon] : null) : null;
+    if (done) cur = parts.length;
+    else if (s && s.kind !== "start") {
+      // The part they're on, by the trip's leg the phone names; the last one before it where that part is too short to show.
+      var leg = Number.isInteger(s.leg) ? s.leg : -1;
+      cur = parts.findIndex(function (x) { return leg >= x.i && leg < x.until; });
+      if (cur < 0 && leg >= 0) cur = parts.findIndex(function (x) { return x.i > leg; });
+      p = parts[cur] || null;
+      var spot = s.kind === "ride" ? (s.off ? null : bus || at) : s.kind === "wait" ? null : at;
+      if (p && spot && p.road.length > 1) { var w = along(p.road, spot); if (w.off < 400) frac = w.all ? w.m / w.all : 0; p.place = w; }
+      // Never back on the same part: a place that wavers isn't a step back.
+      if (p && s.kind !== "wait") frac = p.a = Math.max(p.a, frac);
+    }
+    parts.forEach(function (x, i) {
+      x.bar.classList.toggle("gone", i < cur); x.row.classList.toggle("done", i < cur); x.row.classList.toggle("on", i === cur);
+      x.bar.style.setProperty("--left", "100%");
+      x.bar.children[1].style.width = (i < cur ? 0 : i === cur ? (1 - frac) * 100 : 100) + "%"; x.bar.children[1].style.insetInlineStart = "auto"; x.bar.children[1].style.insetInlineEnd = "0";
+    });
+    var bar = parts[Math.max(0, Math.min(cur, parts.length - 1))].bar, way = $("way"), wide = way.clientWidth;
+    var start = root.dir === "rtl" ? wide - bar.offsetLeft - bar.offsetWidth : bar.offsetLeft;
+    here.style.insetInlineStart = Math.max(10, Math.min(wide - 10, start + (cur < 0 ? 0 : frac) * bar.offsetWidth)) + "px";
+
+    var eta = s && s.eta > 0 ? s.eta : done ? 0 : planned, clock = eta ? new Date(eta * 1000).toLocaleTimeString(lang === "en" ? undefined : lang, {hour: "numeric", minute: "2-digit", timeZone: "Asia/Jerusalem"}) : "";
+    $("to").textContent = say(done ? "got" : "to", toName); $("clock").textContent = clock || (done ? "" : "–");
+    var mins = Math.round((eta - nowS()) / 60);
+    $("left").textContent = done || !eta ? "" : mins < 1 ? say("soon") : mins < 60 ? say("mins", mins) : say("hours", Math.floor(mins / 60), mins % 60);
+    var place = String((s && s.place) || "").slice(0, 120), doing = say("first"), more = "", badge = $("badge");
+    badge.textContent = ""; badge.style.removeProperty("--c"); badge.style.removeProperty("--on");
+    function lined() { if (p && p.line || s.line) { badge.textContent = String(s.line || p.line).slice(0, 8); } else badge.appendChild(glyph(MODES[p && p.type] || MODES[3], "0 0 26 26"));
+      if (p) { badge.style.setProperty("--c", p.color); badge.style.setProperty("--on", p.on); } }
+    if (s) switch (s.kind) {
+      case "start": doing = say("start"); badge.appendChild(glyph(WALKER, "0 0 24 24")); break;
+      case "walk": doing = say("walk"); more = place ? say("walkTo", place) : ""; badge.appendChild(glyph(WALKER, "0 0 24 24")); break;
+      case "wait": doing = say("wait", vehicle(p || {}, s)); more = place ? say("at", place) : ""; lined(); break;
+      case "ride": doing = say(s.off ? "off" : "ride", vehicle(p || {}, s)); more = s.off ? say("offMore") : place ? say("get", place) : ""; lined();
+        if (!s.off && p && p.place && p.place.off < 400 && p.stops.length > 1) {
+          var ahead = p.stops.slice(1).filter(function (x) { return x.at && along(p.road, x.at).m > p.place.m + 30; }).length;
+          if (ahead) more += (more ? " · " : "") + (ahead === 1 ? say("left1") : say("left", ahead)).replace(/ /g, "\u00a0");
+        } break;
+      case "taxi": case "cycle": case "car": doing = say(s.kind); more = place ? say("walkTo", place) : ""; badge.appendChild(glyph(s.kind === "cycle" ? WALKER : MODES[3], s.kind === "cycle" ? "0 0 24 24" : "0 0 26 26")); break;
+      default: doing = say("going"); badge.appendChild(glyph(FLAG, "0 0 24 24"));
+    } else badge.appendChild(glyph(FLAG, "0 0 24 24"));
+    $("doing").textContent = doing; $("more").textContent = more;
+    $("fresh").textContent = lost > 1 ? say("offline") : !s ? "" : age >= 10 ? say("quiet", age) : age < 1 ? say("now") : say("ago", age);
+    $("fresh").hidden = !$("fresh").textContent;
+    document.title = (clock ? clock + " · " : "") + toName + " · Kav";
+    document.querySelector("main").hidden = false; $("blank").classList.add("gone"); body.classList.remove("wait");
+    root.style.setProperty("--peek", $("peek").offsetHeight + "px");
+    if (map) paint(cur, frac, at, bus, p);
+  }
+
+  // The map: the way ahead in its colors, the way behind paler, the rider, and their bus by its number.
+  function lay() {
+    var tone = root.dataset.theme === "light" ? "Light" : "Dark";
+    if (tiles.tone === tone) return; tiles.clearLayers(); tiles.tone = tone;
+    ["Base", "Reference"].forEach(function (kind) {
+      L.tileLayer("https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_" + tone + "_Gray_" + kind + "/MapServer/tile/{z}/{y}/{x}", {maxNativeZoom: 16, maxZoom: 18,
+        attribution: kind === "Base" ? "Esri, HERE, Garmin, © OpenStreetMap" : ""}).addTo(tiles);
+    });
+  }
+  function draw() {
+    if (drawn) drawn.all.remove();
+    drawn = {all: L.layerGroup().addTo(map), me: null, bus: null, lines: L.layerGroup()}; drawn.lines.addTo(drawn.all);
+    parts.forEach(function (p) {
+      if (p.kind !== "RIDE") return;
+      p.stops.forEach(function (stop, n) {
+        if (!stop.at) return; var ends = n === 0 || n === p.stops.length - 1;
+        L.circleMarker(stop.at, {pane: "stops", radius: ends ? 6 : 2.6, color: ends ? "#fff" : p.color, weight: ends ? 3 : 1.5, fillColor: ends ? p.color : "#fff", fillOpacity: 1}).bindTooltip(put("span", "", stop.name)).addTo(drawn.all);
+      });
+    });
+    var road = parts[parts.length - 1].road, end = road[road.length - 1];
+    if (end) L.marker(end, {keyboard: false, icon: L.divIcon({html: '<div class="pin"></div>', className: "", iconSize: [26, 26], iconAnchor: [13, 31]})}).bindTooltip(put("span", "", toName)).addTo(drawn.all);
+  }
+  function room() {
+    var wide = innerWidth >= 760, rtl = root.dir === "rtl";
+    return {paddingTopLeft: [wide && !rtl ? 430 : 34, 40], paddingBottomRight: [wide && rtl ? 430 : 34, wide ? 40 : $("peek").offsetHeight + 34], maxZoom: 16};
+  }
+  function paint(cur, frac, at, bus, p) {
+    var cut = null; drawn.lines.clearLayers();
+    parts.forEach(function (x, i) {
+      var road = x.road; if (road.length < 2) return;
+      var walk = x.walk, light = root.dataset.theme === "light", grey = light ? "#77777f" : "#9a9aa4";
+      var line = function (points, gone) {
+        var two = walk || gone ? [] : [L.polyline(points, {color: light ? "#fff" : "#000", weight: 9, opacity: .55, interactive: false}).addTo(drawn.lines)];
+        two.push(L.polyline(points, {color: walk || gone ? grey : x.color, weight: walk || gone ? 4 : 6, opacity: gone ? .45 : 1, dashArray: walk ? "0.1 9" : null, interactive: false}).addTo(drawn.lines));
+        return two;
+      };
+      if (i !== cur) { line(road, i < cur); return; }
+      var ways = [line([], true), line(road, false)];
+      cut = function (m) {
+        var c = point(road, m), parts = [m > 0 ? road.slice(0, c.i + 1).concat([c.p]) : [], [c.p].concat(road.slice(c.i + 1))];
+        ways.forEach(function (way, n) { way.forEach(function (l) { l.setLatLngs(parts[n]); }); });
+        return c.p;
+      };
+    });
+    drawn.me = place(drawn.me, at, function () { return put("div", "me"); }, [22, 22], W.here, 800);
+    var label = bus ? String(status.line || (p && p.line) || "").slice(0, 8) : "";
+    if (drawn.bus && drawn.bus.label !== label) { drawn.bus.remove(); drawn.bus = null; }
+    // On a ride the bus keeps to the road, where its own place is a little beside it, and goes along it from where it was.
+    var onRoad = bus && cut && p.place && status.kind === "ride" && p.place.off < 60, to = frac * (p && p.place ? p.place.all : 0), from = p && p.shown;
+    if (onRoad) bus = point(p.road, from === undefined ? to : from).p;
+    drawn.bus = place(drawn.bus, bus, function () {
+      var e = put("div", "bus"); e.style.setProperty("--c", p ? p.color : "#8a5cf0"); e.style.setProperty("--on", p ? p.on : "#fff");
+      e.appendChild(glyph(MODES[status.mode] || MODES[p && p.type] || MODES[3], "0 0 26 26")); if (label) put("span", "", label, e); return e;
+    }, [0, 0], bus ? vehicle(p || {}, status) : "", 900);
+    if (drawn.bus) { drawn.bus.label = label; drawn.bus.getElement().classList.toggle("road", !!onRoad); }
+    cancelAnimationFrame(drawn.going);
+    if (cut) {
+      var began = performance.now(), marker = onRoad ? drawn.bus : null, start = from === undefined || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches ? to : from;
+      var go = function (t) {
+        var f = start === to ? 1 : Math.max(0, Math.min(1, (t - began) / 1200)), m = p.shown = start + (to - start) * f, q = cut(m);
+        if (marker) marker.setLatLng(q); if (f < 1) drawn.going = requestAnimationFrame(go);
+      };
+      go(began);
+      if (onRoad) bus = point(p.road, to).p;
+    }
+    // Framed on the way still ahead of them, and them: again at each new part, and when they're out of the map in sight.
+    var next = parts.slice(Math.max(0, Math.min(cur, parts.length - 1))).reduce(function (all, x) { return all.concat(x === p && x.place ? x.road.slice(x.place.i + 1) : x.road); }, []);
+    drawn.way = (done(cur) ? parts.reduce(function (all, x) { return all.concat(x.road); }, []) : next).concat([at, bus].filter(Boolean));
+    if (!drawn.way.length || dragged && drawn.fitted) return;
+    var them = [at, bus].filter(Boolean), r = room(), size = map.getSize();
+    if (drawn.fitted === undefined || drawn.cur !== cur || !them.every(function (q) { var c = map.latLngToContainerPoint(q);
+      return c.x > r.paddingTopLeft[0] - 16 && c.y > 20 && c.x < size.x - r.paddingBottomRight[0] + 16 && c.y < size.y - r.paddingBottomRight[1] + 16; })) frame();
+    drawn.cur = cur;
+  }
+  function done(cur) { return cur < 0 || cur >= parts.length; }
+  function frame() {
+    var still = !drawn.fitted; drawn.fitted = true;
+    map.fitBounds(L.latLngBounds(drawn.way), Object.assign(still ? {animate: false} : {animate: true, duration: .8}, room()));
+  }
+  function place(mark, at, make, size, label, z) {
+    if (!at) { if (mark) mark.remove(); return null; }
+    if (mark) { mark.setLatLng(at); return mark; }
+    return L.marker(at, {keyboard: false, zIndexOffset: z, icon: L.divIcon({html: make(), className: "glide", iconSize: size})}).bindTooltip(put("span", "", label)).addTo(drawn.all);
+  }
+  async function begin() {
+    await new Promise(function (ok, no) {
+      var script = document.createElement("script"); script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+      script.integrity = "sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"; script.crossOrigin = "anonymous"; script.onload = ok; script.onerror = no; document.head.appendChild(script);
+    });
+    map = L.map("map", {zoomControl: false, scrollWheelZoom: innerWidth >= 760, zoomSnap: .25}); map.attributionControl.setPrefix(false);
+    map.createPane("stops").style.zIndex = 450; tiles = L.layerGroup().addTo(map); lay();
+    map.on("dragstart", function () { dragged = true; $("follow").classList.add("on"); });
+    // While the map zooms, what moves on it keeps to it rather than gliding after it.
+    map.on("zoomstart", function () { $("map").classList.add("still"); });
+    map.on("zoomend", function () { setTimeout(function () { $("map").classList.remove("still"); }, 60); });
+    $("follow").onclick = function () { dragged = false; $("follow").classList.remove("on"); scrollTo({top: 0, behavior: "smooth"}); frame(); };
+    addEventListener("resize", function () { if (!dragged && drawn) { drawn.fitted = undefined; show(); } });
+    // In view from the start: what's put on a map with no place yet isn't there to move.
+    map.fitBounds(L.latLngBounds(parts.reduce(function (all, x) { return all.concat(x.road); }, [])), Object.assign({animate: false}, room()));
+    draw(); show();
+  }
+
+  // The rider's bus by the buses on its route: the newest of what this page and the phone last said.
+  async function follow() {
+    var b = status && !status.end && status.bus;
+    if (!b || !b.route || !b.journey) { busAt = null; return; }
+    try {
+      var answer = await fetch("/api/live/" + id + "/line/" + encodeURIComponent(b.route), {cache: "no-store"});
+      if (!answer.ok) return;
+      var found = ((await answer.json()).v || []).filter(function (v) { return v[0] === b.journey; })[0];
+      busAt = found && found[3] > (b.at || 0) && good([found[1], found[2]]) ? [found[1], found[2]] : null;
+    } catch (ignored) {}
+  }
+  // Asked again every 15 seconds while the page is in sight, once a minute while it isn't.
+  var timer = 0, asking = false, begun = false;
+  async function ask() {
+    if (asking) return; asking = true; clearTimeout(timer);
+    try {
+      var answer = await fetch("/api/live/" + id + (mark ? "/now" : ""), {cache: "no-store"});
+      if (answer.status === 410 || answer.status === 404) over = true;
+      else if (!answer.ok) throw new Error(answer.status);
+      else {
+        var doc = await answer.json(); lost = 0; skew = doc.now * 1000 - Date.now();
+        // Planned again on the way: the new trip in place of the old one.
+        if (mark && doc.mark !== mark) { answer = await fetch("/api/live/" + id, {cache: "no-store"}); if (!answer.ok) throw new Error(answer.status); doc = await answer.json(); }
+        if (doc.plan && doc.mark !== mark) { await read(doc.plan); mark = doc.mark; }
+        if (doc.status) { status = await unlock(doc.status, "status"); heard = doc.at; }
+      }
+      if (!over) await follow();
+    } catch (e) {
+      lost++;
+      if (!mark && e && e.name === "OperationError") { asking = false; return blank(say("key"), W.keyMore); }
+    }
+    asking = false;
+    if (over && !mark) return blank(say("over"), W.overMore);
+    if (mark) show(); else if (lost) blank(say("fail"));
+    if (mark && !begun) { begun = true; begin().catch(function () { begun = false; }); }
+    if (!over) timer = setTimeout(ask, !mark || lost ? 5000 : document.hidden ? 60000 : status && status.end ? 60000 : 15000);
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && !over) ask(); });
+  addEventListener("online", function () { if (!over) ask(); });
+  ask();
+})();
+</script></body></html>
+""".replace("PUBLIC_URL", PUBLIC_URL).replace("KAV_ICON", KAV_ICON).replace("MODE_PATHS", json.dumps(TRIP_MODES)).encode()
 WEEKDAYS = {False: ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
             True: ("יום ב׳", "יום ג׳", "יום ד׳", "יום ה׳", "יום ו׳", "שבת", "יום א׳")}
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -10285,11 +10700,13 @@ class Handler(BaseHTTPRequestHandler):
             rows = standing(gone_by(running(timetabled(rows, codes, now)), now, buses=buses), now)
             rows = one_run_a_bus(trains_on_board(with_later(named_trains(astray(quiet(rows, now), now, buses)), codes, now, buses=buses), now))
             rows = sooner(sababus_board(rows, now), now)
+            past = gone_early(rows, codes, now, buses)
         except Exception as e:
             # Kav's own share of requests spent (board()) isn't the ministry going quiet: the app asks again, and says nothing.
             return self.answer(503, {"error": "busy" if str(e) == "busy" else "the ministry didn't answer"})
         self.answer(200, {
-            "at": int(now), "next": int(now + FOLLOW_TTL), "a": rows, "lines": lines_of(r[1] for r in rows),
+            "at": int(now), "next": int(now + FOLLOW_TTL), "a": rows, "past": past,
+            "lines": lines_of(r[1] for r in rows + past),
         })
 
     def bundle(self, name):
