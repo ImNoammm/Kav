@@ -35,9 +35,10 @@ val LocalLiquidBackdrop = staticCompositionLocalOf<LiquidBackdrop?> { null }
 @get:androidx.annotation.ChecksSdkIntAtLeast(api = 33)
 val liquidGlassReady get() = Build.VERSION.SDK_INT >= 33
 
+// mapOnly: what the glass shows is a map and nothing else (LiquidBackdrop.blurred).
 @Composable
-fun rememberLiquidBackdrop(): LiquidBackdrop? =
-    if (liquidGlassReady) rememberLiquidLayer() else null
+fun rememberLiquidBackdrop(mapOnly: Boolean = false): LiquidBackdrop? =
+    if (liquidGlassReady) rememberLiquidLayer(mapOnly) else null
 
 fun Modifier.glassBackdrop(liquid: LiquidBackdrop?): Modifier =
     if (K.liquid && liquid != null) liquidSource(liquid) else this
@@ -45,15 +46,16 @@ fun Modifier.glassBackdrop(liquid: LiquidBackdrop?): Modifier =
 // The floating layer: the tab bar, buttons over a map or a list, a field that stays on top. The cards' own shade and
 // hairline, so it sits with them; glass where it's chosen, that same shade over the bare page.
 // glass: how much of it is glass right now, read as it's drawn (liquidPane); none is the cards' solid shade.
+// clear: a round button's clearer glass, with an edge of its own (glassEdge).
 // outline: the hairline; the tab bar goes without it. One at the card corner on a skin's card is that card (panel).
 @Composable
-fun Modifier.glassSurface(radius: Dp = K.rCard, glass: (() -> Float)? = null, outline: Boolean = true): Modifier {
+fun Modifier.glassSurface(radius: Dp = K.rCard, glass: (() -> Float)? = null, outline: Boolean = true, clear: Boolean = false): Modifier {
     val liquid = LocalLiquidBackdrop.current
     if (radius == K.rCard && (K.skin?.get("card") != null || K.skin?.get("cardTitle") != null)) return panel(radius, outline = outline)
     if (!liquidGlassReady || !K.liquid) return shade(radius, outline = outline)
-    val pane = (if (liquid != null) liquidPane(liquid, radius, glass)
-        else rememberMapPane(radius)?.let { mapPane(it, radius, glass) } ?: return shade(radius, outline = outline)).cardPiece()
-    return if (outline) pane.cardOutline(RoundedCornerShape(radius)) else pane
+    val pane = (if (liquid != null) liquidPane(liquid, radius, glass, clear)
+        else rememberMapPane(radius, clear)?.let { mapPane(it, radius, glass) } ?: return shade(radius, outline = outline)).cardPiece()
+    return if (clear) pane.glassEdge(RoundedCornerShape(radius)) else if (outline) pane.cardOutline(RoundedCornerShape(radius)) else pane
 }
 
 // A card on the page: its own shade and a hairline. solid: one that floats over others, a sheet or a menu. A card (one

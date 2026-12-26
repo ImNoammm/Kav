@@ -3,13 +3,30 @@ package uk.noammm.kav.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import uk.noammm.kav.ui.T
 
 // Line alerts (detours, delays, moved stops) from the source the rider picked (Source.ALERTS): Kav's server, the
 // rider's own, or Google Maps on the phone. A server's come as one list for all of Israel matched to the ride's line on
 // the phone, so no one learns the trip; Google's are asked for each ride, from its boarding stop to where it gets off.
 object RideAlerts {
-    // category: 3 a change of service, 4 a disruption. label: what it is, "Detour".
-    class Alert(val category: Int, val label: String, val ids: List<String>, val source: Source)
+    // category: 3 a change of service, 4 a disruption. label: what it is, "Detour", as its source says it, in Hebrew or
+    // English; shown: in the language Kav is in, for the server's labels (server/alerts.py WORDS) and Google's in English
+    // (GoogleAlerts.englishLabel).
+    class Alert(val category: Int, val label: String, val ids: List<String>, val source: Source) {
+        val shown: String get() = when (label) {
+            "No service", "אין שירות" -> T("No service", "אין שירות")
+            "Reduced service", "שירות מצומצם" -> T("Reduced service", "שירות מצומצם")
+            "Delays", "עיכובים" -> T("Delays", "עיכובים")
+            "Detour", "שינוי מסלול" -> T("Detour", "שינוי מסלול")
+            "Extra service", "תגבור" -> T("Extra service", "תגבור")
+            "Service change", "שינוי בשירות" -> T("Service change", "שינוי בשירות")
+            "Stop moved", "תחנה הועתקה" -> T("Stop moved", "תחנה הועתקה")
+            "Accessibility", "נגישות" -> T("Accessibility", "נגישות")
+            "Service alert", "הודעת שירות" -> T("Service alert", "הודעת שירות")
+            "Disruption" -> T("Disruption", "שיבושים")
+            else -> label
+        }
+    }
 
     internal fun combined(planned: Alert?, listed: Alert?): Alert? {
         if (planned == null) return listed
@@ -26,6 +43,8 @@ object RideAlerts {
     // A detour's stops by their public codes, where the source says: the ones not served, and the ones added.
     class Detour(val skipped: List<Int>, val added: List<Int>)
 
+    private val STOP_CODE = Regex("""^(\d{4,6})(?!\d)""")
+
     // A detour's stops by code, as the operators write them under "תחנות מבוטלות:" (not served) and "תחנה חלופית:"
     // or "תחנה זמנית חלופית:" (added): a code at the start of each line below the heading. Google's notices
     // are read so; a server sends its own (ServerAlerts).
@@ -40,7 +59,7 @@ object RideAlerts {
                 line.contains("מבוטל") && line.contains("תחנ") -> into = skipped
                 line.contains("חלופי") && line.contains("תחנ") && !line.first().isDigit() -> into = added
                 else -> {
-                    val code = Regex("""^(\d{4,6})(?!\d)""").find(line)?.groupValues?.get(1)?.toIntOrNull()
+                    val code = STOP_CODE.find(line)?.groupValues?.get(1)?.toIntOrNull()
                     if (code != null && into != null) into.add(code) else into = null
                 }
             }
@@ -49,8 +68,10 @@ object RideAlerts {
         return Detour(skipped.toList(), added.toList())
     }
 
+    private val SPACES = Regex("\\s+")
+
     // A line's way as the ministry names it, the key every list matches lines by.
-    internal fun routeKey(name: String) = name.trim().replace(Regex("\\s+"), " ")
+    internal fun routeKey(name: String) = name.trim().replace(SPACES, " ")
 
     // From source: the one picked for Kav's language now (Prefs.alertSources), so switching the language brings back the
     // source last picked in it. Until one is picked, Kav's server.
@@ -115,8 +136,11 @@ object RideAlerts {
     private val englishOf = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val HEBREW = Regex("[\u0590-\u05FF]")
 
-    private fun plain(n: Notice) = if (n.html || n.body.contains('<')) n.body.replace(Regex("(?i)<\\s*br\\s*/?>|</\\s*(p|div|li)\\s*>"), "\n")
-        .replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").replace("&quot;", "\"").replace("&amp;", "&").trim() else n.body
+    private val LINE_TAG = Regex("(?i)<\\s*br\\s*/?>|</\\s*(p|div|li)\\s*>")
+    private val TAG = Regex("<[^>]+>")
+
+    private fun plain(n: Notice) = if (n.html || n.body.contains('<')) n.body.replace(LINE_TAG, "\n")
+        .replace(TAG, "").replace("&nbsp;", " ").replace("&quot;", "\"").replace("&amp;", "&").trim() else n.body
 
     private fun wanted(notices: List<Notice>) =
         if (!english()) emptyList() else notices.flatMap { listOf(it.title, plain(it)) }.filter { HEBREW.containsMatchIn(it) }.distinct()

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import uk.noammm.kav.LaunchArrow
 import uk.noammm.kav.LaunchLook
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -439,13 +441,15 @@ private fun DrawScope.drawSquare(at: LogoSpot, open: Float, down: Boolean, ox: F
     filled(at, open, down, ox, oy) { drawPath(squarePath(at, ox, oy), Brush.verticalGradient(*squareStops, startY = top - s / 4, endY = top + 1.25f * s)) }
 }
 
-// The arrow, ink (none at rest, where it is all over its square), and white over the squares.
-private fun DrawScope.drawArrow(f: LogoFrame, ink: Color?, ox: Float, oy: Float) {
+// The arrow, ink (none at rest, where it is all over its square), and white over the squares. shift, turn: the launch
+// screen's tremble (LaunchArrow).
+private fun DrawScope.drawArrow(f: LogoFrame, ink: Color?, ox: Float, oy: Float, shift: Float = 0f, turn: Float = 0f) {
     fun DrawScope.arrow(color: Color) = withTransform({
         translate(f.x - ox, f.y - oy)
         rotate(f.rz, Offset.Zero)
         scale(f.unit, f.unit, Offset.Zero)
-        translate(-54f, -54f)
+        translate(-54f + shift, -54f)
+        rotate(turn, Offset(54f, 60f))
     }) { drawPath(arrowPath, color) }
     if (ink != null) arrow(ink)
     for ((at, open) in listOf(f.from to f.fromOpen, f.to to f.toOpen)) {
@@ -508,9 +512,12 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
     val line = K.accentInk
     val view = LocalView.current
     val ctx = view.context
-    val look = remember(ctx) { LaunchLook.of(ctx) }
-    val launchBg = Color(LaunchLook.bg(look))
-    val launchInk = Color(LaunchLook.ink(look))
+    val drawn = remember(ctx) { LaunchLook.bg(ctx) }
+    val launchBg = Color(drawn)
+    val launchInk = Color(LaunchLook.ink(drawn))
+    // The launch screen's time, for its arrow's tremble and its lines, which go on here until the arrow has set off.
+    var moment by remember { mutableDoubleStateOf(LaunchArrow.now()) }
+    LaunchedEffect(logo) { while (logo.arriving && logo.flownAt == null) withFrameNanos { moment = LaunchArrow.now() } }
     val dp = with(androidx.compose.ui.platform.LocalDensity.current) { 1.dp.toPx() }
     logo.rtl = T.rtl
     Box(
@@ -539,7 +546,10 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
                             translate(launch.x - o.x, launch.y + 7 * launch.unit - o.y)
                             scale(launch.unit, launch.unit, Offset.Zero)
                             translate(-54f, -54f)
-                        }) { speedLines.forEach { drawPath(it, launchInk.copy(alpha = 0.85f * a.lines), style = Stroke(2.2f, cap = StrokeCap.Round)) } }
+                        }) {
+                            for (i in 0 until LaunchArrow.LINE_COUNT) drawPath(LaunchArrow.line(i, LaunchArrow.bend(moment)).asComposePath(),
+                                launchInk.copy(alpha = 0.85f * a.lines), style = Stroke(2.2f, cap = StrokeCap.Round))
+                        }
                     }
                     val flown = logo.flownAt
                     a.route?.let { drawLine(it, a.tail, if (flown == null) a.head else min(a.head, flown), 8 * dp, line, o.x, o.y) }
@@ -580,7 +590,10 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
             .drawBehind {
                 if (!logo.moving) return@drawBehind
                 val f = logo.frame() ?: return@drawBehind
-                drawArrow(f, if (logo.arriving && logo.flownAt == null) launchInk else ink, logo.layer.x, logo.layer.y)
+                if (logo.arriving && logo.flownAt == null) {
+                    val left = LaunchArrow.left(logo.arrival)
+                    drawArrow(f, launchInk, logo.layer.x, logo.layer.y, LaunchArrow.shift(moment) * left, LaunchArrow.turn(moment) * left)
+                } else drawArrow(f, ink, logo.layer.x, logo.layer.y)
             },
     )
 }

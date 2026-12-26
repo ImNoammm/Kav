@@ -657,39 +657,6 @@ private fun addWord(a: String): String = when (a) {
     else -> T("Settings", "הגדרות")
 }
 
-// Kav's words for a line: all from the signed manifest, none of them the publisher's.
-internal fun lineWords(l: ExtUses.Line): String {
-    val list = T.comma
-    return when (l.what) {
-        ExtUses.What.KIND -> kindWords(l.detail.first())
-        ExtUses.What.SEES_SEARCHES -> T("Sees your trip searches", "רואה את חיפושי המסלולים שלכם")
-        ExtUses.What.CHANGES_RESULTS -> T("Changes your results: ", "משנה את התוצאות שלכם: ") + l.detail.joinToString(list, transform = ::changeWords)
-        ExtUses.What.KEEPS_DATA -> T("Keeps data on your phone", "שומר מידע בטלפון שלכם")
-        ExtUses.What.NATIVE -> T("Runs Android code: full access", "מריץ קוד Android: גישה מלאה")
-        ExtUses.What.PERMISSIONS -> T("Asks for: ", "מבקש הרשאות: ") + l.detail.joinToString(list) { T.ltr(it) }
-        ExtUses.What.SCREENS -> T("Adds screens", "מוסיף מסכים")
-        ExtUses.What.TAB -> T("Adds a tab you can pin", "מוסיף לשונית שאפשר להצמיד")
-        ExtUses.What.HOME -> T("Can replace your Home screen", "יכול להחליף את מסך הבית שלכם")
-        ExtUses.What.LOOK -> T("Changes how Kav looks", "משנה את המראה של Kav")
-        ExtUses.What.SLOT_HOME -> T("Can add a card to your Home screen", "יכול להוסיף כרטיס למסך הבית שלכם")
-        ExtUses.What.SLOT_RESULTS -> T("Can add a line to your trip results", "יכול להוסיף שורה לתוצאות החיפוש שלכם")
-        ExtUses.What.SLOT_TRIP -> T("Can add a part to a trip's page", "יכול להוסיף חלק לעמוד של נסיעה")
-        ExtUses.What.SLOT_STOP -> T("Can add a row to stop boards", "יכול להוסיף שורה ללוחות תחנה")
-        ExtUses.What.WIDGETS -> T("Adds widgets to your home screen", "מוסיף ווידג׳טים למסך הבית שלכם")
-        ExtUses.What.ADDS -> when (l.detail.first()) {
-            "map" -> T("Draws on Kav's maps", "מצייר על המפות של Kav")
-            "notifications" -> T("Sends notifications", "שולח התראות")
-            "location" -> T("Uses your location", "משתמש במיקום שלכם")
-            else -> T("Has settings", "כולל הגדרות")
-        }
-        ExtUses.What.ACTIONS -> T("Takes over: ", "לוקח על עצמו: ") + l.detail.joinToString(list, transform = ::actionWords)
-        ExtUses.What.PARTS -> T("Changes parts of Kav's screens: ", "משנה חלקים במסכים של Kav: ") + l.detail.joinToString(list, transform = ::partWords)
-        ExtUses.What.HOOKS -> T("Changes how Kav itself works", "משנה את האופן שבו Kav עצמה פועלת")
-        ExtUses.What.LANGUAGE -> T("Puts Kav in another language", "מעביר את Kav לשפה אחרת")
-        ExtUses.What.SEES_SCREEN -> T("Sees a picture of Kav's screen, without what you type", "רואה תמונה של המסך של Kav, בלי מה שאתם מקלידים")
-    }
-}
-
 // The publisher's explanation of a line, in Kav's language, else the other one.
 private fun noteOf(l: ExtUses.Line): String? = l.note?.said?.ifEmpty { null }
 
@@ -747,7 +714,8 @@ internal fun listingWords(capabilities: List<String>, adds: List<String> = empty
     return all.take(shown).joinToString(" · ") { T.iso(it.replace(' ', '\u00A0')) }
 }
 
-// A line's short label, for the list of what an extension can do: Kav's words, a few of them.
+// A line's short label, for the list of what an extension can do: Kav's words, all from the signed manifest, none of them
+// the publisher's.
 internal fun lineLabel(l: ExtUses.Line): String {
     return when (l.what) {
         ExtUses.What.KIND -> when (l.detail.first()) {
@@ -756,9 +724,13 @@ internal fun lineLabel(l: ExtUses.Line): String {
             uk.noammm.kav.ext.TripAccess.FOLLOW -> T("Follows the trips you take, if you allow it", "עוקב אחרי הנסיעות שלכם, אם תאשרו")
             else -> kindWords(l.detail.first())
         }
-        ExtUses.What.KEEPS_DATA -> T("Keeps data on this phone", "שומר מידע בטלפון הזה")
+        ExtUses.What.SEES_SEARCHES -> T("Sees your trip searches", "רואה את חיפושי המסלולים שלכם")
+        ExtUses.What.CHANGES_RESULTS -> T("Changes your results: ", "משנה את התוצאות שלכם: ") + l.detail.joinToString(T.comma, transform = ::changeWords)
+        ExtUses.What.PERMISSIONS -> T("Asks for: ", "מבקש הרשאות: ") + l.detail.joinToString(T.comma) { T.ltr(it) }
         ExtUses.What.SCREENS -> T("Own screens", "מסכים ייעודיים")
         ExtUses.What.TAB -> T("A tab you can pin", "לשונית שאפשר להצמיד")
+        ExtUses.What.HOME -> T("Can replace your Home screen", "יכול להחליף את מסך הבית שלכם")
+        ExtUses.What.LOOK -> T("Changes how Kav looks", "משנה את המראה של Kav")
         ExtUses.What.SLOT_HOME -> T("Home card", "כרטיס במסך הבית")
         ExtUses.What.SLOT_RESULTS -> T("Line on trip results", "שורה בתוצאות החיפוש")
         ExtUses.What.SLOT_TRIP -> T("Part on a trip's page", "חלק בעמוד של נסיעה")
@@ -767,8 +739,11 @@ internal fun lineLabel(l: ExtUses.Line): String {
         ExtUses.What.ADDS -> addWord(l.detail.first())
         ExtUses.What.ACTIONS -> T("Takes over actions", "לוקח על עצמו פעולות")
         ExtUses.What.PARTS -> T("Changes screen parts", "משנה חלקי מסכים")
+        ExtUses.What.HOOKS -> T("Changes how Kav itself works", "משנה את האופן שבו Kav עצמה פועלת")
+        ExtUses.What.LANGUAGE -> T("Puts Kav in another language", "מעביר את Kav לשפה אחרת")
         ExtUses.What.SEES_SCREEN -> T("Sees a picture of the screen", "רואה תמונה של המסך")
-        else -> lineWords(l)
+        // Not in the list (CanDo).
+        ExtUses.What.KEEPS_DATA, ExtUses.What.NATIVE -> ""
     }
 }
 

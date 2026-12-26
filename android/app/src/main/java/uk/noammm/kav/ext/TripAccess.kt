@@ -5,6 +5,7 @@ import org.json.JSONObject
 import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.RecentTrip
 import uk.noammm.kav.data.Transit
+import uk.noammm.kav.followsBus
 import uk.noammm.kav.journeyArrival
 import uk.noammm.kav.ui.Fix
 import uk.noammm.kav.ui.Step
@@ -105,8 +106,9 @@ object TripEvents {
         else -> emptyList()
     }
 
-    // An end at the trip's last step is an arrival; any other, the rider ending it.
-    internal fun reason(was: Seen) = if (was.step >= was.last) "arrived" else "ended"
+    // An end at the trip's last step is an arrival; any other, the rider ending it. A bus followed from its stop takes the
+    // rider nowhere, so it never ends as one.
+    internal fun reason(was: Seen) = if (was.step >= was.last && !was.trip.followsBus) "arrived" else "ended"
 
     // An event as Kav.onTrip tells it: the trip in the shape slots and parts get it (Slots.trip), its places' names, the
     // step the rider is on (with when they get off its ride, alightAt) and the one navigation shows, every step of the

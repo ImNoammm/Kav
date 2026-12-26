@@ -26,16 +26,6 @@ object StopNames {
 // A name as shown, for a name from the timetable, Kav's server or a stop Kav keeps.
 fun shownName(name: String): String = uk.noammm.kav.Loaded.net?.shown(name) ?: name
 
-private class IntVec(cap: Int = 1 shl 16) {
-    var a = IntArray(cap)
-    var n = 0
-    fun push(v: Int) {
-        if (n == a.size) a = a.copyOf(a.size * 2)
-        a[n++] = v
-    }
-    fun trimmed(): IntArray = a.copyOf(n)
-}
-
 class Net private constructor() {
 
     lateinit var name: Array<String>; private set
@@ -45,7 +35,7 @@ class Net private constructor() {
     lateinit var cityOf: IntArray; private set
     lateinit var city: Array<String>; private set
     // A stop's platform (רציף) where the ministry numbers one, else blank: a bus station's platforms are stops of their
-    // own that share its code. Bundles before KAV6 have none.
+    // own that share its code.
     lateinit var platform: Array<String>; private set
     // Each stop's and town's English name, blank where the ministry has none; empty arrays in bundles without an "en" section.
     var nameEn: Array<String> = emptyArray(); private set
@@ -62,7 +52,7 @@ class Net private constructor() {
 
     lateinit var tripRoute: IntArray; private set
     lateinit var tripStart: IntArray; private set
-    // Bit 0 is Sunday. Bundles older than KAV5 hold one day, so their trips run every day.
+    // Bit 0 is Sunday.
     lateinit var tripDays: IntArray; private set
     lateinit var stStop: StopOfTime; private set
     lateinit var stDep: IntArray; private set
@@ -212,6 +202,18 @@ class Net private constructor() {
         byCode.mapValues { it.value.toIntArray() }
     }
 
+    // The stops with that code, in the timetable's order: a station's platforms are stops of their own that share it.
+    fun stopsWith(code: Int): List<Int> {
+        val key = code.toLong() shl 32
+        var i = byCode.binarySearch(key).let { if (it < 0) -it - 1 else it }
+        val out = ArrayList<Int>()
+        while (i < byCode.size && byCode[i] - key < nStops) out += (byCode[i++] - key).toInt()
+        return out
+    }
+
+    // Every stop after its code, in order: the code above, the stop below.
+    private val byCode: LongArray by lazy { LongArray(nStops) { (code[it].toLong() shl 32) + it }.apply { sort() } }
+
     // Where each town or city is, as the average of its stops.
     val cityCentre: Array<Pair<Double, Double>?> by lazy {
         val sumLat = DoubleArray(city.size); val sumLon = DoubleArray(city.size); val count = IntArray(city.size)
@@ -277,14 +279,12 @@ class Net private constructor() {
         unpacking = from; filled = if (from == null) Int.MAX_VALUE else 0
         await(4)
         val magic = String(b, 0, 4, StandardCharsets.US_ASCII)
-        if (magic != "KAV3" && magic != "KAV4" && magic != "KAV5" && magic != "KAV6") throw IllegalArgumentException("bad bundle: $magic")
-        val v4 = magic != "KAV3"
-        val v5 = magic == "KAV5" || magic == "KAV6"
+        if (magic != "KAV6") throw IllegalArgumentException("bad bundle: $magic")
         p = 4
 
         val nS = vi(); val nR = vi(); val nT = vi(); val nC = vi()
-        val nST = if (v5) vi() else -1
-        agency = if (v4) Array(vi()) { vs() } else emptyArray()
+        val nST = vi()
+        agency = Array(vi()) { vs() }
 
         city = Array(nC) { vs() }
 
@@ -299,64 +299,44 @@ class Net private constructor() {
         }
 
         rShort = Array(nR) { "" }; rLong = Array(nR) { "" }; rType = IntArray(nR)
-        rAgency = IntArray(nR) { -1 }
+        rAgency = IntArray(nR)
         for (i in 0 until nR) {
-            rShort[i] = vs(); rLong[i] = vs(); rType[i] = vi()
-            if (v4) rAgency[i] = vi()
+            rShort[i] = vs(); rLong[i] = vs(); rType[i] = vi(); rAgency[i] = vi()
         }
 
         tripRoute = IntArray(nT); tripStart = IntArray(nT + 1)
-        tripDays = IntArray(nT) { 0x7f }
-        if (v5) {
-            val stops = StopOfTime(nST, nS); val deps = IntArray(nST)
-            var k = 0
-            for (t in 0 until nT) {
-                tripRoute[t] = vi(); tripDays[t] = vi()
-                val n = vi()
-                var pt = vi(); var ps = 0
-                tripStart[t] = k
-                for (j in 0 until n) {
-                    val d = pt + vi() + vi(); val s = ps + vi()
-                    deps[k] = d; stops[k] = s; k++
-                    pt = d; ps = s
-                }
+        tripDays = IntArray(nT)
+        val stops = StopOfTime(nST, nS); val deps = IntArray(nST)
+        var k = 0
+        for (t in 0 until nT) {
+            tripRoute[t] = vi(); tripDays[t] = vi()
+            val n = vi()
+            var pt = vi(); var ps = 0
+            tripStart[t] = k
+            for (j in 0 until n) {
+                val d = pt + vi() + vi(); val s = ps + vi()
+                deps[k] = d; stops[k] = s; k++
+                pt = d; ps = s
             }
-            tripStart[nT] = k
-            stStop = stops; stDep = deps
-        } else {
-            val ss = IntVec(1 shl 21); val sd = IntVec(1 shl 21)
-            for (t in 0 until nT) {
-                tripRoute[t] = vi()
-                val n = vi()
-                var pt = vi(); var ps = 0
-                tripStart[t] = ss.n
-                for (k in 0 until n) {
-                    val d = pt + vi() + vi(); val s = ps + vi()
-                    sd.push(d); ss.push(s)
-                    pt = d; ps = s
-                }
-            }
-            tripStart[nT] = ss.n
-            stStop = StopOfTime(ss.n, nS).also { for (i in 0 until ss.n) it[i] = ss.a[i] }; stDep = sd.trimmed()
         }
+        tripStart[nT] = k
+        stStop = stops; stDep = deps
 
         platform = Array(nS) { "" }
-        if (magic == "KAV6") {
-            var s = 0
-            repeat(vi()) { s += vi(); platform[s] = vs() }
-            // Named sections after it, each its name and length, so one this version doesn't know is skipped.
-            while (p < b.size) {
-                val section = vs()
-                val end = vi().let { p + it }
-                if (section == "en") {
-                    cityEn = Array(vi()) { vs() }
-                    nameEn = Array(vi()) { vs() }
-                    moreEn = HashMap<String, String>().apply { repeat(vi()) { put(vs(), vs()) } }
-                    if (nameEn.size != nS || cityEn.size != nC) { nameEn = emptyArray(); cityEn = emptyArray(); moreEn = emptyMap() }
-                }
-                if (section == "only") readOnly(nT)
-                p = end
+        var s = 0
+        repeat(vi()) { s += vi(); platform[s] = vs() }
+        // Named sections after it, each its name and length, so one this version doesn't know is skipped.
+        while (p < b.size) {
+            val section = vs()
+            val end = vi().let { p + it }
+            if (section == "en") {
+                cityEn = Array(vi()) { vs() }
+                nameEn = Array(vi()) { vs() }
+                moreEn = HashMap<String, String>().apply { repeat(vi()) { put(vs(), vs()) } }
+                if (nameEn.size != nS || cityEn.size != nC) { nameEn = emptyArray(); cityEn = emptyArray(); moreEn = emptyMap() }
             }
+            if (section == "only") readOnly(nT)
+            p = end
         }
 
         hay = Array(nS) { (name[it] + " " + cityOf(it)).lowercase() }

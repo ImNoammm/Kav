@@ -112,7 +112,7 @@ internal fun LiveOnRail(
 @Composable
 private fun BusOnRail(rail: LineRail, bus: RailBus, now: Long) {
     val a = bus.arrival
-    val ink = animateColorAsState(if (a.vehicleStatus == 2) K.problem else freshColour(freshnessOf(a.sampleUtc, now)), tween(220), label = "railBus")
+    val ink = animateColorAsState(freshColour(freshnessOf(a.sampleUtc, now)), tween(220), label = "railBus")
     SideEffect { bus.ink = ink }
     LaunchedEffect(bus.to) {
         val to = bus.to

@@ -79,8 +79,7 @@ object LeftToday {
         val froms = lines.mapTo(HashSet()) { it.from }
         val days = listOf(day, next).map { Schedules.base(it) to it.dayOfWeek.value % 7 }
         val times = ArrayList<Long>()
-        for (s in net.code.indices) {
-            if (net.code[s] !in froms) continue
+        for (s in froms.flatMap(net::stopsWith).sorted()) {
             for (i in net.dStart[s] until net.dStart[s + 1]) {
                 val st = net.dConn[i]
                 val trip = net.tripOf(st)

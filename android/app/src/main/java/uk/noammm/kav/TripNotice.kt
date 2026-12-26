@@ -40,6 +40,8 @@ import uk.noammm.kav.ui.earlyLabel
 import uk.noammm.kav.ui.lateLabel
 import uk.noammm.kav.ui.nextTurn
 import uk.noammm.kav.ui.turnText
+import uk.noammm.kav.ui.nextBus
+import uk.noammm.kav.ui.spareText
 import uk.noammm.kav.ui.walkBus
 import uk.noammm.kav.ui.walkTo
 import uk.noammm.kav.ui.busOn
@@ -49,7 +51,6 @@ import uk.noammm.kav.ui.minutesToAlight
 import uk.noammm.kav.ui.leaveTime
 import uk.noammm.kav.ui.liveArrival
 import uk.noammm.kav.ui.leavesNow
-import uk.noammm.kav.ui.leftText
 import uk.noammm.kav.ui.platformChange
 import uk.noammm.kav.ui.rideTimes
 import uk.noammm.kav.ui.riderTrip
@@ -240,25 +241,38 @@ internal fun tripNotice(
             val leave = leaveTime(journey.trip, journey.resolved, journey.chosen, now)
             val at = leave?.at ?: step.time
             val glyph = Glyph(null, car = journey.trip.legs.firstOrNull()?.kind == Transit.LegKind.CAR)
+            // The first bus and when it leaves, as the map shows it from setting out on.
+            val first = nextBus(steps, index, journey.resolved, journey.chosen, fix, now, gone)
+                ?.let { "${lineName(it.ride)} · ${whenLabel(it.dep.timeUtc, now)}" }
+                ?: T("Start from ${placeLabel(step.label)}", "התחלה מ${placeLabel(step.label)}")
             if (leave?.now ?: leavesNow(journey.trip, now)) Say(
                 T("Leave now", "יציאה עכשיו"),
-                T("Start from ${placeLabel(step.label)}", "התחלה מ${placeLabel(step.label)}"),
+                first,
                 T("now", "עכשיו"), glyph, accent,
             ) else Say(
                 T("Leave at ${time(at)}", "יציאה ב-${time(at)}"),
-                T("Start from ${placeLabel(step.label)}", "התחלה מ${placeLabel(step.label)}"),
+                first,
                 time(at), glyph, accent,
             )
         }
         is Step.Walk -> {
-            // The bus walked to and when it leaves, as the walk's card has them.
+            // The bus walked to and when it leaves, first, as at its stop: the walk is on the map, what a rider looks here
+            // for is whether they make it. Then how far the stop is and the time to spare there, as the walk's card has them.
             val next = walkBus(step, r, journey.chosen, fix, now, gone)
-            val leaves = next?.takeIf { it.due(now) }?.let { minsLeft(it.dep.timeUtc - now).let { m -> if (m < 60) leftText(m) else time(it.dep.timeUtc) } }
-            Say(
-                "$togo · ${place(step.toStop)}",
-                next?.let { T("Walk, then ${lineName(it.ride)}", "הליכה, ואז ${lineName(it.ride)}") + leaves?.let { t -> " · $t" }.orEmpty() }
-                    ?: T("Walk to your destination", "הליכה אל היעד"),
-                togo, Glyph(null), accent, place = place(step.toStop),
+            val stop = place(step.toStop)
+            if (next != null && next.due(now)) {
+                val mins = minsLeft(next.dep.timeUtc - now)
+                val leaves = if (mins == 0L) T("now", "עכשיו") else whenLabel(next.dep.timeUtc, now)
+                val far = listOfNotNull(togo, spareText(next)).joinToString(" · ")
+                Say(
+                    "${lineName(next.ride)} · $leaves", "$far · $stop",
+                    if (mins in 1L..59L) T("$mins min", "$mins דק׳") else leaves,
+                    Glyph(null), accent, leaves, next.dep, brief = far, line = next.ride, place = stop,
+                )
+            } else Say(
+                "$togo · $stop",
+                next?.let { T("Walk, then ${lineName(it.ride)}", "הליכה, ואז ${lineName(it.ride)}") } ?: T("Walk to your destination", "הליכה אל היעד"),
+                togo, Glyph(null), accent, place = stop,
             )
         }
         is Step.Wait -> {
@@ -484,9 +498,9 @@ internal fun nextWaited(step: Step.Wait, journey: ActiveJourney, now: Long, gone
 }
 
 // Whether the alert given under this key is still about where the trip is, or its step is over and it leaves the shade:
-// "is arriving" and a wait's traffic while the rider waits for that ride and it hasn't left, "get off" and a ride's
-// traffic while on that ride, a turn while walking, a missed bus until the trip sees the rider on that ride after all. A
-// plan that stopped working otherwise and a transfer running out aren't about one step, and stay.
+// "is arriving" while the rider waits for that ride and it hasn't left, "get off" while on that ride, a turn while
+// walking, a missed bus until the trip sees the rider on that ride after all. A plan that stopped working otherwise and a
+// transfer running out aren't about one step, and stay.
 internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, now: Long, until: Long = 0): Boolean {
     val leg = key.substringAfter('-').substringBefore('-').toIntOrNull()
     val steps = journey.steps()
@@ -504,7 +518,6 @@ internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, no
     fun riding() = step is Step.Ride && step.legIndex == leg
     return when {
         key.startsWith("wait-") -> waiting()
-        key.startsWith("traffic-") -> waiting() || riding()
         key.startsWith("ride-") -> riding() && (!getOffEarly(key) || now < until)
         key.startsWith("car-") -> step is Step.Car && step.legIndex == leg
         key.startsWith(TURN_KEY) -> step is Step.Walk
@@ -526,7 +539,6 @@ private const val LAST_STRETCH_M = 1_000.0
 // A bus's or a tram's: a kilometre of a jammed street is five minutes, and its stops are a few hundred metres apart.
 private const val LAST_STRETCH_BUS_M = 400.0
 private const val LAST_STRETCH_S = 90.0
-private const val TRAFFIC_AHEAD_S = 30 * 60L
 
 // How long before getting out of a car its alert comes, and on a drive shorter than that.
 private const val CAR_OUT_S = 180L
@@ -586,17 +598,10 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
             if (next.tripId != dep.tripId || gone != 0L && next.tripId == gone || r.offBoard(ride, wait, now)) return nextAlert(step, next, r, now, gone)
             val at = dep.timeUtc
             val line = ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }
-            val where = listOfNotNull(r.stopName(ride.fromStop), whenLabel(at, now)).joinToString(" · ")
-            val late = dep.delayed
             when {
                 line.isBlank() || dep.status == 3 -> null
                 // A line picked after the plan's own was told is told too.
                 at - now in 0..90 -> arriving("wait-${step.legIndex}" + if (ride.tripId == step.ride.tripId) "" else "-${dep.tripId}", ride, at, r, now)
-                // Once per ride, while there is still time to change plans.
-                late && at - now in 91..TRAFFIC_AHEAD_S -> TripAlert(
-                    "traffic-${step.legIndex}", T("$line is delayed by traffic", "$line מתעכב בגלל עומסי תנועה"), where,
-                    T("Line $line is delayed by traffic", "קו $line מתעכב בגלל עומסי תנועה"),
-                )
                 else -> null
             }
         }
@@ -624,7 +629,6 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
                 else -> left <= min(stretch, pathLength(ride.shape) / (total - 1))
             }
             val stop = r.stopName(ride.toStop) ?: journey.endLabel()
-            val jammed = (r.live[Transit.ArrivalKey(ride.toStop, ride.tripId)]?.traffic ?: 0) >= 2
             // "The next stop" only when Kav counted every stop to the rider's. Without their positions it goes by
             // distance or time, and a city's last kilometre can hold two or three stops.
             val counted = located && progress >= total - 1f
@@ -638,14 +642,6 @@ internal fun tripAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Lon
                     "ride-${step.legIndex}", title, listOfNotNull(stop, change ?: afterRide(journey, step, ride, fix, now)).joinToString(" · "),
                     (if (T.voiceReadsHebrew || stop.none { it in '\u0590'..'\u05FF' }) "$title${T.comma}$stop" else title) + (change?.let { ". $it" } ?: ""),
                 )
-                jammed -> {
-                    val at = clockFormat().format(Date(r.alightAt(ride) * 1000))
-                    TripAlert(
-                        "traffic-${step.legIndex}", T("Traffic on your ride", "עומסי תנועה בדרך"),
-                        T("Getting off around $at · $stop", "ירידה בסביבות $at · $stop"),
-                        T("Traffic on your ride. You'll get off around $at", "עומסי תנועה בדרך. תרדו בסביבות $at"),
-                    )
-                }
                 else -> null
             }
         }

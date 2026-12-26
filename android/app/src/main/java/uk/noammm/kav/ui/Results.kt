@@ -46,9 +46,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.Placeholder
@@ -123,20 +121,6 @@ internal fun ClockGlyph(tint: Color = K.muted, size: androidx.compose.ui.unit.Dp
 @Composable
 fun LiveGlyph(tint: Color = K.realtime, size: androidx.compose.ui.unit.Dp = 11.dp) {
     Canvas(Modifier.size(size)) { drawSignal(1f, tint, tint) }
-}
-
-@Composable
-fun WarnGlyph(tint: Color = K.critical, size: androidx.compose.ui.unit.Dp = 11.dp) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width; val h = this.size.height; val sw = w * .11f
-        val p = Path().apply {
-            moveTo(w * .5f, h * .10f); lineTo(w * .94f, h * .86f)
-            lineTo(w * .06f, h * .86f); close()
-        }
-        drawPath(p, tint, style = Stroke(sw, join = StrokeJoin.Round))
-        drawLine(tint, Offset(w * .5f, h * .38f), Offset(w * .5f, h * .61f), sw, StrokeCap.Round)
-        drawCircle(tint, sw * .60f, Offset(w * .5f, h * .74f))
-    }
 }
 
 @Composable
@@ -511,7 +495,7 @@ internal fun departLabels(deps: List<Transit.Departure>, now: Long, own: Long = 
     val coming = deps.sortedBy { it.timeUtc }.filter { it.timeUtc >= now - 60 || waited != 0L && it.tripId == waited }
     val mine = if (own == 0L) null else coming.firstOrNull { it.tripId == own }
     val next = coming.take(3).let { first -> if (mine == null || mine in first) first else first.take(2) + mine }
-    val mins = next.map { d -> ((d.timeUtc - now) / 60).toInt().takeIf { it in 0..60 && !d.rtDropped } }
+    val mins = next.map { d -> ((d.timeUtc - now) / 60).toInt().takeIf { it in 0..60 } }
     val allMinutes = mins.all { it != null } && mins.any { it != null && it > 0 }
     var dayShown = 0L
     val out = next.mapIndexed { i, d ->
@@ -540,11 +524,14 @@ internal fun ownSaid(l: DepLabel): String = when {
 }
 
 // How many days on a time is, for saying "tomorrow": by the day that runs to the night's break at 01:00, so a train at
-// 00:12 an hour from now is tonight's, and from 01:00 the morning's first bus is today's.
+// 00:12 an hour from now is tonight's, and from 01:00 the morning's first bus is today's. Never by more days than the
+// calendar's: just after midnight, a bus at 01:12 isn't tomorrow's.
 internal fun daysAhead(t: Long, now: Long): Long {
-    val zone = ISRAEL.toZoneId()
-    fun day(s: Long) = java.time.Instant.ofEpochSecond(s).atZone(zone).minusHours(NIGHT_BREAK_HOUR).toLocalDate()
-    return java.time.temporal.ChronoUnit.DAYS.between(day(now), day(t))
+    fun days(from: Long): Long {
+        fun day(s: Long) = java.time.Instant.ofEpochSecond(s).atZone(ISRAEL.toZoneId()).minusHours(from).toLocalDate()
+        return java.time.temporal.ChronoUnit.DAYS.between(day(now), day(t))
+    }
+    return minOf(days(NIGHT_BREAK_HOUR), days(0))
 }
 
 private const val NIGHT_BREAK_HOUR = 1L
@@ -558,68 +545,26 @@ internal fun clockLabel(t: Long, days: Long): String {
     }
 }
 
-// Each departure's words in the row and what follows them: a comma after all but the last, and the minutes' unit after
-// the last when all are in minutes. The unit is part of that label's own text, so it comes and goes in the same roll as
-// the numbers change (to "N min" or a clock time) instead of at once while they still show the old ones.
-internal fun departRowTexts(labels: List<DepLabel>, allMinutes: Boolean): List<Pair<String, String>> =
-    labels.mapIndexed { i, l ->
-        if (i < labels.lastIndex) (l.text + T.comma.trim()) to "" else l.text to (if (allMinutes) " " + T("min", "דק׳") else "")
-    }
-
 // waited: a trip's own train, listed past its time while it may still stand at the station (Resolved.stillDue).
-// seconds: how many are left to the first one, said in place of its "now" (LastMinute). lead: the first one large, with a
-// unit of its own (withFigures), on the card that waits for it.
+// seconds: how many are left to the first one, said in place of its "now" (LastMinute). All in one size,
+// each after its own mark, as on a stop's card.
 @Composable
-internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Long = 0L, seconds: Long? = null, lead: Boolean = false) {
+internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Long = 0L, seconds: Long? = null) {
     val (labels, allMinutes) = departLabels(deps, now, waited = waited).let { (all, minutes) ->
         val first = all.firstOrNull()
         if (seconds == null || first == null || !first.isNow) all to minutes
         else listOf(DepLabel(T("${seconds}s", "$seconds שנ׳"), first.dep, isNow = true)) + all.drop(1) to minutes
     }
-    val texts = if (!lead) departRowTexts(labels, allMinutes)
-        else departRowTexts(labels.take(1), allMinutes && labels.firstOrNull()?.isNow == false) + departRowTexts(labels.drop(1), allMinutes)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(if (lead) K.gap2 else K.gap1), verticalArrangement = Arrangement.spacedBy(K.gap1),
-        itemVerticalAlignment = if (lead) Alignment.CenterVertically else Alignment.Top) {
-        labels.forEachIndexed { index, label ->
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap1)) {
+        labels.forEach { l ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (index == 0 && depMark(label.dep) != DepMark.NONE) {
-                    DepMarkGlyph(label.dep, 12.dp); Spacer(Modifier.width(4.dp))
-                }
-                val (words, unit) = texts[index]
-                val dim = K.dim
-                if (lead && index == 0) LiveText(withFigures(words + unit, depColour(label.dep), K.textSecondary), style = figureLine)
-                else LiveText(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = depColour(label.dep), fontWeight = FontWeight.Medium)) { append(words) }
-                        if (unit.isNotEmpty()) withStyle(SpanStyle(color = dim)) { append(unit) }
-                    },
-                    style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 14.sp),
-                )
+                if (depMark(l.dep) != DepMark.NONE) { DepMarkGlyph(l.dep, 12.dp); Spacer(Modifier.width(4.dp)) }
+                LiveText(if (allMinutes && l.minutes > 0) T("${l.text} min", "${l.text} דק׳") else l.text,
+                    style = K.type.subhead.tabular, color = depColour(l.dep), fontWeight = FontWeight.Medium)
             }
         }
     }
-    // The words for a vehicle held up in traffic, so the ride can take longer than planned too. They open and
-    // close under the times instead of pushing what's below in one jump.
-    val delayed = labels.firstOrNull()?.dep?.takeIf { it.delayed }
-    var heavy by remember { mutableStateOf(false) }
-    if (delayed != null) heavy = delayed.traffic == HEAVY_TRAFFIC
-    androidx.compose.animation.AnimatedVisibility(
-        delayed != null,
-        enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) +
-            androidx.compose.animation.fadeIn(tween(200, delayMillis = 60)),
-        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) +
-            androidx.compose.animation.fadeOut(tween(120)),
-    ) {
-        Text(
-            T("Delay due to traffic", "עיכוב בגלל עומסי תנועה"),
-            fontSize = 12.sp, color = if (heavy) K.critical else K.problem,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-    }
 }
-
-// Traffic status: 1 none, 2 medium, 3 heavy.
-internal const val HEAVY_TRAFFIC = 3
 
 @Composable
 internal fun PlatformTag(platform: String) {
@@ -676,30 +621,26 @@ private fun RouteChoices(ride: Transit.Leg, r: Transit.Resolved) {
     // numbers after it to its side ("33501 / 29 / א"). A long list wraps after a slash, never between a number and
     // its slash.
     val isolate = if (T.rtl) '\u2067' else '\u2066'
-    LineBadgeOnline(ride.lineId, labels.joinToString("\u00A0/ ") { "$isolate${it.replace(' ', '\u00A0')}\u2069" }, r)
+    LineBadgeOnline(ride.lineId, labels.joinToString("\u00A0/ ") { "$isolate${(sababusLabel(it) ?: it).replace(' ', '\u00A0')}\u2069" }, r,
+        sababusColor(labels.singleOrNull()))
 }
 
 fun depColour(d: Transit.Departure): Color = when (d.state) {
     Transit.TimeState.REAL_TIME, Transit.TimeState.REAL_TIME_HIGH -> K.realtime
     Transit.TimeState.REAL_TIME_MEDIUM -> K.problem
-    Transit.TimeState.REAL_TIME_LOW, Transit.TimeState.OUT_OF_SHAPE -> K.critical
-    Transit.TimeState.REAL_TIME_DROPPED, Transit.TimeState.CANCELED -> K.dim
-    Transit.TimeState.STATIC, Transit.TimeState.STATISTICAL, Transit.TimeState.FREQUENCY -> K.scheduled
+    Transit.TimeState.REAL_TIME_LOW -> K.critical
+    Transit.TimeState.CANCELED -> K.dim
+    Transit.TimeState.STATIC, Transit.TimeState.STATISTICAL -> K.scheduled
 }
 
-enum class DepMark { LIVE, LIVE_STILL, LIVE_OFF, WARNING, CLOCK, DELAY, NONE }
+enum class DepMark { LIVE, LIVE_STILL, LIVE_OFF, CLOCK, NONE }
 
-fun depMark(d: Transit.Departure): DepMark = when {
-    d.state == Transit.TimeState.CANCELED || d.state == Transit.TimeState.FREQUENCY -> DepMark.NONE
-    d.delayed -> DepMark.DELAY
-    else -> when (d.state) {
-        Transit.TimeState.REAL_TIME, Transit.TimeState.REAL_TIME_HIGH,
-        Transit.TimeState.REAL_TIME_MEDIUM -> DepMark.LIVE
-        Transit.TimeState.REAL_TIME_LOW -> DepMark.LIVE_STILL
-        Transit.TimeState.REAL_TIME_DROPPED -> DepMark.LIVE_OFF
-        Transit.TimeState.OUT_OF_SHAPE -> DepMark.WARNING
-        else -> DepMark.CLOCK
-    }
+fun depMark(d: Transit.Departure): DepMark = when (d.state) {
+    Transit.TimeState.CANCELED -> DepMark.NONE
+    Transit.TimeState.REAL_TIME, Transit.TimeState.REAL_TIME_HIGH,
+    Transit.TimeState.REAL_TIME_MEDIUM -> DepMark.LIVE
+    Transit.TimeState.REAL_TIME_LOW -> DepMark.LIVE_STILL
+    Transit.TimeState.STATIC, Transit.TimeState.STATISTICAL -> DepMark.CLOCK
 }
 
 // footer: something of the card's own under it, as the taxi card's Gett button. asked: the time a search leaving at a time
@@ -970,12 +911,12 @@ internal fun fewLeftTags(trip: Transit.Itinerary, r: Transit.Resolved): List<Str
 }
 
 @Composable
-private fun LineBadgeOnline(lineId: Int, shortName: String, r: Transit.Resolved) {
+private fun LineBadgeOnline(lineId: Int, shortName: String, r: Transit.Resolved, own: Color?) {
     val info = r.line(lineId)
     val agency = info?.agencyId ?: -1
     val rt = if (info != null) r.routeType(agency) else 3
     val label = shortName.ifBlank { null } ?: info?.number?.ifBlank { null }
-    val plate = linePlate(rt, agency) { Operators.of(r, agency) }
+    val plate = linePlate(rt, agency) { own ?: Operators.of(r, agency) }
     val said = lineDescription(rt, label)
     // The strip look for buses, when chosen in Settings.
     BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && modeOf(rt) == Mode.BUS) { strip ->

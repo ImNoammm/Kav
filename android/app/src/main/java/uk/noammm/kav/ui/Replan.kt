@@ -343,6 +343,18 @@ internal class WalkBus(val ride: Transit.Leg, val dep: Transit.Departure, val sp
     fun due(now: Long) = dep.status != 3 && dep.timeUtc >= now - 60
 }
 
+// The bus the rider is on the way to at a step: the walk's own, and before setting out the one the time to leave is for.
+internal fun nextBus(steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix?, now: Long, gone: Long): WalkBus? =
+    when (val step = steps.getOrNull(current)) {
+        is Step.Walk -> walkBus(step, r, chosen, fix, now, gone)
+        is Step.Start -> step.leave?.let { p ->
+            val (ride, at) = boarding(p, r, chosen, now)
+            val wait = Transit.boardingOptions(p.ride, p.wait).firstOrNull { it.first == ride }?.second
+            WalkBus(ride, r.departures(ride, wait, now).firstOrNull { it.timeUtc == at } ?: Transit.Departure(ride.tripId, at), null)
+        }
+        else -> null
+    }?.takeIf { it.due(now) }
+
 private const val WALK_FIX_S = 30L
 
 internal fun walkBus(step: Step.Walk, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix?, now: Long, gone: Long): WalkBus? {
@@ -740,7 +752,7 @@ internal fun switched(
     return journey.copy(
         trip = joined,
         resolved = Transit.Resolved(a.lines + b.lines, a.stops + b.stops, a.routeTypes + b.routeTypes, a.live + b.live,
-            a.shapes + b.shapes, a.pollSecs, a.patterns + b.patterns, a.delays + b.delays),
+            a.pollSecs, a.patterns + b.patterns, a.delays + b.delays),
         chosen = journey.chosen.filterKeys { it < from.keep },
         stopovers = stopovers,
         // The route goes where the trip ends now: a destination changed on the way names it.
@@ -770,5 +782,5 @@ internal fun firedAfterSwitch(fired: Set<String>, was: List<Transit.Leg>, now: L
         k.startsWith("replan-") || LEG_ALERT.matchEntire(k)?.groupValues?.get(1)?.toIntOrNull()?.let { was.getOrNull(it) != now.getOrNull(it) } == true
     }.toSet()
 
-// A ride's alerts by its leg (tripAlert): arriving (the next bus's with that bus after the leg), delayed, get off.
-private val LEG_ALERT = Regex("(?:wait|traffic|ride|car)-(\\d+)(?:-.+)?")
+// A ride's alerts by its leg (tripAlert): arriving (the next bus's with that bus after the leg), get off.
+private val LEG_ALERT = Regex("(?:wait|ride|car)-(\\d+)(?:-.+)?")

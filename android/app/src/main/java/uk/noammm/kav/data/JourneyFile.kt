@@ -18,7 +18,7 @@ object JourneyFile {
         System.identityHashCode(journey.trip), journey.chosen, step,
         journey.fromLabel, journey.toLabel, journey.cut, journey.setOut, journey.arrived,
         journey.resolved.lines.size, journey.resolved.stops.size,
-        journey.resolved.routeTypes.size, journey.resolved.shapes.size,
+        journey.resolved.routeTypes.size,
     ).hashCode()
 
     private fun file(ctx: Context) = File(ctx.filesDir, NAME)
@@ -73,15 +73,14 @@ object JourneyFile {
         .put("lines", JSONObject().apply { journey.resolved.lines.forEach { (id, l) -> put(id.toString(), json(l)) } })
         .put("stops", JSONObject().apply { journey.resolved.stops.forEach { (id, s) -> put(id.toString(), json(s)) } })
         .put("types", JSONObject().apply { journey.resolved.routeTypes.forEach { (a, t) -> put(a.toString(), t) } })
-        .put("shapes", JSONObject().apply { journey.resolved.shapes.forEach { (id, s) -> put(id.toString(), coords(s)) } })
-        .withRefs(listOf(journey.trip), journey.resolved, journey.resolved.shapes.keys)
+        .withRefs(listOf(journey.trip), journey.resolved)
 
     // An extension's handles are only this run's: the references behind them go beside them, and are read back as this
     // run's handles (RefTable.Remap). A file with only Kav's own ids is as it always was.
-    private fun JSONObject.withRefs(trips: List<Transit.Itinerary>, r: Transit.Resolved, more: Collection<Int> = emptyList()): JSONObject {
+    private fun JSONObject.withRefs(trips: List<Transit.Itinerary>, r: Transit.Resolved): JSONObject {
         val legs = trips.flatMap { it.legs }.flatMap { listOf(it) + it.alternatives }
         val ints = legs.flatMap { listOf(it.lineId, it.fromStop, it.toStop) + it.stops + it.alternativeLineIds } +
-            r.lines.keys + r.lines.values.map { it.agencyId } + r.stops.keys + r.routeTypes.keys + more
+            r.lines.keys + r.lines.values.map { it.agencyId } + r.stops.keys + r.routeTypes.keys
         val trips2 = legs.flatMap { listOf(it.tripId) + it.nextDeps.map { d -> d.tripId } }
         val refs = RefTable.refs(ints, trips2)
         return if (refs.length() == 0) this else put("refs", refs)
@@ -95,7 +94,6 @@ object JourneyFile {
                 lines = keyed(o.optJSONObject("lines"), m) { line(it, m) },
                 stops = keyed(o.optJSONObject("stops"), m) { stop(it, m) },
                 routeTypes = counts(o.optJSONObject("types"), m),
-                shapes = paths(o.optJSONObject("shapes"), m),
             ),
             fromLabel = o.optString("from"),
             toLabel = o.optString("to"),
@@ -242,8 +240,7 @@ object JourneyFile {
     private fun json(d: Transit.Departure): JSONObject = JSONObject()
         .put("trip", d.tripId).put("static", d.staticUtc)
         .put("rt", d.rtUtc).put("stat", d.statisticalUtc).put("given", d.givenUtc)
-        .put("status", d.status).put("cert", d.certainty).put("traffic", d.traffic)
-        .put("freq", d.frequency).put("dropped", d.rtDropped)
+        .put("status", d.status).put("cert", d.certainty)
         .put("veh", d.vehicleStatus).put("alert", d.alert)
         .put("platform", d.platform)
 
@@ -256,8 +253,7 @@ object JourneyFile {
             tripId = m.trip(o.optLong("trip")), staticUtc = o.optLong("static"),
             rtUtc = if (dated) rt else 0L, statisticalUtc = if (!dated && rt > 0) rt else o.optLong("stat"),
             status = o.optInt("status"), certainty = o.optInt("cert"),
-            traffic = o.optInt("traffic"), frequency = o.optBoolean("freq"),
-            rtDropped = o.optBoolean("dropped"), vehicleStatus = o.optInt("veh"),
+            vehicleStatus = o.optInt("veh"),
             alert = o.optInt("alert"), platform = o.optString("platform"), givenUtc = o.optLong("given"),
         )
     }
@@ -304,13 +300,6 @@ object JourneyFile {
         if (o == null) return emptyMap()
         val out = HashMap<Int, Int>()
         for (k in o.keys()) out[m.id(k.toIntOrNull() ?: continue)] = o.optInt(k)
-        return out
-    }
-
-    private fun paths(o: JSONObject?, m: RefTable.Remap): Map<Int, List<Pair<Double, Double>>> {
-        if (o == null) return emptyMap()
-        val out = HashMap<Int, List<Pair<Double, Double>>>()
-        for (k in o.keys()) out[m.id(k.toIntOrNull() ?: continue)] = points(o.optJSONArray(k))
         return out
     }
 

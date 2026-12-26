@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -56,6 +57,7 @@ import kotlinx.coroutines.withContext
 import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.Loaded
+import uk.noammm.kav.RecentTrip
 import uk.noammm.kav.Tab
 import uk.noammm.kav.hasLocationPermission
 import uk.noammm.kav.requestLocationOnce
@@ -64,6 +66,7 @@ import uk.noammm.kav.data.MOVED_S
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.RecentRoutes
+import uk.noammm.kav.data.RoutePredictor
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.departuresAt
 import uk.noammm.kav.data.nearestStops
@@ -92,7 +95,7 @@ internal object LatestRoute {
 private val ease = spring<Dp>(dampingRatio = 1f, stiffness = 500f)
 
 @Composable
-internal fun HomeSuggestions(model: KavModel, onLatest: (ActiveJourney) -> Unit, modifier: Modifier = Modifier) {
+internal fun HomeSuggestions(model: KavModel, onLatest: (ActiveJourney) -> Unit, onTrip: (RecentTrip) -> Unit, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     // The card waits for the latest route, so it opens on its first page instead of switching to it a moment later.
     var read by remember { mutableStateOf(LatestRoute.read) }
@@ -110,7 +113,7 @@ internal fun HomeSuggestions(model: KavModel, onLatest: (ActiveJourney) -> Unit,
         enter = fadeIn(tween(220)),
         exit = ExitTransition.None,
     ) {
-        SuggestionsCard(model, latest, onLatest, modifier)
+        SuggestionsCard(model, latest, onLatest, onTrip, modifier)
     }
 }
 
@@ -141,10 +144,11 @@ private object NearLines {
 
 @Composable
 @android.annotation.SuppressLint("ProduceStateDoesNotAssignValue")
-private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (ActiveJourney) -> Unit, modifier: Modifier) {
+private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (ActiveJourney) -> Unit, onTrip: (RecentTrip) -> Unit, modifier: Modifier) {
     val ctx = LocalContext.current
     val net = model.net ?: Loaded.net
     val here = model.here
+    val back = remember(latest, here, model.favourites) { if (latest == null || here == null) null else wayBack(latest, here, model.favourites) }
     // Null until worked out, so "No stops" never shows for the moment it takes.
     val found by produceState<Found?>(null, net, here) {
         if (net != null && here != null) value = withContext(Dispatchers.Default) {
@@ -213,7 +217,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                 .then(if (waiting) Modifier.heightIn(min = with(LocalDensity.current) { kept.toDp() }) else Modifier)) {
                 if (page < routePages && route != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Caption(T("My latest route", "המסלול האחרון שלי"), Modifier.weight(1f))
+                        Box(Modifier.weight(1f)) { Caption(if (back != null) T("Way back", "הדרך חזרה") else T("My latest route", "המסלול האחרון שלי")) }
                         // When to leave for it, whole however long the caption is, while it is where the rider is likely going
                         // now (PredictedTrip).
                         AnimatedContent(LeaveSoon.latest?.takeIf { sameTrip(it.journey, route) }, contentKey = { it != null },
@@ -225,9 +229,12 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                     }
                     // A newer route eases in over the one before.
                     AnimatedContent(
-                        route, contentKey = { "${it.trip.guid}|${it.trip.dep}|${it.fromLabel}|${it.toLabel}" },
+                        route to back, contentKey = { (it, home) -> "${it.trip.guid}|${it.trip.dep}|${it.fromLabel}|${it.toLabel}|${home?.place}" },
                         transitionSpec = { swap() }, label = "latestRoute",
-                    ) { KavPart("home.latest", it, { org.json.JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(it.trip, it.resolved)) }) { LatestRouteRow(it, onLatest) } }
+                    ) { (it, home) ->
+                        if (home != null) WayBackRow(home) { onTrip(RecentTrip(null, home.place, System.currentTimeMillis())) }
+                        else KavPart("home.latest", it, { org.json.JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(it.trip, it.resolved)) }) { LatestRouteRow(it, onLatest) }
+                    }
                 } else {
                     Caption(T("Nearest station", "התחנה הקרובה"))
                     if (shown != null) AnimatedContent(shown, contentKey = { it.near to it.heldUp }, transitionSpec = { swap() }, label = "nearest") { now ->
@@ -268,7 +275,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
             count > 1,
             enter = fadeIn(tween(220, delayMillis = 60)) + androidx.compose.animation.expandVertically(spring(dampingRatio = 1f, stiffness = 500f), expandFrom = Alignment.Top),
             exit = fadeOut(tween(150)) + androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.Top),
-        ) { PageDots(maxOf(count, 2), pager, routePages) { page -> scope.launch { pager.animateScrollToPage(page) } } }
+        ) { PageDots(maxOf(count, 2), pager, routePages, back != null) { page -> scope.launch { pager.animateScrollToPage(page) } } }
     }
     }
 }
@@ -288,10 +295,10 @@ internal fun Caption(text: String, modifier: Modifier = Modifier) {
 // The page dots, one tap target each (28 dp square). Each grows and takes the accent as its page slides in, with the
 // finger, and sits midway between the last row and the card's edge.
 @Composable
-private fun PageDots(count: Int, pager: androidx.compose.foundation.pager.PagerState, routePages: Int, onPick: (Int) -> Unit) {
+private fun PageDots(count: Int, pager: androidx.compose.foundation.pager.PagerState, routePages: Int, back: Boolean, onPick: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         repeat(count) { page ->
-            val label = if (page < routePages) T("My latest route", "המסלול האחרון שלי") else T("Nearest station", "התחנה הקרובה")
+            val label = if (page < routePages && back) T("Way back", "הדרך חזרה") else if (page < routePages) T("My latest route", "המסלול האחרון שלי") else T("Nearest station", "התחנה הקרובה")
             Box(Modifier.size(28.dp).semantics { contentDescription = label }
                 .selectable(page == pager.currentPage, role = Role.Tab) { onPick(page) }) {
                 val accent = K.accent
@@ -314,6 +321,7 @@ internal fun SuggestionRow(
     clickLabel: String,
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
+    bell: ActiveJourney? = null,
     line: @Composable () -> Unit,
 ) {
     Row(
@@ -328,7 +336,11 @@ internal fun SuggestionRow(
             Text(title, style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Box(Modifier.padding(top = 2.dp).fillMaxWidth().heightIn(min = plateHeight()), contentAlignment = Alignment.CenterStart) { line() }
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(20.dp))
+        // The bell of a ride Kav can watch, as a saved trip's row has its own, in the chevron's place.
+        AnimatedContent(bell, contentKey = { it != null }, transitionSpec = { swap() }, contentAlignment = Alignment.CenterEnd, label = "bell") {
+            if (it != null) UsualRideBell(it)
+            else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
@@ -347,8 +359,36 @@ private fun LatestRouteRow(route: ActiveJourney, onLatest: (ActiveJourney) -> Un
             if (end != null) TripEndTile(end, open = false, glyph = glyph)
             else Box(Modifier.size(40.dp).clip(RoundedCornerShape(K.rTile)).background(K.fill), contentAlignment = Alignment.Center) { glyph() }
         },
+        bell = LeaveSoon.latest?.journey?.takeIf { sameTrip(it, route) && uk.noammm.kav.UsualRides.canWatch(it) },
     ) { RouteLine(route) }
 }
+
+// Where the latest route began, once the rider is where it ends: Home then offers the way back in place of the way they
+// have just come. icon: the favorite there. Null when they're elsewhere, for a route that ends about where it began, and
+// for one from "Current location" with no favorite there to name it by.
+internal class WayBack(val place: Transit.Place, val icon: String?)
+
+internal fun wayBack(latest: ActiveJourney, here: Pair<Double, Double>, favourites: List<Favourite>): WayBack? {
+    val (from, to) = RecentRoutes.ends(latest) ?: return null
+    if (metres(here.first, here.second, to.lat, to.lon) > THERE_M || metres(from.lat, from.lon, to.lat, to.lon) < 3 * THERE_M) return null
+    val favourite = favourites.filter { f -> f.place?.let { RoutePredictor.samePlace(it, from) } == true }
+        .minByOrNull { f -> f.place!!.let { metres(it.lat, it.lon, from.lat, from.lon) } }
+    if (favourite != null) return WayBack(favourite.named(favourite.place!!), favourite.icon)
+    return latest.fromLabel.takeIf { it.isNotBlank() && it !in HERE && it !in SAVED_STARTS }?.let { WayBack(Transit.Place(it, "", from.lat, from.lon), null) }
+}
+
+private const val THERE_M = 300.0
+
+@Composable
+private fun WayBackRow(back: WayBack, onClick: () -> Unit) = SuggestionRow(
+    back.place.name, T("Plan the trip", "תכנון הנסיעה"), onClick,
+    // No photo, which would ask Google about a place nobody searched now.
+    leading = {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(K.rTile)).background(K.fill), contentAlignment = Alignment.Center) {
+            Icon(back.icon?.let(::favouriteIcon) ?: Icons.Rounded.Place, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(20.dp))
+        }
+    },
+) { Text(T("From where you are now", "מהמקום שבו אתם נמצאים"), style = K.type.subhead, color = K.textSecondary) }
 
 private class RouteStep(val kind: Transit.LegKind, val minutes: Int, val ride: Transit.Leg? = null)
 
@@ -523,7 +563,10 @@ private fun stationLines(net: Net, stops: List<Int>, live: Boolean = true): List
     // With the stop of the trip Home suggests, in the same request.
     val asked = (codes + LeaveSoon.stop).filter { it > 0 }.distinct()
     val board = if (!live || codes.isEmpty()) null
-        else NearLines.board(codes, runCatching { KavLive.stops(asked) }.getOrNull()?.also { LeaveSoon.hear(asked, it) })
+        else NearLines.board(codes, runCatching { KavLive.stops(asked) }.getOrNull()?.also { heard ->
+            LeaveSoon.hear(asked, heard)
+            stops.forEach { runCatching { StopsSaid.heard(net, it, heard, now) } }
+        })
     val all = stops.flatMap { stop ->
         val live = board?.let { b -> runCatching { KavLive.boardTimes(net, stop, b, now) }.getOrNull() }.orEmpty()
         val used = HashSet<KavLive.BoardTime>()

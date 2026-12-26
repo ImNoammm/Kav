@@ -8,6 +8,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.draw
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -25,10 +26,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -42,8 +45,12 @@ import androidx.compose.ui.unit.dp
 // The AGSL shaders below are from Kyant0's AndroidLiquidGlass (Apache License 2.0, Copyright 2025 Kyant).
 
 // Over the bare page a pane comes out the cards' own shade, with what passes under it showing through.
-internal val liquidTint: Color get() {
-    val a = .72f
+internal val liquidTint: Color get() = glassTint(.72f)
+
+// A round button's: small and with no words on it, it's clearer, or over a dark map nothing would show through it.
+internal val clearTint: Color get() = glassTint(.45f)
+
+private fun glassTint(a: Float): Color {
     fun over(card: Float, page: Float) = ((card - (1 - a) * page) / a).coerceIn(0f, 1f)
     return Color(over(K.surface.red, K.bg.red), over(K.surface.green, K.bg.green), over(K.surface.blue, K.bg.blue), a)
 }
@@ -51,17 +58,60 @@ internal val liquidTint: Color get() {
 // How much of the cards' shade covers a live map under a pane: text on it stays easy to read.
 internal const val LIVE_SHADE = .84f
 
-class LiquidBackdrop internal constructor(internal val layer: GraphicsLayer) {
+// blurred: only over a page that is nothing but its map, the copy of it that the panes moving over it share.
+class LiquidBackdrop internal constructor(internal val layer: GraphicsLayer, internal val blurred: MapBlur?) {
     internal var origin by mutableStateOf(Offset.Zero)
 }
 
-@Composable
-internal fun rememberLiquidLayer(): LiquidBackdrop {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { LiquidBackdrop(layer) }
+// A map's copy at half size, blurred once for all the panes over it and kept so: a pane that moves only bends its own
+// piece of it. Blurred for each pane by itself, navigation's step cards had nine of them blurred at every frame of a swipe.
+// It's made again when the map draws, and not at all while no pane asks for it.
+internal class MapBlur(private val blur: GraphicsLayer, private val kept: GraphicsLayer) {
+    private var made: Any? = null
+
+    @RequiresApi(33)
+    fun DrawScope.of(backdrop: LiquidBackdrop): GraphicsLayer {
+        val page = backdrop.layer.size
+        val now = listOf(page, backdrop.origin, K.bg, K.light, density, MapStills.shown.map { Triple(it.image, it.at, it.size) })
+        if (now == made) return kept
+        made = now
+        val half = IntSize((page.width * SCALE).roundToInt().coerceAtLeast(1), (page.height * SCALE).roundToInt().coerceAtLeast(1))
+        blur.renderEffect = glassBlur(GLASS_BLUR.toPx() * SCALE).asComposeRenderEffect()
+        blur.record(size = half) {
+            scale(SCALE, SCALE, pivot = Offset.Zero) {
+                drawLayer(backdrop.layer)
+                with(MapStills) { drawUnder(backdrop.origin) }
+            }
+            drawRect(K.bg, blendMode = BlendMode.DstOver)
+        }
+        // In a layer of its own, so what's blurred is kept as a picture.
+        kept.compositingStrategy = CompositingStrategy.Offscreen
+        kept.record(size = half) { drawLayer(blur) }
+        return kept
+    }
+
+    companion object { const val SCALE = .5f }
 }
 
+private val GLASS_BLUR = 4.dp
+
+@RequiresApi(33)
+private fun glassBlur(radius: Float) = RenderEffect.createChainEffect(
+    RenderEffect.createBlurEffect(radius, radius, android.graphics.Shader.TileMode.CLAMP),
+    RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(if (K.light) 1.3f else 1.1f) })),
+)
+
+@Composable
+internal fun rememberLiquidLayer(mapOnly: Boolean = false): LiquidBackdrop {
+    val layer = rememberGraphicsLayer()
+    val blur = if (mapOnly) rememberGraphicsLayer() else null
+    val kept = if (mapOnly) rememberGraphicsLayer() else null
+    return remember(layer) { LiquidBackdrop(layer, if (blur != null && kept != null) MapBlur(blur, kept) else null) }
+}
+
+// In a layer of its own, or what moves over it (a card swiped, a sheet pulled) has it all recorded again at every frame.
 internal fun Modifier.liquidSource(backdrop: LiquidBackdrop): Modifier = this
+    .graphicsLayer()
     .onPlaced { backdrop.origin = it.positionInRoot() }
     .drawWithContent {
         backdrop.layer.record { this@drawWithContent.drawContent() }
@@ -117,19 +167,23 @@ private class OwnDamageNode : Modifier.Node(), DrawModifierNode {
 // over the bare page. At none the glass isn't drawn at all, which spares the GPU while a pane moves over a moving map.
 @Composable
 @RequiresApi(33)
-internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: (() -> Float)? = null): Modifier {
+internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: (() -> Float)? = null, clear: Boolean = false): Modifier {
     val pane = rememberGraphicsLayer()
+    // The pane over a map: only bent, as what's under it is blurred already (MapBlur).
+    val bent = if (backdrop.blurred != null) rememberGraphicsLayer() else null
     val lens = remember { RuntimeShader(LIQUID_REFRACTION) }
     var at by remember { mutableStateOf(Offset.Zero) }
-    val onMap = rememberMapPane(radius)
+    // Over a map in Kav's own layer its copy is as new as the map, and this glass stays: given over to the map's and back
+    // at each move, one lay on the other for a frame or two.
+    val onMap = if (MAP_ON_SURFACE) rememberMapPane(radius, clear) else null
     return this
         .onPlaced { at = it.positionInRoot() }
-        .then(if (onMap != null) Modifier.onGloballyPositioned { onMap.box = boxInRoot(it) } else Modifier)
+        .then(if (onMap != null) Modifier.placed(onMap) else Modifier)
         .clip(RoundedCornerShape(radius))
         .drawWithCache {
             val r = radius.toPx().coerceAtMost(size.minDimension / 2)
             val dispersion = .25f
-            val blur = 4.dp.toPx()
+            val blur = GLASS_BLUR.toPx()
             val band = (size.minDimension * .3f).coerceIn(24.dp.toPx(), 48.dp.toPx())
             val reach = (size.minDimension * .65f).coerceIn(52.dp.toPx(), 110.dp.toPx())
             // A shader only gets the pixels inside its clip, so the lens bends inward: it never looks past the pane's edge,
@@ -145,43 +199,46 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
             lens.setFloatUniform("refractionAmount", -reach * s)
             lens.setFloatUniform("depthEffect", 1f)
             lens.setFloatUniform("chromaticAberration", dispersion)
+            bent?.renderEffect = RenderEffect.createRuntimeShaderEffect(lens, "content").asComposeRenderEffect()
             pane.renderEffect = RenderEffect.createChainEffect(
                 RenderEffect.createRuntimeShaderEffect(lens, "content"),
-                RenderEffect.createChainEffect(
-                    RenderEffect.createBlurEffect(blur * s, blur * s, android.graphics.Shader.TileMode.CLAMP),
-                    RenderEffect.createColorFilterEffect(
-                        ColorMatrixColorFilter(
-                            ColorMatrix().apply { setSaturation(if (K.light) 1.3f else 1.1f) },
-                        ),
-                    ),
-                ),
+                glassBlur(blur * s),
             ).asComposeRenderEffect()
             val padded = IntSize(((size.width + 2 * pad) * s).roundToInt(), ((size.height + 2 * pad) * s).roundToInt())
             onDrawBehind {
                 val a = glass?.invoke()?.coerceIn(0f, 1f) ?: 1f
                 if (a <= 0f) { drawRect(K.surface); return@onDrawBehind }
-                // Over a map that draws the glass itself (MapGlass): only as much of the shade as isn't glass yet.
-                if (onMap != null && onMap.under != null) {
+                // Over a map that draws the glass itself (MapGlass) this one is only there until the map's is.
+                // A map on its own surface is copied from its still: with none yet, the shade.
+                val copied = !MAP_ON_SURFACE || MapStills.ready
+                onMap?.copied = copied
+                if (onMap?.under != null && (!copied || onMap.lifted)) {
                     drawRect(K.surface, alpha = onMap.shade(a))
                     return@onDrawBehind
                 }
-                // Over a map on its own surface the pane shows the live map itself through the cards' shade, left that
-                // see-through: any copy of a moving map is behind it, and through a blur it looked stepped and late.
-                if (MAP_ON_SURFACE && MapStills.over(at, size)) { drawRect(K.surface, alpha = 1f - (1f - LIVE_SHADE) * a); return@onDrawBehind }
+                if (!copied && MapStills.over(at, size)) { drawRect(K.surface, alpha = 1f - (1f - LIVE_SHADE) * a); return@onDrawBehind }
                 val away = at - backdrop.origin
-                pane.record(size = padded) {
+                // Off the page to its side (navigation's cards beside the one shown): nobody sees it.
+                val page = backdrop.layer.size
+                if (page.width > 0 && (away.x >= page.width || away.x + size.width <= 0f)) { drawRect(K.surface); return@onDrawBehind }
+                val shared = if (bent != null) backdrop.blurred?.run { of(backdrop) } else null
+                val out = if (shared != null && bent != null) bent else pane
+                out.record(size = padded) {
                     scale(s, s, pivot = Offset.Zero) {
                         translate(pad - away.x, pad - away.y) {
-                            drawLayer(backdrop.layer)
-                            // A map on its own surface is a hole in the layer: its still goes in it.
-                            with(MapStills) { drawUnder(backdrop.origin) }
+                            if (shared != null) scale(1 / MapBlur.SCALE, 1 / MapBlur.SCALE, pivot = Offset.Zero) { drawLayer(shared) }
+                            else {
+                                drawLayer(backdrop.layer)
+                                // A map on its own surface is a hole in the layer: its still goes in it.
+                                with(MapStills) { drawUnder(backdrop.origin) }
+                            }
                         }
                     }
                     // The page's ground under all of it, wherever nothing was drawn.
-                    drawRect(K.bg, blendMode = androidx.compose.ui.graphics.BlendMode.DstOver)
+                    drawRect(K.bg, blendMode = BlendMode.DstOver)
                 }
-                translate(-pad, -pad) { scale(1 / s, 1 / s, pivot = Offset.Zero) { drawLayer(pane) } }
-                drawRect(liquidTint)
+                translate(-pad, -pad) { scale(1 / s, 1 / s, pivot = Offset.Zero) { drawLayer(out) } }
+                drawRect(if (clear) clearTint else liquidTint)
                 if (a < 1f) drawRect(K.surface, alpha = 1f - a)
             }
         }

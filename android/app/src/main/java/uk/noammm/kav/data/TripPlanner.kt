@@ -107,7 +107,6 @@ class LegByLeg(private val inner: TripPlanner) : TripPlanner {
         stops = all.fold(emptyMap()) { m, x -> m + x.stops },
         routeTypes = all.fold(emptyMap()) { m, x -> m + x.routeTypes },
         live = all.fold(emptyMap()) { m, x -> m + x.live },
-        shapes = all.fold(emptyMap()) { m, x -> m + x.shapes },
         pollSecs = all.minOf { it.pollSecs },
         patterns = all.fold(emptyMap()) { m, x -> m + x.patterns },
         delays = all.fold(emptyMap()) { m, x -> m + x.delays },

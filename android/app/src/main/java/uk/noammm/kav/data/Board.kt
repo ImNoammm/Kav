@@ -7,7 +7,7 @@ fun Net.departuresAt(stop: Int, now: Int, today: Int, limit: Int = 60): List<Pai
     // Providers name the whole station by its code. Its unnumbered stop may have no trips: those leave from the
     // platforms sharing that code. A specific platform still gets only its own departures.
     if (code[stop] > 0 && platform[stop].isEmpty() && dStart[stop] == dStart[stop + 1]) {
-        return code.indices.filter { code[it] == code[stop] && dStart[it] < dStart[it + 1] }
+        return stopsWith(code[stop]).filter { dStart[it] < dStart[it + 1] }
             .flatMap { departuresAt(it, now, today, limit) }.sortedBy { it.second }.take(limit)
     }
     val yesterday = (today + 6) % 7

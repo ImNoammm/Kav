@@ -9,10 +9,13 @@
         <item name="android:windowLightStatusBar">@bool/kav_launch_light</item>
         <item name="android:windowSplashScreenBackground">@color/kav_launch_bg</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_auto</item>
-        <item name="android:windowSplashScreenAnimationDuration">600</item>
+        <!-- Only Android 12 reads it, and stops the icon after it, however long the icon goes on: no launch takes this
+             long. It never keeps the launch screen up. -->
+        <item name="android:windowSplashScreenAnimationDuration">10000</item>
     </style>
 
-    <!-- A look the rider picked, for the next launch screen (LaunchLook, Android 13 and newer). -->
+    <!-- A look the rider picked, for the next launch screen (LaunchLook, Android 13 and newer). A theme's background has
+         styles of its own (launch_styles.xml). -->
     <style name="Theme.Kav.Launch.Light" parent="Theme.Kav">
         <item name="android:windowSplashScreenBackground">#F2F2EF</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_light</item>

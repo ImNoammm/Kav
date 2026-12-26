@@ -60,6 +60,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.Style
 import org.maplibre.android.snapshotter.MapSnapshotter
+import uk.noammm.kav.followsBus
 import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.data.KavLive
@@ -216,7 +217,7 @@ private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?
     var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     LaunchedEffect(Unit) { while (true) { delay(15_000); now = System.currentTimeMillis() / 1000 } }
     // As the trip's screen has them (NavigateScreen): the bus waited for, and the fix the map follows.
-    val waitingFor = steps.drop(current).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
+    val waitingFor = if (journey.trip.followsBus) null else steps.drop(current).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
         ?.let { it as Step.Wait }?.let { boardingChoice(it.ride, it.wait, journey.chosen[it.legIndex] ?: 0) }
     val fix = model.fix
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix

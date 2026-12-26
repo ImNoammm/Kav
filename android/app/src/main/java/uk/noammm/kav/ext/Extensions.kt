@@ -287,7 +287,7 @@ object Extensions {
         val live = HashMap<Transit.ArrivalKey, Transit.Arrival>()
         val patterns = HashMap<Int, List<Int>>()
         fun arrival(ride: Transit.Leg, trip: Long, scheduledS: Long, estimatedS: Long, platform: String, v: Vehicle?) = Transit.Arrival(
-            ride.fromStop, ride.lineId, trip, scheduledS, estimatedS, 0, 0, 0, 0, false, false, v != null,
+            ride.fromStop, ride.lineId, trip, scheduledS, estimatedS, 0, 0, 0, v != null,
             lat = v?.lat ?: 0.0, lon = v?.lon ?: 0.0,
             sampleUtc = v?.let { it.atS.takeIf { s -> s > 0 } ?: nowS } ?: if (estimatedS > 0) nowS else 0L,
             patternId = ride.lineId, platform = platform, bearing = v?.bearing ?: -1,

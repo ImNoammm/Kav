@@ -225,14 +225,7 @@ private fun StopLookScreen(shown: StopLook, onClose: () -> Unit) {
                     KavButton(T("Try again", "נסו שוב"), { attempt++ }, style = ButtonStyle.Secondary)
                     KavButton(T("Open in another app", "פתיחה באפליקציה אחרת"), { openStreetView(ctx, shown.look) }, style = ButtonStyle.Plain)
                 }
-                PanoState.None -> {
-                    StopLookMap(shown)
-                    Text(
-                        T("Google has no Street View here", "לGoogle אין כאן Street View"), style = K.type.subhead, color = K.text,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = K.gap3)
-                            .heightIn(min = 36.dp).glassSurface(K.pill(18.dp)).padding(horizontal = K.gap4, vertical = K.gap2),
-                    )
-                }
+                PanoState.None -> StopLookMap(shown)
                 is PanoState.Found -> StreetPane(shown, now.pano) { ready = true }
             }
             // One loading screen from the search to the panorama's first frames, so nothing flashes in between.
@@ -501,5 +494,12 @@ private fun StopLookMap(shown: StopLook) {
     TileMap(
         listOf(stop), Modifier.fillMaxSize(),
         fitMaxZoom = 18.4f, padFraction = .3f, geometry = geometry,
+        // Beside the map's own button, which comes once the map is moved.
+        status = {
+            Text(
+                T("Google has no Street View here", "לGoogle אין כאן Street View"), style = K.type.subhead, color = K.text,
+                modifier = Modifier.heightIn(min = 36.dp).glassSurface(K.pill(18.dp)).padding(horizontal = K.gap4, vertical = K.gap2),
+            )
+        },
     )
 }

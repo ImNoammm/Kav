@@ -220,7 +220,7 @@ internal object NextBuses {
     // those of its platforms, as its board has (departuresAt).
     internal fun colors(net: Net, stop: Int): Map<Pair<Int, String>, Int> {
         val stops = if (net.code[stop] <= 0 || net.dStart[stop] < net.dStart[stop + 1]) listOf(stop)
-            else net.code.indices.filter { net.code[it] == net.code[stop] }
+            else net.stopsWith(net.code[stop])
         return buildMap {
             for (s in stops) for (r in net.routesAt(s)) Operators.of(net, r)?.let { put(net.rType[r] to net.rShort[r], it.toArgb()) }
         }

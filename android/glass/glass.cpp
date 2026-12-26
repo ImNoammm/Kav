@@ -219,7 +219,13 @@ public:
         glGetIntegerv(GL_VIEWPORT, view);
         if (view[2] <= 0 || view[3] <= 0) return;
         if (!probed) probe();
-        if (!sized(view[2], view[3])) { ready(false); return; }
+        int w = 1, h = 1;
+        for (const Pane& p : panes) if (p.alpha > 0) {
+            const Box b = boxOf(p, view[2], view[3]);
+            w = std::max(w, multisampled ? b.x1 - b.x0 : b.cw());
+            h = std::max(h, multisampled ? b.y1 - b.y0 : b.ch());
+        }
+        if (!sized(w, h)) { ready(false); return; }
 
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_STENCIL_TEST);
@@ -265,22 +271,35 @@ private:
         ready(false);
     }
 
+    // What's copied for a pane: its box and what the blur reads around it, kept on the map; y down here, y up in GL.
+    struct Box {
+        int x0, y0, x1, y1;
+        float s;
+        int cw() const { return std::max(1, (int)std::ceil((x1 - x0) * s)); }
+        int ch() const { return std::max(1, (int)std::ceil((y1 - y0) * s)); }
+    };
+    static Box boxOf(const Pane& p, int fbW, int fbH) {
+        const float pad = 4 * p.dp * 3 + 2 * p.dp;
+        return { std::max(0, (int)std::floor(p.l - pad)), std::max(0, (int)std::floor(p.t - pad)),
+                 std::min(fbW, (int)std::ceil(p.r + pad)), std::min(fbH, (int)std::ceil(p.b + pad)),
+                 std::min(p.r - p.l, p.b - p.t) >= 120 * p.dp ? .5f : 1.f };
+    }
+
     void draw(const Pane& pane, GLint fb, const GLint* view) {
         const int fbW = view[2], fbH = view[3];
         // liquidPane's numbers, in map pixels.
         const float w = pane.r - pane.l, h = pane.b - pane.t, minDim = std::min(w, h), dp = pane.dp;
-        const float blurPx = 4 * dp, pad = blurPx * 3 + 2 * dp;
-        const float s = minDim >= 120 * dp ? .5f : 1.f;
+        const float blurPx = 4 * dp;
         const float band = std::clamp(minDim * .3f, 24 * dp, 48 * dp);
         const float reach = std::clamp(minDim * .65f, 52 * dp, 110 * dp);
         const float radius = std::min(pane.radius, minDim / 2);
 
-        // The padded box, kept on the map; y down here, y up in GL.
-        const int x0 = std::max(0, (int)std::floor(pane.l - pad)), x1 = std::min(fbW, (int)std::ceil(pane.r + pad));
-        const int y0 = std::max(0, (int)std::floor(pane.t - pad)), y1 = std::min(fbH, (int)std::ceil(pane.b + pad));
+        const Box box = boxOf(pane, fbW, fbH);
+        const int x0 = box.x0, y0 = box.y0, x1 = box.x1, y1 = box.y1;
         if (x1 - x0 < 2 || y1 - y0 < 2) return;
+        const float s = box.s;
         const int gy0 = fbH - y1, gy1 = fbH - y0;
-        const int cw = std::max(1, (int)std::ceil((x1 - x0) * s)), ch = std::max(1, (int)std::ceil((y1 - y0) * s));
+        const int cw = box.cw(), ch = box.ch();
 
         // 1. What the map has drawn there, at layer size.
         glDisable(GL_BLEND);
@@ -354,9 +373,12 @@ private:
         copyFormat = alpha > 0 ? GL_RGBA8 : GL_RGB8;
     }
 
-    // The copies at the map's size, made again only when the map changes size.
+    // The copies as large as the largest pane has needed so far: at the map's own size they took 20 MB for each map.
     bool sized(int w, int h) {
-        if (texW == w && texH == h) return true;
+        if (texW >= w && texH >= h) return true;
+        // In steps, so a pane growing frame by frame doesn't have them made again at each.
+        w = std::max(texW, (w + 127) / 128 * 128);
+        h = std::max(texH, (h + 127) / 128 * 128);
         if (texW) { glDeleteTextures(3, tex); glDeleteFramebuffers(3, fbo); }
         GLint fb = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);

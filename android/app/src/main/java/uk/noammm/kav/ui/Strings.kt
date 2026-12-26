@@ -30,8 +30,6 @@ object T {
     var wanted by mutableStateOf<Lang?>(null)
         private set
 
-    fun switchTo(l: Lang) = switchTo(l, words)
-
     fun switchTo(l: Lang, w: Languages.Words?) { wantedWords = w; wanted = if (l == lang && w === words) null else l }
 
     fun commit() { wanted?.let { lang = it; words = wantedWords; wanted = null } }

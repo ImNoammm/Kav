@@ -275,14 +275,14 @@ object Pipeline {
                 val role = when { first < 0 -> 3; j < first -> 0; j > last -> 2; else -> 1 }
                 val prev = t.legs.subList(0, j).lastOrNull(::anchor)
                 val next = t.legs.subList(j + 1, t.legs.size).firstOrNull(::anchor)
-                out += Walk(i, j, role, l.meters, l.insideMeters, (l.arr - l.dep).toInt().coerceAtLeast(0), kindOf(prev, r, true), kindOf(next, r, false))
+                out += Walk(i, j, role, l.meters, l.insideMeters, (l.arr - l.dep).toInt().coerceAtLeast(0), kindOf(prev, r), kindOf(next, r))
             }
         }
         return out
     }
 
     // place 0, a stop 1, a station 2 (a train's).
-    private fun kindOf(ride: Transit.Leg?, r: Transit.Resolved, end: Boolean): Int = when {
+    private fun kindOf(ride: Transit.Leg?, r: Transit.Resolved): Int = when {
         ride == null || ride.kind != Transit.LegKind.RIDE -> 0
         r.isTrain(ride) -> 2
         else -> 1

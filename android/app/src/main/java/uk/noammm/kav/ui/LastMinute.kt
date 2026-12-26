@@ -15,7 +15,7 @@ internal class LastMinute {
     fun left(dep: Transit.Departure?, at: Transit.Arrival?, stop: Pair<Double, Double>?, now: Long): Long? {
         if (dep == null || dep.tripId == over) return null
         if (dep.tripId != trip) { trip = dep.tripId; shown = 0L }
-        val left = if (at == null || at.rtUtc <= 0 || at.status == 3 || at.vehicleStatus == 2 || at.vehicleStatus == 3 || !at.hasLocation || stop == null) null
+        val left = if (at == null || at.rtUtc <= 0 || at.status == 3 || at.vehicleStatus == 3 || !at.hasLocation || stop == null) null
             else at.rtUtc - now
         val age = if (at == null) Long.MAX_VALUE else now - at.sampleUtc
         if (shown == 0L) {

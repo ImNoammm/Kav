@@ -39,7 +39,7 @@ import java.time.ZoneId
 
 // Its next scheduled departures from a stop, from the timetable on the phone: (line number, unix seconds).
 internal fun scheduledDepartures(net: Net, code: Int, limit: Int, now: Long): List<Pair<String, Long>> {
-    val stops = net.code.indices.filter { net.code[it] == code }
+    val stops = net.stopsWith(code)
     val zone = ZoneId.of("Asia/Jerusalem")
     val today = Instant.ofEpochSecond(now).atZone(zone).toLocalDate()
     val out = ArrayList<Pair<String, Long>>()

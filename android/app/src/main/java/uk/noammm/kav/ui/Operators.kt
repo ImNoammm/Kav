@@ -74,7 +74,13 @@ internal object Operators {
 
 // HopOn gives the white and blue lines the same blue. Keep the name on both plates.
 internal fun sababusLabel(number: String): String? =
-    uk.noammm.kav.data.sababusColors[number]?.let { T("Sababus $it", number) }
+    when (number) {
+        "סבבוס לבן" -> T("Sababus White", "סבבוס לבן")
+        "סבבוס כחול" -> T("Sababus Blue", "סבבוס כחול")
+        "סבבוס אדום" -> T("Sababus Red", "סבבוס אדום")
+        "סבבוס ירוק" -> T("Sababus Green", "סבבוס ירוק")
+        else -> null
+    }
 
 internal fun sababusColor(number: String?): Color? = when (number) {
     "סבבוס לבן", "סבבוס כחול" -> Color(0xFF22C0F4)

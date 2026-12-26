@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicInteger
+import uk.noammm.kav.ui.metres
 
 // Google Maps' own web search, asked the way a logged-out browser asks it: no key, no account, no cookies. How to ask,
 // and where the answers sit, is the recipe Vela Maps keeps current (GoogleRecipe). Only the typed text and the area
@@ -180,13 +181,6 @@ object GoogleMaps {
         val full = if (url.startsWith("//")) "https:$url" else url
         val host = runCatching { java.net.URI(full).host }.getOrNull() ?: return null
         return full.takeIf { it.startsWith("https://") && PHOTO_HOST.matches(host) }
-    }
-
-    // Along the ground, as the crow flies.
-    private fun metres(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
-        val p1 = Math.toRadians(aLat); val p2 = Math.toRadians(bLat)
-        val h = Math.pow(Math.sin((p2 - p1) / 2), 2.0) + Math.cos(p1) * Math.cos(p2) * Math.pow(Math.sin(Math.toRadians(bLon - aLon) / 2), 2.0)
-        return 2 * 6_371_000.0 * Math.asin(Math.sqrt(h))
     }
 
     // A suggestion names its Google place as "BChIJ...=".

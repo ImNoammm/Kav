@@ -80,6 +80,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
 import uk.noammm.kav.data.RideAlerts
@@ -98,6 +99,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 // The open page's scroll: Extensions keeps a place on it for each of its steps (ExtensionsMain).
 internal val LocalSettingsScroll = staticCompositionLocalOf<androidx.compose.foundation.ScrollState?> { null }
@@ -116,7 +120,6 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
     var experimentalInfo by remember { mutableStateOf(false) }
     LaunchedEffect(active) { if (!active) { page = null; choosing = false; reorder = false } }
     LaunchedEffect(SettingsNav.wanted) { SettingsNav.wanted?.let { page = it; SettingsNav.wanted = null } }
-    androidx.activity.compose.BackHandler(page != null) { page = null }
     // The header's Back is the phone's: a page that has gone a step in (Extensions, to a source or an extension) steps out first.
     val backs = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val parts = ArrayList<SettingsPart>()
@@ -169,6 +172,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
             ThemeChoice()
             AccentPreview()
             LookChoices { Sub(it) }
+            FontChoice()
             // Home as 5.2 made it, with its map, or as it was before (OldHome, Home.kt).
             Sub(T("Home", "דף הבית"))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
@@ -268,9 +272,11 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
 
     // A part shown as a sheet opens over the list, which stays.
     val sheet = parts.firstOrNull { it.id == page && it.sheet }
+    val follow = rememberBackFollow()
+    PageBack(follow, page != null, { if (sheet == null) BackFollow.Under(null) else null }) { page = null }
     Box(Modifier.fillMaxSize()) {
-    androidx.compose.animation.AnimatedContent(
-        page.takeIf { sheet == null }, Modifier.fillMaxSize().background(K.bg),
+    FollowedContent(
+        page.takeIf { sheet == null }, follow, Modifier.fillMaxSize().background(K.bg),
         transitionSpec = {
             if (SettingsNav.backward) { SettingsNav.backward = false; backward() } else if (targetState != null) forward() else backward()
         }, label = "settingsPage",
@@ -529,6 +535,8 @@ internal fun OnTheWayChoices(onChange: () -> Unit) {
 private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, suggestBus: Boolean, onSuggestBus: (Boolean) -> Unit,
     walkTurns: Boolean, onWalkTurns: (Boolean) -> Unit, getOff: Set<Int>, onGetOff: (Set<Int>) -> Unit,
     confirmEnd: Boolean, onConfirmEnd: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val hasSmallWindow = remember { ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) }
     SectionHeader(T("During a trip", "במהלך נסיעה"))
     ListGroup {
         row {
@@ -550,9 +558,38 @@ private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, 
                 onChange = onWalkTurns)
         }
         row { GetOffRow(getOff, onGetOff) }
+        if (hasSmallWindow) row { SmallWindowRow() }
         row { ConfirmEndRow(confirmEnd, onConfirmEnd) }
     }
 }
+
+// Whether a trip goes on in a small window when the rider leaves Kav from its screen (Pip). Android can refuse Kav the window: then the
+// switch is off, and turning it on opens Android's own page for it.
+@Composable
+private fun SmallWindowRow() {
+    val ctx = LocalContext.current
+    // Read again whenever Kav is back from Android's settings.
+    var allowed by remember { mutableStateOf(smallWindowAllowed(ctx)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { allowed = smallWindowAllowed(ctx) } }
+    val on = Shown.smallWindow && allowed
+    ToggleRow(T("Small window", "חלון קטן"), on,
+        { Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, tint = toggleInk(on), modifier = Modifier.size(20.dp)) }, info = T(
+            "When you leave Kav from the trip's screen, the trip goes on in a small window over other apps.",
+            "כשיוצאים מKav ממסך הנסיעה, הנסיעה ממשיכה בחלון קטן מעל האפליקציות האחרות.",
+        )) { v ->
+        Shown.smallWindow = v; Prefs.setSmallWindow(ctx, v)
+        if (v && !allowed) runCatching {
+            ctx.startActivity(android.content.Intent("android.settings.PICTURE_IN_PICTURE_SETTINGS", android.net.Uri.fromParts("package", ctx.packageName, null)))
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun smallWindowAllowed(ctx: android.content.Context): Boolean =
+    ctx.getSystemService(android.app.AppOpsManager::class.java).checkOpNoThrow(
+        android.app.AppOpsManager.OPSTR_PICTURE_IN_PICTURE, android.os.Process.myUid(), ctx.packageName,
+    ) == android.app.AppOpsManager.MODE_ALLOWED
 
 // When a ride tells the rider to get off: any of the three, or none.
 @Composable
@@ -838,6 +875,32 @@ private fun RadioRow(title: String, detail: String?, selected: Boolean, onSelect
     }
 }
 
+// What a plan may show: the ways of getting around, on this page and in setup.
+@Composable
+internal fun WaysChoices(model: KavModel) {
+    val ctx = LocalContext.current
+    InfoHeader(
+        T("What a plan may show", "מה מסלול יכול לכלול"),
+        T("Shuttle: municipal shuttle lines. Taxi: Gett rides, on their own or before a train.",
+            "שאטל: קווי שאטל עירוניים. מונית: נסיעות Gett, בפני עצמן או לפני רכבת."),
+    )
+    ListGroup {
+        ResultFilter.entries.forEach { f ->
+            row {
+                val on = f in model.filters
+                ToggleRow(f.label, on, { FilterGlyph(f, on) }) { model.setFilter(ctx, f, it) }
+            }
+        }
+        row {
+            val marked = KavPlan.settings.marked
+            ToggleRow(
+                T("Only wheelchair accessible lines", "רק קווים נגישים לכיסא גלגלים"), marked,
+                { AccessibleGlyph(toggleInk(marked), 18.dp) }, titleMaxLines = 2, info = markedInfo(),
+            ) { on -> KavPlan.settings.copy(marked = on).let { KavPlan.settings = it; Prefs.setPlanSettings(ctx, it) } }
+        }
+    }
+}
+
 @Composable
 internal fun PlanChoices(model: KavModel) {
     val ctx = LocalContext.current
@@ -849,32 +912,13 @@ internal fun PlanChoices(model: KavModel) {
     var getOff by remember { mutableStateOf(Prefs.getOffAt(ctx)) }
     // Kav's: every way of getting there, the usual routes, a card with wheelchair access and usual lateness and without
     // emissions, and a trip that waits for its time, follows no bus by itself, keeps its cards short, says to get off near the
-    // stop and asks before it ends.
+    // stop, goes on in a small window and asks before it ends.
     val kavs = offered.all { it in model.filters } && KavPlan.settings == PlanSettings() && Shown.accessibility && Shown.usualLate && !Shown.co2 &&
-        !startNow && !suggestBus && !walkTurns && confirmEnd && getOff == GET_OFF_DEFAULT
+        !startNow && !suggestBus && !walkTurns && confirmEnd && Shown.smallWindow && getOff == GET_OFF_DEFAULT
     // The page opens on its choices themselves, set to Kav's; a page holding only a Default or Custom choice was a page
     // for one setting (Noam, 27 Nov 2026). Reset to default shows once something differs.
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
-        InfoHeader(
-            T("What a plan may show", "מה מסלול יכול לכלול"),
-            T("Shuttle: municipal shuttle lines. Taxi: Gett rides, on their own or before a train.",
-                "שאטל: קווי שאטל עירוניים. מונית: נסיעות Gett, בפני עצמן או לפני רכבת."),
-        )
-        ListGroup {
-            offered.forEach { f ->
-                row {
-                    val on = f in model.filters
-                    ToggleRow(f.label, on, { FilterGlyph(f, on) }) { model.setFilter(ctx, f, it) }
-                }
-            }
-            row {
-                val marked = KavPlan.settings.marked
-                ToggleRow(
-                    T("Only wheelchair accessible lines", "רק קווים נגישים לכיסא גלגלים"), marked,
-                    { AccessibleGlyph(toggleInk(marked), 18.dp) }, titleMaxLines = 2, info = markedInfo(),
-                ) { on -> KavPlan.settings.copy(marked = on).let { KavPlan.settings = it; Prefs.setPlanSettings(ctx, it) } }
-            }
-        }
+        WaysChoices(model)
         RouteSettings()
         InfoHeader(T("What a card shows", "מה מוצג בכרטיס"), T(
             "Emissions are CO2e per passenger, worked out from each ride's distance.",
@@ -927,6 +971,7 @@ internal fun PlanChoices(model: KavModel) {
                 suggestBus = false; OnBus.setSuggest(ctx, false)
                 walkTurns = false; Prefs.setWalkTurnsOnCards(ctx, false)
                 getOff = GET_OFF_DEFAULT; Prefs.setGetOffAt(ctx, GET_OFF_DEFAULT)
+                Shown.smallWindow = true; Prefs.setSmallWindow(ctx, true)
                 confirmEnd = true; Prefs.setConfirmEndTrip(ctx, true)
             }, Modifier.padding(top = K.gap4), style = ButtonStyle.Plain)
         }
@@ -995,14 +1040,15 @@ internal fun spareInfo() = T(
     "צפוף: בלי זמן מיותר, כך שיוצאים מאוחר יותר ומפספסים יותר אוטובוסים. נינוח: דקה וחצי לפני אוטובוס ושלוש דקות בהחלפה.",
 )
 
-// A row whose value is picked from a short menu, the menu styled like the stop-time one in Results.
+// A row whose value is picked from a short menu, the menu styled like the stop-time one in Results. fonts: the font each
+// option is drawn in, where the options are fonts.
 @Composable
-private fun PickRow(title: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+internal fun PickRow(title: String, options: List<String>, selected: Int, fonts: List<androidx.compose.ui.text.font.FontFamily?> = emptyList(), onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     ListRow(title, onClick = { open = true }, chevron = false, trailing = {
         Box {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap1)) {
-                Text(options[selected], style = K.type.subhead, color = K.textSecondary, maxLines = 1)
+                Text(options[selected], style = K.type.subhead.inFont(fonts.getOrNull(selected)), color = K.textSecondary, maxLines = 1)
                 Icon(Icons.Rounded.UnfoldMore, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(16.dp))
             }
             androidx.compose.material3.DropdownMenu(
@@ -1012,7 +1058,7 @@ private fun PickRow(title: String, options: List<String>, selected: Int, onSelec
             ) {
                 options.forEachIndexed { i, label ->
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(label, style = K.type.body, color = if (i == selected) K.accentInk else K.text) },
+                        text = { Text(label, style = K.type.body.inFont(fonts.getOrNull(i)), color = if (i == selected) K.accentInk else K.text) },
                         onClick = { open = false; onSelect(i) },
                     )
                 }
@@ -1522,19 +1568,10 @@ private fun SourceChoice(
     InfoHeader(title, about(source))
     Column(Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = 500f))) {
     // In the choice's own order (Source.LIVE, Source.PLANNING): its default first.
-    Column(verticalArrangement = Arrangement.spacedBy(K.gap1)) {
-        val rows = if (order.size > 4) order.chunked(3) else listOf(order)
-        val pickedRow = rows.indexOfFirst { source in it }
-        rows.forEachIndexed { row, choices ->
-            // A row without the choice parks its thumb past its end when the choice is in a later row, before its start
-            // when in an earlier one, so the thumb leaves and comes in the way the rows read on to each other.
-            val picked = if (row < pickedRow) choices.size else choices.indexOf(source)
-            KavSegmented(
-                choices.map(::sourceName), picked,
-                { i -> moving { onSource(choices[i]) }; KavLive.recheck.trySend(Unit) },
-            )
-        }
-    }
+    KavSegmented(
+        order.map(::sourceName), order.indexOf(source),
+        { i -> moving { onSource(order[i]) }; KavLive.recheck.trySend(Unit) },
+    )
     var said by remember { mutableStateOf(note) }
     if (note != null) said = note
     AnimatedVisibility(
@@ -2134,6 +2171,7 @@ internal fun PrivacyRows(model: KavModel, onChoose: () -> Unit) {
         exit = androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) +
             androidx.compose.animation.fadeOut(tween(120)),
     ) { SeenChoice(model, onChoose) }
+    WatchedRides()
 }
 
 // The ink of a row's glyph that's on or off, easing from one to the other as the switch slides.

@@ -685,8 +685,8 @@ private class Draft(val report: ReportFor, saved: Reporter?) {
 
     fun me() = Reporter(nameText(first), nameText(last), id.trim(), gender, formPhone(phone).orEmpty(), email.trim(), town.trim())
 
-    fun ride(named: (ReportStop) -> ReportStop): Ride {
-        fun stop(i: Int, typed: String) = report.stops.getOrNull(i)?.let(named)
+    fun ride(): Ride {
+        fun stop(i: Int, typed: String) = report.stops.getOrNull(i)
             ?: typed.trim().ifBlank { null }?.let { ReportStop(-1, it) }
         return Ride(line.trim(), stop(boardedAt, boardedTyped), stop(alightedAt, alightedTyped), plate.trim(), at)
     }
@@ -697,8 +697,6 @@ internal fun ReportScreen(report: ReportFor, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val d = remember(report) { Draft(report, Reporter.load(ctx)) }
     var filling by remember { mutableStateOf<Filling?>(null) }
-    // Stops as the trip names them.
-    val named: (ReportStop) -> ReportStop = { it }
     DisposableEffect(Unit) {
         clearPhotos(ctx)
         onDispose { clearPhotos(ctx) }
@@ -717,10 +715,10 @@ internal fun ReportScreen(report: ReportFor, onClose: () -> Unit) {
                 when (step) {
                     ReportStep.ABOUT -> AboutStep(d)
                     ReportStep.WHAT -> WhatStep(d)
-                    ReportStep.RIDE -> RideStep(d, named)
-                    ReportStep.MORE -> MoreStep(d, named)
+                    ReportStep.RIDE -> RideStep(d)
+                    ReportStep.MORE -> MoreStep(d)
                     ReportStep.YOU -> YouStep(d)
-                    ReportStep.CHECK -> CheckStep(d, named) { filling = it }
+                    ReportStep.CHECK -> CheckStep(d) { filling = it }
                 }
                 }
             }
@@ -763,7 +761,7 @@ private fun WhatStep(d: Draft) = StepPage(
 }
 
 @Composable
-private fun RideStep(d: Draft, named: (ReportStop) -> ReportStop) {
+private fun RideStep(d: Draft) {
     val issue = d.issue ?: return
     StepPage(
         T("The ride", "הנסיעה"),
@@ -778,12 +776,12 @@ private fun RideStep(d: Draft, named: (ReportStop) -> ReportStop) {
             keyboard = KeyboardType.Number)
         else Field(T("Line", "קו"), d.line, { d.line = it.take(6) }, error = d.errors["line"].takeIf { !d.report.train })
         if (issue.atStop && !d.report.train) {
-            StopField(T("Stop where it happened", "התחנה שבה זה קרה"), d.report.stops, d.boardedAt, d.boardedTyped, named,
+            StopField(T("Stop where it happened", "התחנה שבה זה קרה"), d.report.stops, d.boardedAt, d.boardedTyped,
                 onPick = { d.boardedAt = it }, onType = { d.boardedTyped = it })
         } else {
-            StopField(if (d.report.train) T("Station you got on at", "תחנת העלייה") else T("Where you got on", "איפה עליתם"), d.report.stops, d.boardedAt, d.boardedTyped, named,
+            StopField(if (d.report.train) T("Station you got on at", "תחנת העלייה") else T("Where you got on", "איפה עליתם"), d.report.stops, d.boardedAt, d.boardedTyped,
                 onPick = { i -> d.boardedAt = i; if (d.alightedAt in 0..i) d.alightedAt = -1 }, onType = { d.boardedTyped = it })
-            StopField(if (d.report.train) T("Station you got off at", "תחנת הירידה") else T("Where you got off", "איפה ירדתם"), d.report.stops, d.alightedAt, d.alightedTyped, named,
+            StopField(if (d.report.train) T("Station you got off at", "תחנת הירידה") else T("Where you got off", "איפה ירדתם"), d.report.stops, d.alightedAt, d.alightedTyped,
                 after = d.boardedAt, onPick = { d.alightedAt = it }, onType = { d.alightedTyped = it })
         }
         if (!d.report.train) Field(T("Number plate", "מספר רישוי"), d.plate, { d.plate = it.filter { c -> c.isDigit() || c == '-' }.take(10) },
@@ -838,7 +836,7 @@ private fun appName(code: String) = when (code) {
 }
 
 @Composable
-private fun MoreStep(d: Draft, named: (ReportStop) -> ReportStop) {
+private fun MoreStep(d: Draft) {
     val issue = d.issue ?: return
     StepPage(
         T("Tell them more", "ספרו עוד"),
@@ -850,7 +848,7 @@ private fun MoreStep(d: Draft, named: (ReportStop) -> ReportStop) {
         action = T("Next", "הבא"), errors = d.errors,
         onAction = { d.next { d.go(ReportStep.YOU) } },
     ) {
-        val room = reportRoom(issue, d.report, d.ride(named), d.inspector)
+        val room = reportRoom(issue, d.report, d.ride(), d.inspector)
         LaunchedEffect(room) { if (d.words.length > room) d.words = d.words.take(room) }
         Words(if (issue.appeal) T("Why the demand is wrong", "למה הדרישה שגויה") else T("What happened, in your words", "מה קרה, במילים שלכם"),
             d.words, room) { d.words = it }
@@ -916,10 +914,10 @@ private fun YouStep(d: Draft) {
 }
 
 @Composable
-private fun CheckStep(d: Draft, named: (ReportStop) -> ReportStop, onFill: (Filling) -> Unit) {
+private fun CheckStep(d: Draft, onFill: (Filling) -> Unit) {
     val issue = d.issue ?: return
     val about = d.about ?: return
-    val ride = d.ride(named)
+    val ride = d.ride()
     val ctx = LocalContext.current
     // The ministry's form opened and filled in with what the rider gave.
     fun fill() {
@@ -1162,7 +1160,7 @@ private fun <V> Dropdown(
 // A stop of the ride to choose; without stops to choose from, a name to type.
 @Composable
 private fun StopField(
-    label: String, stops: List<ReportStop>, picked: Int, typed: String, named: (ReportStop) -> ReportStop,
+    label: String, stops: List<ReportStop>, picked: Int, typed: String,
     after: Int = -1, onPick: (Int) -> Unit, onType: (String) -> Unit,
 ) {
     if (stops.isEmpty()) {
@@ -1170,8 +1168,8 @@ private fun StopField(
         return
     }
     Dropdown(
-        label, stops.getOrNull(picked)?.let { named(it).name.ifBlank { "…" } }, T("Choose a stop", "בחרו תחנה"),
-        stops.indices.filter { it > after }.map { it to named(stops[it]).name.ifBlank { "…" } },
+        label, stops.getOrNull(picked)?.let { it.name.ifBlank { "…" } }, T("Choose a stop", "בחרו תחנה"),
+        stops.indices.filter { it > after }.map { it to stops[it].name.ifBlank { "…" } },
         onPick = onPick,
     )
 }

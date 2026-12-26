@@ -368,12 +368,10 @@ object MapPacks {
         scope.launch { tidy(files) }
     }
 
-    // What earlier versions left: satellite tiles an older version kept, PR 71's test builds' mappacks/ (packs in another
-    // layout, and folders of downloads cut short), and an unpacking cut short. Downloads stopped half way stay, to go
-    // on from where they got to.
+    // What earlier versions left: satellite tiles an older version kept, and an unpacking cut short. Downloads stopped half
+    // way stay, to go on from where they got to.
     internal fun tidy(files: File) {
         File(files, "tiles-esri").deleteRecursively()
-        File(files, "mappacks").deleteRecursively()
         for (p in all) for (part in p.parts) File(p.dir(files), part.kept + MapPack.UNPACKING).deleteRecursively()
     }
 }

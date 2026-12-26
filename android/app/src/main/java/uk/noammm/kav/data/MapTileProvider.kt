@@ -222,7 +222,11 @@ object MapShields {
             if (shields(schema, layer)) had = true else kept.put(layer)
         }
         if (!had) return style
-        style.getJSONObject("sources").put(SOURCE, JSONObject().put("type", "geojson").put("data", POINTS))
+        // The map's usual index of such a source copies its points, with all they say, again at every zoom it is asked for:
+        // about 50 MB for each map alive. The one it groups points with holds each once, and groups none of them here, as
+        // it does so only at zoom 0, where the markers don't show.
+        style.getJSONObject("sources").put(SOURCE, JSONObject().put("type", "geojson").put("data", POINTS)
+            .put("cluster", true).put("clusterMaxZoom", 0).put("clusterRadius", 0))
         return style.put("layers", kept.put(layer(schema)))
     }
 
@@ -238,8 +242,9 @@ object MapShields {
         val digits = JSONArray().put("length").put(ref)
         val names = KINDS.map { it.second }
         // A marker fades in through the level it first shows at, and back out towards it: on the way out the map drops
-        // a level's own labels at once, with no fade of its own.
-        val fade = JSONArray().put("interpolate").put(JSONArray().put("exponential").put(0.01)).put(JSONArray().put("zoom")).apply {
+        // a level's own labels at once, with no fade of its own. Nearly all of it in the first tenth of the level: a map
+        // that rests a little into it would have pale ones, their numbers unreadable. (The map takes no stop between levels.)
+        val fade = JSONArray().put("interpolate").put(JSONArray().put("exponential").put(1e-10)).put(JSONArray().put("zoom")).apply {
             for (z in 8..15) put(z).put(JSONArray().put("case").put(JSONArray().put(">=").put(JSONArray().put("get").put("z")).put(z)).put(0).put(1))
             put(16).put(1)
         }
@@ -254,9 +259,10 @@ object MapShields {
                 .put("text-field", ref)
                 .put("text-font", JSONArray().put(if (schema == MapLabels.Schema.PROTOMAPS) "NotoMedium" else "Noto Sans Bold"))
                 .put("text-size", 9)
-                // Coarser levels win a collision, so a marker that's there stays as more come in around it: the points
-                // come coarsest first (tools/map_shields.py) and the map places them in that order. A sort key here
-                // had it draw every marker on its own, thousands of draws a frame over a city.
+                // Coarser levels win a collision, so a marker that's there stays as more come in around it. The source
+                // gives a tile's points in no order of ours, so the level is the key: the map draws those of one key
+                // together, and there are five of them.
+                .put("symbol-sort-key", JSONArray().put("get").put("z"))
                 .put("icon-padding", 4)
                 .put("icon-rotation-alignment", "viewport")
                 .put("text-rotation-alignment", "viewport"))

@@ -240,7 +240,7 @@ fun KavIconButton(
         modifier
             .size(size)
             .then(K.skin?.get("button")?.let { Modifier.clip(K.capsule).skin(it) }
-                ?: if (floating) Modifier.glassSurface(K.pill(size / 2)) else Modifier.clip(K.capsule).background(K.fill).controlOutline())
+                ?: if (floating) Modifier.glassSurface(K.pill(size / 2), clear = true) else Modifier.clip(K.capsule).background(K.fill).controlOutline())
             .semantics { contentDescription = label }
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -314,9 +314,10 @@ fun KavChip(
 // One choice of a few that changes a view: segments in one capsule, the chosen one on an accent thumb that slides to it,
 // as a chosen chip is filled. Up to three are equal; four or five (the providers) are each as wide as its name needs,
 // with the room left shared out evenly, so a long name isn't squeezed. Text only; five segments at most.
+// floating: glass, for one over a map, as tall as the buttons beside it.
 @Composable
 fun KavSegmented(
-    options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier,
+    options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, floating: Boolean = false,
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -324,8 +325,8 @@ fun KavSegmented(
     // On a skin, the track is a field and the chosen one a button on it.
     val track = K.skin?.get("field")
     val thumb = K.skin?.get("button")
-    BoxWithConstraints(modifier.fillMaxWidth().height(40.dp).clip(K.capsule)
-        .then(if (track != null) Modifier.skin(track) else Modifier.background(K.fill).controlOutline()).padding(3.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(if (floating) 48.dp else 40.dp).clip(K.capsule)
+        .then(if (track != null) Modifier.skin(track) else if (floating) Modifier.glassSurface(K.pill(24.dp)) else Modifier.background(K.fill).controlOutline()).padding(3.dp)) {
         val n = options.size.coerceAtLeast(1)
         val widths = remember(options, maxWidth, style, density) {
             if (n < 4) List(n) { maxWidth / n } else {
@@ -358,7 +359,7 @@ fun KavSegmented(
                         tween(150), label = "segmentInk",
                     )
                     // A label too long for its segment (five of them, in Hebrew) steps down in size until it fits.
-                    var size by remember(option) { mutableStateOf(K.type.subhead.fontSize) }
+                    var size by remember(option, density) { mutableStateOf(K.type.subhead.fontSize) }
                     // The picked label's weight fades in as the thumb slides to it, and out as it leaves: the regular and
                     // the medium label are drawn over each other. The medium one is the one fitted, so the size holds.
                     val bold by animateFloatAsState(if (i == selected) 1f else 0f, tween(150), label = "segmentWeight")
@@ -371,7 +372,7 @@ fun KavSegmented(
                         Text(
                             option, style = K.type.subhead.copy(fontSize = size), maxLines = 1, color = ink,
                             fontWeight = FontWeight.Medium, modifier = Modifier.graphicsLayer { alpha = bold },
-                            onTextLayout = { if (it.hasVisualOverflow && size > 10.sp) size *= .92f },
+                            onTextLayout = { if (it.hasVisualOverflow && with(density) { size.toDp() } > 9.dp) size *= .92f },
                         )
                     }
                 }
@@ -495,6 +496,8 @@ fun ListRow(
     info: String? = null,
     // Text from outside Kav (a place's name) wraps whole rather than being cut (DESIGN.md 2.6).
     titleMaxLines: Int = 1,
+    // A font's name is drawn in that font.
+    titleFont: androidx.compose.ui.text.font.FontFamily? = null,
 ) {
     if (info != null) {
         var open by rememberSaveable(title) { mutableStateOf(false) }
@@ -502,7 +505,7 @@ fun ListRow(
             ListRow(
                 title, modifier, subtitle, value, leading,
                 trailing = { InfoButton(open, title, Modifier.overlapsToMark(18.dp)) { open = !open }; trailing?.invoke() },
-                onClick, chevron, titleColor, subtitleMaxLines, subtitleColor, titleMaxLines = titleMaxLines,
+                onClick, chevron, titleColor, subtitleMaxLines, subtitleColor, titleMaxLines = titleMaxLines, titleFont = titleFont,
             )
             InfoNote(open, info, Modifier.padding(start = K.gap4, end = K.gap4, bottom = K.gap3))
         }
@@ -519,7 +522,7 @@ fun ListRow(
     ) {
         leading?.invoke()
         Column(Modifier.weight(1f)) {
-            Text(title, style = K.type.body, color = titleColor, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
+            Text(title, style = K.type.body.inFont(titleFont), color = titleColor, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
             subtitle?.let { Text(it, style = K.type.subhead, color = subtitleColor ?: Color.Unspecified, maxLines = subtitleMaxLines, overflow = TextOverflow.Ellipsis) }
         }
         // A value that comes later (a distance once you're found) fades in, and a new one rolls over the old.

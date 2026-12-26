@@ -649,8 +649,8 @@ object KavLive {
 
     // Where it was seen last: an answer kept on screen can be older than one that has come since.
     fun busArrival(bus: Bus): Transit.Arrival = latest(bus.key, bus.spot).let { spot -> Transit.Arrival(
-        -1, -bus.route, tripIdOf(bus.key), 0, 0, 0, 0, 0, 0, false, false, true,
-        spot.lat, spot.lon, bus.key, spot.at, 0, -1, -1, -1, -1, "", spot.bearing, spot.speed,
+        -1, -bus.route, tripIdOf(bus.key), 0, 0, 0, 0, 0, true,
+        spot.lat, spot.lon, bus.key, spot.at, 0, -1, "", spot.bearing, spot.speed,
     ) }
 
     // A bus's position this many seconds old is live; to STALE_S it's an estimate; past that it may be well off.
@@ -674,9 +674,9 @@ object KavLive {
         stopId, lineId, tripId,
         if (d.underWay) planned.takeIf { it > 0 } ?: d.aimed.takeIf { it > 0 } ?: d.expected
         else d.expected.takeIf { it > 0 } ?: d.aimed.takeIf { it > 0 } ?: planned,
-        if (d.underWay) d.expected else 0, 0, 0, if (d.underWay) certaintyOf(d, now) else 0, 0, false, false, d.spot != null,
+        if (d.underWay) d.expected else 0, 0, 0, if (d.underWay) certaintyOf(d, now) else 0, d.spot != null,
         d.spot?.lat ?: 0.0, d.spot?.lon ?: 0.0, d.key, d.spot?.at ?: 0, if (d.underWay) 0 else 3,
-        -1, -1, -1, pattern, d.platform, d.spot?.bearing ?: -1, d.spot?.speed ?: -1, firstUtc = d.first,
+        pattern, d.platform, d.spot?.bearing ?: -1, d.spot?.speed ?: -1, firstUtc = d.first,
     )
 
     // What a trip's live layer from the ministry holds: the arrivals, and for the line's next buses at a boarding stop
@@ -761,7 +761,7 @@ object KavLive {
         var found = -1
         var best = 3_601
         // A station can be a stop for each of its platforms, all with its code.
-        for (s in 0 until net.nStops) if (net.code[s] == stations[0]) for (i in net.dStart[s] until net.dStart[s + 1]) {
+        for (s in net.stopsWith(stations[0])) for (i in net.dStart[s] until net.dStart[s + 1]) {
             val st = net.dConn[i]
             val off = abs(Math.floorMod(net.stDep[st] - due + 43_200, 86_400) - 43_200)
             if (off >= best) continue
@@ -1081,7 +1081,7 @@ object KavLive {
     }
 
     // The trip's stops, in order; none for -1.
-    private fun stopsOf(net: Net, trip: Int): List<Int> =
+    internal fun stopsOf(net: Net, trip: Int): List<Int> =
         if (trip < 0) emptyList() else (net.tripStart[trip] until net.tripStart[trip + 1]).map { net.stStop[it] }
 
     fun tripStops(net: Net, number: String, name: String, first: Long, lat: Double, lon: Double, type: Int = -1, exactName: Boolean = false): List<Int> =
@@ -1097,10 +1097,6 @@ object KavLive {
         if (matched >= 0 || origin == null || origin == anchor || line.name.isBlank()) return matched
         return tripFor(net, line.number, line.name, first, origin.first, origin.second, line.type, exactName = true)
     }
-
-    internal fun mapTripStops(net: Net, line: Line, first: Long, boarding: Pair<Double, Double>?,
-                              bus: Pair<Double, Double>?, origin: Pair<Double, Double>?): List<Int> =
-        stopsOf(net, mapTrip(net, line, first, boarding, bus, origin))
 
     // A trip's rides as its live layer has them, from the ministry: each ride's own bus, the one
     // the timetable has leave the boarding stop when the plan says, timed where the rider boards and, on the trip being
@@ -1296,16 +1292,7 @@ object KavLive {
     private fun sameTrip(d: Due, other: Due?) = other != null && d.route == other.route && d.first == other.first
 
     // The stop in Kav's timetable with this code, or -1.
-    fun stopOfCode(net: Net, code: Int): Int {
-        if (code <= 0) return -1
-        val index = codes?.takeIf { it.first === net }?.second ?: synchronized(this) {
-            HashMap<Int, Int>(net.nStops).also { m -> for (s in 0 until net.nStops) m.putIfAbsent(net.code[s], s) }
-                .also { codes = net to it }
-        }
-        return index[code] ?: -1
-    }
-
-    @Volatile private var codes: Pair<Net, Map<Int, Int>>? = null
+    fun stopOfCode(net: Net, code: Int): Int = if (code <= 0) -1 else net.stopsWith(code).firstOrNull() ?: -1
 
     // The newer of the two positions. The arrival's own, placed on its route, stays when it's the same report, which
     // still gets the heading and speed only the ministry gives.

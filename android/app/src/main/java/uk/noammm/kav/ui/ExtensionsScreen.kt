@@ -49,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uk.noammm.kav.Prefs
 import uk.noammm.kav.ext.Capabilities
 import uk.noammm.kav.ext.Community
 import uk.noammm.kav.ext.ExtApp
@@ -152,10 +153,6 @@ internal fun extensionsSummary(ctx: Context): String {
         if (SafeMode.active) T("safe mode", "מצב בטוח") else null,
     ).joinToString(" · ")
 }
-
-// A name its publisher chose, inside Kav's own sentence: isolated from the words around it, so it can't reorder Kav's,
-// and with no quote marks, as no name in Kav's words has. The name is already plain text (Names.clean).
-private fun named(s: String) = T.iso(s)
 
 // Text of either direction inside a sentence or a line of parts, kept to itself so it can't reorder what's around it.
 private fun iso(s: String) = T.iso(s)
@@ -280,14 +277,33 @@ private fun ExtensionsMain() {
     val places = remember { StepPlaces() }
     var place by remember { mutableStateOf<Int?>(null) }
     var arriving by remember { mutableStateOf<String?>(null) }
-    fun go(to: String) { ExtUi.bannerMoving = ExtUi.banner != null; if (scroll != null) { place = places.move(path, scroll.value, to); arriving = to }; path = to }
+    // The step the back gesture moves aside, how far and which way: it leaves from there.
+    var pulled by remember { mutableStateOf<String?>(null) }
+    val pull = remember { androidx.compose.animation.core.Animatable(0f) }
+    var pullSide by remember { mutableIntStateOf(1) }
+    fun go(to: String) { ExtUi.bannerMoving = ExtUi.banner != null; if (scroll != null) { place = places.move(path, scroll.value, to); arriving = to }; pulled = null; path = to }
     fun open(step: String) { go((steps + step).joinToString("\n")) }
     fun back() {
         val from = ExtUi.returnTo
         if (steps.size == 1 && from != null) { ExtUi.returnTo = null; SettingsNav.backward = true; SettingsNav.wanted = from }
         else go(steps.dropLast(1).joinToString("\n"))
     }
-    androidx.activity.compose.BackHandler(steps.isNotEmpty()) { back() }
+    val scope = rememberCoroutineScope()
+    FollowBack(
+        steps.isNotEmpty(),
+        start = { edge ->
+            pullSide = if (edge == androidx.activity.BackEventCompat.EDGE_LEFT) 1 else -1
+            scope.launch { pull.snapTo(0f) }
+            pulled = path
+            true
+        },
+        move = { scope.launch { pull.snapTo(it) } },
+        cancel = { scope.launch { pull.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) } },
+    ) { following ->
+        val from = path
+        back()
+        if (following) pulled = from
+    }
     // A step asked from outside (the crash popup's Open): taken once.
     ExtUi.wanted?.let { w -> LaunchedEffect(w) { go(w); ExtUi.wanted = null } }
     // The step gone to at its place, once the page is long enough for it (its first layout); till then it is drawn there.
@@ -301,7 +317,6 @@ private fun ExtensionsMain() {
     var adding by remember { mutableStateOf(false) }
     // A bundle file the rider picked (its name and bytes), shown before it's added.
     var file by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
-    val scope = rememberCoroutineScope()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             io { fileName(ctx, uri) to readFile(ctx, uri) }.onSuccess { file = it }.onFailure { toast(ctx, failure(it)) }
@@ -348,7 +363,12 @@ private fun ExtensionsMain() {
         // place; the one coming in is drawn at its place from its first frame, before the page gets there.
         val leaving = transition.targetState == androidx.compose.animation.EnterExitState.PostExit
         val held = if (leaving) places.left(at) else place?.takeIf { at == arriving }
-        Box(if (held != null && scroll != null) Modifier.graphicsLayer { translationY = (scroll.value - held).toFloat() } else Modifier) {
+        Box(Modifier
+            .then(if (held != null && scroll != null) Modifier.graphicsLayer { translationY = (scroll.value - held).toFloat() } else Modifier)
+            .then(if (at == pulled) Modifier.graphicsLayer {
+                translationX = pullSide * FOLLOW_ASIDE.toPx() * pull.value
+                alpha = 1f - .4f * pull.value
+            } else Modifier)) {
         when {
             step == null -> MainExtensions(hub, ::open) { adding = true }
             step == "sources" -> SourcesScreen(hub, ::open)
@@ -493,11 +513,23 @@ internal fun applyLook(ctx: Context, hub: Hub, identity: String?,
     }
 }
 
-// The applied theme's name, or Kav's own look, and the font pack's after it.
-private fun appliedName(hub: Hub): String = listOfNotNull(
-    Themes.applied(hub.registry.installed)?.takeIf { hub.active(it) }?.displayName ?: T("Kav's own look", "המראה של Kav"),
-    Themes.appliedFont(hub.registry.installed)?.takeIf { hub.active(it) }?.displayName,
-).joinToString(" · ") { iso(it) }
+// Kav's own font or the applied theme's, or the phone's own (system), with no font pack on.
+private fun applyOwnFont(ctx: Context, hub: Hub?, system: Boolean) = K.restyle {
+    Prefs.setSystemFont(ctx, system)
+    K.ownFont = Prefs.font(ctx)
+    if (hub != null) applyLook(ctx, hub, null, fonts = true)
+    K.applyTheme(K.look)
+}
+
+// The applied theme's name, or Kav's own look.
+private fun themeName(hub: Hub): String =
+    iso(Themes.applied(hub.registry.installed)?.takeIf { hub.active(it) }?.displayName ?: T("Kav's own look", "המראה של Kav"))
+
+private fun packOn(hub: Hub): Registry.Installed? = Themes.appliedFont(hub.registry.installed)?.takeIf { hub.active(it) }
+
+// The applied theme, when it brings a font: with no font pack the text is in it (Terminal's), not in Open Sans.
+private fun fontTheme(hub: Hub): Registry.Installed? = Themes.applied(hub.registry.installed)
+    ?.takeIf { hub.active(it) && runCatching { uk.noammm.kav.ext.Looks.of(it.manifest, it.identity)?.font }.getOrNull() != null }
 
 // A theme in a list: its mark, name and a line, Apply at its end (a tick once applied); the row opens its page.
 @Composable
@@ -513,12 +545,14 @@ private fun ThemeRow(hub: Hub, i: Registry.Installed, line: String?, onOpen: () 
     val pack = Themes.isFontPack(i)
     val applied = hub.active(i) && (if (pack) Themes.appliedFont(hub.registry.installed) else Themes.applied(hub.registry.installed))?.identity == i.identity
     ThemeChoiceRow(i.displayName, line, { ExtTile(hub.registry.iconFile(i.identity), listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
-        applied, hub.blocked(i) == null && i.problem.isEmpty(), { applyLook(ctx, hub, if (applied) null else i.identity, fonts = pack) }, onOpen)
+        applied, hub.blocked(i) == null && i.problem.isEmpty(), { applyLook(ctx, hub, if (applied) null else i.identity, fonts = pack) }, onOpen,
+        font = if (pack) ExtLook.fontNamed(i) else null)
 }
 
 @Composable
-private fun ThemeChoiceRow(name: String, line: String?, tile: @Composable () -> Unit, applied: Boolean, can: Boolean, onApply: () -> Unit, onOpen: (() -> Unit)?) {
-    ListRow(name, subtitle = line, subtitleMaxLines = 2, leading = tile, onClick = onOpen ?: { if (!applied) onApply() }, chevron = false, trailing = {
+private fun ThemeChoiceRow(name: String, line: String?, tile: @Composable () -> Unit, applied: Boolean, can: Boolean, onApply: () -> Unit, onOpen: (() -> Unit)?,
+    font: androidx.compose.ui.text.font.FontFamily? = null) {
+    ListRow(name, titleFont = font, subtitle = line, subtitleMaxLines = 2, leading = tile, onClick = onOpen ?: { if (!applied) onApply() }, chevron = false, trailing = {
         androidx.compose.animation.AnimatedContent(applied,
             transitionSpec = {
                 (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 60)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)))
@@ -538,9 +572,9 @@ private fun ThemeChoiceRow(name: String, line: String?, tile: @Composable () -> 
 // card for each source, in the sources' order, its picture and name on top. In one list under Kav's own, every theme
 // wearing the same mark read as Kav's.
 @Composable
-private fun LooksBySource(hub: Hub, items: List<Registry.Installed>, own: @Composable () -> Unit, onOpen: (String) -> Unit) {
+private fun LooksBySource(hub: Hub, items: List<Registry.Installed>, own: @Composable () -> Unit, onOpen: (String) -> Unit, alsoOwn: (@Composable () -> Unit)? = null) {
     val inset = K.gap4 + 40.dp + K.gap3
-    ListGroup(inset = inset) { row(own) }
+    ListGroup(inset = inset) { row(own); alsoOwn?.let { row(it) } }
     val order = hub.sources.map { it.key }
     val bySource = items.sortedWith(compareBy(uk.noammm.kav.ext.Names.order()) { it.displayName }).groupBy { it.source }
     for ((source, list) in bySource.entries.sortedBy { e -> order.indexOf(e.key).takeIf { it >= 0 } ?: order.size }) key(source) {
@@ -564,22 +598,50 @@ internal fun ThemeList(hub: Hub, onOpen: (String) -> Unit) {
     }, onOpen)
 }
 
-// The installed font packs, Kav's own font first: one applied at a time over whichever theme is.
+// The installed font packs, Kav's own font and the phone's first: one applied at a time over whichever theme is.
 @Composable
 internal fun FontList(hub: Hub, onOpen: (String) -> Unit) {
     ExtUi.tick
     val ctx = LocalContext.current
-    val kavOwn = Themes.appliedFont(hub.registry.installed)?.takeIf { hub.active(it) } == null
-    // With no font pack the text is in the applied theme's own font when it brings one (Terminal's), not in Open Sans.
-    val theme = Themes.applied(hub.registry.installed)
-        ?.takeIf { hub.active(it) && runCatching { uk.noammm.kav.ext.Looks.of(it.manifest, it.identity)?.font }.getOrNull() != null }
+    val noPack = packOn(hub) == null
+    val system = K.ownFont !== OpenSans
+    val theme = fontTheme(hub)
     LooksBySource(hub, hub.registry.installed.filter(Themes::isFontPack), {
         if (theme != null) ThemeChoiceRow(T("The theme's font", "הגופן של ערכת הנושא"), iso(theme.displayName),
             { ExtTile(hub.registry.iconFile(theme.identity), listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
-            kavOwn, true, { applyLook(ctx, hub, null, fonts = true) }, null)
+            noPack && !system, true, { applyOwnFont(ctx, hub, system = false) }, null, ExtLook.fontNamed(theme))
         else ThemeChoiceRow("Open Sans", T("Kav's own font", "הגופן של Kav"), { SourceAvatar(null, "Kav", 40.dp, kav = true) },
-            kavOwn, true, { applyLook(ctx, hub, null, fonts = true) }, null)
-    }, onOpen)
+            noPack && !system, true, { applyOwnFont(ctx, hub, system = false) }, null, OpenSans)
+    }, onOpen) {
+        ThemeChoiceRow(systemFontName(), T("The phone's own font", "הגופן של הטלפון"), { ExtTile(null, listOf(uk.noammm.kav.ext.Looks.CAPABILITY), 40.dp) },
+            noPack && system, true, { applyOwnFont(ctx, hub, system = true) }, null, remember { phoneFont(ctx) })
+    }
+}
+
+private fun systemFontName() = T("System", "של המערכת")
+
+// Look's font, one menu: Kav's own (or the applied theme's), the phone's, then the installed font packs.
+@Composable
+internal fun FontChoice() {
+    val ctx = LocalContext.current
+    ExtUi.tick
+    val hub = remember { if (ExtApp.dir(ctx).isDirectory) ExtApp.hub(ctx) else null }
+    val packs = hub?.registry?.installed.orEmpty().filter { Themes.isFontPack(it) && hub?.blocked(it) == null && it.problem.isEmpty() }
+        .sortedWith(compareBy(uk.noammm.kav.ext.Names.order()) { it.displayName })
+    val on = packs.indexOfFirst { it.identity == hub?.let(::packOn)?.identity }
+    val theme = hub?.let(::fontTheme)
+    // Each one's name in its own font.
+    val fonts = listOf(if (theme != null) ExtLook.fontNamed(theme) else OpenSans, remember { phoneFont(ctx) }) + packs.map { androidx.compose.runtime.key(it.identity) { ExtLook.fontNamed(it) } }
+    ListGroup(Modifier.padding(top = K.gap6)) {
+        row {
+            PickRow(T("Font", "גופן"),
+                listOf(if (theme != null) T("The theme's font", "הגופן של ערכת הנושא") else "Open Sans", systemFontName()) + packs.map { iso(it.displayName) },
+                if (on >= 0) on + 2 else if (K.ownFont !== OpenSans) 1 else 0, fonts) { i ->
+                if (i < 2) applyOwnFont(ctx, hub, system = i == 1)
+                else K.restyle { applyLook(ctx, hub!!, packs[i - 2].identity, fonts = true) }
+            }
+        }
+    }
 }
 
 // The installed languages, Kav's own first: one applied at a time, as the themes are.
@@ -601,17 +663,14 @@ internal fun ThemeChoice() {
     ExtUi.tick
     if (!ExtApp.dir(ctx).isDirectory) return
     val hub = remember { ExtApp.hub(ctx) }
-    if (hub.registry.installed.none { it.manifest.isTheme }) return
+    if (hub.registry.installed.none { it.manifest.isTheme && !Themes.isFontPack(it) }) return
     InfoHeader(T("Theme", "ערכת נושא"), T(
         "A theme changes how Kav looks, and can add settings and more of its own.",
         "ערכת נושא משנה את המראה של Kav, ויכולה להוסיף הגדרות ועוד משלה.",
-    ) + if (hub.registry.installed.none(Themes::isFontPack)) "" else T(
-        "\n\nA font pack changes the font Kav's text is drawn in, with any theme.",
-        "\n\nחבילת גופן משנה את הגופן של הטקסט בKav, עם כל ערכת נושא.",
     ))
     ListGroup {
         row {
-            ListRow(appliedName(hub), leading = { Icon(Icons.Rounded.Palette, null, tint = K.dim) },
+            ListRow(themeName(hub), leading = { Icon(Icons.Rounded.Palette, null, tint = K.dim) },
                 onClick = { ExtUi.returnTo = "look"; ExtUi.wanted = "themes"; SettingsNav.wanted = "extensions" })
         }
     }
@@ -663,7 +722,7 @@ private fun MainExtensions(hub: Hub, open: (String) -> Unit, addSource: () -> Un
             }
             // The themes, apart from the extensions, once there is one: which is applied, and the list a tap away.
             if (hub.registry.installed.any { it.manifest.isTheme }) row {
-                ListRow(T("Themes", "ערכות נושא"), subtitle = appliedName(hub),
+                ListRow(T("Themes", "ערכות נושא"), subtitle = listOfNotNull(themeName(hub), packOn(hub)?.displayName?.let(::iso)).joinToString(" · "),
                     leading = { Icon(Icons.Rounded.Palette, null, tint = K.dim) }, onClick = { open("themes") })
             }
             // And the languages, the same way.
@@ -1232,7 +1291,7 @@ private fun TokenDialog(dismiss: () -> Unit, onSave: (String) -> Unit) {
 @Composable
 private fun RemoveSourceDialog(hub: Hub, s: Hub.Source, dismiss: () -> Unit, onRemove: () -> Unit) {
     val from = hub.extensions(s).size
-    AskPopup(T("Remove ${named(s.name)}?", "להסיר את ${named(s.name)}?"),
+    AskPopup(T("Remove ${iso(s.name)}?", "להסיר את ${iso(s.name)}?"),
         if (from == 0) null else if (from == 1) T("The extension from this source goes too, settings included.", "גם התוסף מהמקור הזה יוסר, כולל ההגדרות.")
             else T("The $from extensions from this source go too, settings included.", "גם $from התוספים מהמקור הזה יוסרו, כולל ההגדרות."),
         T("Remove", "הסרה"), { dismiss(); onRemove() }, T("Cancel", "ביטול"), dismiss, ends = true)
@@ -1456,15 +1515,14 @@ internal fun ExtensionPrompt() {
 // Morphe's "Blocked patch source detected": once the block list names something the rider has, Kav says so as it opens,
 // until that list has been seen.
 internal object BlockNotice {
-    // What's blocked now, from the phone alone, each with whether it's a source (true) or an extension; empty when nothing
-    // is or the notice for this list was seen.
-    fun names(ctx: Context): List<Pair<String, Boolean>> {
+    // The sources blocked now, from the phone alone; empty when none is or the notice for this list was seen.
+    fun names(ctx: Context): List<String> {
         if (!ExtApp.dir(ctx).isDirectory) return emptyList()
         val h = ExtApp.hub(ctx)
         if (!h.useBlockList || h.blockList.sequence < 0) return emptyList()
         val seen = runCatching { java.io.File(h.dir, "block-notice").readText().trim().toLong() }.getOrDefault(-1L)
         if (seen >= h.blockList.sequence) return emptyList()
-        return h.sources.filter { h.blocked(it) != null }.map { it.name to true }
+        return h.sources.filter { h.blocked(it) != null }.map { it.name }
     }
 
     fun seen(ctx: Context) {
@@ -1475,26 +1533,21 @@ internal object BlockNotice {
 
 @Composable
 // A blocked source stays in the list but Kav no longer checks it or installs from it, and what came from it is off
-// (Hub.check, Hub.active); a blocked extension is off. Worded for one or several, and for sources or extensions.
-internal fun BlockedPrompt(items: List<Pair<String, Boolean>>, onLater: () -> Unit, onReview: () -> Unit) {
-    val names = items.map { it.first }
-    val source = items.any { it.second }
-    val one = items.size == 1
+// (Hub.check, Hub.active). Worded for one or several.
+internal fun BlockedPrompt(names: List<String>, onLater: () -> Unit, onReview: () -> Unit) {
     StartDialog(onDismissRequest = onLater) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).background(K.surface1).padding(K.gap5),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
-            Text(if (source) T("Blocked extension source detected", "זוהה מקור תוספים חסום") else T("Blocked extension detected", "זוהה תוסף חסום"), style = K.type.title)
+            Text(T("Blocked extension source detected", "זוהה מקור תוספים חסום"), style = K.type.title)
             Text(
-                names.joinToString(T.comma, transform = ::named).let { when {
-                    source && one -> T("Kav's security block list names $it. Kav no longer uses this source, and what you installed from the source is off. Tap Review to see why and remove the source.",
+                names.joinToString(T.comma, transform = ::iso).let {
+                    if (names.size == 1) T("Kav's security block list names $it. Kav no longer uses this source, and what you installed from the source is off. Tap Review to see why and remove the source.",
                         "רשימת החסימה האבטחתית של Kav כוללת את $it. \u200fKav כבר לא משתמשת במקור הזה, ומה שהתקנתם מהמקור כבוי. הקישו על \"סקירה\" כדי לראות למה ולהסיר את המקור.")
-                    source -> T("Kav's security block list names $it. Kav no longer uses them, and what you installed from them is off. Tap Review to see why and remove them.",
+                    else T("Kav's security block list names $it. Kav no longer uses them, and what you installed from them is off. Tap Review to see why and remove them.",
                         "רשימת החסימה האבטחתית של Kav כוללת את $it. \u200fKav כבר לא משתמשת בהם, ומה שהתקנתם מהם כבוי. הקישו על \"סקירה\" כדי לראות למה ולהסיר אותם.")
-                    one -> T("Kav's security block list names $it. The extension is off now. Tap Review to see why and remove the extension.", "רשימת החסימה האבטחתית של Kav כוללת את $it. התוסף כבוי עכשיו. הקישו על \"סקירה\" כדי לראות למה ולהסיר את התוסף.")
-                    else -> T("Kav's security block list names $it. They're off now. Tap Review to see why and remove them.", "רשימת החסימה האבטחתית של Kav כוללת את $it. הם כבויים עכשיו. הקישו על \"סקירה\" כדי לראות למה ולהסיר אותם.")
-                } },
+                },
                 style = K.type.subhead,
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {

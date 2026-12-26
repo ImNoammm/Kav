@@ -35,8 +35,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // The mark before a time: the signal in the time's color while it's live, struck through and gray while it isn't (d null
-// is a time from the timetable alone), and the marks a live source adds (a delay, a bus off its route). A time that turns
-// live while it's on the screen wakes its signal (SignalMark); any other new mark fades in over the old.
+// is a time from the timetable alone). A time that turns live while it's on the screen wakes its signal (SignalMark); any
+// other new mark fades in over the old.
 @Composable
 fun DepMarkGlyph(d: Transit.Departure?, size: Dp = 11.dp) {
     val mark = d?.let(::depMark) ?: DepMark.LIVE_OFF
@@ -48,15 +48,11 @@ fun DepMarkGlyph(d: Transit.Departure?, size: Dp = 11.dp) {
     var quiet by remember { mutableStateOf(K.scheduled) }
     if (signal) awake = live
     if (live && d != null) tint = depColour(d)
-    if (mark == DepMark.LIVE_OFF) quiet = if (d != null) depColour(d) else K.scheduled
-    // The other marks ease to a new color too.
-    val other = animateColorAsState(d?.let { depColour(it) } ?: K.scheduled, tween(220), label = "markTint")
+    if (mark == DepMark.LIVE_OFF) quiet = K.scheduled
     val shown = remember { booleanArrayOf(false) }
     Crossfade(if (signal) DepMark.LIVE else mark, animationSpec = tween(220), label = "mark") { kind ->
         when (kind) {
             DepMark.LIVE, DepMark.LIVE_STILL, DepMark.LIVE_OFF -> SignalMark(awake, tint, quiet, size, joins = remember { shown[0] })
-            DepMark.WARNING -> WarnGlyph(other.value, size)
-            DepMark.DELAY -> ClockGlyph(other.value, size)
             DepMark.CLOCK -> ClockGlyph(K.muted, size)
             DepMark.NONE -> Unit
         }

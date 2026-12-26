@@ -34,7 +34,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -53,6 +52,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.rounded.MyLocation
@@ -232,9 +232,9 @@ fun PlacePicker(
         val f = setting
         if (f != null) {
             save(favourites.map { if (it.id == f.id) it.copy(place = p) else it })
-            setting = null
             onQuery("")
-            if (initialSetting != null) onDismiss()
+            // Opened only for this place, the page goes as it is instead of turning into the whole search on its way out.
+            if (initialSetting != null) onDismiss() else setting = null
         } else if (!uk.noammm.kav.ext.Actions.take(ctx, "place.pick") { org.json.JSONObject().put("place", placeJson(p)).put("title", title) }) {
             chosen(p)
         }
@@ -630,9 +630,9 @@ private fun MapPickerScreen(
 }
 
 @Composable
-private fun StopMapHeader(pin: Boolean, onDismiss: () -> Unit, onLocate: (() -> Unit)? = null) {
+private fun StopMapHeader(pin: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier, onLocate: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, top = K.gap3).heightIn(min = 48.dp),
+        modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, top = K.gap3).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
         BackButton(onDismiss)
@@ -642,8 +642,7 @@ private fun StopMapHeader(pin: Boolean, onDismiss: () -> Unit, onLocate: (() -> 
         ) {
             Text(
                 if (pin) T("Tap a stop, or anywhere", "הקישו על תחנה, או על כל מקום") else T("Tap a stop", "הקישו על תחנה"),
-                style = K.type.headline,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = K.type.headline, modifier = Modifier.padding(vertical = K.gap1),
             )
         } }
         // Back to where the rider is, in the same row and size as Back: on the map it popped in alone under the header.
@@ -811,13 +810,17 @@ private fun StopMapBody(
         val dots = ArrayList<MapDot>(2)
         when (pick) {
             is MapPick.Stop -> {
-                val station = stationLook(net, pick.index) != null
-                // DOT_IN renders directly under kav-mark, so a wider ring frames the station's mark.
-                dots += MapDot(net.lat[pick.index], net.lon[pick.index], MapInk.bg, if (station) 16f else 8f, id = "pick-fill", fade = FOCUS_IN)
-                dots += MapDot(
-                    net.lat[pick.index], net.lon[pick.index], androidx.compose.ui.graphics.Color.Transparent,
-                    if (station) 14f else 6f, MapInk.accent, 2.4f, id = "pick-ring", fade = FOCUS_IN,
-                )
+                val at = net.lat[pick.index] to net.lon[pick.index]
+                if (stationLook(net, pick.index) != null) {
+                    // DOT_IN renders directly under kav-mark, so a wider ring frames the station's mark.
+                    dots += MapDot(at.first, at.second, MapInk.bg, 16f, id = "pick-fill", fade = FOCUS_IN)
+                    dots += MapDot(at.first, at.second, androidx.compose.ui.graphics.Color.Transparent, 14f, MapInk.accent, 2.4f, id = "pick-ring", fade = FOCUS_IN)
+                } else {
+                    // As on Live (pickedStopMark).
+                    dots += MapDot(at.first, at.second, MapInk.bg, 14f, id = "pick-fill", fade = FOCUS_IN)
+                    dots += MapDot(at.first, at.second, MapInk.accent, 11.5f, id = "pick-ring", fade = FOCUS_IN)
+                    dots += MapDot(at.first, at.second, MapInk.bg, 4f, id = "pick-core", fade = FOCUS_IN)
+                }
             }
             is MapPick.Point -> {
                 dots += MapDot(pick.lat, pick.lon, MapInk.bg, 9f, id = "pick-fill", fade = FOCUS_IN)
@@ -842,13 +845,14 @@ private fun StopMapBody(
     val live = remember(rider) { rider.copy(markers = emptyList(), together = true) }
     // A new one each tap of My location, so the same spot can be gone back to again.
     var locateTo by remember { mutableStateOf<MapZoomTo?>(null) }
+    var headerHeight by remember { mutableIntStateOf(0) }
     val liquid = rememberLiquidBackdrop()
     CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides remember { MapGlassArea() }) {
         Box(Modifier.fillMaxSize().background(K.bg)) {
             TileMap(
                 points,
                 Modifier.fillMaxSize().glassBackdrop(liquid),
-                contentPadding = PaddingValues(top = K.gap3 + 48.dp),
+                contentPadding = PaddingValues(top = with(density) { headerHeight.toDp() }.coerceAtLeast(K.gap3 + 48.dp), bottom = LocalBottomBarInset.current),
                 recenterOn = here,
                 recenterControl = false,
                 zoomTo = locateTo,
@@ -881,7 +885,7 @@ private fun StopMapBody(
                         Text(
                             T("Zoom in to load stops here", "התקרבו כדי לטעון כאן תחנות"),
                             style = K.type.caption,
-                            modifier = Modifier.panel(K.pill(14.dp)).padding(horizontal = K.gap3, vertical = 6.dp),
+                            modifier = Modifier.glassSurface(K.pill(14.dp)).padding(horizontal = K.gap3, vertical = 6.dp),
                         )
                     }
                 },
@@ -896,7 +900,7 @@ private fun StopMapBody(
                     }
                 },
             )
-            StopMapHeader(allowPin, onDismiss, here?.let { (lat, lon) -> { locateTo = MapZoomTo(lat, lon, 16f) } })
+            StopMapHeader(allowPin, onDismiss, Modifier.onSizeChanged { headerHeight = it.height }, here?.let { (lat, lon) -> { locateTo = MapZoomTo(lat, lon, 16f) } })
             var last by remember { mutableStateOf<MapPick?>(null) }
             if (chosen != null) last = chosen
             androidx.compose.animation.AnimatedVisibility(
@@ -967,7 +971,7 @@ private fun StopMapBody(
                                 horizontalArrangement = Arrangement.spacedBy(K.gap3),
                             ) {
                                 if (stopAt != null) {
-                                    StopGlyphOrPhoto(net, stopAt, null, thumb = 44.dp, kind = stopMode(net, stopAt), opened = true)
+                                    StopGlyphOrPhoto(net, stopAt, null, thumb = 44.dp, kind = stopMode(net, stopAt))
                                 } else {
                                     Box(
                                         Modifier.size(44.dp).clip(RoundedCornerShape(K.rTile)).background(K.fill),

@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.SavedTripReminders
+import uk.noammm.kav.UsualRides
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,6 +43,7 @@ object Backup {
                 .put("saved", System.currentTimeMillis())
                 .put("app", Updates.installedVersion(ctx))
                 .put("placeRoutes", RecentRoutes.backup(ctx))
+                .put("usualRides", UsualRides.backup(ctx))
                 .put("savedTrips", SavedTrips.backup(SavedTrips.dir(ctx)))
                 .put("savedTripReminders", SavedTripReminders.backup(ctx, SavedTrips.list(SavedTrips.dir(ctx)).map { it.id }))
             val out = ctx.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("no stream")
@@ -57,6 +59,7 @@ object Backup {
             if (o.optInt("kav", -1) !in 1..VERSION) throw NotABackup()
             Prefs.restoreBackup(ctx, o)
             if (o.has("trips")) RecentRoutes.restore(ctx, o.optJSONArray("placeRoutes"))
+            o.optJSONArray("usualRides")?.let { UsualRides.restore(ctx, it) }
             // Only what the file holds is restored: a backup from before trips were kept leaves the phone's as they are.
             o.optJSONArray("savedTrips")?.let {
                 val now = System.currentTimeMillis()

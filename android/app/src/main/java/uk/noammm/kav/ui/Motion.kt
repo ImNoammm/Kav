@@ -174,9 +174,11 @@ fun Modifier.pageSized(pager: PagerState, heights: Map<Int, Int>, ceiling: Int, 
         layout(page.width, h) { page.place(0, if (bottom) h - page.height else 0) }
     }
 
+// there: it came with the rest a while ago and is only now scrolled to, so it's simply in its place. Coming in then, it
+// left a hole where the list had stopped.
 @Composable
-fun Modifier.popIn(index: Int, key: Any?): Modifier {
-    val progress = remember(key) { Animatable(0f) }
+fun Modifier.popIn(index: Int, key: Any?, there: () -> Boolean = { false }): Modifier {
+    val progress = remember(key) { Animatable(if (there()) 1f else 0f) }
     LaunchedEffect(key) {
         if (progress.value >= 1f) return@LaunchedEffect
         if (!animationsOff()) delay(minOf(index, 7) * 45L)

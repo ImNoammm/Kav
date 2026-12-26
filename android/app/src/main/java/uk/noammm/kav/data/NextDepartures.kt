@@ -21,7 +21,7 @@ private fun Net.runsOf(ride: Transit.Leg, r: Transit.Resolved): Pair<List<Int>, 
     val to = r.stop(ride.toStop)?.ministryCode()
     val train = r.isTrain(ride)
     val number = ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }
-    val runs = code.indices.filter { code[it] == from }
+    val runs = stopsWith(from)
         .flatMap { s -> (dStart[s] until dStart[s + 1]).map { dConn[it] } }
         .filter { st -> tripRoute[tripOf(st)].let { if (train) rType[it] == 2 else rShort[it] == number } }
     return runs to runs.filter { st -> (st + 1 until tripStart[tripOf(st) + 1]).any { code[stStop[it]] == to } }
@@ -50,7 +50,7 @@ internal fun Net.nextDepartures(
     val type = r.routeType(r.line(ride.lineId)?.agencyId ?: -1)
     if (from <= 0 || to <= 0) return emptyList()
     val rows = ArrayList<Int>()
-    val boarding = code.indices.filter { code[it] == from }
+    val boarding = stopsWith(from)
     for (s in boarding) {
         for (i in dStart[s] until dStart[s + 1]) {
             val st = dConn[i]

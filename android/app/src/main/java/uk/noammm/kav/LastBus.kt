@@ -80,8 +80,7 @@ object LastBus {
     private fun rows(net: Net, a: LineAlert): List<LastRide.Row> {
         val out = ArrayList<LastRide.Row>()
         val picked = a.picked.mapTo(HashSet()) { it.name }
-        for (s in net.code.indices) {
-            if (net.code[s] != a.code) continue
+        for (s in net.stopsWith(a.code)) {
             for (i in net.dStart[s] until net.dStart[s + 1]) {
                 val st = net.dConn[i]
                 if (picked.isNotEmpty() && !KavLive.reaches(net, st, "", picked)) continue

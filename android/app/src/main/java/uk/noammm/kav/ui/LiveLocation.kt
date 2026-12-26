@@ -78,15 +78,16 @@ fun LiveLocationScreen(
         ScreenHeader(T("Live", "מיקום בזמן אמת"), back = onBack)
 
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = K.gap3, vertical = K.gap3),
+            Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val agency = info?.agencyId ?: -1
             val rt = if (info != null) r.routeType(agency) else 3
-            val plate = linePlate(rt, agency) { Operators.of(r, agency) }
+            val number = leg.shortName.ifBlank { null } ?: info?.number?.ifBlank { null } ?: "…"
+            val plate = linePlate(rt, agency) { sababusColor(number) ?: Operators.of(r, agency) }
             BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && modeOf(rt) == Mode.BUS) { strip ->
                 if (strip) {
-                    LinePlateBadge(leg.shortName.ifBlank { null } ?: info?.number?.ifBlank { null } ?: "…", Mode.BUS, plate,
+                    LinePlateBadge(number, Mode.BUS, plate,
                         glyph = { ink, size -> AgencyMark(rt, agency, ink, size) }, look = LineBadgeAppearance.STRIP)
                 } else Row(
                     Modifier.clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.surface1)
@@ -96,20 +97,18 @@ fun LiveLocationScreen(
                     AgencyMark(rt, agency, plate?.ink ?: K.muted, 15.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        leg.shortName.ifBlank { null } ?: info?.number?.ifBlank { null } ?: "…",
+                        sababusLabel(number) ?: number,
                         style = K.type.bodyStrong, color = plate?.ink ?: K.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 130.dp),
+                        modifier = Modifier.widthIn(max = 160.dp),
                     )
                 }
             }
             Spacer(Modifier.width(K.gap3))
             Column(Modifier.weight(1f)) {
-                Text(
-                    info?.destination?.ifBlank { null }?.let { T("to ${shownName(it)}", "אל ${shownName(it)}") } ?: "",
-                    fontSize = 14.sp, color = K.muted, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                info?.destination?.ifBlank { null }?.let {
+                    Text(T("to ${shownName(it)}", "אל ${shownName(it)}"), fontSize = 14.sp, color = K.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 r.agencyName(agency)?.let {
                     Text(operatorLabel(it), fontSize = 12.sp, color = K.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -122,17 +121,12 @@ fun LiveLocationScreen(
             approach = grey.road, approachStops = grey.stops, routeName = info?.routeName.orEmpty(),
             line = rememberKavShape(lineRoute ?: -1),
             others = remember(spots, arrival?.vehicleId) { lineRoute?.let { otherBuses(spots, it, arrival?.vehicleId) }.orEmpty() },
-            modifier = Modifier.padding(horizontal = K.gap3),
+            modifier = Modifier.padding(horizontal = K.gap4),
         )
 
         Spacer(Modifier.height(K.gap3))
         StatusBlock(leg, boardStopId, arrival, r, now)
     }
-}
-
-fun lineRoute(a: Transit.Arrival?, r: Transit.Resolved): List<Pair<Double, Double>> {
-    if (a == null || a.tripShapeId <= 0) return emptyList()
-    return r.shapes[a.tripShapeId].orEmpty()
 }
 
 private const val OTHER_BUS_ALPHA = 0.55f
@@ -160,17 +154,11 @@ private fun VehicleMap(
     val bus = a?.takeIf { it.hasLocation }
     rememberKavShape(a?.vehicleId?.let(uk.noammm.kav.data.KavLive::routeOf) ?: -1)
     val points = leg.shape + approach + listOfNotNull(bus?.let { it.lat to it.lon })
-    val geometry = remember(approach, approachStops, line, leg, MapInk.bg, MapInk.text, MapInk.routeIdle, MapInk.route, bus?.lat, bus?.lon, bus?.vehicleStatus) {
-        // Off its route, a dashed line ties the bus to the nearest point of the route.
-        val astray = bus?.takeIf { it.vehicleStatus == 2 }?.let { b ->
-            val near = leg.shape.minBy { (lat, lon) -> metres(lat, lon, b.lat, b.lon) }
-            MapLine(listOf(near, b.lat to b.lon), MapInk.problem, 1.5f, dashed = true)
-        }
+    val geometry = remember(approach, approachStops, line, leg, MapInk.bg, MapInk.text, MapInk.routeIdle, MapInk.route, bus?.lat, bus?.lon) {
         MapGeometry(
             lines = listOfNotNull(
                 MapLine(line.ifEmpty { approach }, MapInk.routeIdle, 3f, casing = 7f, fades = true, underRides = true),
                 MapLine(leg.shape, MapInk.route, 4f, casing = 8f),
-                astray,
             ),
             dots = greyStopDots(approachStops) + listOf(
                 MapDot(leg.shape.first().first, leg.shape.first().second, MapInk.bg, 6f),
@@ -200,7 +188,7 @@ private fun StatusBlock(
     now: Long,
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = K.gap3)
+        Modifier.fillMaxWidth().padding(horizontal = K.gap4)
             .panel(K.rCard).padding(K.gap4),
     ) {
         val lineLive = r.liveFor(leg).any { it.hasLocation }
@@ -210,19 +198,12 @@ private fun StatusBlock(
             a != null && !a.hasLocation && a.rtUtc > 0 -> T("There's a live time, but no position right now", "יש זמן בזמן אמת, אבל אין מיקום כרגע") to K.dim
             (a == null || !a.hasLocation) && lineLive -> T("Your bus hasn't set out yet", "האוטובוס שלכם עוד לא יצא לדרך") to K.dim
             a == null || !a.hasLocation -> T("This line doesn’t have a live location", "לקו הזה אין מיקום בזמן אמת") to K.dim
-            a.vehicleStatus == 2 -> T("Out of route", "מחוץ למסלול") to K.problem
             else -> locationHeadline(a.sampleUtc, now)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (a?.hasLocation == true) { LiveGlyph(tint, 13.dp); Spacer(Modifier.width(6.dp)) }
             // Its seconds roll as they tick; the words stay still (LiveText).
-            LiveText(headline, style = K.type.bodyStrong, color = tint)
-        }
-        if (a != null && a.vehicleStatus == 2) {
-            Text(
-                T("This line has deviated from its planned route", "הקו הזה סטה מהמסלול המתוכנן"),
-                fontSize = 14.sp, color = K.dim, modifier = Modifier.padding(top = K.gap1),
-            )
+            LiveText(headline, style = K.type.subhead, color = tint)
         }
         if (a != null && a.sampleUtc > 0) updatedLine(a, headline, now)?.let { line ->
             Text(
@@ -232,12 +213,6 @@ private fun StatusBlock(
         }
 
         Spacer(Modifier.height(K.gap4))
-        val nextStop = nextStopOnLeg(leg, a)
-        if (nextStop != null) {
-            Fact(T("Next stop", "התחנה הבאה"), r.stopName(nextStop) ?: "…")
-        }
-        val away = a?.stopsAway ?: -1
-        if (away >= 0) Fact(if (away == 1) T("1 stop away", "תחנה אחת") else T("Stops away", "תחנות"), if (away == 1) "" else "$away")
         r.stopName(boardStopId)?.let { Fact(T("Your stop", "התחנה שלכם"), it) }
         if (a != null && a.rtUtc > 0) {
             Fact(T("Arriving", "הגעה"), whenLabel(a.rtUtc, now))
@@ -247,18 +222,11 @@ private fun StatusBlock(
     }
 }
 
-internal fun nextStopOnLeg(leg: Transit.Leg, arrival: Transit.Arrival?): Int? {
-    if (arrival == null || arrival.nextStopIndex < 0 || arrival.stopIndex < 0) return null
-    return leg.stops.getOrNull(arrival.nextStopIndex - arrival.stopIndex)
-}
-
 @Composable
 private fun Fact(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = K.gap2)) {
-        Text(label, fontSize = 14.sp, color = K.dim, modifier = Modifier.width(112.dp))
-        Text(
-            value, fontSize = 14.sp, color = K.text, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-        )
+    // Under its label where the line can't hold both.
+    FlowRow(Modifier.fillMaxWidth().padding(vertical = K.gap2)) {
+        Text(label, fontSize = 14.sp, color = K.dim, modifier = Modifier.widthIn(min = 112.dp).padding(end = K.gap2))
+        Text(value, fontSize = 14.sp, color = K.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

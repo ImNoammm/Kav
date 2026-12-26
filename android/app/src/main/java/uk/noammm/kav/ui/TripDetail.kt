@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import uk.noammm.kav.ActiveJourney
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.layout.Layout
@@ -234,14 +235,14 @@ internal fun TripDetailScreen(
             }),
             live = { now -> arrivalLive(going, steps?.getOrNull(step), r, journey?.chosen.orEmpty(), model.fix, now, gone(now)) })
     }
-    androidx.compose.animation.AnimatedContent(
-        targetState = Triple(tracking != null, navigating || planFromNavigation, tracking),
+    val pages = androidx.compose.animation.core.updateTransition(Triple(tracking != null, navigating || planFromNavigation, tracking), "trip")
+    pages.AnimatedContent(
+        Modifier.noTaps { pages.currentState != pages.targetState },
         transitionSpec = {
             val goingDeeper = (targetState.first || targetState.second) &&
                 !(initialState.first || initialState.second)
             if (goingDeeper) forward() else backward()
         },
-        label = "trip",
     ) { (isTracking, underWay, target) ->
         VeilMaps()
         // The page's map goes on up behind the status bar; the other screens start under it.
@@ -423,13 +424,10 @@ internal fun depNote(deps: List<Transit.Departure>, train: Boolean, mode: Mode):
     val d = deps.firstOrNull() ?: return null
     val state = when (d.state) {
         Transit.TimeState.CANCELED -> T("Canceled for this station", if (feminine(mode)) "מבוטלת לתחנה זו" else "מבוטל לתחנה זו")
-        Transit.TimeState.FREQUENCY -> null
-        Transit.TimeState.OUT_OF_SHAPE -> T("Deviated from route", "סוטה מהמסלול")
         Transit.TimeState.REAL_TIME -> null
         Transit.TimeState.REAL_TIME_HIGH -> T("Arrival time is accurate", "זמן ההגעה מדויק")
         Transit.TimeState.REAL_TIME_MEDIUM -> T("Arrival time is fairly accurate", "זמן ההגעה מדויק למדי")
         Transit.TimeState.REAL_TIME_LOW -> T("Arrival time may not be accurate", "ייתכן שזמן ההגעה אינו מדויק")
-        Transit.TimeState.REAL_TIME_DROPPED -> T("Real-Time unavailable", "אין מידע בזמן אמת")
         Transit.TimeState.STATISTICAL -> T("Based on previous arrivals", "מבוסס על הגעות קודמות")
         Transit.TimeState.STATIC -> T("Scheduled time", "לפי לוח זמנים")
     }
@@ -555,7 +553,6 @@ private fun Timeline(
                                 stopRowName(r, l.fromStop, T("Board here", "עלייה כאן")), board?.code,
                                 hm.format(Date((l.dep + (later?.dep(i) ?: 0)) * 1000)), mode,
                                 platform = r.platform(l, wait),
-                                stopId = l.fromStop,
                                 streetView = (board?.point ?: l.shape.firstOrNull())?.let { lookAt(it, l, r, board) },
                                 note = missedNote(i),
                             )
@@ -577,7 +574,6 @@ private fun Timeline(
                                 stopRowName(r, l.toStop, T("Change here", "החלפה כאן")), alight?.code,
                                 hm.format(Date((next.dep + (later?.dep(n) ?: 0)) * 1000)), legMode(next, r),
                                 platform = r.platform(next, nextWait),
-                                stopId = l.toStop,
                                 streetView = alight?.point?.let { lookAt(it, l, r, alight) },
                                 note = listOfNotNull(T("Change here · you arrive $arrive", "החלפה כאן · מגיעים ב-$arrive"), missedNote(n)).joinToString("\n"),
                             )
@@ -597,7 +593,6 @@ private fun Timeline(
                                 hm.format(Date((if (l === lastRide) lastOffAt(l, r, later?.arr(i) ?: 0, arrive)
                                     else (if (r.isTrain(l)) r.alightAt(l) else l.arr) + (later?.arr(i) ?: 0)) * 1000)), mode,
                                 platform = if (r.isTrain(l)) r.alightPlatform(l) else "",
-                                stopId = if (l === lastRide) l.toStop else -1,
                                 streetView = alight?.point?.let { lookAt(it, l, r, alight) },
                             )
                         }
@@ -830,13 +825,34 @@ private fun Endpoint(label: String, time: String, when_: String, end: TripEnd? =
         val times = parts[parts.size - 1].measure(loose)
         val start = if (tile != null) tile.width + K.gap3.roundToPx() else 0
         val room = (constraints.maxWidth - start - K.gap2.roundToPx() - times.width).coerceAtLeast(0)
-        val name = parts[parts.size - 2].measure(loose.copy(maxWidth = room))
+        val under = room < NAME_ROOM.toPx() * fontScale
+        val name = parts[parts.size - 2].measure(loose.copy(maxWidth = if (under) (constraints.maxWidth - start).coerceAtLeast(0) else room))
         val top = ((tile?.height ?: 0) - name.height).coerceAtLeast(0) / 2
-        layout(constraints.maxWidth, maxOf(tile?.height ?: 0, top + name.height, top + times.height)) {
+        val timesTop = if (under) top + name.height else top
+        layout(constraints.maxWidth, maxOf(tile?.height ?: 0, top + name.height, timesTop + times.height)) {
             tile?.placeRelative(0, 0)
             name.placeRelative(start, top)
-            times.placeRelative(constraints.maxWidth - times.width, top)
+            times.placeRelative(if (under) start else constraints.maxWidth - times.width, timesTop)
         }
+    }
+}
+
+// The least room, at the usual text size, that a name keeps beside its time. With less, in large text or in the panel of
+// a phone on its side, the time goes under it instead of leaving it a few letters.
+private val NAME_ROOM = 88.dp
+
+@Composable
+private fun NameAndTime(modifier: Modifier, time: @Composable () -> Unit, name: @Composable ColumnScope.() -> Unit) = Layout(
+    { Column(content = name); time() }, modifier,
+) { parts, constraints ->
+    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+    val times = parts[1].measure(loose)
+    val room = constraints.maxWidth - K.gap2.roundToPx() - times.width
+    val under = room < NAME_ROOM.toPx() * fontScale
+    val names = parts[0].measure(loose.copy(maxWidth = if (under) constraints.maxWidth else room))
+    layout(constraints.maxWidth, if (under) names.height + times.height else maxOf(names.height, times.height)) {
+        names.placeRelative(0, 0)
+        times.placeRelative(if (under) 0 else constraints.maxWidth - times.width, if (under) names.height else 0)
     }
 }
 
@@ -853,7 +869,6 @@ private fun StopRowDetail(
     time: String,
     mode: Mode? = null,
     platform: String = "",
-    stopId: Int = -1,
     note: String? = null,
     // Where the stop is, for a look at it in Street View: one that's hidden or has no sign is easier to find.
     streetView: StreetLook? = null,
@@ -863,7 +878,7 @@ private fun StopRowDetail(
             StopGlyphOrPhoto(null, photo = StopLook(streetView, name))
             Spacer(Modifier.width(K.gap3))
         }
-        Column(Modifier.weight(1f)) {
+        NameAndTime(Modifier.weight(1f), { TimeColumn(time) }) {
             Text(name, style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!code.isNullOrBlank()) Text(T("Stop $code", "תחנה $code"), style = K.type.subhead)
             // A note that comes with live times opens under the name instead of pushing the timeline down at once.
@@ -881,8 +896,6 @@ private fun StopRowDetail(
                 PlatformTag(platform)
             }
         }
-        Spacer(Modifier.width(K.gap2))
-        TimeColumn(time)
     }
 }
 
@@ -954,16 +967,14 @@ private fun BoardOption(
     val info = r.line(ride.lineId)
     val agency = info?.agencyId ?: -1
     val rt = if (info != null) r.routeType(agency) else 3
-    val plate = linePlate(rt, agency) { Operators.of(r, agency) }
+    val number = ride.shortName.ifBlank { null } ?: info?.number?.ifBlank { null }
+    val plate = linePlate(rt, agency) { sababusColor(number) ?: Operators.of(r, agency) }
     val now = System.currentTimeMillis() / 1000
-    // The line's badge, which flies to its page (BadgeFlight).
-    val spot = "trip:${ride.fromStop}:${ride.lineId}:${ride.dep}"
     Column(Modifier.fillMaxWidth().padding(vertical = K.gap2)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val said = lineDescription(rt, ride.shortName.ifBlank { null } ?: info?.number)
-            val number = ride.shortName.ifBlank { null } ?: info?.number?.ifBlank { null }
             // The strip look for buses, when chosen in Settings.
-            Box(Modifier.badgeSpot(spot, BadgeLook(number, modeOf(rt), plate))) { BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && modeOf(rt) == Mode.BUS) { strip ->
+            BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && modeOf(rt) == Mode.BUS) { strip ->
                 if (strip) Box(Modifier.clearAndSetSemantics { contentDescription = said }) {
                     LinePlateBadge(number ?: "…", Mode.BUS, plate,
                         look = LineBadgeAppearance.STRIP)
@@ -976,19 +987,17 @@ private fun BoardOption(
                     AgencyMark(rt, agency, plate?.ink ?: K.muted, 15.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        number ?: "…",
+                        number?.let { sababusLabel(it) ?: it } ?: "…",
                         style = K.type.bodyStrong, color = plate?.ink ?: K.text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
                     )
                 }
-            } }
+            }
             Spacer(Modifier.width(K.gap3))
             Column(Modifier.weight(1f)) {
-                Text(
-                    info?.destination?.ifBlank { null }?.let { T("to ${shownName(it)}", "לכיוון ${shownName(it)}") } ?: "",
-                    fontSize = 14.sp, color = K.muted, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                info?.destination?.ifBlank { null }?.let {
+                    Text(T("to ${shownName(it)}", "לכיוון ${shownName(it)}"), fontSize = 14.sp, color = K.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 Text(rideBy(rt, r.agencyName(agency)?.let(::operatorLabel)), fontSize = 12.sp, color = K.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // A platform given once the operator names it opens under them: beside them it left the direction no room.
                 val platform = if (showPlatform) r.platform(ride, wait) else ""
@@ -1075,7 +1084,7 @@ private fun BoardOption(
             }
             // The ministry timetable's line: not for an extension's ride, whose line isn't in it.
             LocalLineOpener.current?.takeIf { !uk.noammm.kav.data.RailTrip.owns(ride.lineId) && !uk.noammm.kav.ext.RefTable.isHandle(ride.lineId) }?.let { open ->
-                CardButton(T("All departures", "כל היציאות")) { BadgeFlight.tap(spot); open(ride, r) }
+                CardButton(T("All departures", "כל היציאות")) { open(ride, r) }
             }
         }
     }

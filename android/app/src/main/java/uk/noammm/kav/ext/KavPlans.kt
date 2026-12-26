@@ -190,8 +190,6 @@ object KavPlans {
         val planned = try {
             KavPlan.plan(q.from, q.to, q.atS * 1000, when (q.way) { 'a' -> Transit.TIME_ARRIVAL; 'l' -> Transit.TIME_LAST; else -> Transit.TIME_DEPARTURE }, q.modes, false,
                 q.stops, at, q.settings)
-        } catch (e: Transit.PlannerRefusal) {
-            return JSONObject().put("routes", JSONArray())
         } catch (e: KavPlan.NoTimetable) {
             return JSONObject().put("routes", JSONArray())
         } catch (e: java.io.IOException) {
@@ -478,5 +476,5 @@ object KavPlans {
 
     // Two searches' details as one: the second's live times over the first's.
     internal fun merged(a: Transit.Resolved, b: Transit.Resolved) = Transit.Resolved(a.lines + b.lines, a.stops + b.stops,
-        a.routeTypes + b.routeTypes, a.live + b.live, a.shapes + b.shapes, a.pollSecs, a.patterns + b.patterns, a.delays + b.delays)
+        a.routeTypes + b.routeTypes, a.live + b.live, a.pollSecs, a.patterns + b.patterns, a.delays + b.delays)
 }

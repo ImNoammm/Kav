@@ -52,7 +52,7 @@ fun StartPopups(model: KavModel) {
     // Later: not again until Kav next opens, when it's wanted again at once.
     var readyLater by remember { mutableIntStateOf(-1) }
     // Something the security block list names, read from the phone as Kav opens (ExtensionsScreen.kt).
-    var blocked by remember { mutableStateOf<List<Pair<String, Boolean>>>(emptyList()) }
+    var blocked by remember { mutableStateOf<List<String>>(emptyList()) }
     val opening = Openings.popups
     LaunchedEffect(opening) {
         val app = ctx.applicationContext

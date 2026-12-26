@@ -36,9 +36,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.toFollow
 import uk.noammm.kav.data.KavLive
+import uk.noammm.kav.data.TrainsToday
 import uk.noammm.kav.data.OnBoard
 import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.Transit
@@ -105,9 +107,9 @@ private fun LinesHeader() = KavPart("lines.header", Unit, { org.json.JSONObject(
 
 @Composable
 private fun LinesBody(model: KavModel, net: Net) {
-    fun back() { BadgeFlight.back(model.lineRoute); model.backFromLine() }
     val follow = rememberBackFollow()
-    PageBack(follow, model.lineRoute >= 0 || model.returnsTo(uk.noammm.kav.Tab.Lines), { model.under(uk.noammm.kav.Tab.Lines) }) { back() }
+    PageBack(follow, model.lineRoute >= 0 || model.returnsTo(uk.noammm.kav.Tab.Lines), { model.under(uk.noammm.kav.Tab.Lines) }) { model.backFromLine() }
+    TabPage(model, uk.noammm.kav.Tab.Lines, model.lineRoute >= 0)
     val list = remember(net) { lineListFor(net) }
     FollowedContent(
         targetState = model.lineRoute, follow,
@@ -115,7 +117,7 @@ private fun LinesBody(model: KavModel, net: Net) {
         transitionSpec = { if (targetState >= 0) forward() else backward() },
         label = "line",
     ) { route ->
-        if (route >= 0) TimetableLineDetail(model, net, route) { back() }
+        if (route >= 0) PageRoom { TimetableLineDetail(model, net, route) { model.backFromLine() } }
         else Box(Modifier.padding(top = statusBarHeight())) { LineList(model, net, list) }
     }
 }
@@ -220,6 +222,7 @@ private fun LineList(model: KavModel, net: Net, list: LineListState) {
         else withContext(Dispatchers.Default) { leadSections(ctx, net, here, endpoints) }
         if (here != null || !uk.noammm.kav.hasLocationPermission(ctx)) list.leadReady = true
     }
+    val soon = rememberSoonNear(net, if (q.isBlank()) lead.filter { it.first == Lead.SAVED || it.first == Lead.NEARBY }.flatMap { it.second } else emptyList(), model.here)
     var waited by remember(net) { mutableStateOf(false) }
     LaunchedEffect(net) { delay(NEARBY_WAIT_MS); waited = true }
     // The full list waits for Recent and Nearby, so it doesn't flash up first and then get pushed down.
@@ -245,14 +248,14 @@ private fun LineList(model: KavModel, net: Net, list: LineListState) {
                     RideNowSection {
                         val row = remember(riding, endpoints) { rideRow(net, riding.route, endpoints) }
                         KavPart("lines.row", row.route, { lineRowArgs(net, row) }) {
-                            LineRowCard(model, net, row, "riding", true, true, twins) { openRideNow(model, net, riding) }
+                            LineRowCard(model, net, row, true, true, twins) { openRideNow(model, net, riding) }
                         }
                     }
                 }
             }
             lead.forEach { (part, rows) ->
                 item(key = "lead-$part") { Box(listMotion()) { SectionLabel(part.label) } }
-                itemsIndexed(rows, key = { _, it -> "lead-$part-${it.route}" }) { i, row -> Box(listMotion()) { KavPart("lines.row", row.route, { lineRowArgs(net, row) }) { LineRowCard(model, net, row, "lead-$part", i == 0, i == rows.lastIndex, twins) } } }
+                itemsIndexed(rows, key = { _, it -> "lead-$part-${it.route}" }) { i, row -> Box(listMotion()) { KavPart("lines.row", row.route, { lineRowArgs(net, row) }) { LineRowCard(model, net, row, i == 0, i == rows.lastIndex, twins, if (part == Lead.SAVED || part == Lead.NEARBY) soon[row.route] else null) } } }
             }
             if (!listReady) item(key = "waiting") {
                 Box(Modifier.animateItem().fillMaxWidth().fillParentMaxHeight(if (lead.isEmpty()) .6f else .3f), contentAlignment = Alignment.Center) {
@@ -263,7 +266,7 @@ private fun LineList(model: KavModel, net: Net, list: LineListState) {
                 if (operator.isNotBlank()) item(key = "op-$operator") {
                     Box(listMotion()) { SectionLabel(operatorLabel(operator)) }
                 }
-                itemsIndexed(rows, key = { _, it -> it.route }) { i, row -> Box(listMotion()) { KavPart("lines.row", row.route, { lineRowArgs(net, row) }) { LineRowCard(model, net, row, "op-$operator", i == 0, i == rows.lastIndex, twins) } } }
+                itemsIndexed(rows, key = { _, it -> it.route }) { i, row -> Box(listMotion()) { KavPart("lines.row", row.route, { lineRowArgs(net, row) }) { LineRowCard(model, net, row, i == 0, i == rows.lastIndex, twins) } } }
             }
         }
         ScrollEdge(listState.canScrollBackward)
@@ -308,30 +311,43 @@ private fun SectionLabel(label: String) = SectionHeader(label)
 
 @Composable
 private fun LineRowCard(
-    model: KavModel, net: Net, row: LineRow, section: String, first: Boolean, last: Boolean, twins: Map<String, Boolean>,
+    model: KavModel, net: Net, row: LineRow, first: Boolean, last: Boolean, twins: Map<String, Boolean>,
+    // Its next bus near the rider (soonNear), at the row's end, and which way that goes where the row is of both.
+    soon: BoardLine? = null,
     // In place of opening the line at its start: the ride pinned on top opens it where the rider is.
     onClick: (() -> Unit)? = null,
 ) {
-    // The line's badge, which flies to its page (BadgeFlight): a line can be in more than one section.
-    val spot = "line:$section:${row.route}"
     Row(
         Modifier
             .fillMaxWidth()
             .groupItem(first, last)
             .clickable(role = Role.Button) {
-                BadgeFlight.tap(spot)
                 if (onClick != null) onClick()
-                else if (!lineTaken(model, model.net?.rShort?.getOrNull(row.route), -1)) {
-                    BadgeFlight.open(row.route)
-                    model.lineRoute = row.route
-                }
+                else if (!lineTaken(model, model.net?.rShort?.getOrNull(row.route), -1)) model.lineRoute = row.route
             }
             .padding(horizontal = K.gap4, vertical = K.gap3),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(K.gap3),
     ) {
-        LineIdentity(net.rType[row.route], net.rShort[row.route], busOperator(net.rType[row.route], -1) { Operators.of(net, row.route) }, spot)
-        LineSpan(net, row, twins, Modifier.weight(1f))
+        LineIdentity(net.rType[row.route], net.rShort[row.route], busOperator(net.rType[row.route], -1) { Operators.of(net, row.route) })
+        val shown = remember { arrayOfNulls<BoardLine>(1) }
+        // In large text it goes under the ends, which have too little room beside it.
+        val under = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+        if (soon != null) shown[0] = soon
+        Column(Modifier.weight(1f)) {
+            LineSpan(net, row, twins)
+            androidx.compose.animation.AnimatedVisibility(soon != null && row.both && row.a != row.b) {
+                shown[0]?.let { LiveText(T("to ${it.to}", "אל ${it.to}"), style = K.type.subhead, color = K.textSecondary) }
+            }
+            androidx.compose.animation.AnimatedVisibility(soon != null && under) {
+                shown[0]?.let { BoardTime(it, it.time, K.type.bodyStrong.tabular, 12.dp, Modifier.padding(top = K.gap1)) }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            soon != null && !under,
+            enter = androidx.compose.animation.fadeIn(tween(200)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
+            exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
+        ) { shown[0]?.let { BoardTime(it, it.time, K.type.bodyStrong.tabular, 12.dp) } }
         RowChevron()
     }
 }
@@ -661,19 +677,71 @@ private const val NEAREST_SHOWN = 3
 // at, nearest first. Not by a stop where the trip only lets riders off: the line isn't near for a rider there.
 internal fun nearRoutes(net: Net, near: List<Int>): List<Int> {
     if (near.isEmpty()) return emptyList()
-    val rank = HashMap<Int, Int>(near.size * 2)
+    // Each route's nearest stop, and the first of its trips to call at one of them.
+    val nearest = IntArray(net.nRoutes) { Int.MAX_VALUE }
+    val first = IntArray(net.nRoutes) { Int.MAX_VALUE }
+    val rank = IntArray(net.nStops) { -1 }
     near.forEachIndexed { i, s -> rank[s] = i }
-    val best = HashMap<Int, Int>()
-    for (t in net.tripRoute.indices) {
+    fun calls(t: Int, o: Int) {
         val route = net.tripRoute[t]
-        for (i in net.tripStart[t] until net.tripStart[t + 1]) {
-            val o = rank[net.stStop[i]] ?: continue
-            if (!net.takesOn(i)) continue
-            val held = best[route]
-            if (held == null || o < held) best[route] = o
+        nearest[route] = minOf(nearest[route], o)
+        first[route] = minOf(first[route], t)
+    }
+    // From those stops' own departures, not every trip's every stop: the week has millions. They leave out where a trip ends.
+    near.forEachIndexed { i, s -> for (c in net.dStart[s] until net.dStart[s + 1]) calls(net.tripOf(net.dConn[c]), i) }
+    for (t in net.tripRoute.indices) {
+        val end = net.tripStart[t + 1] - 1
+        if (end >= net.tripStart[t] && rank[net.stStop[end]] >= 0 && net.takesOn(end)) calls(t, rank[net.stStop[end]])
+    }
+    val best = HashMap<Int, Int>()
+    for (route in first.indices.filter { first[it] < Int.MAX_VALUE }.sortedBy { first[it] }) best[route] = nearest[route]
+    return best.entries.sortedBy { it.value }.map { it.key }
+}
+
+// Each row's next departure at the nearest of the stops (nearest first) it leaves from, by its first route. live: what's
+// said live at a stop.
+private fun soonNear(net: Net, rows: List<LineRow>, stops: List<Int>, t0: Int, live: (Int) -> List<LiveAt>): Map<Int, Pair<Int, BoardRow>> {
+    val rowOf = HashMap<Int, Int>()
+    for (row in rows) for (r in row.routes) rowOf.putIfAbsent(r, row.route)
+    val out = HashMap<Int, Pair<Int, BoardRow>>()
+    for (s in stops) {
+        val here = HashMap<Int, BoardRow>()
+        for (b in boardRows(net, s, t0, live(s), 120)) {
+            val route = if (b.own == null) net.tripRoute[net.tripOf(b.c)] else ownRoute(net, s, b.own)
+            here.putIfAbsent(rowOf[route] ?: continue, b)
+        }
+        for ((row, b) in here) out.putIfAbsent(row, s to b)
+    }
+    return out
+}
+
+// The rows' next departures near the rider as a stop's board has them, live, asked again every 30 s while shown; none
+// for a line with none left today.
+@Composable
+private fun rememberSoonNear(net: Net, rows: List<LineRow>, here: Pair<Double, Double>?): Map<Int, BoardLine> {
+    var t0 by remember { mutableIntStateOf(nowSec()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { t0 = nowSec(); delay(30_000) } }
+    }
+    var soon by remember(net) { mutableStateOf(emptyMap<Int, BoardLine>()) }
+    LaunchedEffect(net, rows, here, t0, KavLive.origin) {
+        if (rows.isEmpty() || here == null) { soon = emptyMap(); return@LaunchedEffect }
+        val stops = withContext(Dispatchers.Default) {
+            soonNear(net, rows, net.nearestStops(here.first, here.second, k = 20, radius = 900.0).map { it.first }, t0) { emptyList() }.values.map { it.first }.distinct()
+        }
+        if (stops.isEmpty()) { soon = emptyMap(); return@LaunchedEffect }
+        val board = withTimeoutOrNull(5_000) {
+            runCatching { withContext(Dispatchers.IO) { KavLive.stops(stops.map { net.code.getOrElse(it) { 0 } }.filter { it > 0 }.distinct().take(KavLive.STOPS_MAX)) } }.getOrNull()
+        }
+        soon = withContext(Dispatchers.Default) {
+            val now = System.currentTimeMillis() / 1000
+            val said = if (board == null) emptyMap() else stops.associateWith { liveAtStop(net, it, board, now) }
+            soonNear(net, rows, stops, t0) { said[it].orEmpty() }
+                .mapValues { (_, at) -> boardLine(net, at.first, at.second, TrainsToday(), t0, t0) }.filterValues { !it.tomorrow }
         }
     }
-    return best.entries.sortedBy { it.value }.map { it.key }
+    return soon
 }
 
 private fun leadSections(
@@ -704,7 +772,12 @@ private fun leadSections(
     if (here != null) {
         val near = net.nearestStops(here.first, here.second, k = 20, radius = 900.0)
         if (near.isNotEmpty()) {
-            val rows = foldRoutes(net, nearRoutes(net, near.map { it.first }), ends, byName).take(10)
+            // Those with a bus in the next hour first, by the timetable, and the nearest first among them: in the middle of
+            // Tel Aviv the list opened with two lines to the north that left hours later.
+            val all = foldRoutes(net, nearRoutes(net, near.map { it.first }), ends, byName).toList()
+            val t0 = nowSec()
+            val due = soonNear(net, all, near.map { it.first }, t0) { emptyList() }.filterValues { it.second.shown < t0 + 3600 }
+            val rows = all.sortedBy { it.route !in due }.take(10)
             if (rows.isNotEmpty()) out.add(Lead.NEARBY to rows)
         }
     }
@@ -752,11 +825,10 @@ private fun LineSpan(net: Net, row: LineRow, twins: Map<String, Boolean>, modifi
 }
 
 // A line as the stop boards show it: its plate, with the mode's mark and the number, at least as wide as a three-digit
-// line's so a list lines up, and a longer number as wide as it needs. spot: where it flies from or to (BadgeFlight).
+// line's so a list lines up, and a longer number as wide as it needs.
 @Composable
-private fun LineIdentity(rt: Int, number: String, operator: Color? = null, spot: String) {
-    val look = BadgeLook(number.ifBlank { null }, modeOf(rt), linePlate(rt, -1) { operator })
-    LinePlateBadge(look.number, look.mode, look.plate, Modifier.badgeSpot(spot, look).widthIn(min = listPlateWidth()))
+private fun LineIdentity(rt: Int, number: String, operator: Color? = null) {
+    LinePlateBadge(number.ifBlank { null }, modeOf(rt), linePlate(rt, -1) { operator }, Modifier.widthIn(min = listPlateWidth()))
 }
 
 // The least a plate in a list of lines is wide, so what's beside them lines up: a three-digit line's.
@@ -944,7 +1016,7 @@ private fun rememberStopLive(net: Net, stop: Int): Pair<List<LiveAt>, Int> {
             }
         }
     }
-    var said by remember(stop, KavLive.origin) { mutableStateOf(StopSaid()) }
+    var said by remember(stop, KavLive.origin) { mutableStateOf(StopsSaid.of(net, stop)) }
     var shownAt by remember(stop) { mutableIntStateOf(t0) }
     LaunchedEffect(stop, t0, KavLive.origin) {
         movingOn({ shownAt = t0 }) { if (stop >= 0) stopLive(net, stop)?.let { said = StopSaid(it.first, at = upSec()) } }
@@ -1070,7 +1142,7 @@ private fun serverLineLive(number: String, name: String, last: String?, codes: L
 }
 
 // The share of their size a line's stops keep with the whole line in view (MapDot.far).
-private const val STOP_FAR = 0.4f
+internal const val STOP_FAR = 0.4f
 
 @Composable
 private fun LineRouteMap(
@@ -1697,7 +1769,7 @@ private fun LinePage(
                 ) {
                     // Said as the page's title: the line, whole, which its badge only draws.
                     Box(Modifier.clearAndSetSemantics { contentDescription = lineDescription(rt, number); heading() }) {
-                        LineIdentity(rt, number, busOperator(rt, -1) { Operators.of(net, route) }, BadgeFlight.pageKey(keyRoute))
+                        LineIdentity(rt, number, busOperator(rt, -1) { Operators.of(net, route) })
                     }
                     fun weekName(stop: Int): String = net.stopName(stop) + net.cityName(stop).takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                     val order = weekPick.coerceAtLeast(0)
@@ -1963,7 +2035,6 @@ internal fun openTimetableLine(model: KavModel, route: Int, stop: Int) {
 
 internal fun openTimetableLineOwn(model: KavModel, route: Int, stop: Int) {
     model.rememberReturn(uk.noammm.kav.Tab.Lines)
-    BadgeFlight.open(route)
     model.lineFocusStop = stop; model.lineRoute = route; model.tab = uk.noammm.kav.Tab.Lines
 }
 

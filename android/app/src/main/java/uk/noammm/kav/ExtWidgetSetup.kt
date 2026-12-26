@@ -52,6 +52,7 @@ class ExtWidgetSetup : ComponentActivity() {
         }
         T.lang = Prefs.lang(this)
         K.accent = Color(Prefs.accent(this))
+        K.ownFont = Prefs.font(this)
         K.applyTheme(Prefs.look(this))
         enableEdgeToEdge()
         val app = applicationContext

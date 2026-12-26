@@ -567,8 +567,8 @@ private fun jpeg(picture: Bitmap): ByteArray? {
     return null
 }
 
-// A way to send the trip: an app's icon (or a glyph) and its name.
-private class Target(val name: String, val icon: ImageBitmap?, val glyph: androidx.compose.ui.graphics.vector.ImageVector?, val send: (Context, String) -> Unit)
+// An app to send the trip with: its icon and its name.
+private class Target(val name: String, val icon: ImageBitmap?, val send: (Context, String) -> Unit)
 
 // The apps worth a tap of their own, in this order, where they're installed and take text.
 private val APPS = listOf(
@@ -588,7 +588,7 @@ private fun ShareTargets(text: String?, failed: Boolean, close: (send: () -> Uni
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg)
             val info = pm.resolveActivity(send, 0) ?: return@mapNotNull null
             val icon = runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-            pkg to Target(info.loadLabel(pm).toString(), icon, null) { c, t ->
+            pkg to Target(info.loadLabel(pm).toString(), icon) { c, t ->
                 c.startActivity(Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg)
                     .putExtra(Intent.EXTRA_TEXT, t).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }

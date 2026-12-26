@@ -45,6 +45,7 @@ import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.Loaded
 import uk.noammm.kav.RecentTrip
+import uk.noammm.kav.UsualRides
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.RecentRoutes
@@ -83,35 +84,45 @@ private const val AT_START_M = 200.0
 // A bus further ahead than this says nothing of now.
 private const val SOON_S = 3_600L
 
+// A kept route's first ride as the timetable and a stop's board have it: its stops' codes, its kind and every line it can be
+// taken by.
+internal data class FirstRide(val from: Int, val to: Int, val type: Int, val numbers: List<String>) {
+    // Whether the row's bus is one of the ride's: to its stop, and not one that ends today before it.
+    fun takenBy(net: Net, row: BoardRow): Boolean {
+        if (row.own != null) return false
+        val trip = net.tripOf(row.c)
+        val route = net.tripRoute[trip]
+        if (net.rType[route] != type || type != 2 && net.rShort[route] !in numbers || !net.takesOn(row.c)) return false
+        val off = (row.c + 1 until net.tripStart[trip + 1]).firstOrNull { net.code[net.stStop[it]] == to && net.letsOff(it) }
+        return off != null && (row.c + 1 until off).none { net.name[net.stStop[it]] == row.at?.to }
+    }
+}
+
+// Null for a ride whose stops have no code to find them by.
+internal fun firstRide(plan: LeavePlan, r: Transit.Resolved): FirstRide? {
+    val from = r.stop(plan.ride.fromStop)?.ministryCode()?.takeIf { it > 0 } ?: return null
+    val to = r.stop(plan.ride.toStop)?.ministryCode()?.takeIf { it > 0 } ?: return null
+    return FirstRide(from, to, rideType(plan.ride, r), rideNumbers(plan.ride, r))
+}
+
 // The soonest bus the walk still makes, of the lines the route's first ride can be taken by; null when Kav can't tell.
 // now: epoch seconds; board: the live times last heard at the stop.
 internal fun leaveNext(net: Net, journey: ActiveJourney, here: Pair<Double, Double>, now: Long, board: KavLive.Board?): LeaveNext? {
-    val r = journey.resolved
     val start = journey.trip.legs.firstOrNull()?.shape?.firstOrNull() ?: return null
     if (metres(start.first, start.second, here.first, here.second) > AT_START_M) return null
     val plan = leavePlan(journey.trip) ?: return null
     // Kept from a search for later: a tap would open that trip, not one for now.
     if (plan.ride.dep - now > SOON_S) return null
-    val from = r.stop(plan.ride.fromStop)?.ministryCode()?.takeIf { it > 0 } ?: return null
-    val to = r.stop(plan.ride.toStop)?.ministryCode()?.takeIf { it > 0 } ?: return null
-    val type = rideType(plan.ride, r)
-    val numbers = rideNumbers(plan.ride, r)
+    val ride = firstRide(plan, journey.resolved) ?: return null
     val second = KavLive.secondOfDay(now)
     // The boards of the stop, or of a station's platforms, which share its code.
-    return net.code.indices.filter { net.code[it] == from }.mapNotNull { stop ->
+    return net.stopsWith(ride.from).mapNotNull { stop ->
         val live = board?.let { liveAtStop(net, stop, it, now) }.orEmpty()
         boardRows(net, stop, second, live, Int.MAX_VALUE, KavLive.dayOf(now)).firstOrNull { row ->
-            if (row.own != null) return@firstOrNull false
-            val trip = net.tripOf(row.c)
-            val route = net.tripRoute[trip]
-            if (net.rType[route] != type || type != 2 && net.rShort[route] !in numbers || !net.takesOn(row.c)) return@firstOrNull false
-            if (now >= lastLeaveFor(now - second + row.shown, plan.walkS)) return@firstOrNull false
-            val off = (row.c + 1 until net.tripStart[trip + 1]).firstOrNull { net.code[net.stStop[it]] == to && net.letsOff(it) }
-            // Nor one that ends today before the rider's stop.
-            off != null && (row.c + 1 until off).none { net.name[net.stStop[it]] == row.at?.to }
+            now < lastLeaveFor(now - second + row.shown, plan.walkS) && ride.takenBy(net, row)
         }?.let { row ->
             val route = net.tripRoute[net.tripOf(row.c)]
-            LeaveNext(journey, plan, route, net.rShort[route], type, now - second + row.shown, row.at?.dep)
+            LeaveNext(journey, plan, route, net.rShort[route], ride.type, now - second + row.shown, row.at?.dep)
         }
     }.minByOrNull { it.boards }?.takeIf { it.boards - plan.walkS - now <= SOON_S }
 }
@@ -220,6 +231,7 @@ internal fun PredictedTrip(model: KavModel, onTrip: (RecentTrip) -> Unit, onRout
                         Icon(l.icon?.let(::favouriteIcon) ?: Icons.Rounded.Place, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(20.dp))
                     }
                 },
+                bell = bus?.journey?.copy(toLabel = p.name)?.takeIf(UsualRides::canWatch),
             ) {
                 // Another bus fades in over the last; the same one's words count down in place.
                 AnimatedContent(bus, contentKey = { it?.number }, transitionSpec = { swap() }, contentAlignment = Alignment.CenterStart, label = "leave") { b ->

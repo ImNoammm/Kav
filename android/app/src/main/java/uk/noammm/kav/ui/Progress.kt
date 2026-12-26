@@ -689,11 +689,10 @@ internal fun stopsProgress(
 ): Float {
     val shape = ride.shape
     if (shape.size >= 2) {
-        // The rider's bus, once it's under way on the ride's route (raw positions can sit off the road a little): past
-        // the boarding stop as its live time counts the stops, or, where it doesn't, by where it is on the road.
+        // The rider's bus, once it's under way on the ride's route, past the boarding stop by where it is on the road (raw
+        // positions can sit off it a little).
         val vehicle = arrival?.takeIf {
-            it.hasLocation && distanceToPath(it.lat, it.lon, shape) < 150 &&
-                (stopsPast(ride, it)?.let { n -> n > 0 } ?: (alongPath(it.lat, it.lon, shape) >= 60))
+            it.hasLocation && distanceToPath(it.lat, it.lon, shape) < 150 && alongPath(it.lat, it.lon, shape) >= 60
         }
         val live = fix?.takeIf { it.isFresh(now) && it.aboard(shape) }
         val at = when {
@@ -714,15 +713,5 @@ internal fun stopsProgress(
             return (passed + frac).coerceAtMost(ride.stops.size.toFloat())
         }
     }
-    val past = arrival?.takeIf { it.hasLocation }?.let { stopsPast(ride, it) }
-    if (past != null && past > 0) return past.coerceIn(0, ride.stops.size).toFloat()
     return -1f
-}
-
-// How many of the ride's stops the bus is past, counted along the line: its next stop's place in the line
-// against the boarding stop's, worked out from whichever stop of the ride the live time is for. Null when it doesn't say.
-private fun stopsPast(ride: Transit.Leg, a: Transit.Arrival): Int? {
-    val k = ride.stops.indexOf(a.stopId)
-    if (k < 0 || a.stopIndex < 0 || a.nextStopIndex < 0) return null
-    return a.nextStopIndex - (a.stopIndex - k)
 }

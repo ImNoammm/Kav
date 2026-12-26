@@ -14,18 +14,12 @@ object Transit {
         val statisticalUtc: Long,
         val status: Int,
         val certainty: Int,
-        val traffic: Int,
-        val frequency: Boolean,
-        val rtDropped: Boolean,
         val tracked: Boolean,
         val lat: Double = 0.0,
         val lon: Double = 0.0,
         val vehicleId: String = "",
         val sampleUtc: Long = 0,
         val vehicleStatus: Int = 0,
-        val nextStopIndex: Int = -1,
-        val stopIndex: Int = -1,
-        val tripShapeId: Int = -1,
         val patternId: Int = -1,
         val platform: String = "",
         // Only from Kav's server: degrees from north and km/h at the last report, or -1.
@@ -39,27 +33,23 @@ object Transit {
     ) {
         val key get() = ArrivalKey(stopId, tripId)
         fun departure(alert: Int = 0) = Departure(
-            tripId, staticUtc, rtUtc, statisticalUtc, status, certainty, traffic,
-            frequency, rtDropped, vehicleStatus, alert, platform,
+            tripId, staticUtc, rtUtc, statisticalUtc, status, certainty,
+            vehicleStatus, alert, platform,
         )
         val hasLocation get() = tracked && lat != 0.0 && lon != 0.0
-        val stopsAway get() =
-            if (nextStopIndex >= 0 && stopIndex >= nextStopIndex) stopIndex - nextStopIndex else -1
         // The same arrival as an estimate: the given time as its statistical one, and nothing live left, no live time,
         // certainty or position, so no screen shows its bus where it was minutes ago or marks the time as live.
         fun asEstimate(estimate: Long) = Arrival(
-            stopId, lineId, tripId, staticUtc, 0, estimate, status, 0, traffic, frequency,
-            rtDropped, false, vehicleStatus = vehicleStatus, nextStopIndex = nextStopIndex, stopIndex = stopIndex,
-            tripShapeId = tripShapeId, patternId = patternId, platform = platform,
+            stopId, lineId, tripId, staticUtc, 0, estimate, status, 0,
+            false, vehicleStatus = vehicleStatus, patternId = patternId, platform = platform,
             estimatedFrom = sampleUtc,
         )
 
         fun movedTo(
             lat: Double, lon: Double, sampleUtc: Long, bearing: Int = this.bearing, speed: Int = this.speed, tracked: Boolean = this.tracked,
         ) = Arrival(
-            stopId, lineId, tripId, staticUtc, rtUtc, statisticalUtc, status, certainty, traffic, frequency,
-            rtDropped, tracked, lat, lon, vehicleId, sampleUtc, vehicleStatus, nextStopIndex, stopIndex,
-            tripShapeId, patternId, platform, bearing, speed, firstUtc = firstUtc,
+            stopId, lineId, tripId, staticUtc, rtUtc, statisticalUtc, status, certainty,
+            tracked, lat, lon, vehicleId, sampleUtc, vehicleStatus, patternId, platform, bearing, speed, firstUtc = firstUtc,
         )
     }
 
@@ -134,7 +124,7 @@ object Transit {
     // it gives the place the car lets the rider out, blank for none.
     data class Car(val by: String, val place: String = "")
 
-    enum class TimeState { STATIC, STATISTICAL, REAL_TIME, REAL_TIME_HIGH, REAL_TIME_MEDIUM, REAL_TIME_LOW, REAL_TIME_DROPPED, CANCELED, OUT_OF_SHAPE, FREQUENCY }
+    enum class TimeState { STATIC, STATISTICAL, REAL_TIME, REAL_TIME_HIGH, REAL_TIME_MEDIUM, REAL_TIME_LOW, CANCELED }
 
     data class Departure(
         val tripId: Long,
@@ -143,9 +133,6 @@ object Transit {
         val statisticalUtc: Long = 0,
         val status: Int = 0,
         val certainty: Int = 0,
-        val traffic: Int = 0,
-        val frequency: Boolean = false,
-        val rtDropped: Boolean = false,
         val vehicleStatus: Int = 0,
         val alert: Int = 0,
         val platform: String = "",
@@ -155,22 +142,18 @@ object Transit {
 
         val state: TimeState get() = when {
             status == 3 -> TimeState.CANCELED
-            frequency -> TimeState.FREQUENCY
-            vehicleStatus == 2 -> TimeState.OUT_OF_SHAPE
             rtUtc > 0 && vehicleStatus != 3 -> when (certainty) {
                 1 -> TimeState.REAL_TIME_HIGH
                 2 -> TimeState.REAL_TIME_MEDIUM
                 3 -> TimeState.REAL_TIME_LOW
                 else -> TimeState.REAL_TIME
             }
-            rtDropped -> TimeState.REAL_TIME_DROPPED
             statisticalUtc > 0 -> TimeState.STATISTICAL
             else -> TimeState.STATIC
         }
 
         val live get() = state == TimeState.REAL_TIME || state == TimeState.REAL_TIME_HIGH ||
             state == TimeState.REAL_TIME_MEDIUM || state == TimeState.REAL_TIME_LOW
-        val delayed get() = traffic == 2 || traffic == 3
     }
 
     data class Leg(
@@ -309,23 +292,11 @@ object Transit {
     const val TIME_DEPARTURE = 2
     const val TIME_LAST = 3
 
-    class PlannerRefusal(
-        val code: Int,
-        val title: String,
-        val detail: String,
-    ) : RuntimeException("TripPlanner refused ($code): $title")
-
-    const val PLAN_TOO_CLOSE = 10
-    const val PLAN_NO_ROUTES = 11
-    const val PLAN_TOO_FAR = 2
-    const val PLAN_NO_COVERAGE = 1032
-
     class Resolved(
         val lines: Map<Int, LineInfo> = emptyMap(),
         val stops: Map<Int, StopInfo> = emptyMap(),
         val routeTypes: Map<Int, Int> = emptyMap(),
         live: Map<ArrivalKey, Arrival> = emptyMap(),
-        val shapes: Map<Int, List<Pair<Double, Double>>> = emptyMap(),
         val pollSecs: Int = 20,
         val patterns: Map<Int, List<Int>> = emptyMap(),
         // How far each ride runs from the plan, in seconds, by the last stop with a live time for it.
@@ -347,7 +318,7 @@ object Transit {
         fun arrival(ride: Leg): Arrival? = live[ArrivalKey(ride.fromStop, ride.tripId)]
 
         fun withLive(live: Map<ArrivalKey, Arrival>, boarding: Map<ArrivalKey, Arrival> = emptyMap(), lost: Set<ArrivalKey> = this.lost) =
-            Resolved(lines, stops, routeTypes, live, shapes, pollSecs, patterns, delays, boarding, lost)
+            Resolved(lines, stops, routeTypes, live, pollSecs, patterns, delays, boarding, lost)
 
         // After live times that couldn't be refreshed: only those a vehicle reported in the last two minutes stay live.
         // Kept as they were, a minutes-old time would go on showing as live. The timetable's times, of buses not out

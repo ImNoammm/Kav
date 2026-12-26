@@ -38,7 +38,7 @@ internal fun reportNow(reported: BusFix, last: BusFix?, now: Long): BusFix =
         ?: reported.copy(at = now / 1000)
 
 internal fun MapBus.fix(): BusFix? = with(arrival) {
-    if (!hasLocation || vehicleStatus == 2 || vehicleStatus == 3 || estimatedFrom != 0L) null
+    if (!hasLocation || vehicleStatus == 3 || estimatedFrom != 0L) null
     else BusFix(sampleUtc, lat to lon, speed, bearing)
 }
 

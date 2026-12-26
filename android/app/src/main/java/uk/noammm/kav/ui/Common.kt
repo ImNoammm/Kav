@@ -73,6 +73,21 @@ import kotlinx.coroutines.launch
 
 val LocalBottomBarInset = compositionLocalOf { 0.dp }
 
+// Says whether a page is open over a tab's first screen: the tab bar goes while one is (KavModel.pageShown).
+@Composable
+internal fun TabPage(model: uk.noammm.kav.KavModel, tab: uk.noammm.kav.Tab, open: Boolean) {
+    val key = remember { Any() }
+    SideEffect { model.page(key, if (open) tab else null) }
+    DisposableEffect(key) { onDispose { model.page(key, null) } }
+}
+
+// Such a page's room: with no tab bar over it, it goes down to the screen's edge from its first frame.
+@Composable
+internal fun PageRoom(open: Boolean = true, content: @Composable () -> Unit) = CompositionLocalProvider(
+    LocalBottomBarInset provides if (open) WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() else LocalBottomBarInset.current,
+    content = content,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun bottomCover(): androidx.compose.ui.unit.Dp =
@@ -350,7 +365,7 @@ fun rideBy(routeType: Int, operator: String?): String =
 
 // What a line's badge says aloud: its kind and number, "Light rail 1", "Bus 1".
 fun lineDescription(routeType: Int, number: String?): String =
-    typeName(routeType) + (number?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+    typeName(routeType) + (number?.takeIf { it.isNotBlank() }?.let { " ${sababusLabel(it) ?: it}" } ?: "")
 
 fun typeName(routeType: Int): String = when (routeType) {
     711 -> T("Shuttle", "שאטל")
@@ -393,17 +408,15 @@ inline fun DrawScope.mirrorInRtl(crossinline block: DrawScope.() -> Unit) =
     scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) { block() }
 
 // label: a train's number, which the timetable doesn't keep, where a live source has given it. type: the mode of a
-// line the timetable hasn't, as the live source has it, and agency its operator, by the ministry's id. spot: the badge can
-// fly from here to the line's page (BadgeFlight), by this key.
+// line the timetable hasn't, as the live source has it, and agency its operator, by the ministry's id.
 @Composable
 fun LineBadge(
     net: Net, route: Int, modifier: Modifier = Modifier, label: String? = null, type: Int = net.rType.getOrElse(route) { 3 },
-    agency: Int = -1, dense: Boolean = false, spot: String? = null,
+    agency: Int = -1, dense: Boolean = false,
 ) {
     val plate = linePlate(type, -1) { Operators.of(net, route) ?: Operators.ofGtfs(agency) }
     val number = label?.ifBlank { null } ?: net.rShort.getOrElse(route) { "" }
-    val flies = if (spot == null) Modifier else Modifier.badgeSpot(spot, BadgeLook(number, modeOf(type), plate))
-    LinePlateBadge(number, modeOf(type), plate, flies.then(modifier), dense)
+    LinePlateBadge(number, modeOf(type), plate, modifier, dense)
 }
 
 @Composable
@@ -716,7 +729,7 @@ private fun AlertTile(alert: RideAlerts.Alert) {
         horizontalArrangement = Arrangement.spacedBy(K.gap2),
     ) {
         AlertPip(alert.category, 18.dp)
-        Text(alert.label, style = K.type.subhead, color = K.text, modifier = Modifier.weight(1f))
+        Text(alert.shown, style = K.type.subhead, color = K.text, modifier = Modifier.weight(1f))
         if (opens) androidx.compose.material3.Icon(
             androidx.compose.material.icons.Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null,
             tint = K.textTertiary, modifier = Modifier.size(20.dp),
@@ -761,7 +774,7 @@ fun ServiceAlertSheet(alert: RideAlerts.Alert, onDismiss: () -> Unit) {
         // A stop or a line in the notice opens on its tab, the sheet closing first.
         val openStop: (Int) -> Unit = { code -> close { onDismiss(); uk.noammm.kav.AlertLink.alert = alert; uk.noammm.kav.AlertLink.stop = code } }
         val openLine: (String) -> Unit = { number -> close { onDismiss(); uk.noammm.kav.AlertLink.alert = alert; uk.noammm.kav.AlertLink.line = number } }
-        val heading = alert.label.ifBlank { T("Service alert", "הודעת שירות") }
+        val heading = alert.shown.ifBlank { T("Service alert", "הודעת שירות") }
         SheetHeader(heading, { close(onDismiss) })
         // The notices under the heading are a part (alert.sheet), told the alert as alert.open is.
         KavPart("alert.sheet", alert, { org.json.JSONObject().put("label", alert.label).put("ids", org.json.JSONArray(alert.ids)) }) {
@@ -787,7 +800,8 @@ fun ServiceAlertSheet(alert: RideAlerts.Alert, onDismiss: () -> Unit) {
                     // A notice in Hebrew reads right to left whatever Kav's language: the operators publish most only so.
                     // Its dates are Kav's own words, in Kav's direction.
                     // By what most of it is written in: an English notice keeps a town's Hebrew name here and there.
-                    val hebrew = HEBREW.findAll(a.title + a.body).count() > LATIN.findAll(a.title + a.body).count()
+                    val hebrew = remember(a) { HEBREW.findAll(a.title + a.body).count() > LATIN.findAll(a.title + a.body).count() }
+                    val blocks = remember(a) { alertText(a)?.let(::alertBlocks).orEmpty() }
                     val notice = if (hebrew) LayoutDirection.Rtl else LocalLayoutDirection.current
                     CompositionLocalProvider(LocalLayoutDirection provides notice) {
                         // A notice titled as the sheet is isn't titled twice, nor by the dates its window already says.
@@ -801,11 +815,11 @@ fun ServiceAlertSheet(alert: RideAlerts.Alert, onDismiss: () -> Unit) {
                         Spacer(Modifier.height(K.gap2))
                     }
                     CompositionLocalProvider(LocalLayoutDirection provides notice) {
-                        Box(Modifier.fillMaxWidth()) { alertText(a)?.let { AlertBody(it, a.detour, openLine, openStop) } }
+                        Box(Modifier.fillMaxWidth()) { if (blocks.isNotEmpty()) AlertBody(blocks, a.detour, openLine, openStop) }
                     }
                     // The detour's stops the notice's own text doesn't list (a feed's, which names them by id).
                     a.detour?.let { d ->
-                        val listed = alertText(a)?.let { t -> alertBlocks(t).flatMap { it.stops } }.orEmpty().toSet()
+                        val listed = blocks.flatMap { it.stops }.toSet()
                         DetourStops(RideAlerts.Detour(d.skipped - listed, d.added - listed), openStop)
                     }
                 }
@@ -818,7 +832,6 @@ fun ServiceAlertSheet(alert: RideAlerts.Alert, onDismiss: () -> Unit) {
 // A detour's stops by name, as Kav's timetable names them in Kav's language, each with its code.
 @Composable
 private fun DetourStops(d: RideAlerts.Detour, open: (Int) -> Unit) {
-    val net = uk.noammm.kav.Loaded.net
     val skipped = T("Stops not served", "תחנות מבוטלות")
     for ((title, codes) in listOf(skipped to d.skipped, T("Stops added", "תחנות חלופיות") to d.added)) {
         if (codes.isEmpty()) continue
@@ -883,9 +896,9 @@ internal fun alertWindow(a: RideAlerts.Notice): String? {
 // An alert's text with its lists of line numbers (a number on each line, or several on one) as a row of line plates.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AlertBody(text: String, detour: RideAlerts.Detour?, openLine: (String) -> Unit, openStop: (Int) -> Unit) {
+private fun AlertBody(blocks: List<AlertBlock>, detour: RideAlerts.Detour?, openLine: (String) -> Unit, openStop: (Int) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
-        for (block in alertBlocks(text)) {
+        for (block in blocks) {
             if (block.stops.isNotEmpty()) StopRows(block.stops, openStop) { code ->
                 when (code) { in detour?.added.orEmpty() -> true; in detour?.skipped.orEmpty() -> false; else -> null }
             }
@@ -972,6 +985,7 @@ private val TITLE_DATE = Regex("""(?<![\d.])\d{1,2}[./]\d{1,2}(?:[./](?:\d{4}|\d
 private val TITLE_SPAN = Regex("""\u0000\s*(?:[-${DASH}]|ועד|עד|to|until)\s*\u0000""", RegexOption.IGNORE_CASE)
 // A date's mark with the word that leads it: "from", "מ-", "בתאריך".
 private val TITLE_DATE_WORD = Regex("""(?:(?i:\b(?:from|on|until)\s+)|(?<![א-ת])(?:מיום|ביום|בתאריך|החל\s+מ-?|עד|מ-?|ב-?)\s*)?\u0000""")
+private val SPACES = Regex("""\s{2,}""")
 private val TITLE_EDGES = " \t-,:|()$DASH"
 
 // A notice's title without its dates, which its window under it already says; null when nothing else is left, or
@@ -979,7 +993,7 @@ private val TITLE_EDGES = " \t-,:|()$DASH"
 internal fun noticeTitle(title: String, heading: String): String? {
     var t = TITLE_DATE.replace(title, "\u0000")
     while (TITLE_SPAN.containsMatchIn(t)) t = TITLE_SPAN.replace(t, "\u0000")
-    t = TITLE_DATE_WORD.replace(t, "").replace(Regex("""\s{2,}"""), " ").trim { it in TITLE_EDGES }
+    t = TITLE_DATE_WORD.replace(t, "").replace(SPACES, " ").trim { it in TITLE_EDGES }
     return t.takeIf { it.isNotBlank() && !it.equals(heading.trim(), ignoreCase = true) }
 }
 
@@ -997,6 +1011,8 @@ private val STOP_LINE = Regex("""^\s*(\d{4,6})(?!\d)\s*[-${DASH}:]?\s*\S.*$""")
 
 private val HEBREW = Regex("[\u0590-\u05FF]")
 private val LATIN = Regex("[A-Za-z]")
+private val LIST_GAPS = Regex("[\\s,،;/·•${DASH}-]+")
+private val LIST_PARTS = Regex("\\s*[/,،;]\\s*")
 private val LINE_NUMBER = Regex("[0-9]{1,3}[א-תA-Za-z]?")
 // A line number, then where it goes in words (no digits): "349 כוכב יאיר", "370 ת\"א".
 private val LINE_TOWARDS = Regex("([0-9]{1,3}[א-תA-Za-z]?)(?![0-9A-Za-zא-ת])((?:\\s+[^\\s0-9][^0-9]*)?)")
@@ -1011,9 +1027,9 @@ internal fun alertBlocks(text: String): List<AlertBlock> {
     val towards = LinkedHashMap<String, String>()
     // A line of line numbers alone, or of parts each a line number and maybe where it goes: "347 / 349 כוכב יאיר / 370".
     fun numbersOf(line: String): List<String>? {
-        val tokens = line.split(Regex("[\\s,،;/·•${DASH}-]+")).filter { it.isNotBlank() }
+        val tokens = line.split(LIST_GAPS).filter { it.isNotBlank() }
         if (tokens.isNotEmpty() && tokens.all(LINE_NUMBER::matches)) return tokens
-        val parts = line.split(Regex("\\s*[/,،;]\\s*")).map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = line.split(LIST_PARTS).map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.size < 2) return null
         val found = parts.map { LINE_TOWARDS.matchEntire(it) ?: return null }
         return found.map { m ->
@@ -1052,16 +1068,19 @@ internal fun alertBlocks(text: String): List<AlertBlock> {
     return out
 }
 
+private val EMPTY_LINES = Regex("\\n{3,}")
+
 private fun alertText(a: RideAlerts.Notice): String? {
     val raw = a.body.takeIf { it.isNotBlank() } ?: return null
-    if (!a.html && !raw.contains('<')) return raw.trim().replace(Regex("\n{3,}"), "\n\n")
+    if (!a.html && !raw.contains('<')) return raw.trim().replace(EMPTY_LINES, "\n\n")
     return androidx.core.text.HtmlCompat.fromHtml(raw, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT)
-        .toString().replace(Regex("\n{3,}"), "\n\n").trim().ifBlank { null }
+        .toString().replace(EMPTY_LINES, "\n\n").trim().ifBlank { null }
 }
 
-// A label of one line too wide for its place is drawn smaller there, down to 7 tenths of its size; a longer one ends in "…".
+// A label of one line too wide for its place is drawn smaller there, down to 7 tenths of its
+// size at the usual text size; a longer one ends in "…".
 internal fun Modifier.fitWidth(): Modifier = layout { text, room ->
-    val wide = if (room.hasBoundedWidth) (room.maxWidth / .7f).toInt() else room.maxWidth
+    val wide = if (room.hasBoundedWidth) (room.maxWidth / .7f * fontScale.coerceAtLeast(1f)).toInt() else room.maxWidth
     val line = text.measure(room.copy(minWidth = 0, maxWidth = wide))
     val width = line.width.coerceAtMost(room.maxWidth)
     layout(width, line.height) {
@@ -1214,10 +1233,10 @@ fun BottomSheet(
 @Composable
 internal fun StopGlyphOrPhoto(
     net: Net, stop: Int, mode: Mode?, thumb: Dp = 40.dp, mark: Dp = 17.dp, look: StopLook? = null,
-    kind: Mode = mode ?: Mode.BUS, opened: Boolean = false,
+    kind: Mode = mode ?: Mode.BUS,
 ) {
     val seen = look ?: remember(net, stop) { StopLook(lookAt(net, stop), net.stopName(stop)) }
-    StopGlyphOrPhoto(mode, thumb, mark, look = look, kind = kind, opened = opened, photo = seen)
+    StopGlyphOrPhoto(mode, thumb, mark, look = look, kind = kind, photo = seen)
 }
 
 // A station by its mode's mark; a stop by its photo from Street View (photo, where there's a place to look at), else
@@ -1225,7 +1244,7 @@ internal fun StopGlyphOrPhoto(
 @Composable
 internal fun StopGlyphOrPhoto(
     mode: Mode?, thumb: Dp = 40.dp, mark: Dp = 17.dp, look: StopLook? = null,
-    kind: Mode = mode ?: Mode.BUS, opened: Boolean = false, photo: StopLook? = look,
+    kind: Mode = mode ?: Mode.BUS, photo: StopLook? = look,
 ) {
     val asked = photo?.takeIf { mode == null && StopPhotos.enabled }
     if (asked != null) {

@@ -577,15 +577,16 @@ private fun Wheel(count: Int, index: Int, label: (Int) -> String, description: S
 internal fun dayName(d: Int): String =
     T(listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")[d], listOf("א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳")[d])
 
+// "Sun-Thu", "Sun, Tue": days of the week, in order.
+internal fun daysSaid(on: List<Int>): String = when {
+    on.size == 7 -> T("Every day", "כל יום")
+    on.size > 2 && on.last() - on.first() == on.size - 1 -> "${dayName(on.first())}-${dayName(on.last())}"
+    else -> on.joinToString(T.comma) { dayName(it) }
+}
+
 // "Sun-Thu · 08:00-09:00": an alert's days and hours.
 internal fun alertWhen(a: LineAlert): String {
-    val on = (0..6).filter { a.days and (1 shl it) != 0 }
-    val runs = on.size > 2 && on.last() - on.first() == on.size - 1
-    val days = when {
-        on.size == 7 -> T("Every day", "כל יום")
-        runs -> "${dayName(on.first())}-${dayName(on.last())}"
-        else -> on.joinToString(T.comma) { dayName(it) }
-    }
+    val days = daysSaid((0..6).filter { a.days and (1 shl it) != 0 })
     val walk = " · " + T("${a.walkMin} min walk", "${a.walkMin} דק׳ הליכה")
     if (a.kind == LineAlert.Kind.LAST) return days + " · " +
         T("${a.warnMin} min before the last ride", "${a.warnMin} דקות לפני הנסיעה האחרונה") + if (a.leaveNow) walk else ""

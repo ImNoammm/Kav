@@ -39,6 +39,12 @@ fun Modifier.cardOutline(shape: Shape): Modifier {
     return outlined(shape, style, K.separator, card = true)
 }
 
+// A round glass button's edge: lit from above, so it reads as glass over a quiet piece of map too.
+// A theme's own outline comes first, and in the light look the cards' hairline does it.
+fun Modifier.glassEdge(shape: Shape): Modifier = if (K.outline != null || K.light) cardOutline(shape) else border(
+    1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .3f), Color.White.copy(alpha = .08f), Color.White.copy(alpha = .16f))), shape,
+)
+
 // A control's edge (a button, a chip, a segmented control's track, an icon button, a switch), in its shape. Nothing for
 // Kav's own.
 fun Modifier.controlOutline(shape: Shape = K.capsule): Modifier {

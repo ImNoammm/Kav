@@ -90,6 +90,7 @@ class PayBridge : ContentProvider() {
                 if (!PayOverlay.looked) {
                     T.lang = Prefs.lang(ctx)
                     K.accent = androidx.compose.ui.graphics.Color(Prefs.accent(ctx))
+                    K.ownFont = Prefs.font(ctx)
                     K.applyTheme(Prefs.look(ctx))
                 }
                 putIntArray(PayCalls.K_COLORS, listOf(K.surfaceRaised, K.borderStrong, K.text, K.textSecondary, K.accentInk, K.accent, K.surface4)

@@ -70,8 +70,7 @@ def main(src, out):
         for lon, lat, zoom in chosen:
             features.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(lon, 5), round(lat, 5)]},
                              "properties": {"ref": ref, "kind": kind, "z": max(zoom, earliest)}})
-    # Coarser levels first: the map places a layer's markers in the file's order, so one that's there stays as more
-    # come in around it. A sort key on the layer did that too, but had the map draw each marker on its own.
+    # Coarser levels first, as the map places them too (the layer's sort key, MapShields).
     features.sort(key=lambda f: f["properties"]["z"])
     json.dump({"type": "FeatureCollection", "features": features}, open(out, "w"), separators=(",", ":"), ensure_ascii=False)
     print(f"{len(features)} points for {len(candidates)} roads -> {out}")

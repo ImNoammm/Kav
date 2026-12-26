@@ -32,8 +32,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +43,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -54,17 +60,19 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uk.noammm.kav.Tab
 
 // Android's back gesture, followed by what it closes (Android 14 and later): a sheet and Settings go down a little with
-// the finger, a page moves away from the finger's edge and shrinks a little over what's before it. Let go, it goes on
+// the finger, a page moves away from the finger's edge and shrinks a little over what's before it. A step inside Extensions
+// moves aside alone, since its steps share one page (ExtensionsMain). Let go, it goes on
 // from where it is; slid back, it returns. Elsewhere, with the three buttons and with animations off, Back is as ever.
 
 // How far down a sheet or Settings goes with the finger, of its height.
 internal const val FOLLOW_DOWN = .15f
 // How far a page moves aside, and how much smaller it gets.
-private val FOLLOW_ASIDE = 24.dp
+internal val FOLLOW_ASIDE = 24.dp
 private const val FOLLOW_SMALLER = .04f
 
 // The gesture's way eases out, so what follows it slows down before its end instead of stopping there.
@@ -141,6 +149,8 @@ internal class BackFollow(private val scope: CoroutineScope) {
     var ready: () -> Boolean = { false }
     // Its tab gave way to the one under it: what it shows next is there at once, out of sight.
     var cut = false
+    // On its way back into its place or off the screen: rest ends it, or it would mark the next gesture as over already.
+    private var going: Job? = null
 
     fun start(edge: Int, over: Under): Boolean {
         if (under != null || !ready()) return false
@@ -154,14 +164,14 @@ internal class BackFollow(private val scope: CoroutineScope) {
     fun move(to: Float) { at = to }
 
     fun cancel() {
-        scope.launch {
+        going = scope.launch {
             animate(at, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 500f)) { v, _ -> at = v }
             left = false
         }
     }
 
     fun leave() {
-        scope.launch {
+        going = scope.launch {
             animate(0f, 1f, animationSpec = tween(200, easing = FastOutLinearInEasing)) { v, _ -> gone = v }
             left = true
         }
@@ -169,7 +179,8 @@ internal class BackFollow(private val scope: CoroutineScope) {
 
     // Over: whatever is in front now stands in its place.
     fun rest() {
-        cut = left == true && under?.tab != null
+        going?.cancel(); going = null
+        cut = gone > 0f && under?.tab != null
         under = null; left = null; at = 0f; gone = 0f
         if (tabs === this) tabs = null
     }
@@ -226,9 +237,11 @@ internal fun <S> FollowedContent(
     val under = follow.under
     val left = follow.left
     val place = remember { FollowPlace() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(targetState, under, left) {
         if (under == null) {
-            if (follow.cut) { follow.cut = false; pages.snapTo(targetState) }
+            // Behind another tab too: the page is there as its tab comes in, rather than sliding in under that change.
+            if (follow.cut || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { follow.cut = false; pages.snapTo(targetState) }
             // Also when it's there already: it's what settles the page a gesture came back to.
             pages.animateTo(targetState)
         } else if (under.tab == null) {
@@ -240,7 +253,7 @@ internal fun <S> FollowedContent(
     }
     VeilMaps { follow.under != null || transition.currentState != transition.targetState }
     transition.AnimatedContent(
-        modifier.onGloballyPositioned { place.of(it) },
+        modifier.onGloballyPositioned { place.of(it) }.noTaps { follow.under != null || transition.currentState != transition.targetState },
         // Under the page that follows, the one before it just stands there.
         transitionSpec = {
             if (follow.under == null) transitionSpec()
@@ -255,6 +268,22 @@ internal fun <S> FollowedContent(
         ) {
             Box(Modifier.fillMaxSize().then(if (peeked) Modifier else Modifier.follows(follow, place)), propagateMinConstraints = true) {
                 scope.content(page)
+            }
+        }
+    }
+}
+
+// Pages take no taps while they change places. The second tap of two quick ones landed on the page still coming in, not yet
+// seen, and opened something there; one just after a back gesture landed on the page still leaving. A finger that moves
+// goes on to the page it's on, so a page can be scrolled as it comes in.
+internal fun Modifier.noTaps(changing: () -> Boolean): Modifier = composed {
+    val now by rememberUpdatedState(changing)
+    pointerInput(Unit) {
+        val early = HashMap<PointerId, Offset>()
+        awaitPointerEventScope {
+            while (true) for (c in awaitPointerEvent(PointerEventPass.Initial).changes) {
+                if (c.changedToDown()) { if (now()) early[c.id] = c.position }
+                else if (!c.pressed) early.remove(c.id)?.let { if ((c.position - it).getDistance() < viewConfiguration.touchSlop) c.consume() }
             }
         }
     }

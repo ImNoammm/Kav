@@ -2,7 +2,6 @@ package uk.noammm.kav.ext
 
 import org.json.JSONArray
 import org.json.JSONObject
-import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.KavPlan
 import java.util.Locale
 

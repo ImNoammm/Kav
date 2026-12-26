@@ -33,10 +33,10 @@ import uk.noammm.kav.Prefs
 @Composable
 fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
     val ctx = LocalContext.current
-    // Only what Kav can't guess: a welcome that asks for the location (the language is a chip on it), the look, and more
-    // settings: whether the map is kept on the phone, and paying, which asks for its own permissions and so comes last.
-    // Everything else starts at Kav's own settings and is in Settings.
-    val steps = listOf(SetupPart.WELCOME, SetupPart.LOOK, SetupPart.MORE)
+    // Only what Kav can't guess: a welcome that asks for the location (the language is a chip on it), the look, the ways of
+    // getting around, and more settings: whether the map is kept on the phone, and paying, which asks for its own
+    // permissions and so comes last. Everything else starts at Kav's own settings and is in Settings.
+    val steps = listOf(SetupPart.WELCOME, SetupPart.LOOK, SetupPart.WAYS, SetupPart.MORE)
     var page by rememberSaveable { mutableIntStateOf(0) }
     val shot = androidx.compose.ui.graphics.rememberGraphicsLayer()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -129,6 +129,10 @@ fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
                 // The preview is the step: the look and the color under it show on it, so nothing needs saying. The glass is in
                 // Settings' Look.
                 SetupPart.LOOK -> SetupStep(T("Look", "מראה"), logo, p, button = button) { look() }
+                // As in Settings' Trips, all on: the rider turns off what they never take.
+                SetupPart.WAYS -> SetupStep(T("Ways to travel", "דרכי הגעה"), logo, p, button = button) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) { WaysChoices(model) }
+                }
                 // The map's one choice, as in Settings' Map, then paying with Rav-Pass and its permissions, through the
                 // same popup as Settings (Root hosts it), each under its name. No picture of the map: on a new phone
                 // nothing of the map is there yet, and the step would open on an empty box.
@@ -147,7 +151,7 @@ fun OnboardingScreen(model: KavModel, onDone: () -> Unit) {
 }
 
 // The parts of setup, in their order.
-private enum class SetupPart { WELCOME, LOOK, MORE }
+private enum class SetupPart { WELCOME, LOOK, WAYS, MORE }
 
 // Kav's icon, a welcome, and Let's get started in the same place as every step's button.
 // A fresh install starts in Hebrew; the chip at the top shows the language and opens the choice in a sheet. The clock

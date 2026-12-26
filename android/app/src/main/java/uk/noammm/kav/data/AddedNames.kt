@@ -2,7 +2,6 @@ package uk.noammm.kav.data
 
 import android.content.Context
 import org.json.JSONObject
-import uk.noammm.kav.Loaded
 import uk.noammm.kav.Prefs
 import java.io.ByteArrayInputStream
 import java.io.File

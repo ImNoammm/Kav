@@ -96,10 +96,12 @@ object K {
     // A floating control's corner, given half its height: round ends, or a theme's control corner.
     fun pill(half: Dp) = corners?.get("control")?.dp ?: half
 
-    // The font text is drawn in: a font pack's or a theme's while one sets it (applyTheme), else Kav's own, Open Sans.
-    // How a theme outlines cards and controls (Looks.OUTLINES); null is Kav's own outlines.
+    // The font text is drawn in: a font pack's or a theme's while one sets it (applyTheme), else ownFont, the rider's
+    // choice of Kav's own, Open Sans, or the phone's (phoneFont), which goes over a theme's as a font pack does.
+    var ownFont by mutableStateOf(OpenSans)
     var font by mutableStateOf<androidx.compose.ui.text.font.FontFamily?>(OpenSans)
         private set
+    // How a theme outlines cards and controls (Looks.OUTLINES); null is Kav's own outlines.
     var outline by mutableStateOf<String?>(null)
         private set
     // The colors a theme draws Kav's own map in, in the chosen look (MapFile.toned); null is Kav's own map.
@@ -155,7 +157,7 @@ object K {
         themeAccent = ExtLook.accentFor(chosen)
         themeBadges = ExtLook.badges()
         corners = ExtLook.corners()
-        font = ExtLook.font() ?: OpenSans
+        font = ExtLook.font() ?: ownFont
         outline = ExtLook.outline()
         mapTone = ExtLook.mapTone(chosen)
         skin = ExtLook.skin()
@@ -355,6 +357,8 @@ object Shown {
     var updatePrompts by mutableStateOf(true)
     // Usual lateness beside timetable-only times on a line's stop card.
     var usualLate by mutableStateOf(true)
+    // A trip goes on in a small window when the rider leaves Kav.
+    var smallWindow by mutableStateOf(true)
 }
 
 // Times in tabular figures of the system font.
@@ -470,7 +474,28 @@ fun KavTheme(content: @Composable () -> Unit) {
 }
 
 // Kav's own type, Open Sans (SIL Open Font License, its copyright and license in the file), with its own Hebrew letters:
-// one variable file, drawn at each weight Kav uses. Text a theme or font pack sets no font for is drawn in it.
-val OpenSans = androidx.compose.ui.text.font.FontFamily(
-    listOf(400, 500, 600, 700).map { androidx.compose.ui.text.font.Font(uk.noammm.kav.R.font.open_sans, androidx.compose.ui.text.font.FontWeight(it)) },
+// one variable file, drawn at each weight Kav uses. Text is drawn in it unless the rider, a theme or a font pack sets another.
+// The file has to be told the weight too: without variationSettings every weight is drawn as its lightest.
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+val OpenSans: androidx.compose.ui.text.font.FontFamily = androidx.compose.ui.text.font.FontFamily(
+    listOf(400, 500, 600, 700).map {
+        androidx.compose.ui.text.font.Font(uk.noammm.kav.R.font.open_sans, FontWeight(it),
+            variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(it)))
+    },
 )
+
+// In font f, or as it is with none.
+internal fun TextStyle.inFont(f: androidx.compose.ui.text.font.FontFamily?): TextStyle = if (f == null) this else copy(fontFamily = f)
+
+// The phone's own font: the one Android's text style for the phone's apps names, which is where a phone's maker, and a
+// font picked in a ROM's settings, put theirs. The default font is often plain Roboto even then; it's drawn where that
+// style names none, only the default itself, or one the phone doesn't have (Compose falls back to it).
+fun phoneFont(ctx: android.content.Context): androidx.compose.ui.text.font.FontFamily {
+    val style = ctx.obtainStyledAttributes(android.R.style.TextAppearance_DeviceDefault, intArrayOf(android.R.attr.fontFamily))
+    val name = style.getString(0)
+    style.recycle()
+    if (name.isNullOrEmpty() || name == "sans-serif") return androidx.compose.ui.text.font.FontFamily.Default
+    return androidx.compose.ui.text.font.FontFamily(listOf(400, 500, 600, 700).map {
+        androidx.compose.ui.text.font.Font(androidx.compose.ui.text.font.DeviceFontFamilyName(name), androidx.compose.ui.text.font.FontWeight(it))
+    })
+}

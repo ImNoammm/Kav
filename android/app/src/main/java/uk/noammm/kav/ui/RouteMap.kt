@@ -120,66 +120,42 @@ internal fun rideOrder(count: Int, current: Int): List<Int> {
     return (first until count) + (first - 1 downTo 0)
 }
 
-// A ring and its center always come and go together. The nearest point on a higher ride is
-// measured once here. How much room that leaves on screen changes as the map zooms and tilts.
-class TripStop internal constructor(val dots: List<MapDot>, val road: Pair<Double, Double>?) {
-    val radius = dots.maxOf { it.radius + it.strokeWidth }
-}
-
+// A trip's stops, the whole of them at any zoom: beads on the line seen whole, growing to rings close in (MapDot.far).
+// Which ones show doesn't turn on the zoom, or they'd come and go in groups under the fingers. Left out for good is one
+// at a stop already there, and one on the road of a ride drawn over its own. Later ones in front: the coming ride's.
 internal fun tripStops(
     rides: List<Transit.Leg>, order: List<Int>, tints: List<Color>, stops: Map<Int, Transit.StopInfo>,
     gray: List<Pair<Double, Double>>, starts: List<Pair<Double, Double>>,
     intermediate: List<Pair<Int, Pair<Double, Double>>> = emptyList(),
     passed: Set<Pair<Double, Double>> = emptySet(),
-): List<TripStop> = buildList {
+): List<MapDot> {
     val ends = boardingStops(rides, tints, stops, order.firstOrNull() ?: 0)
-    val above = mutableListOf<List<Pair<Double, Double>>>()
-    fun ring(dots: List<MapDot>) {
-        val d = dots.first()
-        val nearest = above.minByOrNull { distanceToPath(d.lat, d.lon, it) }
-        add(TripStop(dots, nearest?.let { onRoute(d.lat to d.lon, it) }))
+        .sortedBy { order.indexOf(it.first) }.map { it.second }.distinctBy { it.first().lat to it.first().lon }
+    val there = ends.mapTo(ArrayList()) { it.first().lat to it.first().lon }
+    val above = ArrayList<List<Pair<Double, Double>>>()
+    val beads = ArrayList<List<MapDot>>()
+    fun bead(at: Pair<Double, Double>, dots: List<MapDot>) {
+        if (there.any { metres(at.first, at.second, it.first, it.second) < SAME_STOP_M }) return
+        if (above.any { distanceToPath(at.first, at.second, it) < SAME_STOP_M }) return
+        there += at
+        beads += dots.map { it.copy(far = STOP_FAR) }
     }
+    val setOut = starts.distinct().filter { (lat, lon) -> there.none { metres(lat, lon, it.first, it.second) < SAME_STOP_M } }
     for (i in order) {
-        for ((ride, end) in ends) if (ride == i) ring(end)
         for ((ride, at) in intermediate) if (ride == i) {
             val tint = if (i == order.first() && at in passed) MapInk.routeIdle else tints[i]
-            ring(listOf(MapDot(at.first, at.second, MapInk.bg, 6f),
+            bead(at, listOf(MapDot(at.first, at.second, MapInk.bg, 6f),
                 MapDot(at.first, at.second, Color.Transparent, 3.5f, tint, 2f)))
         }
-        above.add(rides[i].shape)
+        above += rides[i].shape
     }
-    for ((lat, lon) in starts) add(TripStop(listOf(MapDot(lat, lon, MapInk.bg, 7f),
-        MapDot(lat, lon, Color.Transparent, 5f, MapInk.text, 2f)), null))
-    for (at in gray.distinct()) ring(greyStopDots(listOf(at)))
-}.distinctBy { it.dots.first().let { d -> d.lat to d.lon } }
-
-// Work in screen dp so two stops separate again when zoomed in. Leave room for the
-// rider, station icons and the body of the destination pin above its tip.
-internal fun visibleTripDots(
-    stops: List<TripStop>, marks: List<MapMarker>, rider: MapMarker?,
-    project: (Double, Double) -> Offset,
-): List<MapDot> = buildList {
-    val occupied = ArrayList<Pair<Offset, Float>>()
-    rider?.let { occupied.add(project(it.lat, it.lon) to if (it.turns) 18f else 10f) }
-    for (m in marks) {
-        val at = project(m.lat, m.lon)
-        occupied.add(when {
-            m.bottom -> (at - Offset(0f, 14f)) to 16f
-            m.id != null -> at to 20f // Include the pointer beyond the vehicle's ring.
-            else -> at to 13f
-        })
-    }
-    for (stop in stops) {
-        val d = stop.dots.first()
-        val at = project(d.lat, d.lon)
-        val r = stop.radius
-        if (occupied.any { (p, size) -> (at - p).getDistance() < r + size + 3f }) continue
-        val road = stop.road
-        if (road != null && (at - project(road.first, road.second)).getDistance() < r + 5f) continue
-        occupied.add(at to r)
-        addAll(stop.dots)
-    }
+    for (at in gray) bead(at, greyStopDots(listOf(at)))
+    return beads.asReversed().flatten() + setOut.flatMap { (lat, lon) ->
+        listOf(MapDot(lat, lon, MapInk.bg, 7f), MapDot(lat, lon, Color.Transparent, 5f, MapInk.text, 2f))
+    } + ends.asReversed().flatten()
 }
+
+private const val SAME_STOP_M = 15.0
 
 // The walk inside a station has no path, so each end gets a mark instead of a line.
 internal enum class StationPoint { ENTRANCE, EXIT, PLATFORM }
@@ -414,7 +390,7 @@ internal fun vehicleGeometry(
         val k = alpha(a)
         if (k <= .01f) continue
         val f = fade(a)
-        val tint = if (a.vehicleStatus == 2) MapInk.icons.problem else mapFreshColour(freshnessOf(a.sampleUtc, now))
+        val tint = mapFreshColour(freshnessOf(a.sampleUtc, now))
         // The vehicle, the same as it moves, so the map glides it (TileMap).
         val id = vehicleMarkId(a)
         if (mode == Mode.BUS) buses[id] = MapBus(a, routeName(a))
@@ -644,8 +620,9 @@ internal fun RouteMap(
                 rides.mapIndexed { i, l -> MapLine(l.shape, tints[i], 4f, casing = 7f, leg = rideLegs[i]) }.asReversed(),
             overRides = walks.flatMap { (leg, walk) -> walk.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true, leg = leg) } },
             route = legs.map { it.shape },
-            tripStops = tripStops(rides, rides.indices.toList(), tints, r.stops, greyStops,
-                listOf(legs.first().shape.first()) + legs.filter { it.visit != null }.map { it.shape.first() }),
+            dots = tripStops(rides, rides.indices.toList(), tints, r.stops, greyStops,
+                listOf(legs.first().shape.first()) + legs.filter { it.visit != null }.map { it.shape.first() },
+                rideStopPoints(rides, r.stops)),
             markers = station.markers,
             images = station.images,
         )

@@ -157,9 +157,9 @@ object ExtLook {
     fun accentFor(look: Look): Color? = theme?.colours(look.name.lowercase(), protectedShown = holds > 0)?.get("accent")?.let(::Color)
     fun badges(): LineBadgeAppearance? = theme?.takeIf { holds == 0 }?.badges?.let { if (it == "strip") LineBadgeAppearance.STRIP else LineBadgeAppearance.KAV }
     fun corners(): Looks.Corners? = theme?.takeIf { holds == 0 }?.corners
-    // The font pack's font or the theme's, and the theme's outlines (Looks.OUTLINES, "kav" being Kav's own), or null for
-    // Kav's own, likewise.
-    fun font(): FontFamily? = font?.takeIf { (theme != null || pack != null) && holds == 0 }
+    // The font pack's font or the theme's (which the phone's own font, once picked, goes over), and the theme's outlines
+    // (Looks.OUTLINES, "kav" being Kav's own), or null for Kav's own, likewise.
+    fun font(): FontFamily? = font?.takeIf { (pack != null || theme != null && K.ownFont === OpenSans) && holds == 0 }
     fun outline(): String? = theme?.takeIf { holds == 0 }?.outline?.takeIf { it != "kav" }
     // The colors of Kav's own map in a look (MapFile.toned), or null for Kav's own map, likewise.
     fun mapTone(look: Look): Looks.MapTone? = theme?.takeIf { holds == 0 }?.map?.get(look.name.lowercase())
@@ -172,17 +172,35 @@ object ExtLook {
         return theme?.colours(key, protectedShown = holds > 0)?.let { palettes[key] } ?: palette(look)
     }
 
+    // The page's color in a look, also while a protected surface shows Kav's own: for the next launch screen (LaunchLook).
+    fun pageColor(look: Look): Color = (palettes[look.name.lowercase()] ?: palette(look)).bg
+
     internal fun set(t: Screens.Theme?, f: Screens.Theme? = null) {
         if (t == null && theme == null && f == null && pack == null) return
         val r = t?.resolved()
         palettes = r?.looks?.mapValues { (k, c) -> paletteOf(c, palette(Look.entries.first { it.name.lowercase() == k })) }.orEmpty()
         val d = root
-        fun fontIn(s: Screens.Theme?) = if (s == null || d == null) null else s.resolved().font?.let { fontOf(uk.noammm.kav.ext.Registry.packageDir(d, s.sha256), it) }
         font = fontIn(f) ?: fontIn(t)
         skin = if (t == null || d == null) null else r?.skin?.let { skinOf(uk.noammm.kav.ext.Registry.packageDir(d, t.sha256), it) }
         pack = f?.resolved()
         theme = r
         K.applyTheme(K.look)
+    }
+
+    private fun fontIn(s: Screens.Theme?): FontFamily? {
+        val d = root ?: return null
+        return s?.resolved()?.font?.let { fontOf(uk.noammm.kav.ext.Registry.packageDir(d, s.sha256), it) }
+    }
+
+    // An installed font pack's or theme's own font, for its name in a list of fonts; null until it's read, and when it can't
+    // be. Read once for each package, off the main thread.
+    private val named = java.util.concurrent.ConcurrentHashMap<String, FontFamily>()
+    @Composable
+    fun fontNamed(i: uk.noammm.kav.ext.Registry.Installed?): FontFamily? {
+        val ready = i?.let { named[it.sha256] }
+        return androidx.compose.runtime.produceState(ready, i?.sha256) {
+            value = i?.let { p -> named[p.sha256] ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fontIn(Screens.themeOf(p)) }?.also { named[p.sha256] = it } }
+        }.value
     }
 
     // The font file at path in a package's folder as a family Kav's type can use, or null (Kav's own type) when it isn't

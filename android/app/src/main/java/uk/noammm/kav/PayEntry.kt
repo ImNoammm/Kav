@@ -209,12 +209,12 @@ internal object PayEntry {
             ShortcutManagerCompat.disableShortcuts(ctx, ids, t(ctx, "Paying is off in Kav's settings", "התשלום כבוי בהגדרות של Kav"))
             return
         }
-        ShortcutManagerCompat.enableShortcuts(ctx, ids.map { info(ctx, it, live) })
+        ShortcutManagerCompat.enableShortcuts(ctx, ids.map { info(ctx, it) })
         if (live == null) ShortcutManagerCompat.removeDynamicShortcuts(ctx, listOf(SHORTCUT_TICKET))
-        ShortcutManagerCompat.addDynamicShortcuts(ctx, listOfNotNull(info(ctx, SHORTCUT_PAY, null), live?.let { info(ctx, SHORTCUT_TICKET, it) }))
+        ShortcutManagerCompat.addDynamicShortcuts(ctx, listOfNotNull(info(ctx, SHORTCUT_PAY), live?.let { info(ctx, SHORTCUT_TICKET) }))
     }
 
-    private fun info(ctx: Context, id: String, live: Ticket?): ShortcutInfoCompat = if (id == SHORTCUT_PAY)
+    private fun info(ctx: Context, id: String): ShortcutInfoCompat = if (id == SHORTCUT_PAY)
         ShortcutInfoCompat.Builder(ctx, id).setShortLabel(t(ctx, "Pay", "תשלום")).setLongLabel(t(ctx, "Pay for a ride", "תשלום על נסיעה"))
             .setIcon(IconCompat.createWithResource(ctx, R.drawable.shortcut_pay)).setIntent(pay(ctx, RavPass.Section.BUS)).setRank(0).build()
     else ShortcutInfoCompat.Builder(ctx, id).setShortLabel(t(ctx, "Ticket", "כרטיס")).setLongLabel(t(ctx, "Show ticket", "הצגת הכרטיס"))

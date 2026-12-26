@@ -222,8 +222,6 @@ internal object SavedTripDeparture {
             // Do not call KavPlan.plan: that would also fetch live times, which do not drive these reminders.
             planner.plan(PlanRequest(start, end, (from + (car?.seconds ?: 0)) * 1000, Transit.TIME_DEPARTURE, emptyList(), false,
                 journey.stopovers, KavPlan.settings))
-        } catch (e: Transit.PlannerRefusal) {
-            return if (e.code == Transit.PLAN_NO_ROUTES) Result.None else Result.Unavailable
         } catch (e: Exception) {
             return Result.Unavailable
         }

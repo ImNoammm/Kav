@@ -8,7 +8,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -50,7 +49,7 @@ fun PipOverlay(model: KavModel) {
         val n = journey?.let { remember(it, model.journeyStep, model.fix, now, accent, gone) {
             tripNotice(it, model.journeyStep, model.fix, now, accent, gone)
         } }
-        if (n == null || journey == null) {
+        if (n == null) {
             Text(T("Trip ended", "הנסיעה הסתיימה"), style = K.type.body, color = K.dim, modifier = Modifier.padding(K.gap4))
             return@Box
         }
@@ -60,14 +59,18 @@ fun PipOverlay(model: KavModel) {
         ) {
             // The bar keeps its place under the words however tall the phone's text size makes them.
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                // How long or how far first, and large: what the window is glanced at for. When the bus leaves your stop, or
+                // How long or how far first: what the window is glanced at for. When the bus leaves your stop, or
                 // gets you to yours, in the search results' colours for that time.
                 val chip = pipChip(n)
                 Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    if (chip.isNotBlank()) LiveText(
-                        chip, style = K.type.title.tabular.copy(fontSize = if (chip.length > PIP_LONG) 15.sp else 20.sp, lineHeight = 24.sp),
-                        color = n.due?.let { depColour(it) } ?: K.text, maxLines = 1,
-                    )
+                    if (chip.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Live, or by the timetable, as before every other time.
+                        n.due?.takeIf { depMark(it) != DepMark.NONE }?.let { DepMarkGlyph(it, 12.dp); Spacer(Modifier.width(4.dp)) }
+                        LiveText(
+                            chip, style = K.type.subhead.tabular,
+                            color = n.due?.let { depColour(it) } ?: K.text, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        )
+                    }
                     val ride = n.line
                     if (ride != null) PipLine(ride, journey.resolved)
                     else {
@@ -151,9 +154,6 @@ internal fun pipTitle(n: TripNotice): String = when {
 // The small window's first words: the stop or place gone to, or waited at, as the figure beside them is about it; else the
 // title.
 internal fun pipName(n: TripNotice): String = n.place.ifEmpty { pipTitle(n) }
-
-// A figure longer than this ("Canceled") is written smaller.
-private const val PIP_LONG = 6
 
 // The chip, left off where the title still says its time ("Leave at 2:47 PM" beside a "2:47 PM" chip said it twice).
 internal fun pipChip(n: TripNotice): String = n.chip.takeUnless { it.isNotEmpty() && it in pipTitle(n) }.orEmpty()

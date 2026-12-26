@@ -53,14 +53,14 @@ object RiderProxy {
         ProxySelector.setDefault(Selector)
         java.net.Authenticator.setDefault(Login)
         // The pages' own network is the WebView's: told only once there's a proxy, as asking loads the WebView.
-        if (setting.on) pages(ctx)
+        if (setting.on) pages()
     }
 
     fun set(ctx: Context, s: Setting) {
         store(ctx).edit().putString("kind", s.kind.key).putString("host", s.host.trim()).putInt("port", s.port)
             .putString("user", s.user).putString("password", s.password).apply()
         setting = s.copy(host = s.host.trim())
-        pages(ctx)
+        pages()
         // Off the main thread, where it's set from Settings: closing a TLS connection writes to it, which Android
         // forbids there (a crash on Android 17).
         kotlin.concurrent.thread(name = "kav-proxy-drop") {
@@ -120,7 +120,7 @@ object RiderProxy {
     // Whether the pages Kav shows can be sent through a proxy on this phone's WebView.
     val pagesFollow get() = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
 
-    private fun pages(ctx: Context) {
+    private fun pages() {
         if (!pagesFollow) return
         val s = setting
         val run = java.util.concurrent.Executor { it.run() }

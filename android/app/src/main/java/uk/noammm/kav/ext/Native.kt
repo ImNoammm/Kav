@@ -138,15 +138,7 @@ object Native {
     // provides none, else its answer, or a failure ("crashed", or "late" past deadlineMs, the call left to finish).
     fun hook(identity: String, hook: String, input: String, deadlineMs: Long): Result<String>? {
         val h = loaded[identity]?.hooks?.get(hook) ?: return null
-        val f = hooks.submit<String?> { NativeGuard.call(identity, "hook $hook") { h.call(input) ?: "null" } }
-        return try {
-            f.get(deadlineMs.coerceAtLeast(1), java.util.concurrent.TimeUnit.MILLISECONDS)?.let { Result.success(it) }
-                ?: Result.failure(IllegalStateException("crashed"))
-        } catch (e: java.util.concurrent.TimeoutException) {
-            Result.failure(IllegalStateException("late"))
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException("interrupted"))
-        }
+        return ask(identity, "hook $hook", deadlineMs) { h.call(input) ?: "null" }
     }
 
     // A widget's content (Kav.Widget.content), or a tap told to it (tapped), the same way as a hook: null when it has no

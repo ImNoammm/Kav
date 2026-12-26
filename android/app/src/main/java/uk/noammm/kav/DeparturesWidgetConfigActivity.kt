@@ -57,6 +57,7 @@ class DeparturesWidgetConfigActivity : ComponentActivity() {
         T.lang = Prefs.lang(this)
         StopNames.english = Prefs.stopNamesEnglish(this)
         K.accent = Color(Prefs.accent(this))
+        K.ownFont = Prefs.font(this)
         K.applyTheme(Prefs.look(this))
         enableEdgeToEdge()
         Thread {

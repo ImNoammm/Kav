@@ -1,5 +1,6 @@
 package uk.noammm.kav.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,10 +73,12 @@ internal fun HomeScreen(
     androidx.activity.compose.BackHandler(allTrips || allSaved) { allTrips = false; allSaved = false }
     // Home's icon closes these pages, as the other tabs' icons close theirs.
     TopOnTap(model, uk.noammm.kav.Tab.Directions) { allTrips = false; allSaved = false }
-    androidx.compose.animation.AnimatedContent(
-        targetState = allTrips to allSaved, modifier = Modifier.fillMaxSize(),
-        transitionSpec = { if (targetState.first || targetState.second) forward() else backward() }, label = "recentTrips",
-    ) { (history, savedPage) ->
+    TabPage(model, uk.noammm.kav.Tab.Directions, allTrips || allSaved)
+    val pages = androidx.compose.animation.core.updateTransition(allTrips to allSaved, "recentTrips")
+    pages.AnimatedContent(
+        Modifier.fillMaxSize().noTaps { pages.currentState != pages.targetState },
+        transitionSpec = { if (targetState.first || targetState.second) forward() else backward() },
+    ) { (history, savedPage) -> PageRoom(history || savedPage) page@{
     if (savedPage) {
         // In the rider's own order, each row with its bell. A row opens its trip; Edit gives each row its X and, as the
         // saved stops have, a handle to move it by, so a trip is never removed by a tap that missed its row. Back ends
@@ -121,7 +124,7 @@ internal fun HomeScreen(
                 }
             }
         }
-        return@AnimatedContent
+        return@page
     }
     if (history) {
         // Edit gives each row its X, as the saved trips' page does; back ends editing first.
@@ -151,7 +154,7 @@ internal fun HomeScreen(
                 }
             }
         }
-        return@AnimatedContent
+        return@page
     }
     fun save(list: List<Favourite>) = model.saveFavourites(ctx, list)
     // The rider's chosen extension Home body (ExtPages.kt), null when none is chosen.
@@ -167,9 +170,11 @@ internal fun HomeScreen(
     val mapLiquid = rememberLiquidBackdrop()
     val payButton = !OldHome.on && (Shown.payments || PayMode.lost.isNotEmpty() || PayMode.offer)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    // The field and the buttons at the top are glass on the map (MapGlass) until the list under it comes up to them.
+    // The field and the buttons at the top are glass on the map (MapGlass) at rest, until the list under it comes up to them.
+    val stretch = androidx.compose.foundation.rememberOverscrollEffect()
+    val rests = atRest(listState, stretch)
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val onMap = remember(listState, density) { MapGlassArea { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < with(density) { 60.dp.toPx() } } }
+    val onMap = remember(listState, density, rests) { MapGlassArea { rests() && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < with(density) { 60.dp.toPx() } } }
     TopOnTap(model, uk.noammm.kav.Tab.Directions) { listState.animateScrollToItem(0) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -210,6 +215,7 @@ internal fun HomeScreen(
             LazyColumn(
                 Modifier.fillMaxSize().then(backdrop).watchTouch(ext),
                 state = listState,
+                overscrollEffect = stretch,
                 contentPadding = PaddingValues(start = K.gap4, end = K.gap4, top = topSpace + K.gap4,
                     bottom = K.gap6 + LocalBottomBarInset.current),
             ) {
@@ -272,7 +278,7 @@ internal fun HomeScreen(
                                 PredictedTrip(model, onTrip, onLatest, listMotion().padding(top = K.gap4))
                             }
                             if (model.activeJourney == null) item(key = "suggestions") {
-                                KavPart("home.suggestions", Unit, { JSONObject() }, ownGap = true) { HomeSuggestions(model, onLatest, listMotion().padding(top = K.gap4)) }
+                                KavPart("home.suggestions", Unit, { JSONObject() }, ownGap = true) { HomeSuggestions(model, onLatest, onTrip, listMotion().padding(top = K.gap4)) }
                             }
                         }
                         // The bus the phone travels with, to follow (OnBus.kt).
@@ -361,7 +367,7 @@ internal fun HomeScreen(
             onChangePlace = { editing = null; onSetFavourite(f) },
         )
     }
-    }
+    } }
     // A saved trip's reminder, from its bell on Home's card or on the page of all saved trips.
     reminderFor?.let { SavedTripReminderSheet(it) { reminderFor = null } }
 }
@@ -488,8 +494,13 @@ private fun SavedTripBell(entry: SavedTrips.Entry, onClick: () -> Unit) {
     val (rule, active) = savedReminder(entry)
     val label = if (rule == null) T("Set reminder for ${entry.journey.toLabel}", "הגדרת תזכורת ל${entry.journey.toLabel}")
         else T("Edit reminder for ${entry.journey.toLabel}", "עריכת תזכורת ל${entry.journey.toLabel}")
-    val mark = rememberMark(active)
     // The minutes are the row's to say (savedTripLine), so TalkBack hears them once.
+    Bell(active, label, onClick)
+}
+
+@Composable
+internal fun Bell(on: Boolean, label: String, onClick: () -> Unit) {
+    val mark = rememberMark(on)
     Box(
         Modifier.overlapsToMark(24.dp).size(48.dp).clip(CircleShape).semantics { contentDescription = label }
             .clickable(role = Role.Button, onClickLabel = label) { mark.tapped = true; onClick() },

@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.RecentTrip
+import uk.noammm.kav.UsualRides
 import kotlin.math.abs
 
 // The searches RoutePredictor reads: when each trip was for, about where it started and where to. Kept on the phone
@@ -34,10 +35,12 @@ object SearchLog {
         if (!on) clear(ctx)
     }
 
-    // Emptied, not removed: an empty log isn't started from the recent trips again. The routes kept for the places go too.
+    // Emptied, not removed: an empty log isn't started from the recent trips again. The routes kept for the places and the
+    // watches on usual rides go too.
     @Synchronized fun clear(ctx: Context) {
         save(ctx, emptyList())
         RecentRoutes.clearPlaces(ctx)
+        UsualRides.clear(ctx)
     }
 
     @Synchronized fun load(ctx: Context): List<RoutePredictor.Searched> {
@@ -60,6 +63,7 @@ object SearchLog {
     // The searches for a place the rider took off their recent trips, unless a trip still there goes to it.
     @Synchronized fun forget(ctx: Context, to: Transit.Place, trips: List<RecentTrip>) {
         if (on(ctx)) save(ctx, without(load(ctx), to, trips))
+        if (trips.none { RoutePredictor.samePlace(it.to, to) }) UsualRides.forget(ctx, to)
     }
 
     internal fun without(log: List<RoutePredictor.Searched>, to: Transit.Place, trips: List<RecentTrip>): List<RoutePredictor.Searched> =

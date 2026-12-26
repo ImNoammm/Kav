@@ -401,6 +401,9 @@ taller than `K.gap8` between blocks.
 
 ### 7.4 Inside the safe area
 
+The tab bar shows on the four main screens only. A page opened from one has its own Back and the whole screen: it says so
+with `TabPage`, and lays its content out in `PageRoom`.
+
 Nothing is drawn under the status bar, the top bar, the tab bar, the system's bar or the keyboard, on any screen,
 sheet, popup or picker, including ones an extension opens.
 
@@ -455,7 +458,9 @@ different corners on one screen is a fail.
 - A color is right from the first frame. Nothing shows in a default color and then turns.
 - Surfaces: a card is `Modifier.panel()`; something floating over a map or a list is `Modifier.glassSurface()`
   (`seeThrough()` over the live map). Don't build a see-through background by hand. A surface never changes between
-  glass and solid while it is on screen, and pressing it doesn't change how see-through it is.
+  glass and solid while it is on screen, and pressing it doesn't change how see-through it is. That holds while it moves,
+  folds or is pulled past its end too: check it on film, on a moving map, not on a still screenshot. A round button over a
+  map is the clearer glass (`clear = true`, `KavIconButton(floating = true)`).
 - Every look is checked: dark, OLED and light. Kav's notices and prompts and the report form keep Kav's look under a
   theme; Settings and navigation take it.
 
@@ -477,7 +482,7 @@ Each job has one component. Use it; don't build a second.
 | A note that must be seen | `NoteCard` |
 | A text field | `KavField` |
 | A sheet, a popup, a question | `BottomSheet`, `Popup`, `AskPopup` |
-| A page about something on the map (a trip, a line) | `MapPage`: the map fills the screen, its buttons float, the facts are on a sheet that is pulled up |
+| A page about something on the map (a trip, a line, Live) | `MapPage`: the map fills the screen, its buttons float, the facts are on a sheet that is pulled up |
 | A line's number | `LineBadge` / `LinePlateBadge` |
 | A stop's or a place's picture | `StopGlyphOrPhoto`, `PlaceGlyphOrPhoto` |
 | Loading | `LoadingPulse`, `LoadingBlock`, `LoadingScreen`, `LoadingArrow`, `Spinner` (inside a small control); a download: `DownloadIcon`, `KavButton(download = ...)` |
@@ -588,6 +593,7 @@ everything and never left to stutter.
 
 - Marks fade in and out together as the zoom crosses their level. They never blink one by one, and old ones leave
   when new ones come.
+- A route's own stops are all there at any zoom, as beads on the line far out and rings close in (`MapDot.far`).
 - Marks stay upright and stay on their spot while the map turns, tilts and zooms.
 - Vehicles glide between positions. They never jump, including when a group splits or merges. The one exception is a
   bus whose last report is 90 s old or more, or that went farther than a bus could in the time: it is put in its new
@@ -596,6 +602,7 @@ everything and never left to stutter.
 - The rider is the same arrow on every map.
 - No tile shows black or blank while the map is on screen (`MapWarmUp`, `MapStills`).
 - Names stay readable: nothing Kav draws hides a street's name, and buildings don't cover names or vehicles.
+- What floats at the start side of a map leaves the end side free: the map's own buttons come there once it has been moved.
 - Colors on the map come from `MapInk`. Panels over it are glass (8.3).
 - The only words Kav writes on a map are its credit line (`MapAttribution`): Kav's own map's fades a few seconds after
   the map shows, and one a provider's license keeps stays. The full credits are in Settings.

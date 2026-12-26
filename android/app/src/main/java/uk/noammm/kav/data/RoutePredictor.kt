@@ -128,7 +128,7 @@ object RoutePredictor {
 
     fun samePlace(a: Transit.Place, b: Transit.Place): Boolean = metres(a.lat, a.lon, b.lat, b.lon) <= SAME_PLACE_M
 
-    private fun metres(la1: Double, lo1: Double, la2: Double, lo2: Double): Double {
+    internal fun metres(la1: Double, lo1: Double, la2: Double, lo2: Double): Double {
         val r = 6_371_000.0
         val dLat = Math.toRadians(la2 - la1)
         val dLon = Math.toRadians(lo2 - lo1)

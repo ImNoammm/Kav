@@ -72,7 +72,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -520,8 +519,8 @@ fun NavigateScreen(
     // The current step's ride card has its own pay or ticket button in sight (StepCard onPayInSight).
     var cardPay by remember(currentStep) { mutableStateOf(false) }
     // The ride waited for now, or next before any ride (walking to the stop counts), whichever page is looked at: on the
-    // map its bus is the soonest of its line to come.
-    val waitingFor = steps.drop(currentStep).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
+    // map its bus is the soonest of its line to come. A followed bus is that very one.
+    val waitingFor = if (trip.followsBus) null else steps.drop(currentStep).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
         ?.let { it as Step.Wait }?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
     // The vehicle tapped on the map: its card takes the step cards' place until closed.
     var tappedBus by remember(trip) { mutableStateOf<Long?>(null) }
@@ -697,7 +696,7 @@ fun NavigateScreen(
     val onStop: () -> Unit = { if (Prefs.confirmEndTrip(ctx) && currentStep < steps.lastIndex) confirmEnd = true else stopNow() }
     var voiceChanged by remember { mutableIntStateOf(0) }
     val speaks = remember(voiceChanged) { Prefs.spokenAlerts(ctx) || Prefs.spokenTurns(ctx) }
-    val liquid = rememberLiquidBackdrop()
+    val liquid = rememberLiquidBackdrop(mapOnly = true)
     val bottomInset = LocalBottomBarInset.current
     CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides remember { MapGlassArea() }) {
         BoxWithConstraints(Modifier.fillMaxSize().background(K.bg)) {
@@ -727,8 +726,10 @@ fun NavigateScreen(
                     else PaddingValues(top = mapTop, bottom = cardHeight + 88.dp + bottomInset),
                 attribution = compact)
 
+            val between = if (compact) K.gap2 else K.gap3
+            // On a phone on its side a problem in large text can be taller than the screen: it scrolls to its button.
             Column(Modifier.align(Alignment.TopStart).onSizeChanged { headerHeight = it.height }
-                .then(if (compact) Modifier.width(maxWidth - panelWidth) else Modifier.fillMaxWidth())) {
+                .then(if (compact) Modifier.width(maxWidth - panelWidth).heightIn(max = contentHeight).verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth())) {
                 KavPart("nav.header", trip, ::tripArgs) { Row(
                     Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap3).glassSurface()
                         .padding(K.gap2),
@@ -736,8 +737,8 @@ fun NavigateScreen(
                 ) {
                     KavIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, T("Back to home", "חזרה לבית"), onExit,
                         tint = K.text)
-                    Spacer(Modifier.width(K.gap3))
-                    Column(Modifier.weight(1f)) {
+                    Spacer(Modifier.width(between))
+                    Column(Modifier.weight(1f).padding(end = K.gap2)) {
                         val arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now, gone)
                         // Where it goes; of an address, its street. A bus followed with no trip: its line.
                         val to = placeLabel(journey?.endLabel() ?: toLabel).substringBefore(',')
@@ -754,8 +755,8 @@ fun NavigateScreen(
                         val live = arrivalLive(shown, steps.getOrNull(currentStep), r, chosen, fix, now, gone)
                         LiveText(buildAnnotatedString {
                             if (at == null) append("${leftText(mins)} · ")
-                            withStyle(SpanStyle(color = if (at == null && live) K.realtime else K.textSecondary)) { append(hm.format(Date((at ?: arrive) * 1000))) }
-                        }, style = K.type.subhead.tabular, maxLines = 1)
+                            withStyle(SpanStyle(color = if (at == null && live) K.realtime else K.textSecondary)) { append(hm.format(Date((at ?: arrive) * 1000)).replace(' ', '\u00a0')) }
+                        }, style = K.type.subhead.tabular)
                     }
                     // Paid: the ticket and its code in one tap, for an inspector, by the ticket mark Kav's live tickets have. Not yet: the
                     // pay app, as Home's pay button. Never beside the current ride card's own button in sight: one at a
@@ -775,7 +776,7 @@ fun NavigateScreen(
                             RavPass.Section.LIGHT_RAIL -> T("Pay at the light rail station", "תשלום בתחנת הרכבת הקלה")
                             else -> T("Pay for this ride", "תשלום על הנסיעה")
                         }, { RavPass.open(ctx, pay.section, pay.ride) }, tint = K.text)
-                        Spacer(Modifier.width(K.gap3))
+                        Spacer(Modifier.width(between))
                     } } }
                     // Whether Kav speaks on this trip, at a glance; it opens the trip's voice. The speaker faces the
                     // same way in Hebrew as the one in that sheet.
@@ -784,7 +785,7 @@ fun NavigateScreen(
                             T("Voice", "הקראה"), { tripSettings = true }, tint = K.text)
                     }
                     if (!trip.followsBus) {
-                        Spacer(Modifier.width(K.gap3))
+                        Spacer(Modifier.width(between))
                         KavIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, T("Show trip plan", "הצגת המסלול"), onPlan,
                             tint = K.text)
                     }
@@ -809,6 +810,12 @@ fun NavigateScreen(
                             onReport = { model.openReport(it) })
                     }
                 }
+            }
+            Box((if (compact) Modifier.width(maxWidth - panelWidth) else Modifier.fillMaxWidth())
+                // Level with the map's own button at the end, whose room it keeps.
+                .padding(top = mapTop + K.gap3, start = K.gap4, end = K.gap4 + 48.dp + K.gap3)) {
+                val next = nextBus(steps, currentStep, r, chosen, fix, now, gone).takeIf { failure == null && headerHeight > 0 }
+                WalkBusChip(next, r, now) { stepTapped(steps.withIndex().firstOrNull { (i, s) -> i > currentStep && (s is Step.Wait || s is Step.Ride) }?.index ?: currentStep) }
             }
 
             Column(
@@ -838,15 +845,21 @@ fun NavigateScreen(
                     label = "busCard",
                 ) { showing ->
                 if (showing != null) {
-                    VehicleCard(showing.second, showing.first, r, now, Modifier.padding(horizontal = K.gap4).padding(bottom = K.gap3),
+                    VehicleCard(showing.second, showing.first, r, now, Modifier.padding(horizontal = K.gap4).padding(bottom = K.gap3)
+                        .heightIn(max = if (compact) contentHeight else (contentHeight - mapTop - K.gap6).coerceAtLeast(cardHeight)).wrapContentHeight(Alignment.Bottom),
                         onReport = { model.openReport(it) }) { tappedBus = null }
                 } else Column(if (compact) Modifier.fillMaxHeight() else Modifier) {
-                val ceiling = with(LocalDensity.current) { cardHeight.roundToPx() }
+                // Lower while a problem's card at the top leaves less room, rather than over its button.
+                val ceiling = with(LocalDensity.current) { (contentHeight - mapTop - 88.dp - K.gap6).coerceIn(80.dp, cardHeight).roundToPx() }
                 val pageHeights = remember(steps) { mutableStateMapOf<Int, Int>() }
                 val cards = remember { TouchedCards() }
                 cards.Settle(pager)
-                HorizontalPager(
+                val stretch = androidx.compose.foundation.rememberOverscrollEffect()
+                val rests = atRest(pager, stretch)
+                val area = LocalMapGlass.current
+                CompositionLocalProvider(LocalMapGlass provides remember(area, rests) { area?.let { MapGlassArea(it.maps, rests) } }) { HorizontalPager(
                     state = pager,
+                    overscrollEffect = stretch,
                     modifier = (if (compact) Modifier.weight(1f)
                         else Modifier.pageSized(pager, pageHeights, ceiling, bottom = true)).then(cards.only),
                     contentPadding = PaddingValues(horizontal = K.gap4),
@@ -872,11 +885,12 @@ fun NavigateScreen(
                                     arrive = liveArrival(shown, steps, currentStep, r, chosen, fix, now, gone),
                                     arrived = arrived,
                                     onPayInSight = if (page == currentStep) ({ cardPay = it }) else null,
+                                    busOnMap = true,
                                 )
                             }
                         }
                     }
-                }
+                } }
                 Row(
                     Modifier.padding(horizontal = K.gap4, vertical = K.gap3).fillMaxWidth().heightIn(min = 52.dp).glassSurface(K.pill(26.dp))
                         .clickable(role = Role.Button, onClick = onStop),
@@ -987,7 +1001,7 @@ internal fun CurrentStepButton(page: Int, current: Int, shown: Boolean = true, m
         .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
         horizontalArrangement = if (back) Arrangement.Start else Arrangement.End) {
         Row(
-            modifier.heightIn(min = 48.dp).glassSurface(K.pill(24.dp))
+            modifier.heightIn(min = 48.dp).glassSurface(K.pill(24.dp), glass = { if (alpha > 0f) 1f else 0f })
                 .clickable(enabled = shown, role = Role.Button, onClick = onClick)
                 .padding(horizontal = K.gap3, vertical = K.gap2),
             verticalAlignment = Alignment.CenterVertically,
@@ -1055,13 +1069,6 @@ private fun Modifier.touched(cards: TouchedCards, key: Any): Modifier = composed
 // The pager's page is read here, so only the strip is composed again as a slide passes from one page to the next.
 private fun StepStrip(pager: PagerState, count: Int, live: Int, goTo: (Int) -> Unit) {
     val current = pager.currentPage
-    // Filled up to the step the trip is on: as it moves on, the line runs to the next dot and that one fills. A trip found
-    // several steps on is simply there.
-    val reached = remember(count) { Animatable(live.toFloat()) }
-    LaunchedEffect(count, live) {
-        if (kotlin.math.abs(live - reached.value) > 2f) reached.snapTo(live.toFloat()) else reached.animateTo(live.toFloat(), tween(400))
-    }
-    val filled by remember(count) { derivedStateOf { (reached.value + 0.001f).toInt() } }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = K.gap4).height(48.dp).glassSurface(K.pill(24.dp))
             .padding(horizontal = K.gap1),
@@ -1069,21 +1076,7 @@ private fun StepStrip(pager: PagerState, count: Int, live: Int, goTo: (Int) -> U
     ) {
         Arrow(back = true, enabled = current > 0) { goTo(current - 1) }
         Row(
-            Modifier.weight(1f).drawBehind {
-                // Between the dots, clear of the widest one's ends.
-                val each = size.width / count
-                val clear = 10.dp.toPx()
-                val wide = 2.dp.toPx()
-                if (each - 2 * clear < wide) return@drawBehind
-                fun at(x: Float) = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - x else x, size.height / 2)
-                for (i in 0 until count - 1) {
-                    val from = (i + .5f) * each + clear
-                    val to = (i + 1.5f) * each - clear
-                    val split = from + (to - from) * (reached.value - i).coerceIn(0f, 1f)
-                    if (split < to) drawLine(K.fillStrong, at(split), at(to), wide)
-                    if (split > from) drawLine(K.accent, at(from), at(split), wide)
-                }
-            },
+            Modifier.weight(1f),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1095,7 +1088,7 @@ private fun StepStrip(pager: PagerState, count: Int, live: Int, goTo: (Int) -> U
                         .clickable(role = Role.Button) { goTo(i) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    StepDot(looked = on, now = i <= filled)
+                    StepDot(looked = on, now = i == live)
                 }
             }
         }
@@ -1103,8 +1096,7 @@ private fun StepStrip(pager: PagerState, count: Int, live: Int, goTo: (Int) -> U
     }
 }
 
-// A step's dot: wider for the step looked at, the accent for the step the rider is on (and on the trip's own screen for
-// those behind them too).
+// A step's dot: wider for the step looked at, the accent for the step the rider is on.
 @Composable
 internal fun StepDot(looked: Boolean, now: Boolean) {
     val width by animateDpAsState(if (looked) 16.dp else 6.dp, spring(dampingRatio = 1f, stiffness = 500f), label = "dot")
@@ -1131,7 +1123,7 @@ private fun Arrow(back: Boolean, enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun CarCard(step: Step.Car, active: Boolean, fix: Fix?, now: Long) {
     val left = carLeft(step.leg, fix?.takeIf { active }, now)
-    Card(T("Ride in a car", "נסיעה ברכב"), active, trailing = durMinutes(if (active) minsLeft(left).toInt() else step.leg.minutes), figure = Figure.END) {
+    Card(T("Ride in a car", "נסיעה ברכב"), active, trailing = durMinutes(if (active) minsLeft(left).toInt() else step.leg.minutes)) {
         Text(carOffWords(step.leg), style = K.type.body)
         LiveText(hm.format(Date((if (active) now + left else step.leg.arr) * 1000)), style = K.type.subhead.tabular)
     }
@@ -1169,6 +1161,8 @@ internal fun StepCard(
     onPayInSight: ((Boolean) -> Unit)? = null,
     // The trip once the rider is at its end, for the Arrive card to say since when and how the trip went.
     arrived: ActiveJourney? = null,
+    // The bus walked to is on the map over the card (WalkBusChip), not a row of the walk's card too.
+    busOnMap: Boolean = false,
 ) {
     when (step) {
         // When to leave, and from where under it.
@@ -1183,7 +1177,7 @@ internal fun StepCard(
                 due -> T("Leave now", "יציאה עכשיו")
                 soon -> T("Leave in $mins min", "יציאה בעוד $mins דק׳")
                 else -> T("Leave at $clock", "יציאה בשעה $clock")
-            }, active, trailing = clock.takeIf { soon }, figure = Figure.START) {
+            }, active, trailing = clock.takeIf { soon }) {
                 val board = step.board
                 val stop = board?.let { r.stop(it.fromStop) }
                 if (board != null && stop != null) {
@@ -1206,8 +1200,7 @@ internal fun StepCard(
         is Step.Arrive -> {
             val took = arrived?.takeIf { active }?.let(::tripTook)
             Card(if (took == null) T("Arrive", "הגעה") else T("You're here", "הגעתם"), active,
-                trailing = arrived?.takeIf { active }?.let { hm.format(Date(it.arrived * 1000)) },
-                figure = if (took == null) Figure.NONE else Figure.START) {
+                trailing = arrived?.takeIf { active }?.let { hm.format(Date(it.arrived * 1000)) }) {
                 // The place itself, as a stop's photo shows the stop: a favourite's icon, a place's photo from Google Maps.
                 TripEndRow(rememberTripEnd(step.label, step.focus.lastOrNull())) {
                     Text(step.label, style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1230,7 +1223,7 @@ internal fun StepCard(
                 T("$label left", "נותרו $label")
             }
             val ride = step.toRide
-            val bus = if (active) walkBus(step, r, chosen, fix, now, gone)?.takeIf { it.due(now) } else null
+            val bus = if (active && !busOnMap) walkBus(step, r, chosen, fix, now, gone)?.takeIf { it.due(now) } else null
             var lastBus by remember(step) { mutableStateOf(bus) }
             if (bus != null) lastBus = bus
             Card(
@@ -1240,11 +1233,10 @@ internal fun StepCard(
                     durMinutes(step.leg.minutes).takeIf { step.leg.minutes >= 1 },
                     distanceLabel(step.leg.meters.toDouble()).takeIf { step.leg.meters > 0 },
                 ).joinToString(" · ").ifEmpty { null },
-                figure = if (ride == null) Figure.END else Figure.NONE,
             ) {
                 // Whether they'll make it: the bus, when it leaves, and how much sooner they're at its stop.
                 androidx.compose.animation.AnimatedVisibility(bus != null, enter = problemIn, exit = problemOut) {
-                    (bus ?: lastBus)?.let { WalkBusRow(it, r, now) }
+                    (bus ?: lastBus)?.let { WalkBusRow(it, r, now, Modifier.padding(bottom = K.gap2)) }
                 }
                 // The walk that ends the trip shows the place it ends at, as the Arrive card does.
                 val end = step.toName?.takeIf { step.toStop <= 0 && step.toRide == null }
@@ -1372,17 +1364,23 @@ internal fun StepCard(
                                 else Modifier,
                             ),
                     ) {
-                        // When it comes right after the line's number, the first one large; its stops and minutes, and where it
-                        // goes, under them.
+                        // When it comes right after the line's number; its stops and minutes, and where it goes, under them.
                         val lineDeps = depsOf[index]
-                        Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalAlignment = Alignment.CenterVertically) {
                             LineBadge(ride, r)
-                            Column(Modifier.weight(1f)) { DepartureTimes(lineDeps, now, waited = ride.tripId, seconds = seconds[index], lead = true) }
+                            Column(Modifier.weight(1f)) { DepartureTimes(lineDeps, now, waited = ride.tripId, seconds = seconds[index]) }
                         }
                         Spacer(Modifier.height(K.gap2))
                         // A bus followed with no trip: how many stops away it still is, in their place.
                         if (step.wait?.stops.isNullOrEmpty()) RideDetails(ride, r, opens = picked || !choice)
-                        else LiveText(stopsAway(step.wait, ride, r, now)?.let(::awayText).orEmpty(), style = K.type.subhead)
+                        else {
+                            val away = stopsAway(step.wait, ride, r, now)?.let(::awayText)
+                            var lastAway by remember { mutableStateOf(away) }
+                            if (away != null) lastAway = away
+                            androidx.compose.animation.AnimatedVisibility(away != null, enter = problemIn, exit = problemOut) {
+                                LiveText(lastAway.orEmpty(), style = K.type.subhead)
+                            }
+                        }
                         Headsign(ride, r, Modifier.padding(top = K.gap1))
                         val platform = r.platform(ride, wait)
                         // A train late by the railway's forecast shows the time it leaves beside its platform (LateTag).
@@ -1440,7 +1438,7 @@ internal fun StepCard(
             val change = if (active) nextChange(step, r, now, times.lastOrNull()?.utc ?: r.alightAt(ride)) else null
             var lastChange by remember(step) { mutableStateOf(change) }
             if (change != null) lastChange = change
-            Card(header, active, trailing = if (active) "${leftText(mins)} · $timed" else durMinutes(mins.toInt()), scroll = scroll, figure = Figure.START, top = {
+            Card(header, active, trailing = if (active) "${leftText(mins)} · $timed" else durMinutes(mins.toInt()), scroll = scroll, top = {
                 // Where they get off and what they take from there stay in sight as the stops go by under them.
                 StopLine(alight?.shown() ?: T("your stop", "התחנה שלכם"), alight?.code, legMode(ride, r), stopId = ride.toStop,
                     streetView = alight?.point?.let { lookAt(it, ride, r, alight) })
@@ -1542,7 +1540,7 @@ private fun StopLine(
             }
         }
         if (mode != null || stopId > 0) MarkedLines(
-            stopId, mode, lines, Modifier.weight(1f), photo = streetView?.let { StopLook(it, name) },
+            mode, lines, Modifier.weight(1f), photo = streetView?.let { StopLook(it, name) },
         ) {
             if (platform.isNotBlank()) PlatformTag(platform)
         } else Column(Modifier.weight(1f)) {
@@ -1559,7 +1557,7 @@ private fun StopLine(
 // than a one-line name and its number make, so a long name doesn't blow it up. below: the platform, under the lines.
 @Composable
 private fun MarkedLines(
-    stopId: Int, mode: Mode?, lines: @Composable () -> Unit, modifier: Modifier = Modifier,
+    mode: Mode?, lines: @Composable () -> Unit, modifier: Modifier = Modifier,
     photo: StopLook? = null,
     below: @Composable () -> Unit,
 ) {
@@ -1575,7 +1573,7 @@ private fun MarkedLines(
         val mark = subcompose("mark") {
             StopGlyphOrPhoto(
                 mode?.takeUnless { it == Mode.BUS }, thumb = size.toDp(), mark = size.toDp(),
-                opened = !uk.noammm.kav.data.KavPlan.isKav(stopId), photo = photo,
+                photo = photo,
             )
         }.map { it.measure(Constraints.fixed(size, size)) }
         val under = subcompose("below", below).map { it.measure(Constraints(maxWidth = (c.maxWidth - size - gap).coerceAtLeast(0))) }
@@ -1636,8 +1634,10 @@ internal fun StopRail(
     val cap = with(density) { 11.dp.toPx() }
     val passed = (progress.toInt() - 1).coerceIn(0, (stops.size - 1).coerceAtLeast(0))
     val passedTop = tops.getOrElse(passed) { -1 }
-    if (follow != null) LaunchedEffect(passed, passedTop >= 0) {
-        if (progress >= 1f && passedTop >= 0) {
+    // Once there are rows enough under it: before that the rail can't scroll as far as the bus.
+    val laidOut = tops.getOrElse(minOf(passed + 2 * RAIL_FEW, stops.lastIndex)) { -1 } >= 0
+    if (follow != null) LaunchedEffect(passed, laidOut) {
+        if (progress >= 1f && laidOut) {
             // The foot of the name of the stop the bus is at now: its row less the 3 dp under the name.
             val now = (passed + 1).coerceAtMost(stops.lastIndex)
             val foot = with(density) { 3.dp.roundToPx() }
@@ -1774,14 +1774,14 @@ private fun LineBadge(ride: Transit.Leg, r: Transit.Resolved) {
     val info = r.line(ride.lineId)
     val agency = info?.agencyId ?: -1
     val rt = if (info != null) r.routeType(agency) else 3
-    val plate = linePlate(rt, agency) { Operators.of(r, agency) }
+    val number = ride.shortName.ifBlank { null } ?: info?.number?.ifBlank { null } ?: "…"
+    val plate = linePlate(rt, agency) { sababusColor(number) ?: Operators.of(r, agency) }
     // The strip look for buses, when chosen in Settings.
     BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && modeOf(rt) == Mode.BUS) { strip ->
         if (strip) {
-            LinePlateBadge(ride.shortName.ifBlank { null } ?: info?.number?.ifBlank { null } ?: "…", Mode.BUS, plate,
-                look = LineBadgeAppearance.STRIP)
+            LinePlateBadge(number, Mode.BUS, plate, look = LineBadgeAppearance.STRIP)
         } else Column(
-            Modifier.width(IntrinsicSize.Min).clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.plate)
+            Modifier.clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.plate)
                 .border(1.dp, plate?.edge ?: K.borderStrong, RoundedCornerShape(K.rBadge)),
         ) {
             Row(
@@ -1791,45 +1791,53 @@ private fun LineBadge(ride: Transit.Leg, r: Transit.Resolved) {
                 AgencyMark(rt, agency, plate?.ink ?: K.muted, 15.dp)
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    ride.shortName.ifBlank { null } ?: info?.number?.ifBlank { null } ?: "…",
+                    sababusLabel(number) ?: number,
                     fontSize = 16.sp, color = plate?.ink ?: K.text, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
                 )
             }
         }
     }
 }
 
-// Which of a card's two header texts has the figure the rider needs, large on the step they are on (withFigures).
-private enum class Figure { NONE, START, END }
-
-private val FIGURES = Regex("[0-9][0-9:]*")
-
-// Where a text's figures are; all of a text with none ("Leave now").
-internal fun figuresIn(text: String): List<IntRange> = FIGURES.findAll(text).map { it.range }.toList().ifEmpty { listOf(text.indices) }
-
-// A text to read at arm's length: its figures at title size and the words beside them small ("Get off in 5 stops").
-internal fun withFigures(text: String, color: Color, words: Color = color): AnnotatedString = buildAnnotatedString {
-    append(text)
-    addStyle(SpanStyle(color = words, fontWeight = FontWeight.Medium), 0, text.length)
-    for (at in figuresIn(text)) addStyle(SpanStyle(color = color, fontSize = K.type.title.fontSize, fontWeight = FontWeight.SemiBold), at.first, at.last + 1)
-}
-
-// The line such a text is on: as tall as its figures.
-internal val figureLine get() = K.type.subhead.copy(lineHeight = K.type.title.lineHeight).tabular
+// How much sooner than its bus the rider is at the stop, where that's sure.
+internal fun spareText(bus: WalkBus): String? =
+    bus.spare?.let { if (bus.tight) T("Cutting it close", "זמן דחוק") else durMinutes((it / 60).toInt()).let { m -> T("$m to spare", "רזרבה של $m") } }
 
 // The bus walked to: its line, when it leaves, and how much sooner the rider is at its stop, where that's sure (WalkBus).
 @Composable
-private fun WalkBusRow(bus: WalkBus, r: Transit.Resolved, now: Long) {
+private fun WalkBusRow(bus: WalkBus, r: Transit.Resolved, now: Long, modifier: Modifier = Modifier) {
     val mins = minsLeft(bus.dep.timeUtc - now)
     val time = if (mins < 60) leftText(mins) else clockLabel(bus.dep.timeUtc, daysAhead(bus.dep.timeUtc, now))
-    val spare = bus.spare?.let { if (bus.tight) T("Cutting it close", "זמן דחוק") else durMinutes((it / 60).toInt()).let { m -> T("$m to spare", "רזרבה של $m") } }
-    Row(Modifier.padding(bottom = K.gap2), horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+    val spare = spareText(bus)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
         LineBadge(bus.ride, r)
-        LiveText(buildAnnotatedString {
-            append(withFigures(time, depColour(bus.dep), K.textSecondary))
-            if (spare != null) withStyle(SpanStyle(color = if (bus.tight) K.problem else K.textSecondary, fontWeight = FontWeight.Medium)) { append(" · $spare") }
-        }, Modifier.weight(1f), style = figureLine)
+        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
+            if (depMark(bus.dep) != DepMark.NONE) { DepMarkGlyph(bus.dep, 12.dp); Spacer(Modifier.width(4.dp)) }
+            LiveText(buildAnnotatedString {
+                withStyle(SpanStyle(color = depColour(bus.dep), fontWeight = FontWeight.Medium)) { append(time) }
+                if (spare != null) withStyle(SpanStyle(color = if (bus.tight) K.problem else K.textSecondary, fontWeight = FontWeight.Medium)) { append(" · $spare") }
+            }, style = K.type.subhead.tabular)
+        }
+    }
+}
+
+// The same on the map under the step dots, whichever step's card is open (Noam, 25 Dec 2026); a tap opens its stop's card.
+@Composable
+private fun WalkBusChip(bus: WalkBus?, r: Transit.Resolved, now: Long, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val last = remember { arrayOfNulls<WalkBus>(1) }
+    if (bus != null) last[0] = bus
+    androidx.compose.animation.AnimatedVisibility(bus != null, modifier,
+        enter = androidx.compose.animation.fadeIn(tween(200)) + androidx.compose.animation.scaleIn(spring(dampingRatio = 1f, stiffness = 500f), initialScale = .9f),
+        exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.scaleOut(tween(120), targetScale = .9f),
+    ) {
+        val shown = bus ?: last[0] ?: return@AnimatedVisibility
+        Box(Modifier.heightIn(min = 48.dp).glassSurface(K.pill(24.dp))
+            .clickable(role = Role.Button, onClickLabel = T("Show stop", "הצגת התחנה"), onClick = onClick)
+            .animateContentSize(spring(dampingRatio = 1f, stiffness = 500f))
+            .padding(horizontal = K.gap3, vertical = K.gap2), contentAlignment = Alignment.Center) {
+            WalkBusRow(shown, r, now)
+        }
     }
 }
 
@@ -1842,7 +1850,7 @@ private fun NextChangeRow(change: NextChange, r: Transit.Resolved, now: Long) {
         Text(T("Then", "ואז"), style = K.type.subhead)
         LineBadge(change.ride, r)
         LiveText(buildAnnotatedString {
-            withStyle(SpanStyle(color = depColour(change.dep), fontWeight = FontWeight.Medium)) { append(clockLabel(change.dep.timeUtc, daysAhead(change.dep.timeUtc, now))) }
+            withStyle(SpanStyle(color = depColour(change.dep))) { append(clockLabel(change.dep.timeUtc, daysAhead(change.dep.timeUtc, now))) }
             withStyle(SpanStyle(color = if (change.tight) K.problem else K.textSecondary)) { append(" · $room") }
         }, Modifier.weight(1f), style = K.type.subhead.tabular)
     }
@@ -1854,7 +1862,6 @@ private fun Card(
     active: Boolean,
     trailing: String? = null,
     scroll: ScrollState = rememberScrollState(),
-    figure: Figure = Figure.NONE,
     // Rows that stay under the header while the body scrolls.
     top: (@Composable ColumnScope.() -> Unit)? = null,
     body: @Composable ColumnScope.() -> Unit,
@@ -1868,18 +1875,16 @@ private fun Card(
         val bandInk = if (K.light) readable(K.accent, K.live.copy(alpha = .18f).compositeOver(K.surface)) else K.accent
         val side by androidx.compose.animation.animateColorAsState(if (active) bandInk else K.muted, androidx.compose.animation.core.tween(300), label = "stepSide")
         // One item for TalkBack: the step and its time, distance or distance left.
-        Row(
+        // The time goes under the step's words where one line can't hold both, rather than squeezing them.
+        FlowRow(
             Modifier.fillMaxWidth().background(wash).semantics(mergeDescendants = true) {}
                 .padding(horizontal = K.gap3, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Its color eases in with its words (LiveText).
-            val ink = if (active) bandInk else K.text
-            if (active && figure == Figure.START) LiveText(withFigures(header, ink), Modifier.weight(1f), style = figureLine)
-            else LiveText(header, Modifier.weight(1f), style = K.type.subhead, color = ink, fontWeight = FontWeight.Medium)
-            if (trailing != null && active && figure == Figure.END) LiveText(withFigures(trailing, bandInk), style = figureLine)
-            else if (trailing != null) LiveText(
-                trailing, style = K.type.subhead, fontWeight = FontWeight.Medium,
+            // One small size, its times too (Noam, 25 Dec 2026). Its color eases in with its words (LiveText).
+            LiveText(header, Modifier.padding(end = K.gap3), style = K.type.subhead.tabular, color = if (active) bandInk else K.text, fontWeight = FontWeight.Medium)
+            if (trailing != null) LiveText(
+                trailing, style = K.type.subhead.tabular, fontWeight = FontWeight.Medium,
                 color = side,
             )
         }
@@ -2027,16 +2032,8 @@ internal fun NavigateMap(
     val follow = if (still) shownHere?.let { Follow(it.first, it.second, 0f, HOME_Z, centered = true) } else followed
     SideEffect { heldWalk.value = follow != null && step is Step.Walk }
     val ridingLeg = (step as? Step.Ride)?.let { chosenRide }
-    // A bus report can stand in when there is no rider on the map. With an arrow,
-    // TileMap draws the driven part from the same glide as the arrow itself.
+    // TileMap draws the driven part from the same glide as the rider's arrow itself.
     val track = ridingLeg?.shape?.takeIf { onRoad != null }
-    val behind = remember(ridingLeg, shownHere == null, focusedVehicle) {
-        val ride = ridingLeg ?: return@remember emptyList<Pair<Double, Double>>()
-        val bus = focusedVehicle ?: return@remember emptyList<Pair<Double, Double>>()
-        if (shownHere != null || bus.nextStopIndex <= bus.stopIndex ||
-            distanceToPath(bus.lat, bus.lon, ride.shape) >= 80) return@remember emptyList<Pair<Double, Double>>()
-        splitRoute(ride.shape, RideAlong.of(ride, bus.lat to bus.lon)).first
-    }
     // Lighten the gray road from the bus to the boarding stop, under every colored ride.
     // Only while waiting for a bus whose position is fresh and on its route.
     val waitIndex = (step as? Step.Wait)?.let { chosenRide }
@@ -2045,8 +2042,8 @@ internal fun NavigateMap(
         val none = emptyList<Pair<Double, Double>>()
         if (step !is Step.Wait) return@remember none
         val ride = chosenRide ?: return@remember none
-        // Out of its route (2) the line's road is not its way; not yet departed (3), it is not on it yet.
-        val bus = arrivals.getOrNull(waitIndex)?.takeIf { it.hasLocation && it.vehicleStatus != 2 && it.vehicleStatus != 3 } ?: return@remember none
+        // Not yet departed (3), it is not on the line's road yet.
+        val bus = arrivals.getOrNull(waitIndex)?.takeIf { it.hasLocation && it.vehicleStatus != 3 } ?: return@remember none
         if (freshnessOf(bus.sampleUtc, now) == Freshness.OFF) return@remember none
         val stop = r.stop(ride.fromStop)?.point ?: ride.shape.firstOrNull() ?: return@remember none
         approachWay(greys.getOrNull(waitIndex)?.road.orEmpty(), bus.lat to bus.lon, stop)
@@ -2082,7 +2079,7 @@ internal fun NavigateMap(
     val dir = LocalLayoutDirection.current
     val over = arrived && step is Step.Arrive
     val drawn = rememberArrivalDraw(trip, over)
-    val base = remember(over, lineRoutes, lineStopPoints, legs, walks, order, behind, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val base = remember(over, lineRoutes, lineStopPoints, legs, walks, order, approach, approachInk, stopPoints, passedPoints, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.lastOrNull()?.shape?.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             // Another line picked on the card: its road and stops fade in as the last one's fade out.
@@ -2090,10 +2087,9 @@ internal fun NavigateMap(
             lines = (if (over) emptyList() else lineRoutes.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f, fades = true, underRides = true) }) +
                 listOfNotNull(approachLine(approach, approachInk)) +
                 walks.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, fades = true) } +
-                order.asReversed().map { i -> MapLine(rideLegsShapes[i].shape, if (over) MapInk.routeIdle else tints[i], 4f, casing = 8f, fades = true) } +
-                listOf(MapLine(behind, MapInk.routeIdle, 4f, casing = 8f)),
+                order.asReversed().map { i -> MapLine(rideLegsShapes[i].shape, if (over) MapInk.routeIdle else tints[i], 4f, casing = 8f, fades = true) },
             overRides = walks.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true) },
-            tripStops = tripStops(rideLegsShapes, order, tints, r.stops, lineStopPoints,
+            dots = tripStops(rideLegsShapes, order, tints, r.stops, lineStopPoints,
                 listOfNotNull(legs.firstOrNull()?.shape?.firstOrNull()), stopPoints, passedPoints),
             markers = station.markers,
             images = station.images,
@@ -2115,7 +2111,7 @@ internal fun NavigateMap(
         else -> null
     }
     val nowSec = System.currentTimeMillis() / 1000
-    fun tintOf(v: Transit.Arrival) = if (v.vehicleStatus == 2) MapInk.icons.problem else mapFreshColour(freshnessOf(v.sampleUtc, nowSec))
+    fun tintOf(v: Transit.Arrival) = mapFreshColour(freshnessOf(v.sampleUtc, nowSec))
     val vehicleMarks = vehicles.map { v -> v to ringedMark(vehicleModes[v.tripId] ?: Mode.BUS, tintOf(v), 12f, 10f, density) }
     val headings = vehicles.filter { it.bearing >= 0 }.map { v -> v to headingMark(tintOf(v), 12f, density) }
     // The rider gliding from fix to fix, as the vehicles do (riderArrowGeometry).
@@ -2134,7 +2130,7 @@ internal fun NavigateMap(
             else idOf(a) to MapBus(a, r.line(rideLegs[i].lineId)?.routeName.orEmpty())
         }.toMap(),
         tracks = vehicles.mapNotNull { a ->
-            val path = lineRoute(a, r).ifEmpty { KavLive.routeOf(a.vehicleId)?.let(KavLive::shapeNow).orEmpty() }
+            val path = KavLive.routeOf(a.vehicleId)?.let(KavLive::shapeNow).orEmpty()
             if (path.size >= 2 && vehicleModes[a.tripId] == Mode.BUS) idOf(a) to path else null
         }.toMap() + (if (track == null) emptyMap() else mapOf("me" to track)),
         // All in one source as they glide, so the rider's glow is never in two at once, drawn twice and brighter.
@@ -2193,7 +2189,8 @@ private fun VehicleCard(
     onReport: (ReportFor) -> Unit, onClose: () -> Unit,
 ) {
     Column(
-        modifier.fillMaxWidth().glassSurface(K.rCard).padding(K.gap4),
+        // Taller than its room in large text or on a phone on its side, it scrolls.
+        modifier.fillMaxWidth().glassSurface(K.rCard).verticalScroll(rememberScrollState()).padding(K.gap4),
         verticalArrangement = Arrangement.spacedBy(K.gap1),
     ) {
         val line = r.line(leg.lineId)
@@ -2209,7 +2206,6 @@ private fun VehicleCard(
         }
         val (headline, tint) = when {
             a.vehicleStatus == 3 -> T("Not departed yet", "טרם יצא") to K.dim
-            a.vehicleStatus == 2 -> T("Out of route", "מחוץ למסלול") to K.problem
             else -> locationHeadline(a.sampleUtc, now)
         }
         // How fresh its position is ticks each second: only the number rolls (LiveText), the words stay put, and a new
@@ -2223,12 +2219,14 @@ private fun VehicleCard(
         r.stopName(a.stopId)?.takeIf { it.isNotBlank() && eta > 0 }?.let {
             // Marked and coloured like the search results' departures.
             val d = a.departure()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val upcoming = eta > now && d.state != Transit.TimeState.CANCELED && d.state != Transit.TimeState.OUT_OF_SHAPE
+            FlowRow {
+                val upcoming = eta > now && d.state != Transit.TimeState.CANCELED
                 val label = if (upcoming) T("Arrives at $it: ", "הגעה ל$it: ") else T("At $it: ", "ב$it: ")
-                Text(label, style = K.type.subhead, modifier = Modifier.weight(1f, fill = false))
-                DepMarkGlyph(d, 12.dp); Spacer(Modifier.width(4.dp))
-                LiveText(whenLabel(eta, now), style = K.type.subhead, color = depColour(d), fontWeight = FontWeight.SemiBold)
+                Text(label, style = K.type.subhead)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DepMarkGlyph(d, 12.dp); Spacer(Modifier.width(4.dp))
+                    LiveText(whenLabel(eta, now), style = K.type.subhead, color = depColour(d))
+                }
             }
         }
         if (a.platform.isNotBlank()) Text(T("Platform ${a.platform}", "רציף ${a.platform}"), style = K.type.subhead)
@@ -2340,11 +2338,10 @@ internal class GreyRoad(val road: List<Pair<Double, Double>>, val stops: List<Pa
 
 @Composable
 internal fun rememberGreyRoad(ride: Transit.Leg, arrival: Transit.Arrival?, r: Transit.Resolved): GreyRoad {
-    val kav = rememberKavShape(arrival?.takeIf { it.tripShapeId <= 0 }?.let { KavLive.routeOf(it.vehicleId) } ?: -1)
-    val road = remember(ride, arrival?.tripShapeId, r.shapes, kav) {
-        val whole = lineRoute(arrival, r).ifEmpty { kav }
+    val kav = rememberKavShape(arrival?.let { KavLive.routeOf(it.vehicleId) } ?: -1)
+    val road = remember(ride, kav) {
         val off = ride.shape.lastOrNull() ?: r.stop(ride.toStop)?.point
-        if (whole.size < 2 || off == null) whole else splitPath(whole, off.first, off.second).first
+        if (kav.size < 2 || off == null) kav else splitPath(kav, off.first, off.second).first
     }
     val net = uk.noammm.kav.Loaded.net
     val stops by produceState(emptyList<Pair<Double, Double>>(), ride, road, net) {

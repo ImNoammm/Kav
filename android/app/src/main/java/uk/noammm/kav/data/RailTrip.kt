@@ -60,7 +60,7 @@ object RailTrip {
             val late = train.late ?: 0
             val status = if (late > 0) 2 else if (late < 0) 4 else 0
             fun arrival(at: Int, planned: Long, forecast: Long, platform: String) = Transit.Arrival(
-                at, line, tripId, planned, forecast, 0, status, 0, 0, false, false, false,
+                at, line, tripId, planned, forecast, 0, status, 0, false,
                 sampleUtc = asked, patternId = train.number, platform = platform,
             )
             live[Transit.ArrivalKey(ids.first(), tripId)] = arrival(ids.first(), train.dep, leaves, train.fromPlatform)
@@ -105,13 +105,13 @@ object RailTrip {
             ?.firstOrNull { j -> j.trains.map { it.number } == numbers } ?: return prev
         val agency = prev.lines[rides.first().lineId]?.agencyId ?: return prev
         val fresh = of(timetable, journey, agency)?.second ?: return prev
-        return Transit.Resolved(prev.lines, prev.stops, prev.routeTypes, fresh.live, prev.shapes, POLL_S, fresh.patterns, fresh.delays)
+        return Transit.Resolved(prev.lines, prev.stops, prev.routeTypes, fresh.live, POLL_S, fresh.patterns, fresh.delays)
     }
 
     // A station's stops in Kav's timetable: one for each of its platforms, all with the station's code.
     private fun stationStops(net: Net, station: Int): List<Int> {
         val code = IsraelRail.codeOf(station) ?: return emptyList()
-        return (0 until net.nStops).filter { net.code[it] == code }
+        return net.stopsWith(code)
     }
 
     // The timetable's run of this train: a train trip leaving one of the first station's stops at its time and

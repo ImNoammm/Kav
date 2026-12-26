@@ -322,7 +322,9 @@ class TripService : Service() {
             fired.clear()
             val before = sent.getString(trip, null)
             before?.let { fired.addAll(it.split(',')) }
-            if (before == null) beganAt = now
+            // Also one ended and begun again, whose earlier alerts are kept: not this service started again under its trip.
+            if (before == null || sent.getBoolean(OVER, false)) beganAt = now
+            sent.edit().remove(OVER).apply()
             showAgain()
         } else alertedLegs?.takeIf { it !== journey.trip.legs && it != journey.trip.legs }?.let { was ->
             // Gone on with a new route under its own name (Replan): the alert of the failure behind it leaves the shade.
@@ -339,7 +341,7 @@ class TripService : Service() {
         // moment later, once the phone has said where it is.
         if (now - beganAt <= BEGINS_S) leaveAlert(journey, step, latest, now, fired)?.let {
             fired.add(it.key)
-            sent.edit().clear().putString(trip, it.key).apply()
+            sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
         }
         // An alert whose step is over leaves the shade: the bus boarded or gone, the ride got off, the walk done.
         shownAlert()?.let { (shown, until) -> if (!alertStillDue(shown, journey, step, now, until)) NotificationManagerCompat.from(this).cancel(ALERT_ID) }
@@ -510,6 +512,7 @@ class TripService : Service() {
     }
 
     private fun finish() {
+        getSharedPreferences("trip-alerts", MODE_PRIVATE).edit().putBoolean(OVER, true).apply()
         NotificationManagerCompat.from(this).cancel(ALERT_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -533,6 +536,8 @@ class TripService : Service() {
         internal const val PROMOTED = "android.requestPromotedOngoing"
         private const val TICK_MS = 15_000L
         private const val BEGINS_S = 20L
+        // In "trip-alerts": its trip ended.
+        private const val OVER = "over"
         private const val MIN_GAP_MS = 2_000L
         private const val ALERT_MS = 5_000L
         private const val WAKE_SLACK_MS = 10_000L

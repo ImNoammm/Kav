@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.*
 import androidx.lifecycle.repeatOnLifecycle
@@ -664,7 +665,7 @@ fun DirectionsOnline(model: KavModel) {
                 model.activeJourney = it.copy(resolved = Transit.Resolved(
                     it.resolved.lines + resolved.lines, it.resolved.stops + resolved.stops,
                     it.resolved.routeTypes + resolved.routeTypes,
-                    resolved.live + it.resolved.live, resolved.shapes + it.resolved.shapes,
+                    resolved.live + it.resolved.live,
                     it.resolved.pollSecs, it.resolved.patterns + resolved.patterns,
                     it.resolved.delays + resolved.delays,
                 ))
@@ -700,27 +701,6 @@ fun DirectionsOnline(model: KavModel) {
             planning = false
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Transit.PlannerRefusal) {
-            android.util.Log.i("KavPlan", "planner refused: ${e.code} ${e.title}")
-            if (refresh) { refreshFailed = couldntRefresh(ctx); refreshing = false; return@LaunchedEffect }
-            error = if (e.code == Transit.PLAN_TOO_CLOSE) TOO_CLOSE else ({ when (e.code) {
-                Transit.PLAN_NO_ROUTES -> T(
-                    "Nothing is running for this trip at that time. Try another departure time.",
-                    "אין קווים לנסיעה הזו בשעה הזו. נסו שעת יציאה אחרת.",
-                )
-                Transit.PLAN_TOO_FAR -> T(
-                    "These two places are too far apart to plan a trip between.",
-                    "שני המקומות האלה רחוקים מכדי לתכנן נסיעה ביניהם.",
-                )
-                Transit.PLAN_NO_COVERAGE -> T(
-                    "Kav's planner has no timetable for this area.",
-                    "לתכנון של Kav אין לוח זמנים לאזור הזה.",
-                )
-                else -> e.detail.ifBlank { e.title }.ifBlank {
-                    T("Kav's planner would not plan this trip.", "התכנון של Kav לא תכנן את הנסיעה הזו.")
-                }
-            } })
-            planning = false
         } catch (e: uk.noammm.kav.ext.ProviderProblem) {
             android.util.Log.i("KavPlan", "extension planner: ${e.message}")
             if (refresh) { refreshFailed = couldntRefresh(ctx); refreshing = false; return@LaunchedEffect }
@@ -785,7 +765,7 @@ fun DirectionsOnline(model: KavModel) {
                 resolved = Transit.Resolved(
                     refreshed.lines + resolved.lines, refreshed.stops + resolved.stops,
                     refreshed.routeTypes + resolved.routeTypes, refreshed.live,
-                    refreshed.shapes + resolved.shapes, refreshed.pollSecs, refreshed.patterns + resolved.patterns,
+                    refreshed.pollSecs, refreshed.patterns + resolved.patterns,
                     resolved.delays + refreshed.delays,
                 )
             }
@@ -843,6 +823,7 @@ fun DirectionsOnline(model: KavModel) {
         leaveResults()
     }
 
+    TabPage(model, uk.noammm.kav.Tab.Directions, open != null || showResults || picking != null)
     val under by underSearch(picking != null)
     VeilMaps { under > 0f && under < 1f }
     val follow = rememberBackFollow()
@@ -854,7 +835,7 @@ fun DirectionsOnline(model: KavModel) {
             else backward()
         },
         label = "directions",
-    ) { (chosen, displayingResults, opening) ->
+    ) { (chosen, displayingResults, opening) -> PageRoom(chosen != null || displayingResults) page@{
         if (chosen != null) {
             // A trip under way planned again on the way (Replan) shows its new route in the old one's place.
             var trip by remember(chosen) { mutableStateOf(chosen.trip) }
@@ -864,9 +845,11 @@ fun DirectionsOnline(model: KavModel) {
                 ?: if (!chosen.resume && raw.any { it === chosen.trip }) resolved
                 else openLive?.takeIf { it.first === chosen.trip }?.second ?: chosen.resolved
             LaunchedEffect(trip) {
-                if (!trip.followsBus) withContext(Dispatchers.IO) {
-                    uk.noammm.kav.data.RecentRoutes.saveLatest(ctx,
-                        ActiveJourney(trip, detailResolved, active?.fromLabel ?: chosen.fromLabel, chosen.toLabel, stopovers = active?.stopovers ?: chosen.stopovers))
+                if (!trip.followsBus) {
+                    val latest = ActiveJourney(trip, detailResolved, active?.fromLabel ?: chosen.fromLabel, chosen.toLabel, stopovers = active?.stopovers ?: chosen.stopovers)
+                    // Home's card opens on it at once: read from the file, it came after the cards under it and moved them.
+                    LatestRoute.route = latest
+                    withContext(Dispatchers.IO) { uk.noammm.kav.data.RecentRoutes.saveLatest(ctx, latest) }
                 }
             }
             // Another trip has opened: this page, on its way out, neither closes the new one nor speaks for it.
@@ -897,13 +880,14 @@ fun DirectionsOnline(model: KavModel) {
                     }
                 },
                 onNavigating = { if (!replaced()) model.navigating = it },
-                onHome = { open = null; showResults = false },
+                // Said here too: the page says it only once it has faded out, and the tab bar came that much after Home.
+                onHome = { model.navigating = false; open = null; showResults = false },
                 onEnd = {
                     if (model.activeJourney?.trip === trip) model.activeJourney = null
-                    if (!replaced()) { open = null; showResults = false }
+                    if (!replaced()) { model.navigating = false; open = null; showResults = false }
                 },
             )
-            return@FollowedContent
+            return@page
         }
 
     // A trip's map goes on up behind the status bar; the rest starts under it.
@@ -965,6 +949,7 @@ fun DirectionsOnline(model: KavModel) {
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     val refreshWords = T("Refresh", "רענון")
     Box(Modifier.fillMaxSize().clipToBounds().pullToRefresh(refreshing && pulledDown, pull, canRefresh, PULL_REACH) { pulled() }) {
+        val came = remember((popKey ?: raw) to sort) { Came() }
         LazyColumn(
             // The list follows the finger down, and holds the room for Kav's track while it asks.
             Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PULL_REACH.toPx() }
@@ -1199,7 +1184,7 @@ fun DirectionsOnline(model: KavModel) {
                                     dampingRatio = 1f, stiffness = 500f,
                                     visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
                                 ),
-                            ).popIn(rail.index + 1, (popKey ?: raw) to sort)) {
+                            ).popIn(rail.index + 1, (popKey ?: raw) to sort) { came.before("rail") }) {
                                 // A train route opens from the timetable: tapped once the week is on the phone.
                                 val week = uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready
                                 RailCard(model.net, rail, Modifier.padding(horizontal = K.gap4), onJourney = if (!week) null else { journey ->
@@ -1271,7 +1256,7 @@ fun DirectionsOnline(model: KavModel) {
                             ) { SectionHeader(sentenceCase(headed)) }
                             // The taxi card orders its ride with Gett, between the search's own From and To.
                             val taxi = shown[i].legs.firstOrNull { it.kind == Transit.LegKind.TAXI }?.takeIf { plan.isTaxiCard(shown[i]) }
-                            Box(Modifier.popIn(i, (popKey ?: raw) to sort)) {
+                            Box(Modifier.popIn(i, (popKey ?: raw) to sort) { came.before(keys[i]) }) {
                                 KavPart("results.route", shown[i], { org.json.JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(shown[i], resolved)).put("index", i) }) {
                                 // Leaving at a time, a card lists no bus from before it: the rider didn't ask about those.
                                 ItineraryCard(shown[i], resolved, if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L, footer = resultFooter(model, taxi?.let { leg ->
@@ -1290,6 +1275,7 @@ fun DirectionsOnline(model: KavModel) {
                         }
                     }
                     val rail = railPair(shown, resolved, timeType, departAt / 1000, settings.spare).takeIf { sort == Sort.RECOMMENDED }
+                    came.now(if (rail != null) keys + "rail" else keys)
                     val above = if (rail != null) rail.index + 1 else shown.size
                     routes(0, above)
                     if (rail != null) railRow(rail)
@@ -1321,17 +1307,17 @@ fun DirectionsOnline(model: KavModel) {
     }
 
     }
-    }
+    } }
 
     val settingFav = model.settingFavourite
     LaunchedEffect(settingFav) { if (settingFav != null) picking = "fav" }
 
     val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 76.dp.roundToPx() }
-    androidx.compose.animation.AnimatedContent(
-        targetState = picking,
-        modifier = Modifier.fillMaxSize(),
+    val search = androidx.compose.animation.core.updateTransition(picking, "placePicker")
+    search.AnimatedContent(
+        // Nothing of it lies over the page under it while no search is open: that page takes its touches.
+        Modifier.fillMaxSize().then(if (picking == null && search.currentState == null) Modifier else Modifier.noTaps { search.currentState != search.targetState }),
         transitionSpec = { if (targetState != null) searchIn(rise) else searchOut(rise) },
-        label = "placePicker",
     ) { which ->
         if (which != null) {
         // A pick clears the words for the next search at once: the search fading out keeps the ones it showed, so its
@@ -1339,7 +1325,7 @@ fun DirectionsOnline(model: KavModel) {
         val leaving = transition.targetState != androidx.compose.animation.EnterExitState.Visible
         val shownQuery = remember { arrayOf(model.placeQuery) }
         if (!leaving) shownQuery[0] = model.placeQuery
-        PlacePicker(
+        PageRoom { PlacePicker(
             // "stop" adds a stop on the way, "stop:1" changes the second.
             title = when {
                 which == "from" -> T("Start", "התחלה")
@@ -1381,7 +1367,7 @@ fun DirectionsOnline(model: KavModel) {
             query = shownQuery[0],
             onQuery = { model.placeQuery = it },
             onLocate = { model.locate(it.first, it.second) },
-        )
+        ) }
         }
     }
 
@@ -1406,6 +1392,13 @@ fun DirectionsOnline(model: KavModel) {
         onNow = { whenOpen = false; selectTime(0L, Transit.TIME_DEPARTURE) },
         onDismiss = { whenOpen = false },
     )
+}
+
+// When each route card came, to tell one that comes in from one only now scrolled to (popIn).
+private class Came {
+    private val at = HashMap<String, Long>()
+    fun now(keys: List<String>) = android.os.SystemClock.uptimeMillis().let { now -> keys.forEach { at.getOrPut(it) { now } } }
+    fun before(key: String) = android.os.SystemClock.uptimeMillis() - (at[key] ?: Long.MAX_VALUE) > 300
 }
 
 internal fun exactTrip(candidate: Transit.Itinerary, named: List<TripLink.Ride>): Boolean {

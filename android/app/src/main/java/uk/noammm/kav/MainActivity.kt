@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -200,12 +201,15 @@ object PendingBackup {
 
 class MainActivity : ComponentActivity() {
     private var splashStill: android.view.View? = null
+    // Its arrow: in the flight's pose too, should the flight set off while the still is there.
+    private var splashStillArrow: SplashFlight? = null
     // What has to have been drawn on the launch screen before the still may go (the flight's arrow).
     private var splashReady: () -> Boolean = { true }
 
     private fun dropSplashStill() {
         splashStill?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         splashStill = null
+        splashStillArrow = null
     }
 
     // The still goes once the launch screen has drawn under it twice, with what the exit listener put on it drawn too.
@@ -226,13 +230,17 @@ class MainActivity : ComponentActivity() {
     // launch screen, without waiting for that one to reach the screen. When it came late, the launch screen was taken
     // away first, its icon before its color: a frame with no arrow. Kav waits at the start of the next frame, just
     // before the report, until the hiding frame is in (at most 200 ms).
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun holdSplashReportUntilShown() {
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun meetSplash() {
         val decor = window.decorView as android.view.ViewGroup
         decor.setOnHierarchyChangeListener(object : android.view.ViewGroup.OnHierarchyChangeListener {
             override fun onChildViewAdded(parent: android.view.View?, child: android.view.View?) {
                 if (child !is android.window.SplashScreenView) return
                 decor.setOnHierarchyChangeListener(null)
+                // The still under Android's icon falls in with it, before the first frame that has both.
+                LaunchArrow.started(child.iconAnimationStart)
+                splashStillArrow?.beneath = true
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
                 val shown = java.util.concurrent.CountDownLatch(1)
                 // Goes with Android's own transaction that hides the launch screen, on Kav's next drawn frame.
                 val marker = android.view.SurfaceControl.Transaction().addTransactionCommittedListener({ it.run() }) { shown.countDown() }
@@ -264,9 +272,7 @@ class MainActivity : ComponentActivity() {
         uk.noammm.kav.ui.SpareMap.back()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // The launch screen's colors, as Android drew it (LaunchLook).
-            val launch = LaunchLook.of(this)
-            val launchBg = LaunchLook.bg(launch)
-            val launchInk = LaunchLook.ink(launch)
+            val launchBg = LaunchLook.bg(this)
             // The launch screen's arrow swoops off with its trail as Home shows through (SplashFlight); Kav is already
             // drawn by now, and usable all along.
             if (savedInstanceState == null) {
@@ -274,12 +280,13 @@ class MainActivity : ComponentActivity() {
                 // In case the launch screen never hands over, 1.5 s from Kav's first frame, not from here: a slow
                 // phone can take longer than that just to draw it.
                 window.decorView.doOnPreDraw { it.postDelayed({ Openings.launched = true }, 1500) }
-                // Kav's first frame waits until the launch screen's own arrow animation (600 ms, splash_icon) has
-                // played: a quicker first frame hands over an arrow still animating, and Home showed for two frames
-                // before the flight took over.
+                // Kav's first frame waits until the launch screen's arrow has come in (600 ms, splash_icon; it only
+                // trembles from there): a quicker first frame hands over an arrow still coming, and Home showed for two
+                // frames before the flight took over.
                 // It started about when the process did, or, with Kav still in memory, about now.
                 val now = android.os.SystemClock.uptimeMillis()
-                val playedBy = android.os.Process.getStartUptimeMillis().takeIf { now - it < 2000 }.let { it ?: now } + 600
+                LaunchArrow.start = android.os.Process.getStartUptimeMillis().takeIf { now - it < 2000 } ?: now
+                val playedBy = LaunchArrow.start + 600
                 if (now < playedBy && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     val content = findViewById<android.view.View>(android.R.id.content)
                     content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -292,14 +299,15 @@ class MainActivity : ComponentActivity() {
                     })
                 }
                 // Android hands its launch screen over (the exit listener under this) only once Kav's first frame is
-                // drawn, so that frame showed Home between the two. Over Kav until then: the launch screen as it ends,
-                // its color with the arrow where Android draws its icon (192 dp, centered), in SplashFlight's first pose.
+                // drawn, so that frame showed Home between the two. Over Kav until then: the launch screen as it is, its
+                // color with the arrow trembling where Android draws its icon (192 dp, centered).
                 if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     val still = android.widget.FrameLayout(this).apply { setBackgroundColor(launchBg) }
                     val spot = android.view.View(this)
                     val side = kotlin.math.round(192 * resources.displayMetrics.density).toInt()
                     still.addView(spot, android.widget.FrameLayout.LayoutParams(side, side, android.view.Gravity.CENTER))
-                    still.addView(SplashFlight(this, spot, Long.MAX_VALUE, Prefs.accent(this), launchInk),
+                    val arrow = SplashFlight(this, spot, Prefs.accent(this), LaunchLook.ink(launchBg))
+                    still.addView(arrow,
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                     // Over the launch screen too, once Android puts it in Kav's window, until it has its arrow.
                     still.outlineProvider = null
@@ -307,7 +315,8 @@ class MainActivity : ComponentActivity() {
                     (window.decorView as android.view.ViewGroup).addView(still,
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                     splashStill = still
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) holdSplashReportUntilShown()
+                    splashStillArrow = arrow
+                    meetSplash()
                     // In case the hand-over never comes, 2.5 s from Kav's first frame: from here, a slow start lost the
                     // still before the hand-over.
                     window.decorView.doOnPreDraw { still.postDelayed({ if (splashStill === still) dropSplashStill() }, 2500) }
@@ -316,6 +325,11 @@ class MainActivity : ComponentActivity() {
             splashScreen.setOnExitAnimationListener { splash ->
                 dropSplashStillUnder(splash)
                 val icon = splash.iconView
+                LaunchArrow.started(splash.iconAnimationStart)
+                // What Android really drew: on Android 12, or after the phone went dark or light with Kav closed, it can
+                // be another than Kav's guess.
+                val launchBg = (splash.background as? android.graphics.drawable.ColorDrawable)?.color ?: launchBg
+                val launchInk = LaunchLook.ink(launchBg)
                 // With animations off (or no icon on this launch screen) there is no flight: Kav at once.
                 if (icon == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     splash.remove()
@@ -330,7 +344,7 @@ class MainActivity : ComponentActivity() {
                     // The launch screen draws the arrow itself as it was left, Android's icon goes the frame after, and
                     // the frame after that the launch screen clears to setup's arrow under it. It is taken away later,
                     // when nothing of it shows: taken away at once, it left a frame or two with no arrow.
-                    val still = SplashFlight(this, icon, Long.MAX_VALUE, K.accent.toArgb(), launchInk)
+                    val still = SplashFlight(this, icon, K.accent.toArgb(), launchInk)
                     splash.setBackgroundColor(launchBg)
                     splash.addView(still, android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                     Openings.launched = true
@@ -344,25 +358,43 @@ class MainActivity : ComponentActivity() {
                     }
                     return@setOnExitAnimationListener
                 }
-                // How far the launch screen's own animation got, so the arrow takes off from where it is.
-                val played = splash.iconAnimationStart?.let { java.time.Duration.between(it, java.time.Instant.now()).toMillis() } ?: Long.MAX_VALUE
-                val flight = SplashFlight(this, icon, played, K.accent.toArgb(), launchInk)
+                val flight = SplashFlight(this, icon, K.accent.toArgb(), launchInk).apply { beneath = true }
                 // The launch screen's color from the first frame, before the animator's first tick sets it.
                 splash.setBackgroundColor(launchBg)
                 splash.addView(flight, android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                 splashReady = { flight.drawn }
+                // The launch screen's color eases to the page's own over 240 ms, so no edge or jump shows between them. Not from
+                // light to dark or back (Android 12, a look changed since): the arrow keeps the color it came in.
+                val pageBg = K.bg.toArgb().takeIf { LaunchLook.ink(it) == launchInk } ?: launchBg
+                var eased = 0f
+                var even = 0
+                var late = 0L
                 android.animation.TimeAnimator().apply {
                     setTimeListener { animator, elapsed, sinceLast ->
+                        if (splashStill == null) eased = minOf(1f, eased + minOf(sinceLast, 33L) / 240f)
+                        val color = androidx.core.graphics.ColorUtils.blendARGB(launchBg, pageBg, eased * eased * (3 - 2 * eased))
                         // Let Home's local map draw behind the launch screen before revealing it. A failed map
                         // must not keep the rest of Kav covered.
-                        if (uk.noammm.kav.ui.HomeMap.pending && elapsed < 4000) return@setTimeListener
+                        if (uk.noammm.kav.ui.HomeMap.pending && elapsed < 4000) {
+                            splash.setBackgroundColor(color)
+                            return@setTimeListener
+                        }
+                        // Off on the third even frame, half a second at most: with Kav still busy it stopped halfway off,
+                        // while under the icon it trembles on.
+                        if (flight.t == 0f && even < 3 && late < 500) {
+                            even = if (sinceLast <= 34) even + 1 else 0
+                            late += sinceLast
+                            splash.setBackgroundColor(color)
+                            return@setTimeListener
+                        }
                         // At most two frames' time per frame: when Kav's first frames hold the main thread up, the
                         // flight waits for them instead of jumping to its end unseen.
                         flight.t = minOf(SplashFlight.TOTAL, flight.t + minOf(sinceLast, 33L))
-                        // Android's icon (always over the views) goes once the flight's arrow has been drawn under it.
+                        splashStillArrow?.t = flight.t
+                        // Android's icon (always over the views) goes on the frame that draws the flight's arrow under it
+                        // (Android puts the two through together).
                         if (flight.t > 0f) icon.alpha = 0f
-                        splash.setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(launchBg, (255 * flight.backdrop).toInt()))
-                        flight.invalidate()
+                        splash.setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(color, (255 * flight.backdrop).toInt()))
                         if (flight.t >= SplashFlight.TOTAL) {
                             animator.cancel()
                             splash.remove()
@@ -375,6 +407,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Prefs.upgrade(this)
         K.accent = Color(Prefs.accent(this))
+        K.ownFont = Prefs.font(this)
         K.applyTheme(Prefs.look(this))
         K.followsSystem = Prefs.followsSystem(this)
         K.liquid = Prefs.liquidGlass(this)
@@ -391,6 +424,7 @@ class MainActivity : ComponentActivity() {
         uk.noammm.kav.ui.StopPhotos.enabled = Prefs.stopPhotos(this)
         Shown.updatePrompts = Prefs.updatePrompts(this)
         Shown.usualLate = Prefs.usualLate(this)
+        Shown.smallWindow = Prefs.smallWindow(this)
         // An extension taking over paying, or letting it go: the pay buttons follow (PayMode).
         val app = applicationContext
         uk.noammm.kav.ext.Actions.changed = { android.os.Handler(android.os.Looper.getMainLooper()).post { uk.noammm.kav.ui.PayMode.refresh(app) } }
@@ -435,6 +469,7 @@ class MainActivity : ComponentActivity() {
         LineAlerts.reschedule(this)
         LastBus.reschedule(this)
         LeaveNow.reschedule(this)
+        UsualRides.reschedule(this)
         // Updates in the background, which must know when Kav is in front so as not to run then.
         Checks.watch(this)
         setContent {
@@ -452,6 +487,8 @@ class MainActivity : ComponentActivity() {
                 // Before Android 10 the navigation bar keeps a light scrim behind dark-theme icons.
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) window.navigationBarColor = bg.toArgb()
             }
+            // The next launch screen in this color, as soon as a look or a theme gives it.
+            LaunchedEffect(bg, K.look, K.followsSystem) { LaunchLook.follow(this@MainActivity) }
             KavTheme {
                 CompositionLocalProvider(
                     LocalLayoutDirection provides if (T.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
@@ -639,6 +676,11 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     // Navigation on screen, without the tab bar and with its own Back: not while another tab is open over it, as a line
     // alert tapped on the way opens its stop.
     val navigationShown get() = navigating && tab == Tab.Directions
+    // Pages open over a tab's first screen (TabPage), each with its tab. The tab bar is for the first screens alone: a page
+    // has its own Back (Noam, 25 Dec 2026).
+    private val pages = androidx.compose.runtime.mutableStateMapOf<Any, Tab>()
+    internal fun page(key: Any, on: Tab?) { if (pages[key] != on) { if (on == null) pages.remove(key) else pages[key] = on } }
+    val pageShown get() = pages.containsValue(tab)
     var liveShow by mutableStateOf(LiveShow.ALL)
 
     var journeyStep by mutableIntStateOf(0)
@@ -845,6 +887,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         LeaveNow.reschedule(ctx)
         filters = Prefs.filters(ctx)
         K.accent = Color(Prefs.accent(ctx))
+        K.ownFont = Prefs.font(ctx)
         K.applyTheme(Prefs.look(ctx))
         K.followsSystem = Prefs.followsSystem(ctx)
         K.liquid = Prefs.liquidGlass(ctx)
@@ -859,6 +902,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         uk.noammm.kav.ui.StopPhotos.enabled = Prefs.stopPhotos(ctx)
         Shown.updatePrompts = Prefs.updatePrompts(ctx)
         Shown.usualLate = Prefs.usualLate(ctx)
+        Shown.smallWindow = Prefs.smallWindow(ctx)
         uk.noammm.kav.ui.PayMode.refresh(ctx)
         Checks.ensure(ctx)
         Shown.twelveHour = Prefs.twelveHour(ctx)
@@ -1513,8 +1557,8 @@ private fun Shell(model: KavModel) {
             TripBridge.switchTo = null
         }
     }
-    LaunchedEffect(model.navigating) {
-        Pip.wanted = model.navigating
+    LaunchedEffect(model.navigating, Shown.smallWindow) {
+        Pip.wanted = model.navigating && Shown.smallWindow
         (ctx as? MainActivity)?.updatePipParams()
     }
     // Starting the compass or the location is a few calls into the system that hold the main thread, frames missed,
@@ -1588,6 +1632,8 @@ private fun Shell(model: KavModel) {
         (ctx as? ComponentActivity)?.finish()
     }
 
+    // The tab bar's height with the gesture area under it, as it was last on the screen.
+    var barHeight by remember { mutableIntStateOf(0) }
     val liquid = rememberLiquidBackdrop()
     CompositionLocalProvider(LocalLiquidBackdrop provides liquid) {
     Box(Modifier.fillMaxSize().backdrop(maps = true) { drawRect(K.bg); K.skin?.background?.let { cover(it) } }) {
@@ -1610,7 +1656,7 @@ private fun Shell(model: KavModel) {
         bottomBar = {
             // Settings covers the bar in the overlay above this scaffold; its opening doesn't resize the tabs.
             val covered = model.report != null
-            val shown = !model.navigationShown && !covered
+            val shown = !model.navigationShown && !model.pageShown && !covered
             // The bar sinks and fades out of the way as a sheet comes up, and rises again once the sheet has all but gone
             // down, instead of standing over it. away: how far it has sunk, 1 out of sight.
             val sheet = uk.noammm.kav.ui.Sheets.open > 0
@@ -1628,7 +1674,9 @@ private fun Shell(model: KavModel) {
                 androidx.compose.animation.AnimatedVisibility(
                     shown,
                     enter = barIn(), exit = barOut(),
-                ) { uk.noammm.kav.ui.KavPart("tabbar", model.tab, { org.json.JSONObject().put("tab", model.tab.name.lowercase()) }) { TabBar(model) } }
+                ) { Box(Modifier.onSizeChanged { if (it.height > 0) barHeight = it.height }) {
+                    uk.noammm.kav.ui.KavPart("tabbar", model.tab, { org.json.JSONObject().put("tab", model.tab.name.lowercase()) }) { TabBar(model) }
+                } }
             }) { parts, limits ->
                 val loose = limits.copy(minWidth = 0, minHeight = 0)
                 val ground = parts.firstOrNull { it.layoutId == "ground" }?.measure(loose)
@@ -1646,7 +1694,9 @@ private fun Shell(model: KavModel) {
         },
     ) { pad ->
         val direction = LocalLayoutDirection.current
-        CompositionLocalProvider(LocalBottomBarInset provides pad.calculateBottomPadding()) {
+        // A tab's first screen keeps the bar's room while a page is over it, so nothing on it moves; a page has its own (PageRoom).
+        val room = if (barHeight > 0) with(androidx.compose.ui.platform.LocalDensity.current) { barHeight.toDp() } else pad.calculateBottomPadding()
+        CompositionLocalProvider(LocalBottomBarInset provides room) {
         Box(Modifier.padding(
             start = pad.calculateStartPadding(direction), top = pad.calculateTopPadding(),
             end = pad.calculateEndPadding(direction),
@@ -1709,7 +1759,6 @@ private fun Shell(model: KavModel) {
             StreetViewHost()
         }
     }
-    uk.noammm.kav.ui.BadgeFlightHost()
     // A map drawn out of sight once, so the first screen with a map shows it whole at once.
     uk.noammm.kav.ui.MapWarmUp(model.here)
     }
@@ -1717,7 +1766,7 @@ private fun Shell(model: KavModel) {
 }
 
 // Back on a tab, it's where it was left: each tab once opened keeps its page, scroll and map while another is in front.
-// Behind another it isn't laid out or drawn, and its own lifecycle waits at CREATED, so what it polls, its map and its
+// Behind another it isn't drawn, and its own lifecycle waits at CREATED, so what it polls, its map and its
 // back handlers pause until it's back.
 // A change fades through: the tab left fades out first and only then the next one fades in, so two tabs never show
 // through each other.
@@ -1740,13 +1789,11 @@ private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
             if (snapshotFlow { if (follow.under == null) false else follow.left }.first { it != null } == true) visible = current
         }
         if (current != visible) {
-            androidx.compose.animation.core.animate(
-                fade.floatValue, 0f,
-                animationSpec = tween((90 * fade.floatValue).toInt(), easing = androidx.compose.animation.core.FastOutLinearInEasing),
-            ) { v, _ -> fade.floatValue = v }
+            // A page is made in one long frame, which would take the whole of a fade timed by the clock.
+            val left = fade.floatValue
+            steadily(90f * left) { fade.floatValue = left * (1f - androidx.compose.animation.core.FastOutLinearInEasing.transform(it)) }
             visible = current
         }
-        // A tab's first opening is made in one long frame, which would take the whole of a fade timed by the clock.
         val from = fade.floatValue
         if (from < 1f) steadily(210f) { fade.floatValue = from + (1f - from) * androidx.compose.animation.core.LinearOutSlowInEasing.transform(it) }
     }
@@ -1757,13 +1804,15 @@ private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
         if (follow?.left == true && (visible != from || current == from)) { delay(100); follow.rest() }
     }
     // Fade over the real surface. Fading the tab's layer requires a still, which can show old stops or a former camera.
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().noTaps { visible != current || fade.floatValue < 1f || follow?.under?.from == visible }) {
         androidx.compose.ui.layout.Layout(content = {
             opened.forEach { tab ->
                 key(tab) { TabLifecycle(tab == visible) { Box(Modifier.fillMaxSize()) { content(tab) } } }
             }
         }) { measurables, constraints ->
             val under = beneath?.let { measurables[opened.indexOf(it)].measure(constraints) }
+            // The one coming is laid out while the one left still shows: done between the two, it left the screen empty.
+            if (current != visible && current != beneath) measurables[opened.indexOf(current)].measure(constraints)
             val page = measurables[opened.indexOf(visible)].measure(constraints)
             layout(constraints.maxWidth, constraints.maxHeight) { under?.place(0, 0); page.place(0, 0) }
         }
@@ -2064,7 +2113,7 @@ private fun lastKnownFixes(ctx: Context): List<Location> {
     } catch (e: SecurityException) { emptyList() }
 }
 
-private fun lastKnown(ctx: Context): Location? = lastKnownFixes(ctx).maxByOrNull { it.elapsedRealtimeNanos }
+internal fun lastKnown(ctx: Context): Location? = lastKnownFixes(ctx).maxByOrNull { it.elapsedRealtimeNanos }
 
 // How old a fix the phone already has may be and still count for a route's start.
 private const val RECENT_FIX_S = 120L
@@ -2499,8 +2548,8 @@ object Prefs {
     fun accent(ctx: Context): Int = store(ctx).getInt("accent", DefaultAccent.toArgb())
     fun setAccent(ctx: Context, argb: Int) = store(ctx).edit().putInt("accent", argb).apply()
 
-    // Kav's language, Hebrew until chosen, as stop names and the map's names are. A rider set up before that, with no
-    // language kept, had English: theirs is kept as English by upgrade(), and read as English here until it has run (a
+    // Kav's language, the phone's on a new Kav (startLanguage), else Hebrew until chosen, as stop names and the map's names
+    // are. A rider set up before that, with no language kept, had English: theirs is kept as English by upgrade(), and read as English here until it has run (a
     // line alert or a widget can come before Kav is opened after an update).
     fun lang(ctx: Context): Lang {
         val s = store(ctx)
@@ -2508,6 +2557,16 @@ object Prefs {
         return if (s.getBoolean("onboarded", false) && s.getInt("prefsVersion", 0) < 8) Lang.EN else Lang.HE
     }
     fun setLang(ctx: Context, lang: Lang) = store(ctx).edit().putString("lang", lang.code).apply()
+
+    // A Kav opened for the first time ever: in the phone's language, kept as if the rider had picked it, so the phone's
+    // changing later never moves it.
+    fun startLanguage(ctx: Context) {
+        val s = store(ctx)
+        if (s.contains("prefsVersion") || s.contains("lang") || s.getBoolean("onboarded", false)) return
+        val phone = android.content.res.Resources.getSystem().configuration.locales
+        val (own, added) = uk.noammm.kav.ext.Languages.start(List(phone.size()) { phone[it].language })
+        s.edit().putString("lang", own.code).putString("addedLang", added).apply()
+    }
 
     // The language Kav is in over that one, of those in the app itself (Languages.BUILT_IN); null with none. One a rider
     // installed is with the extensions' choices (Screens.language), and only one of the two is ever on.
@@ -2637,6 +2696,9 @@ object Prefs {
     fun setUpdatePrompts(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("updatePrompts", on).apply()
     fun usualLate(ctx: Context): Boolean = store(ctx).getBoolean("usualLate", true)
     fun setUsualLate(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("usualLate", on).apply()
+    // A trip going on in a small window when the rider leaves Kav (Pip): on until turned off.
+    fun smallWindow(ctx: Context): Boolean = store(ctx).getBoolean("smallWindow", true)
+    fun setSmallWindow(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("smallWindow", on).apply()
     // Kav downloading new versions by itself, to install when the rider says so (Checks, AutoUpdate): on unless turned
     // off, for riders from before it too.
     fun autoUpdate(ctx: Context): Boolean = store(ctx).getBoolean("autoUpdate", true)
@@ -2674,8 +2736,20 @@ object Prefs {
     // null: System.
     fun setLook(ctx: Context, look: Look?) = store(ctx).edit().putString("look", look?.name?.lowercase() ?: SYSTEM_LOOK).apply()
 
+    // The launch screen Android was last told of (LaunchLook); null before the first time.
+    internal fun launchScreen(ctx: Context): LaunchLook.Kept? = store(ctx).let { s ->
+        val of = s.getString("launchFor", null) ?: return null
+        LaunchLook.Kept(s.getInt("launchBg", 0), if (s.contains("launchNight")) s.getBoolean("launchNight", false) else null, of)
+    }
+    internal fun setLaunchScreen(ctx: Context, k: LaunchLook.Kept) = store(ctx).edit().putString("launchFor", k.of).putInt("launchBg", k.bg)
+        .apply { if (k.night == null) remove("launchNight") else putBoolean("launchNight", k.night) }.apply()
+
     fun liquidGlass(ctx: Context): Boolean = liquidGlassReady && store(ctx).getBoolean("liquidGlass", true)
     fun setLiquidGlass(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("liquidGlass", on).apply()
+    // Kav's text in the phone's own font instead of Open Sans.
+    fun systemFont(ctx: Context): Boolean = store(ctx).getBoolean("systemFont", false)
+    fun setSystemFont(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("systemFont", on).apply()
+    fun font(ctx: Context) = if (systemFont(ctx)) phoneFont(ctx) else OpenSans
 
     fun placeSearch(ctx: Context): String? = store(ctx).getString("placeSearch", null)
     fun setPlaceSearch(ctx: Context, key: String) = store(ctx).edit().putString("placeSearch", key).apply()
@@ -2808,8 +2882,7 @@ object Prefs {
     fun kavServerBundleKey(ctx: Context): String = store(ctx).getString("kavServerBundleKey", null).orEmpty()
     fun setKavServerBundleKey(ctx: Context, key: String) = store(ctx).edit().putString("kavServerBundleKey", key).apply()
 
-    // PR 71's test builds called the standard map "offline".
-    private val mapTypes = MapFile.Type.entries.map { it.name.lowercase() } + "offline"
+    private val mapTypes = MapFile.Type.entries.map { it.name.lowercase() }
     fun mapType(ctx: Context): MapFile.Type = store(ctx).getString("mapType", null).let { saved ->
         MapFile.Type.entries.firstOrNull { it.name.lowercase() == saved } ?: MapFile.Type.STANDARD
     }
@@ -2900,8 +2973,8 @@ object Prefs {
         // System is the look until one is picked (lookOf()); a rider from before who never picked one had OLED and keeps it.
         // These two also run on a phone that had a test build already at 9.
         if (version < 10 && s.getBoolean("onboarded", false) && !s.contains("look")) e.putString("look", Look.OLED.name.lowercase())
-        // Service alerts are always on, and a small window always allowed: their switches, under any name an older Kav
-        // kept them by, go.
+        // Service alerts are always on: their switch, under any name an older Kav kept it by, goes, and with it an old one
+        // of the small window's (smallWindow() is today's).
         if (version < 10) {
             s.all.keys.filter { it.endsWith("Alerts") && it != "lineAlerts" && it != "spokenAlerts" }.forEach(e::remove)
             e.remove("pipNavigation")
@@ -2951,6 +3024,7 @@ object Prefs {
             .put("accent", accent(ctx))
             .put("look", if (followsSystem(ctx)) SYSTEM_LOOK else look(ctx).name.lowercase())
             .put("liquidGlass", s.getBoolean("liquidGlass", true))
+            .put("systemFont", systemFont(ctx))
             .put("privateSearch", privateSearch(ctx))
             .put("houseCheck", houseCheck(ctx))
             .put("suggestTrips", uk.noammm.kav.data.SearchLog.on(ctx))
@@ -3003,6 +3077,7 @@ object Prefs {
             .put("confirmEndTrip", confirmEndTrip(ctx))
             .put("getOffAt", getOffAt(ctx).joinToString(","))
             .put("usualLate", usualLate(ctx))
+            .put("smallWindow", smallWindow(ctx))
             .put("mapLabels", mapLabels(ctx).code)
             .put("mapLabelsAdded", mapLabelsAdded(ctx)?.code.orEmpty())
             .put("lineBadgeAppearance", lineBadges(ctx).name)
@@ -3071,7 +3146,7 @@ object Prefs {
         o.optJSONObject("linkStyle")?.let { e.putString("linkStyle", uk.noammm.kav.data.ShareStyle.read(it).json().toString()) }
         o.optString("mapLabels").takeIf { it == "en" || it == "he" }?.let { e.putString("mapLabels", it) }
         o.optString("lineBadgeAppearance").takeIf { it.isNotEmpty() }?.let { e.putString("lineBadgeAppearance", LineBadgeAppearance.of(it).name) }
-        for (key in listOf("confirmEndTrip", "usualLate", "ravPass", "updatePrompts", "autoUpdate", "updatesOnMobile", "timetableOnMobile", "everyPlanner", "askOnOpen", "stopPhotos", "houseCheck")) {
+        for (key in listOf("confirmEndTrip", "usualLate", "smallWindow", "systemFont", "ravPass", "updatePrompts", "autoUpdate", "updatesOnMobile", "timetableOnMobile", "everyPlanner", "askOnOpen", "stopPhotos", "houseCheck")) {
             if (o.has(key)) e.putBoolean(key, o.optBoolean(key))
         }
         if (o.has("getOffAt")) e.putString("getOffAt", getOffOf(o.optString("getOffAt")).joinToString(","))

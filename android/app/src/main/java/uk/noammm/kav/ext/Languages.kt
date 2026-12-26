@@ -1,6 +1,7 @@
 package uk.noammm.kav.ext
 
 import java.io.File
+import uk.noammm.kav.ui.Lang
 
 // Languages: a package of its own kind, as a theme is ("kind": "theme", Themes), with Kav's words in another language.
 // Data, read without running any code:
@@ -45,6 +46,14 @@ object Languages {
 
     fun builtIn(code: String?): Screens.Language? = BUILT_IN.firstOrNull { it.code == code }
     fun isBuiltIn(l: Screens.Language) = l in BUILT_IN
+
+    // What a new Kav opens in: the first of the phone's languages it has, English with none of them. For an added one, also
+    // which of Kav's own two is under it: the one the phone has, else Hebrew.
+    fun start(phone: List<String>): Pair<Lang, String?> {
+        fun own(code: String) = when (code) { "he", "iw" -> Lang.HE; "en" -> Lang.EN; else -> null }
+        val first = phone.firstOrNull { own(it) != null || builtIn(it) != null } ?: return Lang.EN to null
+        return own(first)?.let { it to null } ?: ((phone.firstNotNullOfOrNull(::own) ?: Lang.HE) to first)
+    }
 
     // The app's files, from its start (KavApp).
     @Volatile var assets: android.content.res.AssetManager? = null

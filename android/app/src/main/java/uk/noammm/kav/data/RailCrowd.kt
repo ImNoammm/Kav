@@ -65,7 +65,7 @@ object RailCrowd {
     }
 
     // A ride's train number: the railway's own for a train of its card (RailTrip), else the plan's when it gives one.
-    fun numberOf(ride: Transit.Leg, r: Transit.Resolved): Int? =
+    fun numberOf(ride: Transit.Leg): Int? =
         if (RailTrip.owns(ride.lineId)) ride.tripId.toInt().takeIf { it > 0 }
         else ride.shortName.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
 
@@ -80,6 +80,6 @@ object RailCrowd {
         val to = stationOf(ride.toStop, r) ?: return null
         val own = dep == null || dep.tripId == ride.tripId
         val at = dep?.staticUtc?.takeIf { it > 0 } ?: dep?.timeUtc?.takeIf { it > 0 } ?: ride.dep
-        return ride(if (own) numberOf(ride, r) else null, from, to, at)?.let { GoogleCrowd.Crowd.Expected(it) }
+        return ride(if (own) numberOf(ride) else null, from, to, at)?.let { GoogleCrowd.Crowd.Expected(it) }
     }
 }

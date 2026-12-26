@@ -3067,7 +3067,7 @@ def with_later(rows, codes, now, ask=None, followed=None, buses=None):
     return out
 
 
-OFF_ROUTE = 1000  # metres from its route's road that a bus is off it (off_trip)
+OFF_ROUTE = 1000  # metres from its route's road that a bus is off it (off_trip, astray)
 STUCK = 300  # seconds naming the same stop after which a bus off its route isn't running its trip (off_trip)
 
 
@@ -3077,6 +3077,7 @@ def road(text):
     return array.array("d", (x for point in decode(text) for x in point))
 
 
+@functools.lru_cache(maxsize=8192)
 def off_route(route, lat, lon):
     """How far a place is from its route's road (catalog["shapes"]), in metres; 0 for a route without one."""
     text = catalog["shapes"].get(route)
@@ -3331,7 +3332,32 @@ def quiet(rows, now, trips=None, same=None, along=None, feed=None):
         if due is None or not frozen and now - state[0][1] > LATELY_HEARD and now - STALE_GONE < due <= now:
             out.append(r)
         elif due > now:
-            out.append(r[:5] + [due, due, None, None, 0, None, None] + r[12:])
+            out.append(by_timetable(r, due))
+    return out
+
+
+def by_timetable(row, due):
+    """The row as a trip no bus is heard on: due by the timetable, white."""
+    return row[:5] + [due, due, None, None, 0, None, None] + row[12:]
+
+
+def astray(rows, now, buses=None, feed=None):
+    """The rows, those of a bus over OFF_ROUTE from its trip's road as the timetable has them: at its time, white, while
+    it is ahead; left out once it has gone by. A bus is signed on to its next trip while it still runs the one before,
+    or parked, and the ministry's list has it due as if it were on its way: on 24 December 2026 a 56 at stop 20699 in a
+    minute that was 7 km away. On 25 December 20 of 424 buses were that far off, and none of the rest over 1 km."""
+    out = []
+    for r in rows:
+        bus = (buses or {}).get((r[1], r[4]))
+        lat, lon = (r[7], r[8]) if bus is None else bus[1:3]
+        due = None
+        if (r[7] is not None and r[12] is not None and lat is not None and (catalog["lines"].get(r[1]) or [None] * 7)[6] in BUSES
+                and off_route(r[1], lat, lon) > OFF_ROUTE):
+            due = official_time(r, feed)
+        if due is None:
+            out.append(r)
+        elif due > now:
+            out.append(by_timetable(r, due))
     return out
 
 
@@ -9867,7 +9893,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = with_near(rows, codes, now, buses=buses)
             rows = placed([kav_times(r, now, i < len(ministry)) for i, r in enumerate(rows)], now, buses=buses)
             rows = standing(gone_by(running(timetabled(rows, codes, now)), now, buses=buses), now)
-            rows = one_run_a_bus(trains_on_board(with_later(named_trains(quiet(rows, now)), codes, now, buses=buses), now))
+            rows = one_run_a_bus(trains_on_board(with_later(named_trains(astray(quiet(rows, now), now, buses)), codes, now, buses=buses), now))
             rows = sooner(sababus_board(rows, now), now)
         except Exception as e:
             # Kav's own share of requests spent (board()) isn't the ministry going quiet: the app asks again, and says nothing.

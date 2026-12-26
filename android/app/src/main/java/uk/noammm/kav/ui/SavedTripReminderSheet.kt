@@ -317,12 +317,12 @@ private fun departureLabel(epoch: Long, now: Long): String {
 }
 
 // Whether Android would explain the notification permission before asking for it again.
-private fun explains(ctx: android.content.Context): Boolean {
+internal fun explains(ctx: android.content.Context): Boolean {
     var c = ctx
     while (c !is Activity && c is ContextWrapper) c = c.baseContext
     return Build.VERSION.SDK_INT >= 33 && (c as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
 }
 
-private fun openNotificationSettings(ctx: android.content.Context) {
+internal fun openNotificationSettings(ctx: android.content.Context) {
     runCatching { ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)) }
 }

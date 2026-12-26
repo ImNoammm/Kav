@@ -76,6 +76,5 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:maxLines="1"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:textSize="14sp" />
 </LinearLayout>

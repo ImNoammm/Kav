@@ -232,7 +232,7 @@ object KavPlan {
         val kav = kavLive(list, r, ending)
         val theirs = Extensions.arrivals(list)
         if (theirs.live.isEmpty()) return kav
-        return Transit.Resolved(kav.lines, kav.stops, kav.routeTypes, kav.live + theirs.live, kav.shapes, 15,
+        return Transit.Resolved(kav.lines, kav.stops, kav.routeTypes, kav.live + theirs.live, 15,
             kav.patterns + theirs.patterns, kav.delays + Transit.delaysOf(list, theirs.live))
     }
 
@@ -249,7 +249,7 @@ object KavPlan {
             return r.aged()
         }
         if (origin != KavLive.origin) return r
-        return Transit.Resolved(r.lines, r.stops, r.routeTypes, rides.live, r.shapes, 15, r.patterns + rides.patterns,
+        return Transit.Resolved(r.lines, r.stops, r.routeTypes, rides.live, 15, r.patterns + rides.patterns,
             r.delays + Transit.delaysOf(list, rides.live))
     }
 
@@ -280,7 +280,9 @@ object KavPlan {
     private fun saveOperators() {
         val o = JSONObject()
         for ((k, v) in operators) o.put(k.toString(), v)
-        store?.edit()?.putString("operators", o.toString())?.apply()
+        val s = store ?: return
+        val now = o.toString()
+        if (now != s.getString("operators", null)) s.edit().putString("operators", now).apply()
     }
 
     // stopNames: the names of the stops on the way, in order, for the legs that come after one. ns: whose ids the plan's
@@ -526,7 +528,7 @@ object KavPlan {
     private fun timetabled(code: String?, number: String, first: Long, name: String, planned: Long): Long? {
         val net = uk.noammm.kav.Loaded.net ?: return null
         val of = code?.toIntOrNull()?.takeIf { it > 0 } ?: return null
-        return net.code.indices.filter { net.code[it] == of }.mapNotNull { KavLive.scheduledAt(net, it, number, first, name) }
+        return net.stopsWith(of).mapNotNull { KavLive.scheduledAt(net, it, number, first, name) }
             .map { first + Math.floorMod(it - KavLive.secondOfDay(first), 86_400) }.minByOrNull { kotlin.math.abs(it - planned) }
     }
 
