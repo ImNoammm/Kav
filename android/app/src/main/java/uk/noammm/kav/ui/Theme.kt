@@ -90,10 +90,12 @@ object K {
     // A floating control's corner, given half its height: round ends, or a theme's control corner.
     fun pill(half: Dp) = corners?.get("control")?.dp ?: half
 
-    // The font text is drawn in: a font pack's or a theme's while one sets it (applyTheme), else Kav's own, Open Sans.
+    // The font text is drawn in: a font pack's or a theme's while one sets it (applyTheme), else Kav's own (ownFont).
     // How a theme outlines cards and controls (Looks.OUTLINES); null is Kav's own outlines.
     var font by mutableStateOf<androidx.compose.ui.text.font.FontFamily?>(OpenSans)
         private set
+    // Kav's own type: Open Sans, or the phone's system font, as Settings › Look › Font chooses (setOwnFont).
+    private var ownFont by mutableStateOf<androidx.compose.ui.text.font.FontFamily>(OpenSans)
     var outline by mutableStateOf<String?>(null)
         private set
     // The colors a theme draws Kav's own map in, in the chosen look (MapFile.toned); null is Kav's own map.
@@ -140,6 +142,13 @@ object K {
     var restyling by mutableStateOf<Restyle?>(null)
     fun restyle(change: () -> Unit) { restyling = Restyle(change) }
 
+    // Settings › Look › Font: Kav's own type as the phone's system font, or back to Open Sans. A theme's or a font pack's
+    // font still wins while one sets it, as it does over Open Sans.
+    fun setOwnFont(system: Boolean) {
+        ownFont = if (system) androidx.compose.ui.text.font.FontFamily.Default else OpenSans
+        font = ExtLook.font() ?: ownFont
+    }
+
     // Every colour has to be set for every look, or a switch leaves strays from the last one (Palette has them all).
     // A theme the rider chose gives the colours, the accent, the line badges, the corners, the font, the outlines and the
     // skin it sets, except on Kav's protected surfaces (ExtLook).
@@ -148,7 +157,7 @@ object K {
         themeAccent = ExtLook.accentFor(chosen)
         themeBadges = ExtLook.badges()
         corners = ExtLook.corners()
-        font = ExtLook.font() ?: OpenSans
+        font = ExtLook.font() ?: ownFont
         outline = ExtLook.outline()
         mapTone = ExtLook.mapTone(chosen)
         skin = ExtLook.skin()
