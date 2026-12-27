@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.PictureInPicture
 import uk.noammm.kav.data.RideAlerts
 import uk.noammm.kav.data.RiderProxy
 import uk.noammm.kav.data.GoogleCrowd
@@ -524,7 +525,8 @@ internal fun OnTheWayChoices(onChange: () -> Unit) {
 // What a trip does by itself and what its cards show while it's under way: in Settings › Trips.
 @Composable
 private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, suggestBus: Boolean, onSuggestBus: (Boolean) -> Unit,
-    walkTurns: Boolean, onWalkTurns: (Boolean) -> Unit, confirmEnd: Boolean, onConfirmEnd: (Boolean) -> Unit) {
+    walkTurns: Boolean, onWalkTurns: (Boolean) -> Unit, confirmEnd: Boolean, onConfirmEnd: (Boolean) -> Unit,
+    pip: Boolean, onPip: (Boolean) -> Unit) {
     SectionHeader(T("During a trip", "במהלך נסיעה"))
     ListGroup {
         row {
@@ -544,6 +546,18 @@ private fun DuringTripChoices(startNow: Boolean, onStartNow: (Boolean) -> Unit, 
         row {
             ToggleRow(T("Walking directions on cards", "הוראות הליכה בכרטיסים"), walkTurns, { WalkGlyph(toggleInk(walkTurns), 16.dp) },
                 onChange = onWalkTurns)
+        }
+        row {
+            ToggleRow(
+                T("Picture-in-picture", "תמונה בתוך תמונה"), pip,
+                { Icon(Icons.Rounded.PictureInPicture, null, tint = toggleInk(pip), modifier = Modifier.size(22.dp)) },
+                titleMaxLines = 2,
+                info = T(
+                    "A trip in the background shows in a small window over other apps. Off, the trip's notification alone is kept.",
+                    "נסיעה שרצה ברקע מוצגת בחלון קטן מעל אפליקציות אחרות. כבוי, נשארת רק התראה של הנסיעה.",
+                ),
+                onChange = onPip,
+            )
         }
         row { ConfirmEndRow(confirmEnd, onConfirmEnd) }
     }
@@ -822,10 +836,11 @@ internal fun PlanChoices(model: KavModel) {
     var suggestBus by remember { mutableStateOf(OnBus.suggest(ctx)) }
     var walkTurns by remember { mutableStateOf(Prefs.walkTurnsOnCards(ctx)) }
     var confirmEnd by remember { mutableStateOf(Prefs.confirmEndTrip(ctx)) }
+    var pip by remember { mutableStateOf(Prefs.pip(ctx)) }
     // Kav's: every way of getting there, the usual routes, a card with wheelchair access and usual lateness and without
     // emissions, and a trip that waits for its time, follows no bus by itself, keeps its cards short and asks before it ends.
     val kavs = offered.all { it in model.filters } && KavPlan.settings == PlanSettings() && Shown.accessibility && Shown.usualLate && !Shown.co2 &&
-        !startNow && !suggestBus && !walkTurns && confirmEnd
+        !startNow && !suggestBus && !walkTurns && confirmEnd && pip
     // The page opens on its choices themselves, set to Kav's; a page holding only a Default or Custom choice was a page
     // for one setting (Noam, 27 Nov 2026). Reset to default shows once something differs.
     Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
@@ -883,6 +898,7 @@ internal fun PlanChoices(model: KavModel) {
             suggestBus, { suggestBus = it; OnBus.setSuggest(ctx, it) },
             walkTurns, { walkTurns = it; Prefs.setWalkTurnsOnCards(ctx, it) },
             confirmEnd, { confirmEnd = it; Prefs.setConfirmEndTrip(ctx, it) },
+            pip, { on -> pip = on; Prefs.setPip(ctx, on); (ctx as? uk.noammm.kav.MainActivity)?.updatePipParams() },
         )
         // Back to Kav's own, once anything differs.
         AnimatedVisibility(
@@ -900,6 +916,7 @@ internal fun PlanChoices(model: KavModel) {
                 suggestBus = false; OnBus.setSuggest(ctx, false)
                 walkTurns = false; Prefs.setWalkTurnsOnCards(ctx, false)
                 confirmEnd = true; Prefs.setConfirmEndTrip(ctx, true)
+                pip = true; Prefs.setPip(ctx, true); (ctx as? uk.noammm.kav.MainActivity)?.updatePipParams()
             }, Modifier.padding(top = K.gap4), style = ButtonStyle.Plain)
         }
     }
