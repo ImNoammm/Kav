@@ -371,6 +371,7 @@ class MainActivity : ComponentActivity() {
         Prefs.upgrade(this)
         K.accent = Color(Prefs.accent(this))
         K.applyTheme(Prefs.look(this))
+        K.setOwnFont(Prefs.systemFont(this))
         K.followsSystem = Prefs.followsSystem(this)
         K.liquid = Prefs.liquidGlass(this)
         K.lineBadgeAppearance = Prefs.lineBadges(this)
@@ -830,6 +831,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         filters = Prefs.filters(ctx)
         K.accent = Color(Prefs.accent(ctx))
         K.applyTheme(Prefs.look(ctx))
+        K.setOwnFont(Prefs.systemFont(ctx))
         K.followsSystem = Prefs.followsSystem(ctx)
         K.liquid = Prefs.liquidGlass(ctx)
         K.lineBadgeAppearance = Prefs.lineBadges(ctx)
@@ -2554,6 +2556,10 @@ object Prefs {
 
     fun liquidGlass(ctx: Context): Boolean = liquidGlassReady && store(ctx).getBoolean("liquidGlass", true)
     fun setLiquidGlass(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("liquidGlass", on).apply()
+
+    // Kav's own type, as Settings › Look › Font chooses it: Open Sans, as it has always been, or the phone's system font.
+    fun systemFont(ctx: Context): Boolean = store(ctx).getBoolean("systemFont", false)
+    fun setSystemFont(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("systemFont", on).apply()
 
     fun placeSearch(ctx: Context): String? = store(ctx).getString("placeSearch", null)
     fun setPlaceSearch(ctx: Context, key: String) = store(ctx).edit().putString("placeSearch", key).apply()
