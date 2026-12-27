@@ -455,7 +455,7 @@ class MainActivity : ComponentActivity() {
 
     fun updatePipParams() {
         val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(2, 1))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(Pip.wanted).setSeamlessResizeEnabled(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(Pip.wanted && Prefs.pip(this)).setSeamlessResizeEnabled(false)
         runCatching { setPictureInPictureParams(builder.build()) }
     }
 
@@ -518,7 +518,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Pip.wanted && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (Pip.wanted && Prefs.pip(this) && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(2, 1)).build()) }
         }
     }
@@ -2510,6 +2510,10 @@ object Prefs {
     fun setStopPhotos(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("stopPhotos", on).apply()
     fun confirmEndTrip(ctx: Context): Boolean = store(ctx).getBoolean("confirmEndTrip", true)
     fun setConfirmEndTrip(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("confirmEndTrip", on).apply()
+    // A trip in the background as a picture-in-picture window, or only its notification (Settings › Trips). On, as Kav
+    // has always done; off, the live trip notification is all there is.
+    fun pip(ctx: Context): Boolean = store(ctx).getBoolean("pip", true)
+    fun setPip(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("pip", on).apply()
 
     fun updatePrompts(ctx: Context): Boolean = store(ctx).getBoolean("updatePrompts", true)
     fun setUpdatePrompts(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("updatePrompts", on).apply()
