@@ -165,6 +165,9 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
             ThemeChoice()
             AccentPreview()
             LookChoices { Sub(it) }
+            // Kav's own type: Open Sans, or the phone's system font.
+            Sub(T("Font", "גופן"))
+            FontChoice()
             // Home as 5.2 made it, with its map, or as it was before (OldHome, Home.kt).
             Sub(T("Home", "דף הבית"))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
