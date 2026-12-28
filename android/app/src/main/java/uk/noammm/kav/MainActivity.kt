@@ -402,6 +402,7 @@ class MainActivity : ComponentActivity() {
         MapFile.labelsAdded = Prefs.mapLabelsAdded(this)
         MapFile.buildings3d = Prefs.buildings3d(this)
         MapFile.ghostBuses = Prefs.ghostBuses(this)
+        MapFile.namesOutside = Prefs.namesOutside(this)
         MapFile.keep = Prefs.keepMap(this)
         MapFile.init(this)
         uk.noammm.kav.data.Timetable.init(this)
@@ -858,6 +859,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         uk.noammm.kav.data.NameFiles.want(ctx)
         MapFile.buildings3d = Prefs.buildings3d(ctx)
         MapFile.ghostBuses = Prefs.ghostBuses(ctx)
+        MapFile.namesOutside = Prefs.namesOutside(ctx)
         seen = Prefs.seen(ctx)
         seenPlace = Prefs.seenPlace(ctx)
         uk.noammm.kav.ui.languageRestored(ctx)
@@ -2412,6 +2414,9 @@ object Prefs {
     fun setBuildings3d(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("buildings3d", on).apply()
     fun ghostBuses(ctx: Context): Boolean = store(ctx).getBoolean("ghostBuses", false)
     fun setGhostBuses(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("ghostBuses", on).apply()
+    // Place names outside the area on the map too (Settings, Map). Off, Kav's own: the names stay inside the outline.
+    fun namesOutside(ctx: Context): Boolean = store(ctx).getBoolean("namesOutside", false)
+    fun setNamesOutside(ctx: Context, on: Boolean) = store(ctx).edit().putBoolean("namesOutside", on).apply()
     fun mapLabels(ctx: Context): Lang = if (store(ctx).getString("mapLabels", null) == "en") Lang.EN else Lang.HE
     fun setMapLabels(ctx: Context, lang: Lang) = store(ctx).edit().putString("mapLabels", lang.code).apply()
 
@@ -2855,6 +2860,7 @@ object Prefs {
             .put("mapType", mapType(ctx).name.lowercase())
             .put("buildings3d", buildings3d(ctx))
             .put("ghostBuses", ghostBuses(ctx))
+            .put("namesOutside", namesOutside(ctx))
             .put("seen", seen(ctx).name)
             .apply { seenPlace(ctx)?.let { put("seenPlace", json(it)) } }
             .put("filters", org.json.JSONObject().apply { ResultFilter.entries.forEach { put(it.name, it in on) } })
@@ -2933,6 +2939,7 @@ object Prefs {
         o.optString("mapType").takeIf { it in mapTypes }?.let { e.putString("mapType", it) }
         if (o.has("buildings3d")) e.putBoolean("buildings3d", o.optBoolean("buildings3d"))
         if (o.has("ghostBuses")) e.putBoolean("ghostBuses", o.optBoolean("ghostBuses"))
+        if (o.has("namesOutside")) e.putBoolean("namesOutside", o.optBoolean("namesOutside"))
         o.optString("seen").takeIf { n -> Seen.entries.any { it.name == n } }?.let { e.putString("seen", it) }
         o.optJSONObject("seenPlace")?.let { place(it) }?.takeIf(::inIsrael)?.let { e.putString("seenPlace", json(it).toString()) }
         if (o.has("showCo2")) e.putBoolean("showCo2", o.optBoolean("showCo2"))
