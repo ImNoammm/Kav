@@ -35,7 +35,7 @@ sealed class MapTileProvider(val pack: MapPack) {
         val style = JSONObject(asset(ctx, name).replace("__MAP__", MapPacks.tiles(ctx.applicationContext.filesDir)))
         if (!MapFile.buildings3d) withoutBuildings(style) else buildingsFrom(style, ctx.resources.displayMetrics.density)
         MapLabels.rewrite(style, MapLabels.Schema.PROTOMAPS, labels)
-        return MapShields.apply(style, MapLabels.Schema.PROTOMAPS)
+        return MapZone.limit(MapShields.apply(style, MapLabels.Schema.PROTOMAPS), MapLabels.Schema.PROTOMAPS, ctx)
     }
 
     object Standard : MapTileProvider(MapPacks.STANDARD) {
@@ -78,7 +78,7 @@ sealed class MapTileProvider(val pack: MapPack) {
                 style.put("glyphs", "file://$assets/fonts/{fontstack}/{range}.pbf")
             }
             MapLabels.rewrite(style, MapLabels.Schema.OPENMAPTILES, labels)
-            return MapShields.apply(style, MapLabels.Schema.OPENMAPTILES)
+            return MapZone.limit(MapShields.apply(style, MapLabels.Schema.OPENMAPTILES), MapLabels.Schema.OPENMAPTILES, ctx)
         }
     }
 }
