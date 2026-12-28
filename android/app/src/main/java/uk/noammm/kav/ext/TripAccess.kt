@@ -256,6 +256,12 @@ object TripEvents {
         Native.tripEvent(json("start", j, step, steps, shown = shown, fix = fix).toString(), only = identity)
     }
 
+    // A trip the trip service goes on with after Android closed Kav and started it again, with Kav's screen gone.
+    fun started(j: ActiveJourney, step: Int, fix: Fix?) {
+        if (!Native.listensToTrips()) return
+        Native.tripEvent(json("start", j, step, j.steps(), fix = fix).toString())
+    }
+
     // The trip's stops on the way, as the rider set them, in order: {"name", "lat", "lon", "stay", "legIndex"}, stay the
     // minutes there (0 to pass by), legIndex the leg in trip.legs that leaves it, so the ones after a ride are the ones
     // still ahead of it. Only those the trip still goes to, when its destination changed on the way.
