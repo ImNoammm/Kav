@@ -13,8 +13,9 @@ internal enum class Broken { CANCELLED, GONE, LATE_CHANGE, OFF_ROUTE }
 
 // Where a new route starts: a place and the time to leave it (0, now), and how many of the trip's legs stay before it,
 // the ride the rider is on and all before it when it starts where that ride ends. done: the legs behind the rider, whose
-// stops on the way are passed.
-internal class ReplanFrom(val at: Pair<Double, Double>, val time: Long, val keep: Int, val done: Int)
+// stops on the way are passed. riding: where the phone is, so perhaps between two stops with the rider still on a ride past
+// their stop (stayedOn).
+internal class ReplanFrom(val at: Pair<Double, Double>, val time: Long, val keep: Int, val done: Int, val riding: Boolean = false)
 
 // missed: the ride that can't be taken; riding, the one the rider is on when it's a change. arrive and leaves: when the
 // rider gets to the change and when its bus leaves, or a bus gone (GONE) left. next: the next departure there they can
@@ -399,7 +400,7 @@ internal fun planFailure(
     val waiting = steps.drop(at).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait } as? Step.Wait
     val riding = step as? Step.Ride
     val fromHere = (live?.let { it.lat to it.lon } ?: waiting?.let { r.stop(choice(it, chosen).first.fromStop)?.point })
-        ?.let { ReplanFrom(it, 0, keep, done) }
+        ?.let { ReplanFrom(it, 0, keep, done, riding = live != null) }
     // On a ride, a new route starts where it ends, as the bus gets there, behind it.
     fun fromChange(ride: Transit.Leg, arrive: Long) = (r.stop(ride.toStop)?.point ?: ride.shape.lastOrNull())
         ?.let { ReplanFrom(it, max(now, arrive), riding!!.legIndex + 1, riding.legIndex + 1) }
@@ -487,7 +488,7 @@ internal fun planFailure(
             }
         }.filter { it.isNotEmpty() }
         if (ahead.isNotEmpty() && ahead.all { distanceToPath(live.lat, live.lon, it) > OFF_ROUTE_M + 3 * live.slack }) {
-            return Failure(Broken.OFF_ROUTE, "off-$at", ReplanFrom(live.lat to live.lon, 0, keep, done))
+            return Failure(Broken.OFF_ROUTE, "off-$at", ReplanFrom(live.lat to live.lon, 0, keep, done, riding = true))
         }
     }
     return null
@@ -612,7 +613,10 @@ private const val LONG_MISS_MIN = 30L
 // The trip on a new route from where the failure says to where it ends, through the stops on the way not passed yet:
 // the planner's first route, after the legs it keeps; and the step the trip is on then. Null when no planner answers or
 // none is found. Network: call it off the main thread.
-internal fun replanned(journey: ActiveJourney, given: ReplanFrom, routeTypes: List<Int>, current: Int): Pair<ActiveJourney, Int>? {
+// riddenOn: the route found for a rider still on a ride past their stop, with the journey's ride going on to where it starts.
+internal fun replanned(
+    journey: ActiveJourney, given: ReplanFrom, routeTypes: List<Int>, current: Int, riddenOn: RidingOn? = null,
+): Pair<ActiveJourney, Int>? {
     // In a car: the new route starts where the rider is, in place of the car ride. The extension that added it may give
     // the car going on to another place (results.add), which keeps the ride's own start and time; else the rider gets out
     // here, and the car ride ends where they are.
@@ -626,8 +630,19 @@ internal fun replanned(journey: ActiveJourney, given: ReplanFrom, routeTypes: Li
     val planner = KavPlan.replanAt(trip) ?: return null
     val visitsDone = trip.legs.take(from.done).count { it.visit != null }
     val stopovers = journey.stopovers.drop(visitsDone).take((trip.legs.count { it.visit != null } - visitsDone).coerceAtLeast(0))
-    val planned = KavPlan.plan(from.at, end, from.time * 1000, Transit.TIME_DEPARTURE, routeTypes, false, stopovers, planner)
     val now = System.currentTimeMillis() / 1000
+    // Still on a ride past their stop: on from the stop ahead that gets them there first, not from where the phone is.
+    if (from.riding && riddenOn == null) {
+        val on = uk.noammm.kav.TripBridge.fixNow?.invoke()?.let { stayedOn(journey, current, it, now) }
+        // The stops on the way not passed yet: those after the ride.
+        val left = on?.let { o -> journey.stopovers.drop(trip.legs.take(o.leg + 1).count { it.visit != null })
+            .take(trip.legs.drop(o.leg + 1).count { it.visit != null }) }
+        val next = on?.let { ridingOn(journey, it, end, routeTypes, left!!, planner) }
+        if (next != null) return replanned(next.journey, next.from, routeTypes, on.step, next)
+            ?.let { (j, step) -> j.copy(before = journey.before + journey.trip) to step }
+    }
+    val planned = riddenOn?.planned
+        ?: KavPlan.plan(from.at, end, from.time * 1000, Transit.TIME_DEPARTURE, routeTypes, false, stopovers, planner)
     // On Kav's own planner, an extension that adds routes (ext/KavPlans.kt) may give the new route: theirs come first.
     val added = if (trip.provider.isNotEmpty()) null else runCatching {
         uk.noammm.kav.ext.KavPlans.ask("replan", uk.noammm.kav.ext.KavPlans.Query(from.at, end, if (from.time > 0) from.time else now, 'd',
