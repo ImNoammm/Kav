@@ -2224,7 +2224,7 @@ fun TileMap(
     // Another map type, or its names in another language, is a new picture: the map fades out, and in again once the
     // new one is drawn whole.
     var drawnAs by remember { mutableStateOf(type to labels) }
-    LaunchedEffect(map, onPhone, K.look, type, labels, MapFile.buildings3d, K.mapTone, tries) {
+    LaunchedEffect(map, onPhone, K.look, type, labels, MapFile.buildings3d, MapFile.namesOutside, K.mapTone, tries) {
         if (type to labels != drawnAs) {
             drawnAs = type to labels
             if (drawn) animate(showing(), 0f, animationSpec = tween(150)) { v, _ -> show(v) }
