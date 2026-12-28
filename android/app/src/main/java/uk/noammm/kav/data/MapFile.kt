@@ -30,6 +30,10 @@ object MapFile {
     var buildings3d by mutableStateOf(false)
     var ghostBuses by mutableStateOf(false)
 
+    // The names of places outside the area on the map too: Gaza, Lebanon, Jordan and Sinai (Settings, Map). Off, the
+    // map's names stay inside the outline MapZone keeps them to, which is what Kav does.
+    var namesOutside by mutableStateOf(false)
+
     // Kav's own map kept on this phone (Prefs.keepMap): only then does its file come by itself. Null while setup hasn't
     // asked.
     var keep by mutableStateOf<Boolean?>(null)
@@ -118,7 +122,7 @@ object MapFile {
     suspend fun styleJson(ctx: Context, t: Type, look: Look, labels: MapNames, tone: Looks.MapTone? = null): String {
         val p = provider(t)
         val toned = tone?.takeIf { t == Type.STANDARD }
-        val key = "$t|$look|$labels|${p.pack.state is MapPack.State.Ready}|$buildings3d|${ctx.resources.displayMetrics.density}|$toned"
+        val key = "$t|$look|$labels|${p.pack.state is MapPack.State.Ready}|$buildings3d|$namesOutside|${ctx.resources.displayMetrics.density}|$toned"
         synchronized(made) { made[key] }?.let { return it }
         val json = withContext(Dispatchers.Default) {
             p.style(ctx, look, labels).let { if (toned != null) toned(it, toned) else it }.toString()
