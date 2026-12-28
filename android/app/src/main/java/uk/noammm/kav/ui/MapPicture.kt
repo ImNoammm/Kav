@@ -357,7 +357,7 @@ internal fun MapPreview(height: Dp, modifier: Modifier = Modifier) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().height(height).panel(K.rCard)) {
         val w = maxWidth.value.roundToInt()
         val h = height.value.roundToInt()
-        val key = "$type|$look|$labels|$rtl|${w}x$h|$density"
+        val key = "$type|$look|$labels|${MapFile.namesOutside}|$rtl|${w}x$h|$density"
         var shown by remember { mutableStateOf(MapPreviews.ready(key)) }
         // A picture that couldn't be drawn (its map unreachable) is tried again by itself while the preview shows, and
         // says so in its place, as a live map does (MapNotLoading). Until the first picture, after a moment, Kav's
