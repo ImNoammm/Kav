@@ -120,6 +120,8 @@ class TripService : Service() {
         if (intent?.action == ACT_REPOST) shown = null
         if (!foreground && !goForeground()) { stopSelf(); return START_NOT_STICKY }
         if (journey() == null) { finish(); return START_NOT_STICKY }
+        // No intent: Android closed Kav during the trip and started this service again.
+        if (intent == null) tellStart()
         if (ask) {
             asking = true
             handler.removeCallbacks(unask)
@@ -389,6 +391,20 @@ class TripService : Service() {
         return if (asking) n?.askingEnd() else n
     }
 
+    // Extensions start afresh with Kav and know nothing of the trip under way: told it once they have started. With the
+    // screen there by then, MainActivity tells them.
+    private fun tellStart() {
+        Thread({
+            uk.noammm.kav.ext.ExtApp.awaitStarted(EXT_WAIT_MS)
+            handler.post {
+                if (ending || running !== this || TripBridge.journey != null) return@post
+                val (journey, step) = journey() ?: return@post
+                val latest = fix
+                arrivals.execute { runCatching { uk.noammm.kav.ext.TripEvents.started(journey, step, latest) } }
+            }
+        }, "kav-trip-start").apply { isDaemon = true }.start()
+    }
+
     // Extensions following the trip are told its arrival as it moves (TripEvents.arrival), off the main thread.
     private fun tellArrival() {
         val (journey, step) = journey() ?: return
@@ -447,6 +463,8 @@ class TripService : Service() {
         private const val ID = 7
         private const val ALERT_ID = 8
         private const val CHANNEL = "navigation"
+        // How long a service Android started again waits for the extensions to start.
+        private const val EXT_WAIT_MS = 30_000L
         private const val ALERTS = "trip-alerts"
         private val BUZZ = longArrayOf(0, 300, 150, 300)
         private const val ACT_END = "uk.noammm.kav.trip.END"
