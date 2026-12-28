@@ -424,6 +424,7 @@ class MainActivity : ComponentActivity() {
         if (fresh) intent?.getStringExtra(LineAlerts.EXTRA_STOP)?.let { PendingStop.key = it }
         if (fresh) intent?.getStringExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET)?.let { TicketStore.opened = it }
         if (fresh) PayEntry.take(this, intent)
+        if (fresh) uk.noammm.kav.ext.ExtOpen.take(intent)
         if (fresh) ExtWidgets.take(this, intent)
         // A force stop drops the alerts' alarms.
         LineAlerts.reschedule(this)
@@ -473,6 +474,7 @@ class MainActivity : ComponentActivity() {
         // A permission "Pay with Rav-Pass" needs may have been taken away, or given, while Kav was away.
         uk.noammm.kav.ui.PayMode.refresh(this)
         PayEntry.resumed(this)
+        uk.noammm.kav.ext.ExtOpen.resumed(this)
         // Kav is in front again after every location prompt, so it sees each refusal here.
         uk.noammm.kav.ui.LocationTap.note(this)
         SavedTripReminders.reschedule(this)
@@ -536,6 +538,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (uk.noammm.kav.ext.SafeStart.take(this, intent)) return
         if (PayEntry.take(this, intent)) return
+        if (uk.noammm.kav.ext.ExtOpen.take(intent)) return
         if (ExtWidgets.take(this, intent)) return
         if (PendingSavedTrip.offer(intent)) return
         intent.getStringExtra(uk.noammm.kav.data.PayCalls.EXTRA_TICKET)?.let { TicketStore.opened = it; return }

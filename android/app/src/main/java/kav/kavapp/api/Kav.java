@@ -288,6 +288,17 @@ public interface Kav {
      *  thread. */
     void kavAction(String name, Context activity, String args);
 
+    /** API 5, newer than Kav 5.5. A tap for a notification of the extension's own that opens Kav and runs one of its
+     *  actions there, as a tap in Kav does: the extensions that hold it first, then Kav's own. name: "pay",
+     *  "ticket.open", "stop.open", "line.open" or "settings.page.open", with its args as JSON text as the action is
+     *  told them; another name throws. Kav opens even when it was closed, and waits for its extensions to start (6
+     *  seconds at most) before it runs the action. Set it as the notification's content intent or as one of its buttons'.
+     *  Unlike a tap through a service or a receiver, it opens Kav on Android 12 and newer. For pay and ticket.open
+     *  it is kept by Android with the notification; for the others, Kav keeps the action while it runs, and a tap after
+     *  Kav was closed opens Kav only. From any thread. Kav 5.5 and older don't have it (it throws NoSuchMethodError or
+     *  AbstractMethodError there). */
+    default android.app.PendingIntent openIntent(String name, String args) { return null; }
+
     /** Add a view before or after one of Kav's screen parts, or replace it (manifest: capability "part.<name>"). where:
      *  "before", "after" or "replace". The view is asked for each time the part shows, on the main thread; about: JSON
      *  text of what the part shows. Returning null from a replace shows Kav's own. null removes it. */

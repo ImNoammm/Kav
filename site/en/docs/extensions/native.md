@@ -205,6 +205,7 @@ class Hello : KavExtension {
 | `ui()` | Kav's components and theme (`KavUi`) |
 | `action(name, action)` | API 4: take over one of Kav's actions ([below](#actions)) |
 | `kavAction(name, activity, args)` | API 4: Kav's own handling of an action, with no extension asked |
+| `openIntent(name, args)` | API 5, newer than Kav 5.5: a tap for your own notification that opens Kav and runs an action there ([below](#from-your-own-notification)) |
 | `part(name, where, card)` | API 4: a view `"before"` or `"after"` one of Kav's screen parts, or one that `"replace"`s it ([below](#screen-parts)) |
 | `addTicket(ticket)` | API 4: a ticket in Kav's own tickets and ride history ([below](#tickets)) |
 | `hook(method, before, after)` | API 4: a hook on one of Kav's own methods, or Android's ([below](#hooks-into-kav-itself)) |
@@ -456,6 +457,7 @@ it to the next, then to Kav. A throw is counted by the crash guard. `null` remov
 `trip.open`, `trip.start`, `trip.end`, `share`, `plan`, `report`, `alert.open`, `street.open` and `place.save` is
 for the screen it was asked from, so `kavAction` on one of those works while that screen is open, on what it shows.
 
+
 | Name | Args | Where Kav handles it | Kav source |
 |---|---|---|---|
 | `pay` | a ride (below), `{}` from Home's "Pay for a ride" and the shortcuts, `{"section": "train"}` for a train's exit ticket | every Pay button, the trip's notification, the Pay shortcut and tile: `ui/RavPass.kt` `RavPass.open` | `ui/RavPass.kt:159` |
@@ -547,6 +549,24 @@ the Pay tile and the reminder to make a train's exit ticket too), and Settings' 
 The shortcut, the tile and the notification's Pay may start Kav for the tap. It then waits for your `start` to take
 `pay`, 6 seconds at most, and goes on without you after that: Kav's own paying if it's on, else a word that you didn't
 start. So take it in `start` itself, before anything slow.
+
+### From your own notification
+
+A notification of yours can't open a screen through a service or a receiver on Android 12 and newer. `openIntent`
+gives you a tap that opens Kav's own screen and runs an action there, as a tap in Kav does: the extensions that hold it
+first (yours too), then Kav's own. Set it as the notification's content intent, or on one of its buttons.
+
+```kotlin
+val pay = kav.openIntent("pay", ride.toString())   // the ride, as the pay action is told it
+NotificationCompat.Builder(ctx, channel).setContentTitle("Line 37 is coming").setContentIntent(pay).setAutoCancel(true)
+```
+
+It takes `pay`, `ticket.open`, `stop.open`, `line.open` and `settings.page.open`, with the args each is told; another
+name throws. Kav opens even when it was closed, and waits for its extensions to start (6 seconds at most) before it runs
+the action. A tap for `pay` or `ticket.open` is kept by Android with the notification; for the others, Kav keeps the
+action while it runs, and a tap after Kav was closed opens Kav only, so post your notification again as your extension
+starts. Kav 5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch
+`LinkageError`.
 
 ### Screen parts
 

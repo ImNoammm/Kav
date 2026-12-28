@@ -515,6 +515,10 @@ object Native {
             Actions.kav(name, activity, args.orEmpty(), i.namespace)
         }
 
+        // API 5: a tap for its own notification that opens Kav and runs an action there (ExtOpen).
+        override fun openIntent(name: String, args: String?): android.app.PendingIntent =
+            ExtOpen.intent(app, name, args.orEmpty(), i.namespace)
+
         override fun part(name: String, where: String, card: Kav.Card?) {
             needs("part", Parts.CAPABILITY + name)
             require(name in Parts.NAMES) { "$name isn't one of Kav's screen parts" }
