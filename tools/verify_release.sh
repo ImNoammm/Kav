@@ -35,6 +35,11 @@ fi
 
 command -v gh >/dev/null || bad "GitHub CLI (gh) is needed: https://cli.github.com"
 
+# Releases are tagged with a v, while the file is named kav-5.5.apk: take the tag that exists.
+if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1 && gh release view "v$tag" --repo "$repo" >/dev/null 2>&1; then
+  tag="v$tag"
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -75,11 +80,44 @@ else
   say "  skip  release $tag publishes no PGP signature"
 fi
 
-# GitHub's attestation: this file was built by that workflow from the tag's commit.
-gh attestation verify "$apk_dir/$apk_name" --repo "$repo" --signer-workflow "$workflow" >/dev/null \
-  || bad "no attestation from $workflow for this file"
-ok "built on GitHub from the tag, by $workflow"
+# The attestation covers the unsigned APK the release carries: that is the file the workflow built and signed for. This
+# file is then shown to be that build, byte for byte apart from the signature.
+gh release download "$tag" --repo "$repo" --pattern 'kav-*-unsigned.apk' --dir "$tmp" --clobber
+unsigned=$(ls "$tmp"/kav-*-unsigned.apk 2>/dev/null | head -1 || true)
+[ -n "$unsigned" ] || bad "release $tag carries no unsigned APK, so there is no build to compare this file with"
+gh attestation verify "$unsigned" --repo "$repo" --signer-workflow "$workflow" >/dev/null \
+  || bad "no attestation from $workflow for the APK this release built"
+ok "the build in this release was made on GitHub from the tag, by $workflow"
+
+python3 - "$apk_dir/$apk_name" "$unsigned" <<'ENTRIES' || bad "this file is not the build GitHub attested"
+import sys, zipfile
+
+def signature(name):
+    # v1 signatures live in META-INF and differ by who signed; v2/v3 live outside the entries.
+    if not name.startswith('META-INF/'):
+        return False
+    rest = name[len('META-INF/'):]
+    return rest == 'MANIFEST.MF' or rest.endswith(('.SF', '.RSA', '.DSA', '.EC'))
+
+def entries(path):
+    with zipfile.ZipFile(path) as z:
+        return {i.filename: (i.CRC, i.file_size) for i in z.infolist() if not signature(i.filename)}
+
+here, built = entries(sys.argv[1]), entries(sys.argv[2])
+only_here = sorted(set(here) - set(built))
+only_built = sorted(set(built) - set(here))
+differ = sorted(n for n in set(here) & set(built) if here[n] != built[n])
+if only_here or only_built or differ:
+    for n in only_here[:10]:
+        print(f'  only in this file: {n}', file=sys.stderr)
+    for n in only_built[:10]:
+        print(f'  only in the build: {n}', file=sys.stderr)
+    for n in differ[:10]:
+        print(f'  differs: {n}', file=sys.stderr)
+    sys.exit(1)
+print(f'  ok    {len(here)} entries match the build GitHub made, signature aside')
+ENTRIES
 
 say ""
-say "Two of three. The build being faithful to the code is what tools/rebuild.sh checks:"
+say "All three. The build being faithful to the code is what tools/rebuild.sh checks:"
 say "  git clone https://github.com/ImNoammm/kav.git && cd kav && git checkout v$tag && tools/rebuild.sh"
