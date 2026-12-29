@@ -55,13 +55,13 @@ No ads, no account and no tracking. Kav's server only knows which lines, stops o
 
 Get the APK from [the download page](https://kavapp.link/en/download) or [Releases](https://github.com/ImNoammm/kav/releases), and it updates itself from there. You can also add Kav to [F-Droid](https://fdroid.link/#https://imnoammm.github.io/kav-fdroid/repo?fingerprint=01A2D98E221F2F0F7AE6211094D65D2E99BE2D7C2254B2264606E6BFD02B0D88) or [Obtainium](https://kavapp.link/obtainium.html).
 
-Every APK is built on GitHub straight from the code, and you can check yours with [GitHub CLI](https://cli.github.com):
+Every APK is built on GitHub straight from the code, and you can check yours:
 
 ```sh
-gh attestation verify kav-5.5.apk --repo ImNoammm/kav
+tools/verify_release.sh kav-5.5.apk
 ```
 
-That check says GitHub built the file from the code. Beyond it: the maintainer's signature over the file's hash, and how to build the code yourself and compare it: [Verifying a download](https://kavapp.link/en/docs/verify).
+The script checks the maintainer's signature over the file's hash, that the APK is the build GitHub made from the tag, and that Android's signature is only added on top of it. And how to build the code yourself and compare: [Verifying a download](https://kavapp.link/en/docs/verify).
 
 <details>
 <summary>If Play Protect blocks installation</summary>
