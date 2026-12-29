@@ -172,3 +172,14 @@ internal fun PlannedPlatforms(trip: Transit.Itinerary, r: Transit.Resolved) {
         }
     }
 }
+
+// The trains a trip still has to board, asked of the railway again as the trip goes by: at each stop the ride under way
+// comes to, and at each card the rider moves on to (RailPlatforms asks no train twice inside a minute). A platform the
+// railway changes on the way is then the one the cards show, not the one the plan made.
+@Composable
+internal fun KeepPlatforms(trip: Transit.Itinerary, r: Transit.Resolved, step: Int, passed: Int) {
+    LaunchedEffect(trip, step, passed) {
+        val trains = r.trainsToKeep(trip.rides, System.currentTimeMillis() / 1000)
+        if (trains.isNotEmpty()) withContext(Dispatchers.IO) { trains.forEach(RailPlatforms::ask) }
+    }
+}
