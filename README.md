@@ -63,6 +63,8 @@ https://github.com/user-attachments/assets/e24440ee-d630-4a5f-b054-bbb5be0134e7
 gh attestation verify kav-5.5.apk --repo ImNoammm/kav
 ```
 
+זו הבדיקה שהקובץ נבנה בGitHub מהקוד. מעבר לה: החתימה של המפתח על הגיבוב של הקובץ, ואיך בונים מהקוד בעצמכם ומשווים: [לאמת הורדה](https://kavapp.link/docs/verify).
+
 <details>
 <summary>אם Play Protect חוסם את ההתקנה</summary>
 
