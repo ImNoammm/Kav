@@ -211,6 +211,7 @@ export default defineConfig({
             { text: 'For developers', link: '/en/docs/data' },
             { text: 'How Kav works', link: '/en/docs/how-it-works' },
             { text: 'Building from source', link: '/en/docs/building' },
+            { text: 'Verifying a download', link: '/en/docs/verify' },
             { text: 'License', link: '/en/docs/license' },
           ],
         },
