@@ -1,0 +1,109 @@
+name: Reproducibility
+
+# Builds one tag twice, in two different paths, and says whether the two builds came out the same. This is the measurement
+# behind the claim that a release can be rebuilt from the code; run it before believing any such claim.
+#
+# It does not publish anything and does not gate a release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build twice, for example v5.5
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  twice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      # Two checkouts at two different absolute paths, mounted at two different paths in the container: a build that
+      # writes the path it ran from into the APK shows up here and nowhere else.
+      - name: Two copies of the tag
+        run: |
+          set -euo pipefail
+          mkdir -p build/a build/b
+          git archive "$TAG" | tar -x -C build/a
+          git archive "$TAG" | tar -x -C build/b
+
+      - name: Build both
+        run: |
+          set -euo pipefail
+          docker build --quiet -f tools/rebuild.Dockerfile -t kav-rebuild .
+          epoch=$(git log -1 --format=%ct "$TAG")
+          for side in a b; do
+            mkdir -p "out/$side"
+            docker run --rm \
+              -v "$PWD/build/$side:/build/$side" \
+              -v "$PWD/out/$side:/out" \
+              -e SOURCE_DATE_EPOCH="$epoch" \
+              -w "/build/$side" \
+              kav-rebuild \
+              bash -lc 'cd android && ./gradlew --no-daemon :app:assembleRelease && cp app/build/outputs/apk/release/app-release*.apk /out/'
+            ls -l "out/$side"
+          done
+
+      - name: Compare the two builds
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, hashlib, sys, zipfile
+
+          def one(side):
+              files = sorted(glob.glob(f'out/{side}/app-release*.apk'))
+              if not files:
+                  sys.exit(f'no APK from build {side}')
+              return files[0]
+
+          def signature(name):
+              if not name.startswith('META-INF/'):
+                  return False
+              rest = name[len('META-INF/'):]
+              return rest == 'MANIFEST.MF' or rest.endswith(('.SF', '.RSA', '.DSA', '.EC'))
+
+          def entries(path):
+              with zipfile.ZipFile(path) as z:
+                  return {i.filename: (i.CRC, i.file_size) for i in z.infolist() if not signature(i.filename)}
+
+          a, b = one('a'), one('b')
+          sha = lambda p: hashlib.sha256(open(p, 'rb').read()).hexdigest()
+          same_bytes = sha(a) == sha(b)
+          ea, eb = entries(a), entries(b)
+          only_a = sorted(set(ea) - set(eb))
+          only_b = sorted(set(eb) - set(ea))
+          differ = sorted(n for n in set(ea) & set(eb) if ea[n] != eb[n])
+
+          print(f'bytes identical: {same_bytes}')
+          print(f'sha256 a: {sha(a)}')
+          print(f'sha256 b: {sha(b)}')
+          print(f'entries compared: {len(ea)}')
+          for n in only_a[:20]:
+              print(f'only in a: {n}')
+          for n in only_b[:20]:
+              print(f'only in b: {n}')
+          for n in differ[:20]:
+              print(f'differs: {n}')
+          print(f'summary: {len(only_a)} only in a, {len(only_b)} only in b, {len(differ)} different')
+
+          if only_a or only_b or differ:
+              sys.exit('the two builds of this tag do not have the same contents')
+          if not same_bytes:
+              print('note: same contents, different bytes: something still writes a timestamp or an ordering into the file')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reproducibility
+          path: out/**/app-release*.apk
+          if-no-files-found: warn
