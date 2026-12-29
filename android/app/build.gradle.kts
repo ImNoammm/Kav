@@ -54,9 +54,10 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the local debug key: there is no store listing, and an update
-            // only installs over the previous one if both carry the same signature.
-            signingConfig = signingConfigs.getByName("debug")
+            // Unsigned by default: the release APK leaves the build unsigned, and the key that makes installed copies
+            // take the update signs it on the maintainer's own machine (tools/sign_release.sh). -PkavSignWithDebugKey
+            // keeps a local release build installable.
+            signingConfig = if (project.hasProperty("kavSignWithDebugKey")) signingConfigs.getByName("debug") else null
         }
     }
 
