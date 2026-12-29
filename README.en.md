@@ -61,6 +61,8 @@ Every APK is built on GitHub straight from the code, and you can check yours wit
 gh attestation verify kav-5.5.apk --repo ImNoammm/kav
 ```
 
+That check says GitHub built the file from the code. Beyond it: the maintainer's signature over the file's hash, and how to build the code yourself and compare it: [Verifying a download](https://kavapp.link/en/docs/verify).
+
 <details>
 <summary>If Play Protect blocks installation</summary>
 
