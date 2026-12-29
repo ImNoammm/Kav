@@ -392,23 +392,26 @@ object Transit {
         }.sortedBy { if (it.tripId == ride.tripId) 0 else 1 }.distinctBy { it.vehicleId.ifEmpty { it.tripId.toString() } }
             .sortedBy { it.departure().timeUtc }
 
-        // The live platform; else the one the plan gives this very train, which plans can name well ahead (a live
-        // time without a platform mustn't hide it); else the last one it had live; else a bus station's from the timetable.
+        // The live platform; else the railway's own, as last asked while the trip is open (RailPlatforms: the operator's
+        // word now, over a platform a plan made earlier); else the one the plan gives this very train, which plans can
+        // name well ahead (a live time without a platform mustn't hide it); else the last one it had live; else a bus
+        // station's from the timetable.
         fun platform(ride: Leg, wait: Leg? = null): String =
             arrival(ride)?.platform?.ifBlank { null }
                 ?: departures(ride, wait).firstOrNull { it.tripId == ride.tripId && it.platform.isNotBlank() }?.platform
                 ?: wait?.options?.firstOrNull { it.lineId == ride.lineId }?.nextDeps
                     ?.firstOrNull { it.tripId == ride.tripId && it.platform.isNotBlank() }?.platform
                 ?: KavLive.platformSeen(ride)
+                ?: railPlatforms(ride)?.from?.ifBlank { null }
                 ?: ride.platform.ifBlank { null }
-                ?: plannedPlatform(ride, ride.fromStop).ifBlank { null }
-                ?: railPlatforms(ride)?.from.orEmpty()
+                ?: plannedPlatform(ride, ride.fromStop)
 
         // The platform a train stops at where the rider gets off it, once the live times there have it, else as the
-        // railway has it.
+        // railway has it, else as the plan does.
         fun alightPlatform(ride: Leg): String =
             live[ArrivalKey(ride.toStop, ride.tripId)]?.platform?.ifBlank { null }
-                ?: ride.toPlatform.ifBlank { null } ?: railPlatforms(ride)?.to.orEmpty()
+                ?: railPlatforms(ride)?.to?.ifBlank { null }
+                ?: ride.toPlatform
 
         // The railway's own platforms for a train, once asked (RailPlatforms).
         private fun railPlatforms(ride: Leg): RailPlatforms.Platforms? {
@@ -418,13 +421,19 @@ object Transit {
             return RailPlatforms.of(from, to, ride.dep)
         }
 
-        // A train whose platforms the railway can be asked for, when the plan and live times don't give both.
+        // A train whose platforms the railway can be asked for, by its two stations and when it leaves (RailPlatforms):
+        // asked as the trip opens, and again while it is open as the train's departure comes nearer.
         fun railAsk(ride: Leg): RailPlatforms.Ask? {
-            if (!isTrain(ride) || platform(ride).isNotBlank() && alightPlatform(ride).isNotBlank()) return null
+            if (!isTrain(ride)) return null
             val from = stop(ride.fromStop)?.ministryCode()?.let(IsraelRail::stationOf) ?: return null
             val to = stop(ride.toStop)?.ministryCode()?.let(IsraelRail::stationOf) ?: return null
             return RailPlatforms.Ask(from, to, ride.dep, ride.shortName.ifBlank { line(ride.lineId)?.number.orEmpty() })
         }
+
+        // The trains whose platforms are worth keeping current now: the one under way or still to come, whose boarding is
+        // inside the next KEEP_AHEAD_S, at most KEEP_MAX of them, in the trip's order.
+        fun trainsToKeep(rides: List<Leg>, now: Long): List<RailPlatforms.Ask> =
+            rides.filter { it.arr + 300 >= now && it.dep - KEEP_AHEAD_S <= now }.take(KEEP_MAX).mapNotNull(::railAsk)
 
         // A bus station's platform from the timetable, which numbers them. A train's comes only with its live times.
         private fun plannedPlatform(ride: Leg, stopId: Int): String {
@@ -555,6 +564,11 @@ object Transit {
     // ministry's lists, and is often a few minutes short: by the ministry's positions of 1,500 stops in December 2026,
     // trains left more than 2 minutes after it at 4 stops in 10, more than 5 minutes after it at 3 in 100.
     internal const val TRAIN_LEFT_S = 300L
+
+    // How long before its boarding a train's platform is kept current while its trip is open, and how many trains at
+    // once: a two-train journey has both, and a third would only be asked about again and again long before it leaves.
+    private const val KEEP_AHEAD_S = 90 * 60L
+    private const val KEEP_MAX = 2
 
     // How far each ride runs from the plan: the live time at the stop where the rider gets off, else where they
     // board. Against the plan, not the timetable: the plan already counts the delay expected when it was planned.
