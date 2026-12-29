@@ -9,24 +9,27 @@ Kav comes from the download page or from [Releases](https://github.com/ImNoammm/
 
 ## That GitHub built the file from the tag {#built-on-github}
 
-Every release is built by GitHub Actions from its tag, and that leaves a cryptographic claim tying the file's digest to the repository, the commit and the workflow file that built it. [GitHub CLI](https://cli.github.com) checks it:
+Every release is built by GitHub Actions from its tag, and that leaves a cryptographic claim tying the file's digest to the repository, the commit and the workflow file that built it. The build itself leaves the build unsigned, as `kav-5.5-unsigned.apk` next to the file you install, and that is the file the claim is about. [GitHub CLI](https://cli.github.com) checks it:
 
 ```sh
-gh attestation verify kav-5.5.apk --repo ImNoammm/kav \
+gh release download v5.5 --repo ImNoammm/kav --pattern 'kav-*-unsigned.apk'
+gh attestation verify kav-5.5-unsigned.apk --repo ImNoammm/kav \
   --signer-workflow ImNoammm/kav/.github/workflows/release.yml
 ```
 
 You can also check it without the machine being online: download the attestation and the trusted roots once, and carry them to the offline machine.
 
 ```sh
-gh attestation download kav-5.5.apk -R ImNoammm/kav
+gh attestation download kav-5.5-unsigned.apk -R ImNoammm/kav
 gh attestation trusted-root > trusted_root.jsonl
 # on the offline machine:
-gh attestation verify kav-5.5.apk -R ImNoammm/kav \
+gh attestation verify kav-5.5-unsigned.apk -R ImNoammm/kav \
   --bundle sha256:....jsonl --custom-trusted-root trusted_root.jsonl
 ```
 
 This proves the build ran on GitHub, from the code at the tag, and nowhere else. It does not prove the build itself is faithful to the code: a server that took over the workflow or one of its dependencies could build something else and attest that too. That is what the third check is for.
+
+It also does not prove that the file you install is that build, since Android's signature is added after it. That is what the comparison is for: `tools/verify_release.sh` downloads the unsigned file, checks the claim on it, and compares it with the signed one, entry by entry, signature aside.
 
 ## That the file is what the maintainer published {#published-by-the-maintainer}
 
