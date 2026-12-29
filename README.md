@@ -57,13 +57,13 @@ https://github.com/user-attachments/assets/e24440ee-d630-4a5f-b054-bbb5be0134e7
 
 את הAPK מורידים מ[דף ההורדה](https://kavapp.link/download) או מ[Releases](https://github.com/ImNoammm/kav/releases), ומשם הוא מתעדכן לבד. אפשר גם להוסיף את Kav ל[F-Droid](https://fdroid.link/#https://imnoammm.github.io/kav-fdroid/repo?fingerprint=01A2D98E221F2F0F7AE6211094D65D2E99BE2D7C2254B2264606E6BFD02B0D88) או ל[Obtainium](https://kavapp.link/obtainium.html).
 
-כל APK נבנה בGitHub ישר מהקוד, ואפשר לבדוק את שלכם עם [GitHub CLI](https://cli.github.com):
+כל APK נבנה בGitHub ישר מהקוד, ואפשר לבדוק את שלכם:
 
 ```sh
-gh attestation verify kav-5.5.apk --repo ImNoammm/kav
+tools/verify_release.sh kav-5.5.apk
 ```
 
-זו הבדיקה שהקובץ נבנה בGitHub מהקוד. מעבר לה: החתימה של המפתח על הגיבוב של הקובץ, ואיך בונים מהקוד בעצמכם ומשווים: [לאמת הורדה](https://kavapp.link/docs/verify).
+הסקריפט בודק שהחתימה של המפתח על הגיבוב מתאימה, שהAPK הוא הבנייה שGitHub עשה מהתג, ושהחתימה של אנדרואיד היא רק תוספת עליה. ואיך בונים מהקוד בעצמכם ומשווים: [לאמת הורדה](https://kavapp.link/docs/verify).
 
 <details>
 <summary>אם Play Protect חוסם את ההתקנה</summary>
