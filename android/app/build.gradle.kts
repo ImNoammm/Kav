@@ -22,6 +22,9 @@ val payPackage = "uk.noammm.kav.pay" + (devId?.let { ".$it" } ?: "")
 android {
     namespace = "uk.noammm.kav"
     compileSdk = 36
+    // Named, not left to the Android Gradle Plugin's default: the build tools' version reaches the compiled resources,
+    // and a rebuild has to use the same one as the release it is compared with.
+    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "uk.noammm.kav"
