@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -32,6 +33,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -60,6 +65,7 @@ fun UpdatePrompt(model: KavModel) {
     val ctx = LocalContext.current
     if (model.updateDismissed || !(Shown.updatePrompts || Prefs.autoUpdate(ctx))) return
     ReleasePrompt("Kav", "${Updates.installedVersion(ctx)} → ${release.version}", release, { model.updateDismissed = true }, {
+        model.updateProgress?.let { share -> DownloadBar(share) }
         AnimatedVisibility(model.updateError != null && model.updateProgress == null, enter = opening, exit = closing) { UpdateFailed(model) }
     }) {
         UpdateButton(model, Modifier.weight(1f)) { model.startUpdate(ctx) }
@@ -304,6 +310,29 @@ private fun UpdateFailed(model: KavModel) {
     Text(error?.invoke().orEmpty().let { T("Could not update: $it", "העדכון נכשל: $it") }, fontSize = 12.sp, color = K.critical, lineHeight = 17.sp)
 }
 
+// A download as a bar with its share beside it: the button's arrow says something is coming, this says how much of it is
+// here and how much is left, in numbers.
+@Composable
+internal fun DownloadBar(share: Float, modifier: Modifier = Modifier) {
+    val shown by animateFloatAsState(share.coerceIn(0f, 1f), tween(240), label = "download")
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.weight(1f).height(6.dp).clip(K.capsule).background(K.fillStrong)
+                .semantics { progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f) },
+        ) {
+            // A download that has begun shows a sliver at once, so the bar reads as started rather than as an empty track.
+            val part = if (share > 0f) shown.coerceAtLeast(.02f) else shown
+            Box(Modifier.fillMaxWidth(part).fillMaxHeight().clip(K.capsule).background(K.accent))
+        }
+        Spacer(Modifier.width(K.gap3))
+        Text(
+            "${(shown * 100).toInt()}%",
+            style = K.type.subhead.tabular, color = K.textSecondary,
+            modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End,
+        )
+    }
+}
+
 @Composable
 private fun UpdateButton(model: KavModel, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val busy = model.updateProgress != null
@@ -361,6 +390,13 @@ fun UpdateSection(model: KavModel) {
                 busy = if (release != null) updating else checking,
                 download = model.updateProgress,
             )
+        }
+        // The download under the row it started from: the button's arrow says it's coming, the bar says how much.
+        val downloading = model.updateProgress
+        var lastShare by remember { mutableFloatStateOf(0f) }
+        if (downloading != null) lastShare = downloading
+        AnimatedVisibility(downloading != null, enter = opening, exit = closing) {
+            Box(Modifier.padding(top = K.gap3)) { DownloadBar(lastShare) }
         }
         // The notes, once fetched, and the download open under the row as InfoHeader's text does.
         val notes = release ?: installedNotes
