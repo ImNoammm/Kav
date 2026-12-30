@@ -18,8 +18,8 @@ import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 import uk.noammm.kav.ext.NativeMap
 
-// Native extensions' shapes on a map (ext/NativeMap.kt), in one source and layers of their own over Kav's: areas, their
-// outlines, lines, markers drawn as their icons or as dots.
+// Native extensions' shapes on a map (ext/NativeMap.kt), in one source and layers of their own: areas, their outlines and
+// lines over Kav's lines and under its stops, vehicles and the rider, and over them all markers drawn as their icons or as dots.
 private const val SRC_EXT = "kav-ext"
 private val EXT_LAYERS = listOf("kav-ext-area", "kav-ext-outline", "kav-ext-line", "kav-ext-dot", "kav-ext-mark")
 
@@ -33,14 +33,14 @@ internal fun Style.ensureExtLayers() {
     val kind = Expression.get("kind")
     fun of(k: String) = Expression.eq(kind, Expression.literal(k))
     val colour = Expression.toColor(Expression.get("colour"))
-    addLayer(FillLayer("kav-ext-area", SRC_EXT).withProperties(PropertyFactory.fillColor(colour)).withFilter(of("area")))
-    addLayer(LineLayer("kav-ext-outline", SRC_EXT).withProperties(
+    addLayerBelow(FillLayer("kav-ext-area", SRC_EXT).withProperties(PropertyFactory.fillColor(colour)).withFilter(of("area")), DOT_OUT)
+    addLayerBelow(LineLayer("kav-ext-outline", SRC_EXT).withProperties(
         PropertyFactory.lineColor(Expression.toColor(Expression.get("outline"))), PropertyFactory.lineWidth(1.5f),
-    ).withFilter(Expression.all(of("area"), Expression.has("outline"))))
-    addLayer(LineLayer("kav-ext-line", SRC_EXT).withProperties(
+    ).withFilter(Expression.all(of("area"), Expression.has("outline"))), DOT_OUT)
+    addLayerBelow(LineLayer("kav-ext-line", SRC_EXT).withProperties(
         PropertyFactory.lineColor(colour), PropertyFactory.lineWidth(Expression.toNumber(Expression.get("width"))),
         PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-    ).withFilter(of("line")))
+    ).withFilter(of("line")), DOT_OUT)
     addLayer(CircleLayer("kav-ext-dot", SRC_EXT).withProperties(
         PropertyFactory.circleColor(colour), PropertyFactory.circleRadius(6f),
         PropertyFactory.circleStrokeColor(argb(MapInk.bg.toArgb())), PropertyFactory.circleStrokeWidth(2f),

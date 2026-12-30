@@ -75,6 +75,12 @@
         <package android:name="${payPackage}" />
         <!-- Zuzu, the IDF's app for soldiers, which an extension can open (a soldiers' extension pays with it). -->
         <package android:name="il.idf.zuzu" />
+        <!-- Players that let other apps ask what plays, as a car does (Vivi Music and other open ones), for an extension that follows
+             the music (songs-on-the-way). It takes no permission; access to notifications would, and with that in the manifest
+             Play Protect refuses to install a downloaded app. -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
         <!-- Play Protect's settings, which paying's setup opens when Play Protect blocks Kav payments (PlayProtect). -->
         <intent>
             <action android:name="com.google.android.gms.settings.VERIFY_APPS_SETTINGS" />

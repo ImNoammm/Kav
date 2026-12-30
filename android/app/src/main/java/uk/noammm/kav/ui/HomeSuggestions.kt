@@ -410,7 +410,7 @@ private fun routeSteps(trip: Transit.Itinerary): List<RouteStep> {
     return out.filter { it.kind != Transit.LegKind.WALK || it.minutes >= 1 }
 }
 
-// Every line that can take a ride, its own first, as a result card lists them.
+// Every line that can take a ride, the soonest first, as a result card lists them.
 internal fun rideNumbers(ride: Transit.Leg, r: Transit.Resolved): List<String> = ride.lineChoices.mapNotNull { id ->
     ride.options.firstOrNull { it.lineId == id }?.shortName?.ifBlank { null } ?: r.line(id)?.number?.ifBlank { null }
 }.distinct()
@@ -431,7 +431,7 @@ private fun stepSaid(s: RouteStep, r: Transit.Resolved): String = when (s.kind) 
 
 // The route at a glance, in the card's small plates: each ride by its first line, with how many others can take it; each
 // walk as the trip card's strip draws it (StripWalk), its minutes only from five on; arrows between. Every step shows: on one line, closer together if that fits it, else on as many
-// lines as it takes (StepFlow). It is said in full. Spaced by what shows, not by boxes: 7 dp either side of an arrow, 4 dp from a plate
+// lines as it takes (StepFlow). It is said in full. Spaced by what shows, not by boxes: up to 7 dp either side of an arrow, 4 dp from a plate
 // to its "+N", 3 dp from a walker to its minutes, all grown with the text as the glyphs are; and the first step's ink
 // starts where the title's does. "+N" and the minutes don't change in place, so their figures take their own widths
 // (pnum), not a column's: a 1 has no more room after it than a 4.
@@ -444,25 +444,22 @@ internal fun RouteLine(route: ActiveJourney) {
     }
     val shown = steps
     val middle = textMiddle(K.type.subhead)
-    val plate = plateMinimum()
     val tall = plateHeight()
     val scale = LocalDensity.current.fontScale
     // Spaced, and its walks and arrows drawn, as the trip card's strip (RouteStrip) has them.
-    StepFlow(4.dp, 4.dp, Modifier.clearAndSetSemantics { contentDescription = said }) {
+    StepFlow(Modifier.clearAndSetSemantics { contentDescription = said }) {
         shown.forEachIndexed { i, s ->
+            if (i > 0) StepArrow(Modifier.onTextLine(middle))
             Row {
-                if (i > 0) {
-                    Box(Modifier.alignByBaseline().onTextLine(middle)) { Chevron(size = 11.dp) }
-                    Spacer(Modifier.width(4.dp))
-                }
                 val ride = s.ride
                 if (s.kind == Transit.LegKind.RIDE && ride != null) {
                     val numbers = rideNumbers(ride, r)
                     val type = rideType(ride, r)
                     val agency = r.line(ride.lineId)?.agencyId ?: -1
-                    LinePlateBadge(numbers.firstOrNull() ?: r.line(ride.lineId)?.number, modeOf(type),
+                    // The ride's own line, whose color the plate has.
+                    LinePlateBadge(ride.shortName.ifBlank { null } ?: r.line(ride.lineId)?.number ?: numbers.firstOrNull(), modeOf(type),
                         linePlate(type, agency) { Operators.of(r, agency) },
-                        Modifier.alignByBaseline().widthIn(min = plate).height(tall), dense = true)
+                        Modifier.alignByBaseline().height(tall), dense = true)
                     // Isolated, so the sign stays before the number in Hebrew.
                     if (numbers.size > 1) Text("\u2066+${numbers.size - 1}\u2069", Modifier.alignByBaseline().padding(start = 4.dp * scale),
                         style = K.type.subhead.copy(fontFeatureSettings = "pnum"), color = K.textSecondary, maxLines = 1, softWrap = false)
@@ -741,34 +738,57 @@ private fun NoteRow(text: String, tall: Dp) {
     ) { Text(text, style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
-// A route's steps on a baseline (an item without one by its middle), every one of them: on one line, closer together
-// (tight) if that makes them fit, else on as many lines as they take, each from the text's edge. A step keeps the arrow
-// before it, so a line goes on with one.
+// The arrow between two steps of a route: as wide as its ink, so the room round it is StepFlow's alone.
 @Composable
-private fun StepFlow(gap: Dp, tight: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun StepArrow(modifier: Modifier = Modifier) =
+    Box(modifier.width(5.dp).wrapContentWidth(unbounded = true)) { Chevron(size = 11.dp) }
+
+// Which steps stand on each line, and the room either side of every arrow. steps, arrow: their widths in px.
+internal class StepLines(val lines: List<IntRange>, val gap: Int)
+
+// As few lines as the steps fit in with the arrows close (tight); then the arrows get what room is left, the same on
+// every line, up to roomy. A line that isn't the last ends with its arrow, so none starts with one.
+internal fun stepLines(steps: List<Int>, arrow: Int, tight: Int, roomy: Int, most: Int): StepLines {
+    // What a line takes without the room round its arrows, and how many sides of arrows it has.
+    fun ink(l: IntRange) = l.sumOf { steps[it] } + arrow * (l.last - l.first + if (l.last < steps.lastIndex) 1 else 0)
+    fun sides(l: IntRange) = 2 * (l.last - l.first) + if (l.last < steps.lastIndex) 1 else 0
+    val lines = ArrayList<IntRange>()
+    var from = 0
+    while (from < steps.size) {
+        val to = (steps.lastIndex downTo from + 1).firstOrNull { (from..it).let { l -> ink(l) + tight * sides(l) <= most } } ?: from
+        lines.add(from..to)
+        from = to + 1
+    }
+    val gap = lines.filter { sides(it) > 0 }.minOfOrNull { (most - ink(it)) / sides(it) } ?: roomy
+    return StepLines(lines, gap.coerceIn(tight, roomy))
+}
+
+// A route's steps, every one of them, with an arrow between each two (stepLines): content is a step, a StepArrow, a
+// step and so on. They stand on a baseline (an item without one by its middle), or centred on each other.
+@Composable
+internal fun StepFlow(modifier: Modifier = Modifier, centred: Boolean = false, content: @Composable () -> Unit) {
     Layout(content, modifier) { measurables, constraints ->
-        val items = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
         val most = constraints.maxWidth
-        fun across(space: Int) = items.sumOf { it.width } + space * (items.size - 1).coerceAtLeast(0)
-        val space = gap.roundToPx().let { normal -> if (across(normal) <= most) normal else tight.roundToPx().takeIf { across(it) <= most } ?: normal }
-        val lines = ArrayList<MutableList<Placeable>>()
-        var used = 0
-        for (p in items) {
-            val line = lines.lastOrNull()
-            if (line == null || used + space + p.width > most) { lines.add(mutableListOf(p)); used = p.width }
-            else { line.add(p); used += space + p.width }
-        }
-        fun base(p: Placeable) = p[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: (p.height / 2)
+        val tight = 3.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val arrows = measurables.filterIndexed { i, _ -> i % 2 == 1 }.map { it.measure(loose) }
+        val arrow = arrows.firstOrNull()?.width ?: 0
+        // A step as wide as the line (many numbers in large text) wraps early enough to leave its arrow room.
+        val beside = loose.copy(maxWidth = (most - arrow - tight).coerceAtLeast(0))
+        val steps = measurables.filterIndexed { i, _ -> i % 2 == 0 }.let { all -> all.mapIndexed { i, m -> m.measure(if (i < all.lastIndex) beside else loose) } }
+        val plan = stepLines(steps.map { it.width }, arrow, tight, 7.dp.roundToPx(), most)
+        val lines = plan.lines.map { l -> l.flatMap { listOfNotNull(steps[it], arrows.getOrNull(it)) } }
+        fun base(p: Placeable) = p[FirstBaseline].takeIf { !centred && it != AlignmentLine.Unspecified } ?: (p.height / 2)
         val bands = lines.map { l -> l.maxOf { base(it) } to l.maxOf { it.height - base(it) } }
-        val between = 4.dp.roundToPx()
-        val tall = bands.sumOf { it.first + it.second } + between * (lines.size - 1).coerceAtLeast(0)
+        val apart = 4.dp.roundToPx()
+        val tall = bands.sumOf { it.first + it.second } + apart * (lines.size - 1).coerceAtLeast(0)
         layout(most, maxOf(tall, constraints.minHeight)) {
             var y = 0
             lines.forEachIndexed { k, l ->
                 val (above, below) = bands[k]
                 var x = 0
-                l.forEach { it.placeRelative(x, y + above - base(it)); x += it.width + space }
-                y += above + below + between
+                l.forEach { it.placeRelative(x, y + above - base(it)); x += it.width + plan.gap }
+                y += above + below + apart
             }
         }
     }

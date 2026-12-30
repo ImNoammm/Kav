@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CreditCard
@@ -179,8 +180,12 @@ internal object RavPass {
     }
 
     // Kav's own paying, also for an extension's kavAction: Rav-Pass. A bus's asks first about the location (LocationAsk),
-    // then, with a train entrance still open, about the exit ticket (EntranceAsk).
-    fun own(ctx: Context, s: Section, ride: PayFor? = null) {
+    // then, with a train entrance still open, about the exit ticket (EntranceAsk). A Pay for no ride of its own (Home's, the
+    // shortcut's) is for the train on a trip's train ride.
+    fun own(ctx: Context, asked: Section, ride: PayFor? = null) {
+        val onTrain = asked == Section.BUS && ride == null &&
+            uk.noammm.kav.TripBridge.journey?.invoke()?.let { (j, step) -> uk.noammm.kav.leavingTrain(j, step) } == true
+        val s = if (onTrain) Section.TRAIN else asked
         if (LocationAsk.asks(ctx, s) { paying(ctx, s, ride) }) return
         paying(ctx, s, ride)
     }
@@ -379,7 +384,7 @@ internal fun RidePay(section: RavPass.Section, carmelit: Boolean, board: String?
     val ctx = LocalContext.current
     if (!first) Spacer(Modifier.height(K.gap3))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(controlFill)) {
-        if (RideTicketRow(section, line, depMs, exit, plate, stop)) return@Column
+        if (!button && RideTicketRow(section, line, depMs, exit, plate, stop)) return@Column
         // The pay row itself, which extensions may add to or replace (ride.pay), told the trip, the leg and its index.
         if (button) KavPart(part) {}
         else if (about != null) KavPart(part ?: rememberPart("ride.pay", of, about)) { PayRow(ctx, section, carmelit, board, line, off, ride, depMs) }
@@ -416,6 +421,14 @@ internal fun RidePayButton(ride: Transit.Leg, r: Transit.Resolved) {
         RavPass.open(ctx, section, PayFor(r.line(ride.lineId)?.number, r.stopName(ride.toStop), about))
     }, size = 36.dp)
 }
+
+// A ride's pay button, or once it's paid for the one that opens its ticket, in the same place.
+@Composable
+internal fun RidePayOrTicket(ride: Transit.Leg, r: Transit.Resolved, ticket: uk.noammm.kav.data.Ticket?) =
+    androidx.compose.animation.AnimatedContent(ticket, contentKey = { it != null }, transitionSpec = { inPlace() }, label = "payTicket") { t ->
+        if (t == null) RidePayButton(ride, r)
+        else KavIconButton(Icons.Rounded.ConfirmationNumber, T("Show ticket", "הצגת הכרטיס"), { openTicket(null, t.key) }, size = 36.dp)
+    }
 
 private fun payTitle(section: RavPass.Section, carmelit: Boolean) = when {
     section == RavPass.Section.TRAIN -> T("Pay at the train station", "תשלום בתחנת הרכבת")

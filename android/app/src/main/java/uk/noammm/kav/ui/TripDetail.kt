@@ -566,7 +566,7 @@ private fun Timeline(
                                 note = missedNote(i),
                             )
                             Spacer(Modifier.height(K.gap2))
-                            KavPart("trip.ride", l, { leg(trip, r, i) }) { BoardCard(l, wait, r, onTrack, onReport, asked, left) { RideSummary(l, r, fares[i]) { leg(trip, r, i) } } }
+                            KavPart("trip.ride", l, { leg(trip, r, i) }) { BoardCard(l, wait, r, onTrack, onReport, fares[i], asked, left) { leg(trip, r, i) } }
                         }
                     }
                     val alight = r.stop(l.toStop)
@@ -591,7 +591,7 @@ private fun Timeline(
                                 ChangeBlock(it)
                             }
                             Spacer(Modifier.height(K.gap2))
-                            KavPart("trip.ride", next, { leg(trip, r, n) }) { BoardCard(next, nextWait, r, onTrack, onReport, asked, left) { RideSummary(next, r, fares[n]) { leg(trip, r, n) } } }
+                            KavPart("trip.ride", next, { leg(trip, r, n) }) { BoardCard(next, nextWait, r, onTrack, onReport, fares[n], asked, left) { leg(trip, r, n) } }
                         }
                         boarded = n
                     } else {
@@ -621,19 +621,16 @@ private fun Timeline(
 private fun leg(trip: Transit.Itinerary, r: Transit.Resolved, i: Int): JSONObject =
     JSONObject().put("trip", Slots.trip(trip, r)).put("leg", uk.noammm.kav.ext.Pipeline.legJson(trip.legs[i], r)).put("index", i)
 
-// Under a ride's line: how many stops and minutes it rides, its own fare (rideFares), and paying for it with Rav-Pass.
-// about: what its pay row's part (ride.pay) is told.
+// Under a ride's line: how many stops and minutes it rides, and its own fare (rideFares).
 @Composable
-private fun RideSummary(
-    l: Transit.Leg, r: Transit.Resolved, fare: Int?, about: () -> JSONObject,
-) {
+private fun RideSummary(l: Transit.Leg, r: Transit.Resolved, fare: Int?) {
+    val price = fare?.let { T.price("%s%.2f".format(Locale.US, l.currency, Shown.fareProfile.price(it, l.currency) / 100.0)) }
+    if (l.options.size != 1 && price == null) return
     Separator(0.dp)
     Box(Modifier.padding(vertical = K.gap1)) {
-        val price = fare?.let { T.price("%s%.2f".format(Locale.US, l.currency, Shown.fareProfile.price(it, l.currency) / 100.0)) }
         if (l.options.size == 1) RideStops(l, r) { Step(rideLabel(l), price) }
-        else if (price != null) Step(T("Fare", "מחיר"), price)
+        else Step(T("Fare", "מחיר"), price)
     }
-    if (Shown.payments) Box(Modifier.padding(bottom = K.gap2)) { RidePay(l, r, about) }
 }
 
 // Each ride's own fare, by leg index. A plan gives every ride of a stretch one ticket covers the whole ticket's price
@@ -924,9 +921,11 @@ private fun BoardCard(
     r: Transit.Resolved,
     onTrack: (Transit.Leg, Int) -> Unit,
     onReport: (ReportFor) -> Unit,
+    fare: Int?,
     asked: Long = 0,
     left: Boolean = false,
-    summary: @Composable ColumnScope.() -> Unit = {},
+    // What its paying's part (ride.pay) is told.
+    about: () -> JSONObject,
 ) {
     val now = rememberNow(10_000) / 1000
     val all = Transit.boardingOptions(ride, wait)
@@ -937,14 +936,17 @@ private fun BoardCard(
         } }
     }
     val options = boardingOrder(depsOf).map { all[it] to depsOf[it] }
+    val payPart = if (Shown.payments) rememberPart("ride.pay", ride, about) else null
     androidx.compose.runtime.CompositionLocalProvider(LocalOnFill provides true) { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(horizontal = K.gap3, vertical = K.gap1)) {
         if (options.size > 1) Text(T("Take one of these lines", "בחרו אחד מהקווים האלה"), fontSize = 14.sp, color = K.dim)
         options.forEachIndexed { index, (pair, deps) ->
             val (option, boarding) = pair
             if (index > 0) Box(Modifier.fillMaxWidth().padding(vertical = K.gap2).height(1.dp).background(K.border))
-            BoardOption(option, boarding, r, deps, onTrack, onReport, showPlatform = options.size > 1)
+            BoardOption(option, boarding, r, deps, onTrack, onReport, pay = Shown.payments && payPart?.replaced == null, showPlatform = options.size > 1)
         }
-        summary()
+        RideSummary(ride, r, fare)
+        // Paying is a button beside the line, as on the trip's cards; what extensions add to it is here.
+        if (payPart != null) Box(Modifier.padding(bottom = K.gap2)) { RidePay(ride, r, about, part = payPart, button = true) }
     } }
 }
 
@@ -971,6 +973,7 @@ private fun BoardOption(
     lineDeps: List<Transit.Departure>,
     onTrack: (Transit.Leg, Int) -> Unit,
     onReport: (ReportFor) -> Unit,
+    pay: Boolean,
     showPlatform: Boolean = false,
 ) {
     val info = r.line(ride.lineId)
@@ -1024,6 +1027,10 @@ private fun BoardOption(
                         PlatformTag(platformShown)
                     }
                 }
+            }
+            if (pay) {
+                Spacer(Modifier.width(K.gap2))
+                RidePayOrTicket(ride, r, rideTicket(RavPass.section(ride, r), info?.number, ride.dep * 1000, ridePlate(ride, r), rideStop(ride, r)))
             }
             // The report flag slides in at the row's end.
             val report = rideReport(ride, r, null, minOf(ride.dep, now))

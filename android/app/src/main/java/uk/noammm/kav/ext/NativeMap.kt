@@ -18,6 +18,8 @@ object NativeMap {
         val color: Int, val outline: Int = 0, val widthDp: Float = 0f, val icon: Bitmap? = null,
         val dxDp: Float = 0f, val dyDp: Float = 0f,
     ) {
+        // Its place among the others: a later one is drawn over those before it, and one put again keeps its place.
+        var order = 0
         val key get() = key(identity, id)
         fun shows(map: String) = on == null || on == map
     }
@@ -31,6 +33,7 @@ object NativeMap {
     private fun offset(dp: Float) = if (dp.isFinite()) dp.coerceIn(-OFFSET_MAX_DP, OFFSET_MAX_DP) else 0f
 
     private val shapes = ConcurrentHashMap<String, Shape>()
+    private val count = java.util.concurrent.atomic.AtomicInteger()
     private val taps = ConcurrentHashMap<String, KavMap.Tapped>()
     @Volatile private var look: Pair<String, KavMap.StopLook>? = null
     // Each stop's look as its extension answered, by its reference (null: Kav's own).
@@ -60,7 +63,7 @@ object NativeMap {
         changed()
     }
 
-    fun shapes(map: String): List<Shape> = shapes.values.filter { it.shows(map) }
+    fun shapes(map: String): List<Shape> = shapes.values.filter { it.shows(map) }.sortedBy { it.order }
 
     val hasStopLook get() = look != null
 
@@ -83,7 +86,7 @@ object NativeMap {
 
     fun of(identity: String, run: Any): KavMap = object : KavMap {
         private fun live() = alive[identity] === run
-        private fun put(s: Shape) { if (!live()) return; shapes[s.key] = s; changed() }
+        private fun put(s: Shape) { if (!live()) return; s.order = shapes[s.key]?.order ?: count.incrementAndGet(); shapes[s.key] = s; changed() }
 
         override fun marker(id: String, on: String?, lat: Double, lon: Double, color: Int, icon: Bitmap?) =
             put(Shape(identity, id, on, Kind.MARKER, doubleArrayOf(lat, lon), color, icon = icon))

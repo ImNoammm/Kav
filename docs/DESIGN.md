@@ -484,6 +484,7 @@ Each job has one component. Use it; don't build a second.
 | A sheet, a popup, a question | `BottomSheet`, `Popup`, `AskPopup` |
 | A page about something on the map (a trip, a line, a stop, Live) | `MapPage`: the map fills the screen, its buttons float, the facts are on a sheet that is pulled up |
 | A line's number | `LineBadge` / `LinePlateBadge` |
+| A route's rides and walks in a row | `StepFlow` with a `StepArrow` between each two: the room round the arrows shrinks before anything drops to the next row, and no row starts with an arrow |
 | A stop's or a place's picture | `StopGlyphOrPhoto`, `PlaceGlyphOrPhoto` |
 | Loading | `LoadingPulse`, `LoadingBlock`, `LoadingScreen`, `LoadingArrow`, `Spinner` (inside a small control); a download: `DownloadIcon`, `KavButton(download = ...)` |
 | A live time | `LiveText` |

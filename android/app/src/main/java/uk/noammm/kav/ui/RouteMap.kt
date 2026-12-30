@@ -86,10 +86,11 @@ internal fun boardingMarkers(
     stops: Map<Int, Transit.StopInfo> = r.stops,
 ): List<MapDot> = boardingStops(rides, tints, stops).flatMap { it.second }
 
-private fun boardingStops(
-    rides: List<Transit.Leg>, tints: List<Color>, stops: Map<Int, Transit.StopInfo>,
-    current: Int = 0,
-): List<Pair<Int, List<MapDot>>> = buildList {
+// Where each ride's rings are, where it's boarded and where it's left, on its road. A change at one stop has one ring for
+// both rides, between their roads.
+private fun rideRings(
+    rides: List<Transit.Leg>, stops: Map<Int, Transit.StopInfo>,
+): List<Pair<Pair<Double, Double>?, Pair<Double, Double>?>> {
     val board = rides.map { l ->
         (stops[l.fromStop]?.point ?: l.stops.firstOrNull()?.let { stops[it] }?.point ?: l.shape.firstOrNull())
             ?.let { onRoute(it, l.shape) }
@@ -98,18 +99,63 @@ private fun boardingStops(
         (stops[l.toStop]?.point ?: l.stops.lastOrNull()?.let { stops[it] }?.point ?: l.shape.lastOrNull())
             ?.let { onRoute(it, l.shape) }
     }
-    val changes = rides.indices.map { i ->
-        i < rides.lastIndex && rides[i].toStop > 0 && rides[i].toStop == rides[i + 1].fromStop
-    }
+    val shared = rides.indices.map { i -> alight[i]?.takeIf { changesAt(rides, i) }?.let { between(it, board[i + 1] ?: it) } }
+    return rides.indices.map { i -> (shared.getOrNull(i - 1) ?: board[i]) to (shared[i] ?: alight[i]) }
+}
+
+// Whether the ride after this one is boarded at the stop this one is left at.
+private fun changesAt(rides: List<Transit.Leg>, i: Int) =
+    i < rides.lastIndex && rides[i].toStop > 0 && rides[i].toStop == rides[i + 1].fromStop
+
+// board: the colour of each ride's ring where it's boarded, its own (tints) or gray once it's behind the rider.
+private fun boardingStops(
+    rides: List<Transit.Leg>, tints: List<Color>, stops: Map<Int, Transit.StopInfo>,
+    current: Int = 0, board: List<Color> = tints, done: Set<Int> = emptySet(),
+): List<Pair<Int, List<MapDot>>> = buildList {
+    val rings = rideRings(rides, stops)
     for (i in rides.indices) {
-        val tint = tints[i]
-        if (i == 0 || !changes[i - 1]) board[i]?.let { add(i to boardingDots(it, tint)) }
-        alight[i]?.let {
-            if (!changes[i]) add(i to boardingDots(it, tint))
-            else {
-                val owner = if (current > i) i + 1 else i
-                add(owner to boardingDots(between(it, board[i + 1] ?: it), tint, tints[i + 1]))
-            }
+        if (i == 0 || !changesAt(rides, i - 1)) rings[i].first?.let { add(i to boardingDots(it, board[i])) }
+        rings[i].second?.let {
+            if (!changesAt(rides, i)) add(i to boardingDots(it, tints[i]))
+            // Off the first of the two, the stop is only where the next one is boarded.
+            else add((if (current > i) i + 1 else i) to boardingDots(it, if (i in done) board[i + 1] else tints[i], board[i + 1]))
+        }
+    }
+}
+
+// How far a leg's end can be from the ring it leads to and still be drawn up to it, straight: the ring is on the ride's
+// road, up to 35 m from the stop the walk goes to. Further, a line would cut across blocks.
+internal const val JOIN_M = 40.0
+
+internal fun joined(way: List<Pair<Double, Double>>, from: Pair<Double, Double>?, to: Pair<Double, Double>?): List<Pair<Double, Double>> {
+    fun near(end: Pair<Double, Double>, ring: Pair<Double, Double>?) =
+        ring?.takeIf { metres(end.first, end.second, it.first, it.second) in 0.5..JOIN_M }
+    if (way.isEmpty()) return way
+    val before = near(way.first(), from); val after = near(way.last(), to)
+    return if (before == null && after == null) way else listOfNotNull(before) + way + listOfNotNull(after)
+}
+
+// A trip's legs as the map draws them, one line from its start to its end: a walk from the ring of the ride before it to
+// the ring of the ride after it, and a ride from ring to ring, also where they aren't on its road (a change's, between two).
+// A walk inside a station has no way of its own, and none is made up: its ends have marks (stationMarks).
+internal fun tripWays(legs: List<Transit.Leg>, stops: Map<Int, Transit.StopInfo>): List<List<Pair<Double, Double>>> {
+    val rides = legs.indices.filter { legs[it].kind != Transit.LegKind.WALK && legs[it].shape.size >= 2 }
+    val rings = rides.zip(rideRings(rides.map { legs[it] }, stops)).toMap()
+    fun ring(i: Int?) = i?.let { rings[it] }
+    return legs.mapIndexed { i, l ->
+        if (l.kind == Transit.LegKind.WALK) {
+            if (l.pathway) return@mapIndexed l.shape
+            val before = (i - 1 downTo 0).firstOrNull { legs[it].kind != Transit.LegKind.WAIT }
+            val after = (i + 1..legs.lastIndex).firstOrNull { legs[it].kind != Transit.LegKind.WAIT }
+            joined(l.shape, ring(before)?.second, ring(after)?.first)
+        } else {
+            val (from, to) = rings[i] ?: return@mapIndexed l.shape
+            // A road drawn a little past its ring ends there.
+            var way = l.shape
+            to?.let { alongRoute(it, way) }?.takeIf { pathLength(way) - it in 0.5..JOIN_M }?.let { way = splitRoute(way, it).first }
+            from?.let { alongRoute(it, way) }?.takeIf { it in 0.5..JOIN_M }?.let { way = splitRoute(way, it).second }
+            fun off(at: Pair<Double, Double>?) = at?.takeIf { distanceToPath(it.first, it.second, way) > 0.5 }
+            joined(way, off(from), off(to))
         }
     }
 }
@@ -127,9 +173,12 @@ internal fun tripStops(
     rides: List<Transit.Leg>, order: List<Int>, tints: List<Color>, stops: Map<Int, Transit.StopInfo>,
     gray: List<Pair<Double, Double>>, starts: List<Pair<Double, Double>>,
     intermediate: List<Pair<Int, Pair<Double, Double>>> = emptyList(),
-    passed: Set<Pair<Double, Double>> = emptySet(),
+    // The ride the rider is on, its stops behind them, and the rides they are done with: gray, as the road there is.
+    riding: Int = -1, passed: Set<Pair<Double, Double>> = emptySet(), done: Set<Int> = emptySet(),
 ): List<MapDot> {
-    val ends = boardingStops(rides, tints, stops, order.firstOrNull() ?: 0)
+    val inks = tints.mapIndexed { i, tint -> if (i in done) MapInk.routeIdle else tint }
+    val ends = boardingStops(rides, inks, stops, order.firstOrNull() ?: 0,
+        inks.mapIndexed { i, ink -> if (i == riding && passed.isNotEmpty()) MapInk.routeIdle else ink }, done)
         .sortedBy { order.indexOf(it.first) }.map { it.second }.distinctBy { it.first().lat to it.first().lon }
     val there = ends.mapTo(ArrayList()) { it.first().lat to it.first().lon }
     val above = ArrayList<List<Pair<Double, Double>>>()
@@ -143,7 +192,7 @@ internal fun tripStops(
     val setOut = starts.distinct().filter { (lat, lon) -> there.none { metres(lat, lon, it.first, it.second) < SAME_STOP_M } }
     for (i in order) {
         for ((ride, at) in intermediate) if (ride == i) {
-            val tint = if (i == order.first() && at in passed) MapInk.routeIdle else tints[i]
+            val tint = if (i == riding && at in passed) MapInk.routeIdle else inks[i]
             bead(at, listOf(MapDot(at.first, at.second, MapInk.bg, 6f),
                 MapDot(at.first, at.second, Color.Transparent, 3.5f, tint, 2f)))
         }
@@ -590,6 +639,7 @@ internal fun RouteMap(
     val seen = inView && !LocalMapCovered.current
     DisposableEffect(seen) { onShown(seen); onDispose { onShown(false) } }
     val points = legs.flatMap { it.shape }
+    val ways = remember(trip, r.stops) { tripWays(trip.legs, r.stops).filterIndexed { i, _ -> trip.legs[i].shape.size >= 2 } }
     val vehicles = trip.rides.flatMap { it.options }.mapNotNull { o ->
         r.arrival(o)?.takeIf { it.hasLocation }?.let { it to modeOf(r.routeType(r.line(o.lineId)?.agencyId ?: -1)) }
     }.distinctBy { it.first.tripId }
@@ -603,23 +653,23 @@ internal fun RouteMap(
     val greyRoads = greys.map { it.road }.filter { it.size >= 2 }
     val greyStops = greys.flatMap { it.stops }
     val tints = routeTints(rides, r, MapInk.light, MapInk.route)
-    val walks = remember(legs, greyRoads) {
+    val walks = remember(ways, greyRoads) {
         val roads = rides.map { it.shape } + greyRoads
-        legs.indices.filter { legs[it].kind == Transit.LegKind.WALK }.map { it to walksOver(listOf(legs[it].shape), roads) }
+        legs.indices.filter { legs[it].kind == Transit.LegKind.WALK }.map { it to walksOver(listOf(ways[it]), roads) }
     }
     val marks = remember(trip, tints, r, MapInk.light) { stationMarks(trip.legs, rides, tints, r) }
     val entrance = rememberVectorPainter(Icons.AutoMirrored.Rounded.Login)
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(legs, walks, greyRoads, greyStops, r.stops, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(legs, ways, walks, greyRoads, greyStops, r.stops, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.last().shape.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             lines = greyRoads.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f) } +
                 walks.flatMap { (leg, walk) -> walk.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, leg = leg) } } +
-                rides.mapIndexed { i, l -> MapLine(l.shape, tints[i], 4f, casing = 7f, leg = rideLegs[i]) }.asReversed(),
+                rideLegs.mapIndexed { i, leg -> MapLine(ways[leg], tints[i], 4f, casing = 7f, leg = leg) }.asReversed(),
             overRides = walks.flatMap { (leg, walk) -> walk.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true, leg = leg) } },
-            route = legs.map { it.shape },
+            route = ways,
             dots = tripStops(rides, rides.indices.toList(), tints, r.stops, greyStops,
                 listOf(legs.first().shape.first()) + legs.filter { it.visit != null }.map { it.shape.first() },
                 rideStopPoints(rides, r.stops)),

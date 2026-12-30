@@ -89,10 +89,12 @@ internal fun roundaboutTurn(t: Transit.Turn, walk: Transit.Leg): Int? {
     val end = pointAlong(road, said.to) ?: return null
     val before = pointAlong(road, back) ?: return null
     val after = pointAlong(road, on) ?: return null
+    // A walk that ends as it leaves the roundabout goes the way it went round it.
+    val (out, way) = if (metres(end.first, end.second, after.first, after.second) < 3.0) start to end else end to after
     if (metres(before.first, before.second, start.first, start.second) < 3.0 ||
-        metres(end.first, end.second, after.first, after.second) < 3.0) return null
+        metres(out.first, out.second, way.first, way.second) < 3.0) return null
     val came = bearing(before.first, before.second, start.first, start.second)
-    val goes = bearing(end.first, end.second, after.first, after.second)
+    val goes = bearing(out.first, out.second, way.first, way.second)
     val turn = ((goes - came + 540f) % 360f) - 180f
     return when {
         kotlin.math.abs(turn) > ROUNDABOUT_BACK_DEG -> null

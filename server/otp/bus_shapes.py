@@ -7,7 +7,7 @@ line on the roads as an encoded polyline, empty where the ministry's stays. prep
 bus-lines.sh runs the two steps, for the lines the store hasn't and a fourteenth of the others again:
 
     python3 bus_shapes.py pick <ministry's zip> <store> <dir> [most]   -> <dir>/feed.zip and picked.json
-    python3 bus_shapes.py keep <store> <dir>                           <dir>/gtfs-out, pfaedle's answer -> <store>
+    python3 bus_shapes.py keep <store> <dir>                           <dir>/gtfs-out and roads.osm, pfaedle's -> <store>
 
 keep needs numpy; the rest only the standard library.
 """
@@ -21,6 +21,7 @@ import json
 import math
 import os
 import sys
+import xml.etree.ElementTree
 import zipfile
 
 try:
@@ -34,6 +35,10 @@ AGAIN = 14  # nights in which every line is matched once more, as the map change
 FORGET = 90  # days a line no timetable has any more stays in the store
 EVERY = 100  # metres between the places along a line pfaedle is given, and the most between two points of a line
 FAR = 25  # metres the match may be from the ministry's line: further off, real buses fit the ministry's better
+FARTHER = 80  # but this far where the ministry's line is on no road, as where one was rebuilt: there they fit the match
+OFF = 8  # metres from the middle of any road that is on none
+STOP = 40  # metres a stop may be from the match there: a line that leaves one behind isn't the bus's
+ROADS = frozenset("motorway trunk primary secondary tertiary unclassified residential living_street service busway road".split())
 JOIN = 10  # metres apart at most where one line takes over from the other
 EASE = 25  # metres of the ministry's line a join is spread over
 SHORTEST = 150  # a matched stretch shorter than this, metres, between two of the ministry's isn't worth its two joins
@@ -302,21 +307,84 @@ def runs(ok):
     return list(zip(cuts, cuts[1:]))
 
 
-def fits(theirs, ours):
-    """Which pieces of the match can be trusted: near the ministry's, about as long, and turning back only where it does."""
+def gaps(theirs, ours):
+    """How far each piece of the match is from the ministry's, metres; endless where it isn't about as long or turns back
+    where the ministry's doesn't."""
     n = len(theirs)
-    ok, m, q = np.zeros(n, bool), [dense(x, 4) for x in theirs], [dense(x, 4) for x in ours]
+    far, m, q = np.full(n, np.inf), [dense(x, 4) for x in theirs], [dense(x, 4) for x in ours]
     for i in range(n):
         a, b = length(theirs[i]), length(ours[i])
         if b > 1.3 * a + 20 or b < 0.7 * a - 20 or back(ours[i]) and not back(theirs[i]):
             continue
         beside = slice(max(0, i - 1), i + 2)
-        ok[i] = furthest(q[i], np.vstack(m[beside])) <= FAR and furthest(m[i], np.vstack(q[beside])) <= FAR
+        far[i] = max(furthest(q[i], np.vstack(m[beside])), furthest(m[i], np.vstack(q[beside])))
+    return far
+
+
+def doubted(far):
+    """(first, past the last) of each run of pieces only the distance speaks against (gaps())."""
+    some = (far > FAR) & (far <= FARTHER)
+    return [(i, j) for i, j in runs(some) if some[i]]
+
+
+def fits(theirs, ours, far, bare):
+    """Which pieces of the match can be trusted: near the ministry's, about as long, and turning back only where it does.
+    bare: the runs of doubted() where the ministry's line is on no road."""
+    n, ok = len(theirs), far <= FAR
+    for i, j in bare:
+        ok[i:j] = True
     for i in range(n - 1):
         if ok[i] and ok[i + 1] and back(np.vstack((ours[i][-3:], ours[i + 1][1:3]))) and \
-                not back(np.vstack((m[i][-4:], m[i + 1][1:4]))):
+                not back(np.vstack((dense(theirs[i], 4)[-4:], dense(theirs[i + 1], 4)[1:4]))):
             ok[i] = ok[i + 1] = False
     return settle(theirs, ours, ok)
+
+
+def leaves(stops, theirs, ours):
+    """Whether a run of the match goes by a stop the ministry's line has beside it."""
+    m, q = dense(np.vstack(theirs), 4), dense(np.vstack(ours), 4)
+    return any(furthest(p[None], m) <= STOP < furthest(p[None], q) for p in flat(stops))
+
+
+def off_road(spots, osm):
+    """Which of the spots (metres flat) are over OFF from every road of the map (an .osm file)."""
+    cell = lambda p: (p[:, 0] // OFF).astype(np.int64) * 10 ** 7 + (p[:, 1] // OFF).astype(np.int64)
+    around = [x * 10 ** 7 + y for x in (-1, 0, 1) for y in (-1, 0, 1)]
+    mine = cell(spots)
+    wanted, near, batch, nodes, root = np.unique(np.concatenate([mine + a for a in around])), [], [], {}, None
+
+    def sift():
+        if batch:
+            p = np.vstack(batch)
+            near.append(p[np.isin(cell(p), wanted)])
+            batch.clear()
+
+    for event, x in xml.etree.ElementTree.iterparse(osm, ("start", "end")):
+        if root is None:
+            root = x
+        if event == "start" or x.tag not in ("node", "way"):
+            continue
+        if x.tag == "node":
+            nodes[x.get("id")] = float(x.get("lat")), float(x.get("lon"))
+        elif next((t.get("v") for t in x.iter("tag") if t.get("k") == "highway"), "").removesuffix("_link") in ROADS:
+            q = [nodes[n.get("ref")] for n in x.iter("nd") if n.get("ref") in nodes]
+            if len(q) > 1:
+                batch.append(dense(flat(q), 2))
+                if len(batch) >= 5000:
+                    sift()
+        root.clear()
+    sift()
+    road = np.vstack(near + [np.zeros((0, 2))])
+    at = cell(road)
+    order = np.argsort(at, kind="stable")
+    road, at = road[order], at[order]
+    least = np.full(len(spots), np.inf)
+    for a in around:
+        i, j = np.searchsorted(at, mine + a), np.searchsorted(at, mine + a, "right")
+        for k in range((j - i).max(initial=0)):
+            on = np.nonzero(i + k < j)[0]
+            least[on] = np.minimum(least[on], np.hypot(*(road[i[on] + k] - spots[on]).T))
+    return least > OFF
 
 
 def simple(q, off=0.7):
@@ -353,10 +421,10 @@ def joined(theirs, ours, ok):
     return simple(q[np.r_[True, steps(q) > 0.05]])
 
 
-def mended(theirs, ours):
+def mended(theirs, ours, far, bare):
     """The match where it can be trusted and the ministry's line elsewhere, with every place it turns back and the
     ministry's doesn't given back to the ministry's. None where none of it is the match."""
-    ok, turns = fits(theirs, ours), [p for p, _ in spurs(np.vstack(theirs))]
+    ok, turns = fits(theirs, ours, far, bare), [p for p, _ in spurs(np.vstack(theirs))]
     for _ in range(4):
         if not ok.any():
             return None
@@ -388,8 +456,8 @@ def pinned(q, stops):
     return places_at(q, at[np.r_[True, np.diff(at) > 0.5]])
 
 
-def matched(path, places, stops, shape, cuts):
-    """A line on the roads as [(lat, lon)], or None where the ministry's stays. shape: pfaedle's, (metres flat, how far
+def pieces(path, places, shape, cuts):
+    """The ministry's line and the match from each place to the next, metres flat. shape: pfaedle's, (metres flat, how far
     along it says each is); cuts: how far along it has each of the places."""
     old, (road, along) = flat(path), shape
     ends = [old[i] + (old[i + 1] - old[i]) * on if on else old[i] for i, on in places]
@@ -399,12 +467,18 @@ def matched(path, places, stops, shape, cuts):
     for a, b in zip(cuts, cuts[1:]):
         ends = np.column_stack([np.interp((a, b), along, road[:, k]) for k in (0, 1)])
         ours.append(np.vstack((ends[0], road[(along > a + 1e-6) & (along < b - 1e-6)], ends[1])))
-    line = mended(theirs, ours)
+    return theirs, ours
+
+
+def matched(theirs, ours, far, stops, bare=()):
+    """A line on the roads as [(lat, lon)], or None where the ministry's stays. bare: as fits() has it."""
+    line = mended(theirs, ours, far, bare)
     return None if line is None else [(y / KY, x / KX) for x, y in pinned(line, flat(stops))]
 
 
 def keep(store, where):
-    """pfaedle's lines (<where>/gtfs-out) into the store, the ministry's where one didn't work out."""
+    """pfaedle's lines (<where>/gtfs-out) into the store, the ministry's where one didn't work out. roads.osm beside them has
+    the map's roads."""
     with open(os.path.join(where, "picked.json")) as f:
         picked = json.load(f)
 
@@ -421,15 +495,27 @@ def keep(store, where):
     kept, today, done, failed = load(store), datetime.date.today(), 0, 0
     today, oldest = today.isoformat(), (today - datetime.timedelta(days=FORGET)).isoformat()
     trips = {r["trip_id"]: r["shape_id"] for r in table("trips.txt")}
+    lines, asked = {}, []
     for key, (path, places, stops) in picked.items():
         try:
             shape = np.array([r[1:] for r in sorted(shapes[trips[key]])])
-            line = matched(path, places, stops, (flat(shape[:, :2]), shape[:, 2]), [d for _, d in sorted(cuts[key])])
+            theirs, ours = pieces(path, places, (flat(shape[:, :2]), shape[:, 2]), [d for _, d in sorted(cuts[key])])
+            far = gaps(theirs, ours)
         except (KeyError, IndexError, ValueError) as e:
             failed += 1
             print("not matched:", key, repr(e), flush=True)
             kept.setdefault(key, (today, ""))
             continue
+        lines[key] = theirs, ours, far, stops
+        asked += [(key, (i, j), dense(np.vstack(theirs[i:j]), 4)) for i, j in doubted(far) if not leaves(stops, theirs[i:j], ours[i:j])]
+    bare = collections.defaultdict(list)
+    if asked:
+        off = np.split(off_road(np.vstack([p for _, _, p in asked]), os.path.join(where, "roads.osm")), np.cumsum([len(p) for _, _, p in asked])[:-1])
+        for (key, run, _), none in zip(asked, off):
+            if none.mean() > 0.5:
+                bare[key].append(run)
+    for key, line in lines.items():
+        line = matched(*line, bare.get(key, ()))
         done += line is not None
         kept[key] = today, encode(line) if line else ""
     if done < len(picked) / 2:
@@ -437,7 +523,8 @@ def keep(store, where):
     with open(store + ".part", "w", encoding="utf-8") as f:
         f.writelines("%s\t%s\t%s\n" % (key, day, line) for key, (day, line) in kept.items() if day >= oldest)
     os.replace(store + ".part", store)
-    return {"matched": done, "the ministry's kept": len(picked) - done, "failed": failed, "lines in the store": len(kept)}
+    return {"matched": done, "the ministry's kept": len(picked) - done, "failed": failed, "on a road the ministry's line isn't": len(bare),
+            "lines in the store": len(kept)}
 
 
 if __name__ == "__main__":

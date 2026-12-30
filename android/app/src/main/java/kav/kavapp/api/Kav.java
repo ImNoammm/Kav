@@ -12,7 +12,8 @@ public interface Kav {
      *  3: KavUi's multi-line textField, iconButton and pages. 4: action, kavAction, part, addTicket, hook, hooked, deoptimize, kavClassLoader. 5: prefs, trips, onTrip, widget, refreshWidget, stops, vehicles, departures, addRides, capture, captureBehind, pieces,
      *  plan, switchTrip, alarm, onAlarm, pickFile; newer than Kav 5.5, KavUi's typeface and closeSheet, KavMap's marker beside its
      *  place, allows, onStop, setSettings, plan's stops, switchTrip's off, and a trip event's stops, step.reachAt,
-     *  step.boardAt and "reach", drives. */
+     *  step.boardAt and "reach", drives, openIntent, KavMap's lines and areas under Kav's stops,
+     *  nav.banner's eta. */
     int API = 5;
 
     int apiVersion();

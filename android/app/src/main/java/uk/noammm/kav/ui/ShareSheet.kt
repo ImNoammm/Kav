@@ -446,6 +446,7 @@ internal object RouteShots {
         val rides = legs.filter { it.kind != Transit.LegKind.WALK }
         val tints = routeTints(rides, r, card.look == Look.LIGHT)
         val p = card.palette
+        val drawn = tripWays(trip.legs, r.stops).filterIndexed { i, _ -> trip.legs[i].shape.size >= 2 }
         val start = legs.first().shape.first()
         // The rings where rides are boarded and left are the trip map's own, on the card's page colour.
         val dots = boardingMarkers(rides, tints, r).map { if (it.fill == MapInk.bg) it.copy(fill = p.bg) else it } + listOf(
@@ -475,9 +476,9 @@ internal object RouteShots {
                     snapshotter.start({ s ->
                         fun at(lat: Double, lon: Double) = s.pixelForLatLng(LatLng(lat, lon)).let { Offset(it.x, it.y) }
                         var ride = 0
-                        val ways = legs.map { leg ->
+                        val ways = legs.mapIndexed { i, leg ->
                             val walk = leg.kind == Transit.LegKind.WALK
-                            RouteShot.Way(leg.shape.map { at(it.first, it.second) }, if (walk) p.textSecondary else tints[ride++], walk)
+                            RouteShot.Way(drawn[i].map { at(it.first, it.second) }, if (walk) p.textSecondary else tints[ride++], walk)
                         }
                         val end = legs.last().shape.last()
                         done.resume(RouteShot(s.bitmap.asImageBitmap(), scale, ways, dots.map { it to at(it.lat, it.lon) }, at(end.first, end.second)))

@@ -222,7 +222,7 @@ private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?
     val fix = model.fix
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
     NavigateMap(journey.cutTrip(), journey.resolved, step, journey.chosen, waitingFor, model.here ?: HomeMap.place(LocalContext.current), seen, heading, now,
-        riding = step is Step.Ride, modifier = Modifier.fillMaxSize(), contentPadding = padding, attribution = false,
+        on = step, modifier = Modifier.fillMaxSize(), contentPadding = padding, attribution = false,
         still = true, onDrawn = onDrawn, onFailing = onFailing, firstFrame = true)
 }
 

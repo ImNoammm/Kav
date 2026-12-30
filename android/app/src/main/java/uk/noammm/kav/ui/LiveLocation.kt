@@ -156,10 +156,10 @@ private fun VehicleMap(
     val points = leg.shape + approach + listOfNotNull(bus?.let { it.lat to it.lon })
     val geometry = remember(approach, approachStops, line, leg, MapInk.bg, MapInk.text, MapInk.routeIdle, MapInk.route, bus?.lat, bus?.lon) {
         MapGeometry(
-            lines = listOfNotNull(
-                MapLine(line.ifEmpty { approach }, MapInk.routeIdle, 3f, casing = 7f, fades = true, underRides = true),
+            // The line's road around the ride, whose own line is that road between its stops (rememberGreyRoad).
+            lines = (if (line.isEmpty()) listOf(approach) else listOf(upTo(line, leg.shape.first(), leg.shape.last()), onFrom(line, leg.shape.last())))
+                .map { MapLine(it, MapInk.routeIdle, 3f, casing = 7f, fades = true, underRides = true) } +
                 MapLine(leg.shape, MapInk.route, 4f, casing = 8f),
-            ),
             dots = greyStopDots(approachStops) + listOf(
                 MapDot(leg.shape.first().first, leg.shape.first().second, MapInk.bg, 6f),
                 MapDot(leg.shape.first().first, leg.shape.first().second, Color.Transparent, 5f, MapInk.text, 2f),

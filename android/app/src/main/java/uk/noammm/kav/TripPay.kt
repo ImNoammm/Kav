@@ -54,6 +54,16 @@ internal fun exitTicketDue(journey: ActiveJourney, current: Int, kept: List<Tick
     return RavPass.section(ride, journey.resolved) == RavPass.Section.TRAIN && TicketTimes.openEntrance(kept, nowMs) != null
 }
 
+// The rider on a train by their trip, or just off it and walking on: what they pay for now is its exit, also when Kav never
+// saw the entrance ticket (#292).
+internal fun leavingTrain(journey: ActiveJourney, current: Int): Boolean {
+    val steps = journey.steps()
+    val at = current.coerceIn(0, steps.lastIndex.coerceAtLeast(0))
+    val s = (steps.getOrNull(at) as? Step.Walk)?.let { steps.getOrNull(at - 1) } ?: steps.getOrNull(at)
+    val ride = (s as? Step.Ride)?.let { boardingChoice(it.ride, it.wait, journey.chosen[it.legIndex] ?: 0).first } ?: return false
+    return RavPass.section(ride, journey.resolved) == RavPass.Section.TRAIN
+}
+
 // Ten minutes before the free transfers of the ticket a trip rides on run out (Ticket.validUntil, for a purchase Kav
 // saw), while a bus or light rail ride is still to be boarded: that one may cost again. Old Kav's
 // transferAlert (before 4.3.2), with the read ticket in place of HopOn's.

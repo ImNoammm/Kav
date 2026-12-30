@@ -21,8 +21,12 @@ routing_emission_method: norm
 routing_station_move_penalty_fac: 0.1
 routing_transition_method: exp
 routing_transition_penalty_fac: 0.05'
-timeout -k 30 600 docker run --rm --init --user 1000:1000 --memory=2g --cpus=2 --cpu-shares=128 -v "$PWD/data:/w" -w /w/bus-lines \
-  ghcr.io/ad-freiburg/pfaedle:latest -x ../build/israel.osm.pbf -m bus -i feed.zip -P "$PARAMS" > $D/pfaedle.log 2>&1
+pfaedle() {
+  timeout -k 30 600 docker run --rm --init --user 1000:1000 --memory=2g --cpus=2 --cpu-shares=128 -v "$PWD/data:/w" -w /w/bus-lines \
+    ghcr.io/ad-freiburg/pfaedle:latest -x ../build/israel.osm.pbf -m bus -i feed.zip "$@" >> $D/pfaedle.log 2>&1
+}
+pfaedle -X roads.osm  # the map's roads by themselves: they tell where the ministry's line is on none
+pfaedle -P "$PARAMS"
 timeout -k 30 900 docker run --rm --init --user 1000:1000 -e HOME=/tmp --memory=2g --cpus=1 --cpu-shares=128 -v "$PWD:/otp" -w /otp \
   python:3.12-slim sh -c "pip install -q --user --no-warn-script-location numpy==2.3.5 && python3 bus_shapes.py keep data/official/bus-lines.tsv $D"
 rm -rf $D

@@ -765,7 +765,7 @@ internal fun stripShowsMinutes(minutes: Int): Boolean = minutes >= 5
 @Composable
 internal fun StripWalk(minutes: Int, distance: String? = null) {
     Row(
-        Modifier.height(28.dp).clearAndSetSemantics {
+        Modifier.heightIn(min = 28.dp).clearAndSetSemantics {
             contentDescription = when {
                 distance != null -> T("Walk $distance", "הליכה $distance")
                 stripShowsMinutes(minutes) -> T("Walk $minutes min", "הליכה $minutes דק׳")
@@ -774,7 +774,8 @@ internal fun StripWalk(minutes: Int, distance: String? = null) {
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WalkGlyph(Ink.muted, 18.dp)
+        // As wide as the walker's ink, not its square, so the arrows beside it stand as near as by a badge.
+        Box(Modifier.width(9.dp).wrapContentWidth(unbounded = true)) { WalkGlyph(Ink.muted, 18.dp) }
         val said = distance ?: "$minutes".takeIf { stripShowsMinutes(minutes) }
         if (said != null) {
             Spacer(Modifier.width(4.dp))
@@ -794,22 +795,12 @@ private val PIP_OVERHANG = 5.dp
 internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
     val shown = stripItems(it)
     val distance = aloneDistance(shown)
-    FlowRow(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    StepFlow(centred = true) {
         shown.forEachIndexed { i, leg ->
-            // Each arrow travels with the step after it, so a wrapped row never leaves one at a line's end.
-            Row(
-                Modifier.align(Alignment.CenterVertically),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-            if (i > 0) Chevron(size = 11.dp)
+            if (i > 0) StepArrow()
             when (leg.kind) {
-                Transit.LegKind.RIDE -> Box(
-                    Modifier.padding(vertical = PIP_OVERHANG, horizontal = PIP_OVERHANG),
-                ) {
+                // The mark on its corner reaches into the room beside the badge, over the arrow, and takes none of its own.
+                Transit.LegKind.RIDE -> Box(Modifier.padding(vertical = PIP_OVERHANG)) {
                     leg.ride?.let { RouteChoices(it, r) }
                     val alert = maxOf(leg.alert, leg.ride?.let { RideAlerts.of(r.line(it.lineId), it, r)?.category } ?: 0)
                     // An alert that comes in once the line's alerts are read grows out of the badge's corner.
@@ -827,7 +818,7 @@ internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
                 }
                 Transit.LegKind.TAXI -> leg.ride?.let { GettPill(it) }
                 Transit.LegKind.BIKE -> Row(
-                    Modifier.height(28.dp).clearAndSetSemantics {
+                    Modifier.heightIn(min = 28.dp).clearAndSetSemantics {
                         contentDescription = when {
                             distance != null -> T("Cycle $distance", "רכיבה $distance")
                             showMinutes(leg) -> T("Cycle ${leg.minutes} min", "רכיבה ${leg.minutes} דק׳")
@@ -844,7 +835,7 @@ internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
                     }
                 }
                 Transit.LegKind.CAR -> Row(
-                    Modifier.height(28.dp).clearAndSetSemantics {
+                    Modifier.heightIn(min = 28.dp).clearAndSetSemantics {
                         contentDescription = if (showMinutes(leg)) T("Car ${leg.minutes} min", "רכב ${leg.minutes} דק׳") else T("Car", "רכב")
                     },
                     verticalAlignment = Alignment.CenterVertically,
@@ -856,7 +847,6 @@ internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
                     }
                 }
                 else -> StripWalk(leg.minutes, distance)
-            }
             }
         }
     }
