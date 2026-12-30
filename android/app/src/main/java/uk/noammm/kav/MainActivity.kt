@@ -280,13 +280,13 @@ class MainActivity : ComponentActivity() {
                 // In case the launch screen never hands over, 1.5 s from Kav's first frame, not from here: a slow
                 // phone can take longer than that just to draw it.
                 window.decorView.doOnPreDraw { it.postDelayed({ Openings.launched = true }, 1500) }
-                // Kav's first frame waits until the launch screen's arrow has come in (600 ms, splash_icon; it only
-                // trembles from there): a quicker first frame hands over an arrow still coming, and Home showed for two
+                // Kav's first frame waits until the launch screen's arrow has come in (splash_icon; it only
+                // flies on from there): a quicker first frame hands over an arrow still coming, and Home showed for two
                 // frames before the flight took over.
                 // It started about when the process did, or, with Kav still in memory, about now.
                 val now = android.os.SystemClock.uptimeMillis()
                 LaunchArrow.start = android.os.Process.getStartUptimeMillis().takeIf { now - it < 2000 } ?: now
-                val playedBy = LaunchArrow.start + 600
+                val playedBy = LaunchArrow.start + LaunchArrow.IN
                 if (now < playedBy && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     val content = findViewById<android.view.View>(android.R.id.content)
                     content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -300,7 +300,7 @@ class MainActivity : ComponentActivity() {
                 }
                 // Android hands its launch screen over (the exit listener under this) only once Kav's first frame is
                 // drawn, so that frame showed Home between the two. Over Kav until then: the launch screen as it is, its
-                // color with the arrow trembling where Android draws its icon (192 dp, centered).
+                // color with the arrow flying where Android draws its icon (192 dp, centered).
                 if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     val still = android.widget.FrameLayout(this).apply { setBackgroundColor(launchBg) }
                     val spot = android.view.View(this)
@@ -350,6 +350,8 @@ class MainActivity : ComponentActivity() {
                     Openings.launched = true
                     splash.postOnAnimation {
                         icon.alpha = 0f
+                        // The still is over all of this until it goes: nothing is over its arrow now.
+                        splashStillArrow?.beneath = false
                         splash.postOnAnimation {
                             splash.removeView(still)
                             splash.setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -380,7 +382,7 @@ class MainActivity : ComponentActivity() {
                             return@setTimeListener
                         }
                         // Off on the third even frame, half a second at most: with Kav still busy it stopped halfway off,
-                        // while under the icon it trembles on.
+                        // while under the icon it flies on.
                         if (flight.t == 0f && even < 3 && late < 500) {
                             even = if (sinceLast <= 34) even + 1 else 0
                             late += sinceLast

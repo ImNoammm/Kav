@@ -4,6 +4,7 @@ along each line as if they were its stops, and where the match goes another way 
 
 What was matched is kept in <store>, a row a line: the ministry's exact line (its md5), the day it was matched, and the
 line on the roads as an encoded polyline, empty where the ministry's stays. prepare.py puts them in the timetable.
+A day still to come holds a line as it is until then: those checked against where the buses really drove.
 bus-lines.sh runs the three steps, for the lines the store hasn't and a fourteenth of the others again:
 
     python3 bus_shapes.py pick <ministry's zip> <store> <dir> [most]   -> <dir>/feed.zip and picked.json

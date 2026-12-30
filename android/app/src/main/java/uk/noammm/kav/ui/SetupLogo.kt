@@ -24,15 +24,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -43,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import uk.noammm.kav.LaunchArrow
 import uk.noammm.kav.LaunchLook
+import uk.noammm.kav.LaunchWind
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -122,9 +125,8 @@ internal class Route(private val c: FloatArray) {
 // (clockwise from upright) and rx in depth. Squares: the icon's square at a step's place, open from 0 (none) to 1
 // (whole), filling from the side the arrow comes in by and emptying toward the side it leaves by: from the bottom, or
 // from the top when `down` (a step back); the arrow is white over it. The line: drawn along route
-// from tail to head (fractions of the way). The arrival's launch screen: its color still there (backdrop) and its speed
-// lines (lines), 1 to 0; in a flight, `lines` are the speed lines in the square it takes off from, as the trailer's
-// arrow lifts. mark: the outline of the place the arrow is flying to.
+// from tail to head (fractions of the way). The arrival's launch screen: its color still there (backdrop), 1 to 0.
+// In a flight, `lines` is how much shows of the streaks in the square it takes off from. mark: the outline of the place the arrow is flying to.
 internal data class LogoFrame(
     val x: Float, val y: Float, val unit: Float, val rz: Float = 0f, val rx: Float = 0f,
     val from: LogoSpot? = null, val fromOpen: Float = 0f,
@@ -206,7 +208,7 @@ internal object SetupMotion {
             rz = route.heading(e) * (1 - smooth((e - 0.8f) / 0.2f)), rx = 20f * lift,
             to = b, toOpen = open, mark = min(smooth((t - 220f) / 200f), 1 - open),
             route = route, tail = ease((t - LAG) / TRAVEL), head = e,
-            backdrop = 1 - fastOutSlowIn((t - 60f) / 240f), lines = 1 - (t / 90f).coerceIn(0f, 1f),
+            backdrop = 1 - fastOutSlowIn((t - 60f) / 240f),
         )
     }
 
@@ -259,7 +261,7 @@ internal object SetupMotion {
         return Route(floatArrayOf(at.x, at.y, at.x + dir * 0.3f * d, at.y + 0.15f * d, at.x + dir * 0.65f * d, at.y + 0.45f * d, at.x + dir * 0.75f * d, at.y - 0.55f * d))
     }
 
-    // The hand-over t ms in. The speed lines show in the square and the arrow lifts out of it as it empties behind it,
+    // The hand-over t ms in. Streaks run in the square and the arrow lifts out of it as it empties behind it,
     // turns along its way and swoops off, rising toward the rider (bigger, tilted back) with its line behind it, as
     // setup's color goes and Home shows.
     fun leaving(t: Float, route: Route, at: LogoSpot): LogoFrame {
@@ -294,7 +296,8 @@ internal class SetupLogo(page: Int, arrived: Boolean, val still: Boolean) {
     var arrival by mutableFloatStateOf(if (arrived || still) SetupMotion.ARRIVAL else 0f)
         private set
     private var flying by mutableStateOf<LogoFlight?>(null)
-    private var flightT by mutableFloatStateOf(0f)
+    var flightT by mutableFloatStateOf(0f)
+        private set
     // Once it has flown, an arrival still under way only lets its launch screen go and its line drain, up to where the
     // arrow had got.
     var flownAt by mutableStateOf<Float?>(null)
@@ -408,17 +411,19 @@ private suspend fun run(end: Float, from: Float = 0f, set: (Float) -> Unit) {
     }
 }
 
-// Kav's arrow (ic_launcher_foreground.xml) and the launch screen's speed lines (splash_icon.xml), in their 108 units.
+// Kav's arrow (ic_launcher_foreground.xml) in its 108 units.
 private val arrowPath: Path by lazy { pathOf("M52.47,33.55 A1.73,1.73 0 0,1 55.53,33.55 L76.76,74.34 A0.95,0.95 0 0,1 75.59,75.67 L54,67.68 L32.41,75.67 A0.95,0.95 0 0,1 31.24,74.34 Z") }
-private val speedLines: List<Path> by lazy {
-    listOf(
-        "M44,67 C45.8,69.17 45.8,71.33 44,73.5 C42.2,75.67 42.2,77.83 44,80",
-        "M54,64 C52.2,66.83 52.2,69.67 54,72.5 C55.8,75.33 55.8,78.17 54,81",
-        "M64,67 C65.8,69.17 65.8,71.33 64,73.5 C62.2,75.67 62.2,77.83 64,80",
-    ).map { pathOf(it) }
-}
-
 private fun pathOf(data: String) = androidx.core.graphics.PathParser.createPathFromPathData(data).asComposePath()
+
+// The launch screen's streaks in a square the arrow lifts out of, t ms in, from when they are all under way (250 ms).
+private fun DrawScope.squareStreaks(at: LogoSpot, wind: LaunchWind, t: Float, alpha: Float, ox: Float, oy: Float) {
+    val u = at.size / 72
+    withTransform({
+        translate(at.x - ox, at.y - oy)
+        scale(u, u, Offset.Zero)
+        translate(-54f, -54f)
+    }) { drawIntoCanvas { wind.streaks(it.nativeCanvas, 250.0 + t, alpha = alpha) } }
+}
 
 // ic_launcher_background.xml's gradient, top to bottom of its 108 units.
 private val squareStops = arrayOf(0f to Color(0xFF444444), 0.244f to Color(0xFF282828), 0.427f to Color(0xFF131313), 0.557f to Color(0xFF070707), 0.6875f to Color.Black, 1f to Color.Black)
@@ -441,15 +446,13 @@ private fun DrawScope.drawSquare(at: LogoSpot, open: Float, down: Boolean, ox: F
     filled(at, open, down, ox, oy) { drawPath(squarePath(at, ox, oy), Brush.verticalGradient(*squareStops, startY = top - s / 4, endY = top + 1.25f * s)) }
 }
 
-// The arrow, ink (none at rest, where it is all over its square), and white over the squares. shift, turn: the launch
-// screen's tremble (LaunchArrow).
-private fun DrawScope.drawArrow(f: LogoFrame, ink: Color?, ox: Float, oy: Float, shift: Float = 0f, turn: Float = 0f) {
+// The arrow, ink (none at rest, where it is all over its square), and white over the squares.
+private fun DrawScope.drawArrow(f: LogoFrame, ink: Color?, ox: Float, oy: Float) {
     fun DrawScope.arrow(color: Color) = withTransform({
         translate(f.x - ox, f.y - oy)
         rotate(f.rz, Offset.Zero)
         scale(f.unit, f.unit, Offset.Zero)
-        translate(-54f + shift, -54f)
-        rotate(turn, Offset(54f, 60f))
+        translate(-54f, -54f)
     }) { drawPath(arrowPath, color) }
     if (ink != null) arrow(ink)
     for ((at, open) in listOf(f.from to f.fromOpen, f.to to f.toOpen)) {
@@ -515,7 +518,9 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
     val drawn = remember(ctx) { LaunchLook.bg(ctx) }
     val launchBg = Color(drawn)
     val launchInk = Color(LaunchLook.ink(drawn))
-    // The launch screen's time, for its arrow's tremble and its lines, which go on here until the arrow has set off.
+    val launchWind = remember(launchInk) { LaunchWind(launchInk.toArgb()) }
+    val squareWind = remember { LaunchWind(android.graphics.Color.WHITE) }
+    // The launch screen's time, for its arrow's surge and its streaks, which go on here until the arrow has set off.
     var moment by remember { mutableDoubleStateOf(LaunchArrow.now()) }
     LaunchedEffect(logo) { while (logo.arriving && logo.flownAt == null) withFrameNanos { moment = LaunchArrow.now() } }
     val dp = with(androidx.compose.ui.platform.LocalDensity.current) { 1.dp.toPx() }
@@ -529,8 +534,8 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
                 val root = view.rootView
                 val icon = launchIcon ?: floatArrayOf(root.width / 2f, root.height / 2f, 192 * dp)
                 val unit = icon[2] / 72
-                // The launch screen leaves its arrow lifted 7 units (splash_icon.xml).
-                logo.launch = LaunchSpot(icon[0] - inWindow[0], icon[1] - inWindow[1] - 7 * unit, unit)
+                // The launch screen leaves its arrow above the middle, smaller than the icon's (splash_icon.xml).
+                logo.launch = LaunchSpot(icon[0] - inWindow[0], icon[1] - inWindow[1] - LaunchArrow.LIFT * unit, unit * LaunchArrow.SIZE)
             }
             .drawBehind {
                 val o = logo.layer
@@ -541,15 +546,13 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
                         drawRect(launchBg, Offset(-o.x - inWindow[0], -o.y - inWindow[1]), Size(root.width.toFloat(), root.height.toFloat()), alpha = a.backdrop)
                     }
                     val launch = logo.launch
-                    if (a.lines > 0f && launch != null) {
+                    if (a.backdrop > 0f && launch != null) {
+                        val unit = launch.unit / LaunchArrow.SIZE
                         withTransform({
-                            translate(launch.x - o.x, launch.y + 7 * launch.unit - o.y)
-                            scale(launch.unit, launch.unit, Offset.Zero)
+                            translate(launch.x - o.x, launch.y + LaunchArrow.LIFT * unit - o.y)
+                            scale(unit, unit, Offset.Zero)
                             translate(-54f, -54f)
-                        }) {
-                            for (i in 0 until LaunchArrow.LINE_COUNT) drawPath(LaunchArrow.line(i, LaunchArrow.bend(moment)).asComposePath(),
-                                launchInk.copy(alpha = 0.85f * a.lines), style = Stroke(2.2f, cap = StrokeCap.Round))
-                        }
+                        }) { drawIntoCanvas { launchWind.streaks(it.nativeCanvas, moment, logo.arrival, a.backdrop) } }
                     }
                     val flown = logo.flownAt
                     a.route?.let { drawLine(it, a.tail, if (flown == null) a.head else min(a.head, flown), 8 * dp, line, o.x, o.y) }
@@ -558,14 +561,7 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
                 val f = logo.frame() ?: return@drawBehind
                 f.from?.let { from ->
                     drawSquare(from, f.fromOpen, f.down, o.x, o.y)
-                    if (logo.flies && f.lines > 0f) filled(from, f.fromOpen, f.down, o.x, o.y) {
-                        val u = from.size / 72
-                        withTransform({
-                            translate(from.x - o.x, from.y - o.y)
-                            scale(u, u, Offset.Zero)
-                            translate(-54f, -54f)
-                        }) { speedLines.forEach { drawPath(it, Color.White.copy(alpha = 0.85f * f.lines), style = Stroke(2.2f, cap = StrokeCap.Round)) } }
-                    }
+                    if (logo.flies && f.lines > 0f) filled(from, f.fromOpen, f.down, o.x, o.y) { squareStreaks(from, squareWind, logo.flightT, f.lines, o.x, o.y) }
                 }
                 f.to?.let {
                     if (f.mark > 0f) {
@@ -591,8 +587,15 @@ internal fun SetupLogoLayer(logo: SetupLogo) {
                 if (!logo.moving) return@drawBehind
                 val f = logo.frame() ?: return@drawBehind
                 if (logo.arriving && logo.flownAt == null) {
-                    val left = LaunchArrow.left(logo.arrival)
-                    drawArrow(f, launchInk, logo.layer.x, logo.layer.y, LaunchArrow.shift(moment) * left, LaunchArrow.turn(moment) * left)
+                    // Still a little into its surge, its slipstream going as its line comes.
+                    val up = LaunchArrow.SURGE * LaunchArrow.surge(moment) * LaunchArrow.left(logo.arrival) * f.unit / LaunchArrow.SIZE
+                    withTransform({
+                        translate(f.x - logo.layer.x, f.y - logo.layer.y - up)
+                        rotate(f.rz, Offset.Zero)
+                        scale(f.unit, f.unit, Offset.Zero)
+                        translate(-54f, -54f)
+                    }) { drawIntoCanvas { launchWind.slipstream(it.nativeCanvas, moment, logo.arrival) } }
+                    drawArrow(f, launchInk, logo.layer.x, logo.layer.y + up)
                 } else drawArrow(f, ink, logo.layer.x, logo.layer.y)
             },
     )
@@ -616,6 +619,7 @@ internal fun SetupLeavingLayer() {
     val ink = K.text
     val bg = K.bg
     val line = K.accentInk
+    val squareWind = remember { LaunchWind(android.graphics.Color.WHITE) }
     val view = LocalView.current
     val dp = with(androidx.compose.ui.platform.LocalDensity.current) { 1.dp.toPx() }
     var t by remember { mutableFloatStateOf(0f) }
@@ -650,14 +654,7 @@ internal fun SetupLeavingLayer() {
                 }
                 f.from?.let { from ->
                     drawSquare(from, f.fromOpen, false, o.x, o.y)
-                    if (f.lines > 0f) filled(from, f.fromOpen, false, o.x, o.y) {
-                        val u = from.size / 72
-                        withTransform({
-                            translate(from.x - o.x, from.y - o.y)
-                            scale(u, u, Offset.Zero)
-                            translate(-54f, -54f)
-                        }) { speedLines.forEach { drawPath(it, Color.White.copy(alpha = 0.85f * f.lines), style = Stroke(2.2f, cap = StrokeCap.Round)) } }
-                    }
+                    if (f.lines > 0f) filled(from, f.fromOpen, false, o.x, o.y) { squareStreaks(from, squareWind, t, f.lines, o.x, o.y) }
                 }
                 f.route?.let { drawLine(it, f.tail, f.head, 6 * dp, line, o.x, o.y) }
             },

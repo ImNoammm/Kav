@@ -2489,3 +2489,17 @@ internal fun approachWay(road: List<Pair<Double, Double>>, bus: Pair<Double, Dou
 
 internal fun approachLine(path: List<Pair<Double, Double>>, ink: Color): MapLine? =
     path.takeIf { it.size >= 2 }?.let { MapLine(it, ink, 3f, fades = true, underRides = true) }
+
+// Whether the screen stays on for the step the trip is on, with its guidance in front: on a walk while the rider moves on
+// (movedAt: when they last did), and in the last minutes before the bus comes and before getting off, a little past them
+// for one that's late. For the rest of a ride and a long wait the phone does as it always does. due: when the bus waited
+// for comes, or the ride gets to the rider's stop.
+internal fun keepsScreenOn(step: Step?, now: Long, movedAt: Long, due: Long): Boolean = when (step) {
+    is Step.Walk -> now - movedAt < SCREEN_S
+    is Step.Wait, is Step.Ride -> due - now in -SCREEN_S..SCREEN_S
+    else -> false
+}
+
+private const val SCREEN_S = 180L
+// How far the phone has to go for a walking rider to count as moving on: further than a position wanders standing still.
+private const val MOVED_ON_M = 25.0

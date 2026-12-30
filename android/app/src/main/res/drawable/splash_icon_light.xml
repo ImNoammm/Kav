@@ -8,24 +8,59 @@
             android:width="432dp" android:height="432dp"
             android:viewportWidth="108" android:viewportHeight="108">
             <path
-                android:name="lineLeft"
-                android:strokeColor="#D916161A" android:strokeWidth="2.2" android:strokeLineCap="round"
-                android:trimPathEnd="0"
-                android:pathData="M44,67 C45.8,69.17 45.8,71.33 44,73.5 C42.2,75.67 42.2,77.83 44,80" />
+                android:name="streak0"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeAlpha="0.85"
+                android:trimPathEnd="0.2222" android:trimPathOffset="0.98"
+                android:pathData="M23.5,0 V108" />
             <path
-                android:name="lineMiddle"
-                android:strokeColor="#D916161A" android:strokeWidth="2.2" android:strokeLineCap="round"
-                android:trimPathEnd="0"
-                android:pathData="M54,64 C52.2,66.83 52.2,69.67 54,72.5 C55.8,75.33 55.8,78.17 54,81" />
+                android:name="streak1"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeAlpha="0.85"
+                android:trimPathEnd="0.1944" android:trimPathOffset="0.01"
+                android:pathData="M85,0 V108" />
             <path
-                android:name="lineRight"
-                android:strokeColor="#D916161A" android:strokeWidth="2.2" android:strokeLineCap="round"
-                android:trimPathEnd="0"
-                android:pathData="M64,67 C65.8,69.17 65.8,71.33 64,73.5 C62.2,75.67 62.2,77.83 64,80" />
-            <group android:name="arrow" android:pivotX="54" android:pivotY="54">
-                <group android:name="shake" android:pivotX="54" android:pivotY="60">
+                android:name="streak2"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeAlpha="0.6"
+                android:trimPathEnd="0.1574" android:trimPathOffset="0.88"
+                android:pathData="M28.5,0 V108" />
+            <path
+                android:name="streak3"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeAlpha="0.6"
+                android:trimPathEnd="0.1759" android:trimPathOffset="0.04"
+                android:pathData="M80,0 V108" />
+            <path
+                android:name="streak4"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeAlpha="0.6"
+                android:trimPathEnd="0.1389" android:trimPathOffset="0.88"
+                android:pathData="M34,0 V108" />
+            <path
+                android:name="streak5"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeAlpha="0.6"
+                android:trimPathEnd="0.1481" android:trimPathOffset="0.96"
+                android:pathData="M74.5,0 V108" />
+            <path
+                android:name="streak6"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="1.3" android:strokeLineCap="round" android:strokeAlpha="0.45"
+                android:trimPathEnd="0.1204" android:trimPathOffset="0"
+                android:pathData="M42,0 V108" />
+            <path
+                android:name="streak7"
+                android:strokeColor="@color/launch_streak_light" android:strokeWidth="1.3" android:strokeLineCap="round" android:strokeAlpha="0.45"
+                android:trimPathEnd="0.1111" android:trimPathOffset="0.82"
+                android:pathData="M65,0 V108" />
+            <group android:name="rise" android:translateY="12">
+                <group android:name="surge" android:pivotX="54" android:pivotY="54" android:scaleX="0.8" android:scaleY="0.8">
+                    <group android:name="grow" android:pivotY="62" android:scaleY="0">
+                        <group android:name="stretch" android:pivotY="62">
+                            <path android:pathData="M48,62 H60 L54.3,102 H53.7 Z">
+                                <aapt:attr name="android:fillColor">
+                                    <gradient android:type="linear" android:startX="54" android:startY="68" android:endX="54" android:endY="102"
+                                        android:startColor="#9916161A" android:endColor="#0016161A" />
+                                </aapt:attr>
+                            </path>
+                        </group>
+                    </group>
                     <path
-                        android:name="arrowPath"
+                        android:name="arrow"
                         android:fillColor="#FF16161A"
                         android:fillAlpha="0"
                         android:pathData="M52.47,33.55 A1.73,1.73 0 0,1 55.53,33.55 L76.76,74.34 A0.95,0.95 0 0,1 75.59,75.67 L54,67.68 L32.41,75.67 A0.95,0.95 0 0,1 31.24,74.34 Z" />
@@ -33,75 +68,86 @@
             </group>
         </vector>
     </aapt:attr>
-    <target android:name="arrowPath">
+    <target android:name="arrow">
         <aapt:attr name="android:animation">
             <objectAnimator android:propertyName="fillAlpha" android:valueFrom="0" android:valueTo="1"
                 android:duration="120" android:interpolator="@android:interpolator/linear" />
         </aapt:attr>
     </target>
-    <target android:name="arrow">
+    <target android:name="rise">
         <aapt:attr name="android:animation">
-            <set>
-                <objectAnimator android:propertyName="scaleX" android:valueFrom="0.8" android:valueTo="1"
-                    android:duration="260" android:interpolator="@android:anim/overshoot_interpolator" />
-                <objectAnimator android:propertyName="scaleY" android:valueFrom="0.8" android:valueTo="1"
-                    android:duration="260" android:interpolator="@android:anim/overshoot_interpolator" />
-                <objectAnimator android:propertyName="translateY" android:valueFrom="0" android:valueTo="-7"
-                    android:startOffset="100" android:duration="300" android:interpolator="@android:interpolator/fast_out_slow_in" />
-            </set>
+            <objectAnimator android:propertyName="translateY" android:valueFrom="12" android:valueTo="-8"
+                android:duration="420" android:interpolator="@android:interpolator/decelerate_cubic" />
         </aapt:attr>
     </target>
-    <!-- The restless tremble before take-off, going on for as long as the launch screen stays. -->
-    <target android:name="shake">
+    <target android:name="grow">
         <aapt:attr name="android:animation">
-            <set>
-                <objectAnimator android:propertyName="translateX" android:valueFrom="0" android:valueTo="-0.5"
-                    android:startOffset="200" android:duration="230" android:repeatCount="infinite"
-                    android:interpolator="@android:anim/cycle_interpolator" />
-                <objectAnimator android:propertyName="rotation" android:valueFrom="0" android:valueTo="1.2"
-                    android:startOffset="200" android:duration="310" android:repeatCount="infinite"
-                    android:interpolator="@android:anim/cycle_interpolator" />
-            </set>
+            <objectAnimator android:propertyName="scaleY" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="100" android:duration="320" android:interpolator="@android:interpolator/decelerate_cubic" />
         </aapt:attr>
     </target>
-    <!-- Each line grows down from under the arrow and wiggles between two wave shapes, on and on. -->
-    <target android:name="lineMiddle">
+    <!-- A slow surge forward and back, the slipstream longer with it. -->
+    <target android:name="surge">
         <aapt:attr name="android:animation">
-            <set>
-                <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
-                    android:startOffset="150" android:duration="270" android:interpolator="@android:interpolator/fast_out_slow_in" />
-                <objectAnimator android:propertyName="pathData" android:valueType="pathType"
-                    android:valueFrom="M54,64 C52.2,66.83 52.2,69.67 54,72.5 C55.8,75.33 55.8,78.17 54,81"
-                    android:valueTo="M54,64 C55.8,66.83 55.8,69.67 54,72.5 C52.2,75.33 52.2,78.17 54,81"
-                    android:startOffset="150" android:duration="120" android:repeatCount="infinite" android:repeatMode="reverse"
-                    android:interpolator="@android:interpolator/fast_out_slow_in" />
-            </set>
+            <objectAnimator android:propertyName="translateY" android:valueFrom="0" android:valueTo="-1.6"
+                android:startOffset="420" android:duration="1300" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:interpolator="@android:interpolator/accelerate_decelerate" />
         </aapt:attr>
     </target>
-    <target android:name="lineLeft">
+    <target android:name="stretch">
         <aapt:attr name="android:animation">
-            <set>
-                <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
-                    android:startOffset="190" android:duration="260" android:interpolator="@android:interpolator/fast_out_slow_in" />
-                <objectAnimator android:propertyName="pathData" android:valueType="pathType"
-                    android:valueFrom="M44,67 C45.8,69.17 45.8,71.33 44,73.5 C42.2,75.67 42.2,77.83 44,80"
-                    android:valueTo="M44,67 C42.2,69.17 42.2,71.33 44,73.5 C45.8,75.67 45.8,77.83 44,80"
-                    android:startOffset="150" android:duration="120" android:repeatCount="infinite" android:repeatMode="reverse"
-                    android:interpolator="@android:interpolator/fast_out_slow_in" />
-            </set>
+            <objectAnimator android:propertyName="scaleY" android:valueFrom="1" android:valueTo="1.18"
+                android:startOffset="420" android:duration="1300" android:repeatCount="infinite" android:repeatMode="reverse"
+                android:interpolator="@android:interpolator/accelerate_decelerate" />
         </aapt:attr>
     </target>
-    <target android:name="lineRight">
+    <!-- Each streak runs down its lane at its own steady speed, round and round: the lane is past its color at both ends. -->
+    <target android:name="streak0">
         <aapt:attr name="android:animation">
-            <set>
-                <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
-                    android:startOffset="190" android:duration="260" android:interpolator="@android:interpolator/fast_out_slow_in" />
-                <objectAnimator android:propertyName="pathData" android:valueType="pathType"
-                    android:valueFrom="M64,67 C65.8,69.17 65.8,71.33 64,73.5 C62.2,75.67 62.2,77.83 64,80"
-                    android:valueTo="M64,67 C62.2,69.17 62.2,71.33 64,73.5 C65.8,75.67 65.8,77.83 64,80"
-                    android:startOffset="150" android:duration="120" android:repeatCount="infinite" android:repeatMode="reverse"
-                    android:interpolator="@android:interpolator/fast_out_slow_in" />
-            </set>
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0.98" android:valueTo="1.98"
+                android:duration="570" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="streak1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0.01" android:valueTo="1.01"
+                android:duration="730" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="streak2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0.88" android:valueTo="1.88"
+                android:duration="840" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="streak3">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0.04" android:valueTo="1.04"
+                android:duration="790" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="streak4">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0.88" android:valueTo="1.88"
+                android:duration="1020" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="streak5">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0.96" android:valueTo="1.96"
+                android:duration="930" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="streak6">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0" android:valueTo="1"
+                android:duration="1320" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="streak7">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathOffset" android:valueFrom="0.82" android:valueTo="1.82"
+                android:duration="1170" android:repeatCount="infinite" android:interpolator="@android:interpolator/linear" />
         </aapt:attr>
     </target>
 </animated-vector>

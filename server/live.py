@@ -9812,7 +9812,7 @@ main{position:fixed;top:20px;inset-inline-start:20px;width:380px;max-height:calc
     here.style.insetInlineStart = Math.max(10, Math.min(wide - 10, start + (cur < 0 ? 0 : frac) * bar.offsetWidth)) + "px";
 
     var eta = s && s.eta > 0 ? s.eta : done ? 0 : planned, clock = eta ? new Date(eta * 1000).toLocaleTimeString(lang === "en" ? undefined : lang, {hour: "numeric", minute: "2-digit", timeZone: "Asia/Jerusalem"}) : "";
-    $("to").textContent = say(done ? "got" : "to", toName); $("clock").textContent = clock || (done ? "" : "–");
+    $("to").textContent = say(done ? "got" : "to", toName); $("clock").textContent = clock || (done ? "" : "-");
     var mins = Math.round((eta - nowS()) / 60);
     $("left").textContent = done || !eta ? "" : mins < 1 ? say("soon") : mins < 60 ? say("mins", mins) : say("hours", Math.floor(mins / 60), mins % 60);
     var place = String((s && s.place) || "").slice(0, 120), doing = say("first"), more = "", badge = $("badge");

@@ -638,6 +638,7 @@ private fun partWords(name: String) = when (name) {
     "alert.sheet" -> T("service alert details", "פרטי הודעות שירות")
     "report.step" -> T("the report form", "טופס הדיווח")
     "search.result" -> T("place search results", "תוצאות חיפוש מקומות")
+    "update.status" -> T("Kav's update download", "הורדת עדכון של Kav")
     uk.noammm.kav.ext.ScreenPieces.PART -> T("over the whole screen", "מעל כל המסך")
     else -> T.ltr(name)
 }

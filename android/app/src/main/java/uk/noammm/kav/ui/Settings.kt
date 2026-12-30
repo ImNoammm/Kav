@@ -613,7 +613,7 @@ private fun GetOffRow(times: Set<Int>, onChange: (Set<Int>) -> Unit) {
                 for (t in GET_OFF_TIMES) {
                     val on = t in times
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(name(t), style = K.type.body, color = if (on) K.accentInk else K.text) },
+                        text = { Text(name(t), style = menuText(), color = if (on) K.accentInk else K.text) },
                         trailingIcon = {
                             Box(Modifier.size(20.dp)) {
                                 androidx.compose.animation.AnimatedVisibility(on, enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
@@ -1070,13 +1070,16 @@ internal fun PickRow(title: String, options: List<String>, selected: Int, fonts:
         }) {
             options.forEachIndexed { i, label ->
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(label, style = K.type.body.inFont(fonts.getOrNull(i)), color = if (i == selected) K.accentInk else K.text) },
+                    text = { Text(label, style = menuText().inFont(fonts.getOrNull(i)), color = if (i == selected) K.accentInk else K.text) },
                     onClick = { open = false; onSelect(i) },
                 )
             }
         }
     })
 }
+
+// A menu's words by their own direction: a line that starts with a number ("10 דק׳") read left to right there.
+private fun menuText() = K.type.body.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content)
 
 // What's picked, at the end of its row, and the menu that opens from it.
 @Composable
