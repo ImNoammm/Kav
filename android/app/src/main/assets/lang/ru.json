@@ -1191,6 +1191,8 @@
  "Your next train leaves from platform {1}": "Следующий поезд с платформы {1}",
  "Your next train leaves from the same platform": "Следующий поезд с той же платформы",
  "You arrive on platform {1} · your next train leaves from platform {2}": "Прибытие на платформу {1} · следующий поезд с платформы {2}",
+ "Your next bus leaves from this same stop": "Следующий автобус с этой же остановки",
+ "Your next bus leaves from another stop with this name: {1}, {2} away": "Следующий автобус с другой остановки с таким же названием: {1}, до неё {2}",
  "It looks like you're on a bus": "Похоже, вы в автобусе",
  "Your trip takes line {1}": "Ваша поездка на линии {1}",
  "Follow line {1}": "Следить за линией {1}",

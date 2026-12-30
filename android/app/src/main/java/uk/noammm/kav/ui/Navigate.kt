@@ -143,6 +143,8 @@ internal sealed class Step {
         override val focus: List<Pair<Double, Double>>,
         // The ride the rider changes to after this one, waiting for it as its own step would.
         val change: Wait? = null,
+        // The walk to it in metres (0 with none); null with a stop on the way before it, or no change.
+        val changeWalk: Int? = null,
     ) : Step()
     class Taxi(val leg: Transit.Leg, override val focus: List<Pair<Double, Double>>) : Step()
     class Cycle(val leg: Transit.Leg, override val focus: List<Pair<Double, Double>>) : Step()
@@ -192,13 +194,15 @@ internal fun buildSteps(trip: Transit.Itinerary, fromLabel: String, toLabel: Str
                 val change = j?.takeIf { all[it].kind == Transit.LegKind.RIDE }?.let {
                     Step.Wait(all[it], all.getOrNull(it - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }, it, all[it].shape.take(1))
                 }
+                val between = change?.let { all.subList(i + 1, it.legIndex + 1) }?.takeIf { b -> b.none { it.visit != null } }
                 // Straight off another ride: only waiting, or a step or two inside the station, between them.
                 val before = (i - 1 downTo 0).firstOrNull { k ->
                     val b = all[k]
                     b.kind != Transit.LegKind.WAIT && !(b.kind == Transit.LegKind.WALK && (b.pathway || (b.minutes < 1 && b.meters <= 30)))
                 }?.let(all::get)?.takeIf { it.kind == Transit.LegKind.RIDE }
                 out.add(Step.Wait(l, wait, i, l.shape.take(1).ifEmpty { whole }, before))
-                out.add(Step.Ride(l, wait, i, l.shape.ifEmpty { whole }, change))
+                out.add(Step.Ride(l, wait, i, l.shape.ifEmpty { whole }, change,
+                    between?.filter { it.kind == Transit.LegKind.WALK }?.sumOf { it.meters }))
             }
             Transit.LegKind.TAXI -> out.add(Step.Taxi(l, l.shape.ifEmpty {
                 listOfNotNull(l.taxiPickup, l.taxiDropoff)
@@ -1484,6 +1488,9 @@ internal fun StepCard(
                 androidx.compose.animation.AnimatedVisibility(change != null, enter = problemIn, exit = problemOut) {
                     (change ?: lastChange)?.let { NextChangeRow(it, r, now) }
                 }
+                nextBusStop(step, ride, r, chosen)?.let {
+                    Text(it, style = K.type.subhead, color = K.textSecondary, modifier = Modifier.padding(top = K.gap2))
+                }
             }) {
                 // A bus is paid by a button beside its line; what else its paying has (a ticket, a station's words,
                 // extensions' views of ride.pay) stays under the line.
@@ -2311,6 +2318,27 @@ internal fun platformChange(step: Step.Ride, ride: Transit.Leg, r: Transit.Resol
         else -> T("You arrive on platform $inAt · your next train leaves from platform $out",
             "מגיעים לרציף $inAt · הרכבת הבאה יוצאת מרציף $out")
     }
+}
+
+// Changing from a bus to a bus: whether the next one leaves from the stop the rider gets off at, or from another stop with
+// the same name, which its number and the walk to it tell apart (stops far apart can share one).
+// Null for any other change: a stop with another name is on the walk's card, and a bus station's platforms on the wait's.
+internal fun nextBusStop(step: Step.Ride, ride: Transit.Leg, r: Transit.Resolved, chosen: Map<Int, Int>): String? {
+    val walk = step.changeWalk ?: return null
+    val (next, nextWait) = step.change?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) } ?: return null
+    if (legMode(ride, r) != Mode.BUS || legMode(next, r) != Mode.BUS) return null
+    val off = r.stop(ride.toStop)
+    val on = r.stop(next.fromStop)
+    val code = off?.ministryCode()
+    if (next.fromStop == ride.toStop || code != null && code == on?.ministryCode())
+        return if (r.platform(next, nextWait).isBlank()) T("Your next bus leaves from this same stop", "האוטובוס הבא יוצא מאותה תחנה") else null
+    if (off == null || on == null || on.code.isBlank() || on.name.isBlank() || on.name.trim() != off.name.trim()) return null
+    val far = if (walk > 0) walk.toDouble() else {
+        val (a, b) = (off.point ?: return null) to (on.point ?: return null)
+        metres(a.first, a.second, b.first, b.second)
+    }
+    return T("Your next bus leaves from another stop with this name: ${on.code}, ${distanceLabel(far)} away",
+        "האוטובוס הבא יוצא מתחנה אחרת באותו שם: ${on.code}, במרחק ${distanceLabel(far)}")
 }
 
 // Where Street View stands and which way it looks, in degrees clockwise from north; without a heading Google picks one,

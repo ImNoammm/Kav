@@ -1306,6 +1306,8 @@
  "Your next train leaves from platform {1}": "قطاركم القادم ينطلق من رصيف {1}",
  "Your next train leaves from the same platform": "قطاركم القادم ينطلق من الرصيف نفسه",
  "You arrive on platform {1} · your next train leaves from platform {2}": "تصلون إلى رصيف {1} · قطاركم القادم ينطلق من رصيف {2}",
+ "Your next bus leaves from this same stop": "حافلتكم القادمة تنطلق من المحطة نفسها",
+ "Your next bus leaves from another stop with this name: {1}, {2} away": "حافلتكم القادمة تنطلق من محطة أخرى بالاسم نفسه: {1}، على بُعد {2}",
  "It looks like you're on a bus": "يبدو أنكم في حافلة",
  "Your trip takes line {1}": "رحلتكم في خط {1}",
  "Follow line {1}": "متابعة خط {1}",
