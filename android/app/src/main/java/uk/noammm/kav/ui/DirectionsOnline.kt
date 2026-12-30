@@ -866,7 +866,8 @@ fun DirectionsOnline(model: KavModel) {
         if (chosen != null) {
             // A trip under way planned again on the way (Replan) shows its new route in the old one's place.
             var trip by remember(chosen) { mutableStateOf(chosen.trip) }
-            if (open == chosen) trip = model.activeJourney?.takeIf { chosen.trip in it.before }?.trip ?: chosen.trip
+            // One that ended keeps it: back on the trip as it was opened, the page never knew it had ended (NavigateScreen).
+            if (open == chosen) model.activeJourney.let { on -> if (on != null) trip = on.takeIf { chosen.trip in it.before }?.trip ?: chosen.trip }
             val active = model.activeJourney?.takeIf { it.trip === trip }
             val detailResolved = active?.resolved
                 ?: if (!chosen.resume && raw.any { it === chosen.trip }) resolved

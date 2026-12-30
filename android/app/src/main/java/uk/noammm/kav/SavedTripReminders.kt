@@ -87,13 +87,15 @@ internal object SavedTripReminders {
 
     fun rule(ctx: Context, id: Long): Rule? = store(ctx).getString(id.toString(), null)?.let(::read)
 
-    // A reminder kept before its days could be chosen has none stored and repeats Sunday to Thursday, as it did.
+    // A reminder kept before its days could be chosen has none stored and repeats Sunday to Thursday, as it did. A backup
+    // can hold anything: one with times no reminder can have is none, or the look for its next day would never end.
     internal fun read(text: String): Rule? = runCatching {
         val o = JSONObject(text)
         Rule(o.getLong("anchor"), o.getInt("minutes"), o.getBoolean("repeat"), o.getLong("next"),
             o.optLong("after"), o.optLong("retry"), o.optBoolean("unverified"), o.optString("server"), o.optBoolean("noRoute"),
             (o.optInt("days", Times.WEEKDAYS) and 0x7F).takeIf { it != 0 } ?: Times.WEEKDAYS, o.optLong("moved"),
             o.optJSONArray("told")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty(), o.optLong("lead"))
+            .takeIf { it.minutes in 1..1440 && listOf(it.anchor, it.next, it.after, it.retry, it.moved, it.leaves).all { t -> t in 0..4_102_444_800L } }
     }.getOrNull()
 
     internal fun text(rule: Rule): String = JSONObject()

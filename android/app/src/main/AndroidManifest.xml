@@ -81,9 +81,6 @@
         <intent>
             <action android:name="android.media.browse.MediaBrowserService" />
         </intent>
-        <!-- Songs on the way's small app, which hears the players that answer only an app with access to notifications (YouTube
-             Music): the extension installs it when the rider asks for it, so that Kav itself never needs that access. -->
-        <package android:name="uk.noammm.kav.songs" />
         <!-- Play Protect's settings, which paying's setup opens when Play Protect blocks Kav payments (PlayProtect). -->
         <intent>
             <action android:name="com.google.android.gms.settings.VERIFY_APPS_SETTINGS" />

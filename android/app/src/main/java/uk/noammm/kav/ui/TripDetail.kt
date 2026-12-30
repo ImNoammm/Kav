@@ -387,7 +387,7 @@ private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?,
         val amount = Shown.fareProfile.price(trip)
         if (amount >= 0) facts.add(T.price("%s%.2f".format(Locale.US, trip.currency, amount / 100.0)))
         accessWord(trip, r)?.let(facts::add)
-        if (Shown.co2) uk.noammm.kav.data.Emissions.grams(trip, r).takeIf { it >= 0 }?.let { facts.add(co2(it)) }
+        if (Shown.co2) uk.noammm.kav.data.Emissions.grams(trip, r).takeIf { it >= 0 }?.let { facts.add(co2(it).replace(' ', '\u00A0')) }
         LiveText(androidx.compose.ui.text.buildAnnotatedString {
             append(arrives)
             addStyle(androidx.compose.ui.text.SpanStyle(color = if (live) K.realtime else K.textSecondary), 0, arrives.length)

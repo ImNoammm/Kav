@@ -335,8 +335,8 @@ private fun reachStop(step: Step, waiting: Step.Wait, fix: Fix?, now: Long): Lon
     return walkEnds(walk, fix, now)
 }
 
-// The bus a rider on the walk to its stop goes for: the soonest of its lines, or of the one they picked, that they're there
-// for or miss by under a minute. spare: the seconds between getting to the stop and its leaving, known only by a live time
+// The bus a rider on the walk to its stop goes for: the soonest of its lines that gets there no later than the plan's own,
+// or of the one they picked, that they're there for or miss by under a minute. spare: the seconds between getting to the stop and its leaving, known only by a live time
 // and a sharp fix on the walk taken just now, as a minute's mistake has someone miss a bus. Without that fix, the bus the
 // wait card counts to (nextWaited).
 internal class WalkBus(val ride: Transit.Leg, val dep: Transit.Departure, val spare: Long?) {
@@ -366,10 +366,14 @@ internal fun walkBus(step: Step.Walk, r: Transit.Resolved, chosen: Map<Int, Int>
     val reach = fix?.takeIf {
         now - it.at <= WALK_FIX_S && it.accuracy <= OFF_WALK_ACCURACY_M && distanceToPath(it.lat, it.lon, step.leg.shape) <= ON_WALK_M + it.slack
     }?.let { walkEnds(step.leg, it, now) }
-    val made = if (reach == null) null else (if (pick != null) listOf(own) else all)
+    fun soonest(lines: List<Pair<Transit.Leg, Transit.Leg?>>) = lines
         .flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
-        .filter { (_, d) -> d.status != 3 && (gone == 0L || d.tripId != gone) && d.timeUtc > reach - 60 }
+        .filter { (_, d) -> d.status != 3 && (gone == 0L || d.tripId != gone) && d.timeUtc > reach!! - 60 }
         .minByOrNull { it.second.timeUtc }
+    // Another line's when it leaves sooner and gets there no later, as at the stop (nextWaited).
+    val made = if (reach == null) null else soonest(listOf(own))?.let { mine ->
+        if (pick != null) mine else uk.noammm.kav.soonerLine(own.first, mine.second, all, r, now, gone, reach - 60) ?: mine
+    } ?: if (pick != null) null else soonest(all)
     if (reach != null && made != null) return made.let { (o, d) -> WalkBus(o, d, if (d.live) d.timeUtc - reach else null) }
     val dep = uk.noammm.kav.nextWaited(own.first, own.second, r, now, gone, all)
     return WalkBus((listOf(own) + all).firstOrNull { (o, w) -> o.tripId == dep.tripId || r.departures(o, w, now).any { it.tripId == dep.tripId } }?.first ?: own.first, dep, null)

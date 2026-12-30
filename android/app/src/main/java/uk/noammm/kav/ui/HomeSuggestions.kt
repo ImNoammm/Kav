@@ -364,8 +364,8 @@ private fun LatestRouteRow(route: ActiveJourney, onLatest: (ActiveJourney) -> Un
 }
 
 // Where the latest route began, once the rider is where it ends: Home then offers the way back in place of the way they
-// have just come. icon: the favorite there. Null when they're elsewhere, for a route that ends about where it began, and
-// for one from "Current location" with no favorite there to name it by.
+// have just come. icon: the favorite there. One from "Current location" with no favorite there is named by its first stop.
+// Null when they're elsewhere, and for a route that ends about where it began.
 internal class WayBack(val place: Transit.Place, val icon: String?)
 
 internal fun wayBack(latest: ActiveJourney, here: Pair<Double, Double>, favourites: List<Favourite>): WayBack? {
@@ -374,7 +374,9 @@ internal fun wayBack(latest: ActiveJourney, here: Pair<Double, Double>, favourit
     val favourite = favourites.filter { f -> f.place?.let { RoutePredictor.samePlace(it, from) } == true }
         .minByOrNull { f -> f.place!!.let { metres(it.lat, it.lon, from.lat, from.lon) } }
     if (favourite != null) return WayBack(favourite.named(favourite.place!!), favourite.icon)
-    return latest.fromLabel.takeIf { it.isNotBlank() && it !in HERE && it !in SAVED_STARTS }?.let { WayBack(Transit.Place(it, "", from.lat, from.lon), null) }
+    val name = latest.fromLabel.takeIf { it.isNotBlank() && it !in HERE && it !in SAVED_STARTS }
+        ?: latest.trip.rides.firstOrNull()?.let { latest.resolved.stopName(it.fromStop) }?.ifBlank { null }?.let { T("Near $it", "ליד $it") }
+    return name?.let { WayBack(Transit.Place(it, "", from.lat, from.lon), null) }
 }
 
 private const val THERE_M = 300.0
@@ -603,7 +605,7 @@ private val TRAILING = K.gap4 + 7.dp
 private fun NearestStation(net: Net, station: Station, planned: List<StationLine>?, active: Boolean, onOpen: (Int) -> Unit) {
     // The timetable's lines at once (or the last ones worked out); the live times roll in over them as they come, asked
     // whichever page shows while Kav is open: every 30 s on this page, every minute off it.
-    var lines by remember(net, station.stops, KavLive.origin) { mutableStateOf(NearLines.of(station.stops) ?: planned) }
+    var lines by remember(net, station.stops, KavLive.origin) { mutableStateOf(NearLines.of(station.stops)?.filter { it.at >= nowSec() } ?: planned) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val onPage by rememberUpdatedState(active)
     LaunchedEffect(net, station.stops, KavLive.origin, lifecycle) {

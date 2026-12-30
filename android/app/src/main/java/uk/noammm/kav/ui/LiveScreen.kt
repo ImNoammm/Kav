@@ -764,7 +764,7 @@ private fun LiveScreenForSource(model: KavModel) {
                     if (state == 1) Box(Modifier.fillMaxWidth().height(two), contentAlignment = Alignment.Center) { LoadingPulse(T("Finding vehicles", "מאתרים כלי רכב")) }
                     else KavPart("live.list", state, { org.json.JSONObject().put("vehicles", if (state == 2) 0 else listed.size) }, inset = K.gap4) {
                         BoxWithConstraints {
-                            LiveList(model, sheet, if (state == 2) emptyList() else listed, now, stopsAt, unreached, narrowRow(maxWidth - K.gap4 * 2),
+                            LiveList(model, sheet, if (state == 2) emptyList() else listed, now, stopsAt.takeIf { model.here != null }, unreached, narrowRow(maxWidth - K.gap4 * 2),
                                 if (state == 2) Modifier else Modifier.fillMaxSize().padding(horizontal = K.gap4)) { openVehicle(it) }
                         }
                     }
@@ -1336,7 +1336,7 @@ private fun stopName(name: String?) = name?.ifBlank { null }?.let(::shownName) ?
 
 @Composable
 private fun LiveList(
-    model: KavModel, sheet: MapSheet, vehicles: List<Tracked>, now: Long, from: Pair<Double, Double>, unreached: Boolean, narrow: Boolean, modifier: Modifier, onSelect: (Tracked) -> Unit,
+    model: KavModel, sheet: MapSheet, vehicles: List<Tracked>, now: Long, from: Pair<Double, Double>?, unreached: Boolean, narrow: Boolean, modifier: Modifier, onSelect: (Tracked) -> Unit,
 ) {
     if (vehicles.isEmpty()) {
         // Nothing near: a quiet line in the middle of the space, the why behind the (i) at the top.
@@ -1422,9 +1422,11 @@ private fun LiveList(
                             ?: if (v.pending) T("Looking up the line…", "מאתרים את הקו…") else T("Line ${v.number}", "קו ${v.number}"),
                         style = K.type.body,
                     )
-                    // Where it is rolls to the new distance or time at each refresh.
-                    LiveText(
-                        if (a.stopId < 0 && v.stop == null) {
+                    // Where it is rolls to the new distance or time at each refresh. How far from the rider, only when Kav knows
+                    // where they are and not the place it shows meanwhile.
+                    val atStop = a.stopId >= 0 || v.stop != null
+                    if (atStop || from != null) LiveText(
+                        if (!atStop && from != null) {
                             val far = distanceLabel(metres(from.first, from.second, a.lat, a.lon))
                             T("$far from you", "$far ממך")
                         } else "${stopName(v.stop?.name)} · ${whenLabel(v.eta, now)}",

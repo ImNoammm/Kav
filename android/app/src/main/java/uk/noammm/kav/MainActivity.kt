@@ -678,7 +678,15 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         if (!uk.noammm.kav.ext.Actions.take(null, "report") { uk.noammm.kav.ui.reportArgs(r) }) report = r
     }
     internal fun reportOwn() { reportAsked?.let { report = it } }
-    var activeJourney by mutableStateOf<ActiveJourney?>(null)
+    private val underWay = mutableStateOf<ActiveJourney?>(null)
+    var activeJourney: ActiveJourney?
+        get() = underWay.value
+        set(journey) {
+            // A trip begun where the one before ended: a position from before it isn't where this one starts, which said the
+            // rider had left its route. The next one comes in a second or two.
+            if (journey != null && underWay.value == null && (stepFix?.at ?: 0) < System.currentTimeMillis() / 1000 - OLD_FIX_S) { stepFix = null; fix = null }
+            underWay.value = journey
+        }
     // A trip started away from Directions (Get off here, on a line's page), for Directions to open under way.
     var openJourney by mutableStateOf(false)
     // When Start was last tapped, by the phone's own clock: navigation opening then flies in from the whole route.
@@ -1300,7 +1308,7 @@ private fun Shell(model: KavModel) {
     LaunchedEffect(model) { model.loadSavedTrips(ctx) }
 
     LaunchedEffect(model) {
-        withContext(Dispatchers.IO) { JourneyFile.load(ctx) }?.let { (journey, step) ->
+        (TripService.kept ?: withContext(Dispatchers.IO) { JourneyFile.load(ctx) })?.let { (journey, step) ->
             if (model.activeJourney == null) {
                 val last = journey.steps().size - 1
                 model.journeyStep = step.coerceIn(0, last.coerceAtLeast(0))
@@ -1479,16 +1487,8 @@ private fun Shell(model: KavModel) {
             }
             first = false
             val current = model.activeJourney?.takeIf { it.trip == journey.trip } ?: break
-            val refreshed = withContext(Dispatchers.IO) { KavPlan.live(listOf(current.trip), current.resolved, ending = !current.trip.followsBus) }
-            val spots = withContext(Dispatchers.IO) { KavLive.tripSpots(current.trip, refreshed) }
-            model.activeJourney?.takeIf { it.trip == journey.trip }?.let {
-                val now = System.currentTimeMillis() / 1000
-                val boarding = if (spots.isEmpty()) emptyMap() else refreshed.live.values.asSequence()
-                    .filterNot { a -> a.hasLocation }
-                    .map { a -> KavLive.tripPosition(a, spots, now) }
-                    .filter { a -> a.hasLocation }.associateBy { a -> a.key }
-                model.activeJourney = it.copy(resolved = refreshed.withLive(KavLive.fresher(refreshed.live, spots), boarding))
-            }
+            val fresh = withContext(Dispatchers.IO) { liveNow(current) }
+            model.activeJourney?.takeIf { it.trip == journey.trip }?.let { model.activeJourney = it.copy(resolved = fresh) }
         }
     }
 
@@ -2334,7 +2334,22 @@ fun trackLocation(
 }
 
 // What a trip's live times wait on top of their usual pause while it rests (TripService.resting).
-private const val REST_POLL_MS = 45_000L
+internal const val REST_POLL_MS = 45_000L
+
+// A position older than this is from before a trip that begins now.
+internal const val OLD_FIX_S = 30L
+
+// A trip under way with its live times as they are now, its buses at their latest places. Network: off the main thread.
+internal fun liveNow(journey: ActiveJourney): Transit.Resolved {
+    val refreshed = KavPlan.live(listOf(journey.trip), journey.resolved, ending = !journey.trip.followsBus)
+    val spots = KavLive.tripSpots(journey.trip, refreshed)
+    val now = System.currentTimeMillis() / 1000
+    val boarding = if (spots.isEmpty()) emptyMap() else refreshed.live.values.asSequence()
+        .filterNot { it.hasLocation }
+        .map { KavLive.tripPosition(it, spots, now) }
+        .filter { it.hasLocation }.associateBy { it.key }
+    return refreshed.withLive(KavLive.fresher(refreshed.live, spots), boarding)
+}
 
 // place: where the rider is, for true north (the sensors give magnetic north, about 5 degrees east of it in Israel).
 private const val NORTH_WAIT_MS = 400L

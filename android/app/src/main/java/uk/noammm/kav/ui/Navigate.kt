@@ -964,9 +964,9 @@ private fun ShareTripButton(live: Boolean, onClick: () -> Unit) {
 private class ShownProblem(val failure: Failure, val planning: Boolean, val failed: Boolean)
 
 // The card and its lines come and go as anything does in place (docs/DESIGN.md, 4.1), unfolding from their top edge.
-private val problemIn = androidx.compose.animation.expandVertically(spring(dampingRatio = 1f, stiffness = 500f), expandFrom = Alignment.Top) +
+internal val problemIn = androidx.compose.animation.expandVertically(spring(dampingRatio = 1f, stiffness = 500f), expandFrom = Alignment.Top) +
     androidx.compose.animation.fadeIn(tween(200, delayMillis = 60))
-private val problemOut = androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.Top) +
+internal val problemOut = androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.Top) +
     androidx.compose.animation.fadeOut(tween(120))
 
 // The plan stopped working: why, and a new route from here in one tap; the close button keeps the route. A bus gone may
@@ -1224,7 +1224,7 @@ internal fun StepCard(
                         stopId = board.fromStop,
                         streetView = stop.point?.let { lookAt(it, board, r, stop) },
                     )
-                } else Text(placeLabel(step.label), style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else Text(placeLabel(step.label), style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // A trip starting at its station: the train is paid at the gates, before its waiting card.
                 if (pay && board != null && step.boardLeg >= 0 && RavPass.section(board, r) == RavPass.Section.TRAIN) {
                     val ride = boardingChoice(board, step.boardWait, chosen[step.boardLeg] ?: 0).first
@@ -1240,7 +1240,7 @@ internal fun StepCard(
                 trailing = arrived?.takeIf { active }?.let { hm.format(Date(it.arrived * 1000)) }) {
                 // The place itself, as a stop's photo shows the stop: a favourite's icon, a place's photo from Google Maps.
                 TripEndRow(rememberTripEnd(step.label, step.focus.lastOrNull())) {
-                    Text(step.label, style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(step.label, style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val line = took ?: hm.format(Date((arrive.takeIf { it > 0 } ?: step.time) * 1000))
                     if (line.isNotEmpty()) LiveText(line, style = K.type.subhead.tabular)
                 }
@@ -1278,7 +1278,7 @@ internal fun StepCard(
                 // The walk that ends the trip shows the place it ends at, as the Arrive card does.
                 val end = step.toName?.takeIf { step.toStop <= 0 && step.toRide == null }
                 if (end != null) TripEndRow(rememberTripEnd(end, step.focus.lastOrNull())) {
-                    Text(end, style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(end, style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 } else StopLine(
                     walkTo(step, r), stop?.code,
                     step.toRide?.let { legMode(it, r) },
@@ -1331,15 +1331,6 @@ internal fun StepCard(
             // stays the plan's, or the rider's pick.
             val depsOf = options.map { (o, b) ->
                 androidx.compose.runtime.key(o.lineId) { rememberLineDepartures(o, b, r, now).filter { (gone == 0L || it.tripId != gone) && r.stillDue(o, it, now) } }
-            }
-            // Each line's last minute in seconds, where its bus is live and near (LastMinute). Not a train, whose place is
-            // worked out from its times.
-            val seconds = options.mapIndexed { i, (o, _) ->
-                androidx.compose.runtime.key(o.lineId) {
-                    val last = remember { LastMinute() }
-                    if (!active || !navParts || r.isTrain(o)) null
-                    else depsOf[i].minByOrNull { it.timeUtc }.let { d -> last.left(d, d?.let { r.live[Transit.ArrivalKey(o.fromStop, it.tripId)] }, r.stop(o.fromStop)?.point, now) }
-                }
             }
             val pick = boardingIndex(chosen[step.legIndex] ?: 0, options.size)
             val order = boardingOrder(depsOf)
@@ -1411,7 +1402,7 @@ internal fun StepCard(
                         val lineDeps = depsOf[index]
                         Row(horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalAlignment = Alignment.CenterVertically) {
                             LineBadge(ride, r)
-                            Column(Modifier.weight(1f)) { DepartureTimes(lineDeps, now, waited = ride.tripId, seconds = seconds[index]) }
+                            Column(Modifier.weight(1f)) { DepartureTimes(lineDeps, now, waited = ride.tripId) }
                         }
                         Spacer(Modifier.height(K.gap2))
                         // A bus followed with no trip: how many stops away it still is, in their place.
@@ -1580,7 +1571,7 @@ private fun StopLine(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val lines: @Composable () -> Unit = {
             Column {
-                Text(name, style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(name, style = K.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!code.isNullOrBlank()) Text(T("Stop $code", "תחנה $code"), fontSize = 12.sp, color = K.dim)
             }
         }

@@ -4,12 +4,13 @@ along each line as if they were its stops, and where the match goes another way 
 
 What was matched is kept in <store>, a row a line: the ministry's exact line (its md5), the day it was matched, and the
 line on the roads as an encoded polyline, empty where the ministry's stays. prepare.py puts them in the timetable.
-bus-lines.sh runs the two steps, for the lines the store hasn't and a fourteenth of the others again:
+bus-lines.sh runs the three steps, for the lines the store hasn't and a fourteenth of the others again:
 
     python3 bus_shapes.py pick <ministry's zip> <store> <dir> [most]   -> <dir>/feed.zip and picked.json
+    python3 bus_shapes.py thin <dir>                                    the same two, once <dir>/roads.osm has the map's roads
     python3 bus_shapes.py keep <store> <dir>                           <dir>/gtfs-out and roads.osm, pfaedle's -> <store>
 
-keep needs numpy; the rest only the standard library.
+thin and keep need numpy; the rest only the standard library.
 """
 import collections
 import csv
@@ -35,7 +36,7 @@ AGAIN = 14  # nights in which every line is matched once more, as the map change
 FORGET = 90  # days a line no timetable has any more stays in the store
 EVERY = 100  # metres between the places along a line pfaedle is given, and the most between two points of a line
 FAR = 25  # metres the match may be from the ministry's line: further off, real buses fit the ministry's better
-FARTHER = 80  # but this far where the ministry's line is on no road, as where one was rebuilt: there they fit the match
+FARTHER = 120  # but this far where the ministry's line is on no road, as where one was rebuilt: there they fit the match
 OFF = 8  # metres from the middle of any road that is on none
 STOP = 40  # metres a stop may be from the match there: a line that leaves one behind isn't the bus's
 ROADS = frozenset("motorway trunk primary secondary tertiary unclassified residential living_street service busway road".split())
@@ -200,19 +201,24 @@ def pick(ministry, store, where, most=MOST):
         for r in rows:
             if r[trip] in calls:
                 calls[r[trip]].append((int(r[order]), r[stop]))
-    picked, ids, times = {}, {}, []
-    for key in sorted(due):
-        path, places = paths[key], spaced(paths[key])
-        picked[key] = path, places, [place[s] for _, s in sorted(calls[trip_of[key]]) if s in place]
+    picked = {key: (paths[key], spaced(paths[key]), [place[s] for _, s in sorted(calls[trip_of[key]]) if s in place]) for key in sorted(due)}
+    os.makedirs(where, exist_ok=True)
+    feed(where, picked)
+    return {"lines": len(paths), "new": len(new), "matched now": len(due), "new left": max(0, len(new) - most)}
+
+
+def feed(where, picked):
+    """feed.zip and picked.json, as pick() says."""
+    ids, times = {}, []
+    for key, (path, places, _) in picked.items():
         at, before = 0.0, None
         for n, (i, on) in enumerate(places):
-            p = path[i] if not on else tuple(round(a + (b - a) * on, 6) for a, b in zip(path[i], path[i + 1]))
+            p = tuple(path[i]) if not on else tuple(round(a + (b - a) * on, 6) for a, b in zip(path[i], path[i + 1]))
             if before:
                 at += max(5, math.hypot((p[1] - before[1]) * KX, (p[0] - before[0]) * KY) / 8)  # some speed or other
             clock = "%02d:%02d:%02d" % (at // 3600, at // 60 % 60, at % 60)
             times.append((key, clock, clock, ids.setdefault(p, len(ids)), n))
             before = p
-    os.makedirs(where, exist_ok=True)
     with zipfile.ZipFile(os.path.join(where, "feed.zip"), "w", zipfile.ZIP_DEFLATED, compresslevel=1) as dst:
         for name, head, rows in (
                 ("agency", "agency_id,agency_name,agency_url,agency_timezone", [(1, "a", "http://a.a", "Asia/Jerusalem")]),
@@ -227,7 +233,6 @@ def pick(ministry, store, where, most=MOST):
             dst.writestr(name + ".txt", text.getvalue())
     with open(os.path.join(where, "picked.json"), "w") as f:
         json.dump(picked, f)
-    return {"lines": len(paths), "new": len(new), "matched now": len(due), "new left": max(0, len(new) - most)}
 
 
 def flat(points):
@@ -387,6 +392,24 @@ def off_road(spots, osm):
     return least > OFF
 
 
+def thin(where):
+    """Leaves out the places where the ministry's line is on no road: pfaedle took each to the nearest road, any one, and
+    went round the block between them. It finds the way between the others by itself."""
+    with open(os.path.join(where, "picked.json")) as f:
+        picked = json.load(f)
+    spots = {key: flat([[a + (b - a) * on for a, b in zip(path[i], path[min(i + 1, len(path) - 1)])] for i, on in places])
+             for key, (path, places, _) in picked.items()}
+    off, at, out = off_road(np.vstack(list(spots.values())), os.path.join(where, "roads.osm")), 0, 0
+    for key, (path, places, stops) in picked.items():
+        none = off[at:at + len(places)]
+        at += len(places)
+        none[[0, -1]] = False
+        out += int(none.sum())
+        picked[key] = path, [p for p, x in zip(places, none) if not x], stops
+    feed(where, picked)
+    return {"places": at, "on no road": out}
+
+
 def simple(q, off=0.7):
     """A line without the points it does without, within off metres."""
     keep, todo = np.zeros(len(q), bool), [(0, len(q) - 1)]
@@ -531,4 +554,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "pick":
         print("bus lines:", pick(*sys.argv[2:5], *map(int, sys.argv[5:])), flush=True)
     else:
-        print("bus lines:", keep(*sys.argv[2:]), flush=True)
+        print("bus lines:", {"thin": thin, "keep": keep}[sys.argv[1]](*sys.argv[2:]), flush=True)

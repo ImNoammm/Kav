@@ -337,11 +337,6 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
                                     }
                                 },
                             )
-                            Spacer(Modifier.height(K.gap3))
-                            NoteCard(
-                                T("Used once, only to sort this list. It never leaves the phone.",
-                                    "משמש פעם אחת, רק למיון הרשימה. הוא לא יוצא מהטלפון."),
-                            )
                         }
                     }
                     // Said once Nearby is found for here, not for a moment before.

@@ -635,8 +635,8 @@ private val APPS = listOf(
 )
 
 // Copy link first, then the installed apps, then More, always ready to tap. A tap that comes before the link is made is
-// kept, its target held a little pressed, and goes the moment the link is; a link that can't be made lets it go, and a
-// tap after that does nothing.
+// kept, its target held a little pressed, and goes the moment the link is; a link that can't be made lets it go, and
+// trying again takes it up again.
 @Composable
 private fun ShareTargets(
     text: String?, failed: Boolean, onSent: () -> Unit = {}, onTap: () -> Unit = {}, close: (send: () -> Unit) -> Unit,
@@ -659,8 +659,12 @@ private fun ShareTargets(
     // The target tapped before the link was made, by name, and what it does with the link.
     var waiting by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
     LaunchedEffect(text, waiting) { text?.let { t -> waiting?.let { (_, send) -> waiting = null; send(t) } } }
-    LaunchedEffect(failed) { if (failed) waiting = null }
+    var missed by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
+    LaunchedEffect(failed) {
+        if (failed) { missed = waiting; waiting = null } else missed?.let { waiting = it; missed = null }
+    }
     fun tap(name: String, send: (String) -> Unit) {
+        missed = null
         onTap()
         val sent: (String) -> Unit = { onSent(); send(it) }
         if (text != null) sent(text) else waiting = name to sent

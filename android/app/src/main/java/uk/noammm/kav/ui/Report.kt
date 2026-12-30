@@ -51,7 +51,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -982,7 +981,7 @@ private fun StepPage(
     val inset = maxOf(bottomCover(), LocalBottomBarInset.current)
     Column(Modifier.fillMaxSize()) {
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            Modifier.weight(1f).fillMaxWidth().scrolledPage()
                 .padding(horizontal = K.gap4).padding(top = K.gap2, bottom = if (action == null) inset + K.gap5 else K.gap5),
             verticalArrangement = Arrangement.spacedBy(K.gap3),
         ) {

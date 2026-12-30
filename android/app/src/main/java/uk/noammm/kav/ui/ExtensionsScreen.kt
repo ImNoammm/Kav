@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
@@ -870,7 +872,7 @@ private fun ExtSwitchRow(
                     contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Settings, T("Settings", "הגדרות"), tint = K.dim) }
             }
             KavSwitch(on, Modifier.clip(K.capsule).clickable(role = androidx.compose.ui.semantics.Role.Switch,
-                onClickLabel = if (on) T("Turn off", "כיבוי") else T("Turn on", "הפעלה")) { onSwitch(!on) })
+                onClickLabel = if (on) T("Turn off", "כיבוי") else T("Turn on", "הפעלה")) { onSwitch(!on) }.semantics { contentDescription = name })
         })
 }
 

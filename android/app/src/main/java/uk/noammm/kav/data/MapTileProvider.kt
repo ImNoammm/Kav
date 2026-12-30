@@ -123,6 +123,7 @@ object MapLabels {
     enum class Schema { PROTOMAPS, OPENMAPTILES }
 
     fun rewrite(style: JSONObject, schema: Schema, labels: MapNames): JSONObject {
+        withoutDisputed(style, schema)
         val name = names(schema, labels) ?: return style
         val layers = style.getJSONArray("layers")
         for (i in 0 until layers.length()) {
@@ -134,6 +135,20 @@ object MapLabels {
                 layout.put("text-font", JSONArray().put("NotoRegular"))
         }
         return style
+    }
+
+    // The one area OpenStreetMap itself names differently in each language is left without a name of its own (#301); its
+    // towns keep theirs. The two maps write their filters in different forms, which can't be mixed in one.
+    private fun withoutDisputed(style: JSONObject, schema: Schema) {
+        val area = "Palestinian Territories"
+        val rule = if (schema == Schema.PROTOMAPS) listOf("!=", "name:en", area)
+            else listOf("!=", JSONArray(listOf("get", "name:en")), area)
+        val layers = style.getJSONArray("layers")
+        for (i in 0 until layers.length()) {
+            val layer = layers.getJSONObject(i)
+            if (layer.optString("type") == "symbol" && "_country" in layer.optString("id"))
+                layer.put("filter", JSONArray(listOf("all", layer.get("filter"), JSONArray(rule))))
+        }
     }
 
     // Hebrew on Kav's own map is its names as the map has them (Hebrew in Israel, each place's own beyond), as it was

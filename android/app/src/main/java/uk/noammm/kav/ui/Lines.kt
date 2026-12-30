@@ -336,9 +336,12 @@ private fun LineRowCard(
         val under = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
         if (soon != null) shown[0] = soon
         val skipped by remember(net, soon) { derivedStateOf { shown[0]?.skips(net, midnightSec()) == true } }
+        // Where the next bus goes to one of a both-ways row's ends, the ends say so themselves (A → B).
+        val way = remember(net, row, soon?.to) { soon?.let { row.towards(net, it.to) } ?: row }
         Column(Modifier.weight(1f)) {
-            LineSpan(net, row, twins)
-            androidx.compose.animation.AnimatedVisibility(soon != null && row.both && row.a != row.b) {
+            androidx.compose.animation.AnimatedContent(way, transitionSpec = { inPlace() }, label = "lineEnds") { LineSpan(net, it, twins) }
+            // Another place on the way, as a bus that ends early.
+            androidx.compose.animation.AnimatedVisibility(soon != null && way.both && row.a != row.b) {
                 shown[0]?.let { LiveText(T("to ${it.to}", "אל ${it.to}"), style = K.type.subhead, color = K.textSecondary) }
             }
             androidx.compose.animation.AnimatedVisibility(soon != null && under) {
@@ -432,6 +435,12 @@ internal fun lineEndpoints(net: Net): Map<Int, Pair<Int, Int>> {
 }
 
 private data class LineRow(val route: Int, val a: Int, val b: Int, val both: Boolean, val routes: List<Int> = listOf(route))
+
+// A both-ways row as the one way that ends there, or null where neither end is it.
+private fun LineRow.towards(net: Net, to: String): LineRow? {
+    fun ends(stop: Int) = to.substringBefore('/').trim() == shownEnd(net, stop)
+    return if (!both || a == b) null else if (ends(b)) copy(both = false) else if (ends(a)) copy(a = b, b = a, both = false) else null
+}
 
 // What a line's row in the Lines tab is told (lines.row): its number, operator, mode and ends, as its row names them.
 private fun lineRowArgs(net: Net, row: LineRow): org.json.JSONObject = org.json.JSONObject().put("number", net.rShort[row.route])
@@ -1781,10 +1790,12 @@ private fun LinePage(
                         Column(verticalArrangement = Arrangement.spacedBy(K.gap1)) {
                             when {
                                 e.to != null && e.from != null -> {
+                                    // More of them at a large text size, where two hold half a name.
+                                    val most = if (LocalDensity.current.fontScale > 1.6f) 4 else 2
                                     Text(T("To \u2068${e.to}\u2069", "אל \u2068${e.to}\u2069"),
-                                        style = K.type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        style = K.type.bodyStrong, maxLines = most, overflow = TextOverflow.Ellipsis)
                                     Text(T("From \u2068${e.from}\u2069", "מ${heMark(e.from, "־")}\u2068${e.from}\u2069"),
-                                        fontSize = 12.sp, lineHeight = 17.sp, color = K.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        fontSize = 12.sp, lineHeight = 17.sp, color = K.dim, maxLines = most, overflow = TextOverflow.Ellipsis)
                                 }
                                 else -> Text(T("Route stops", "תחנות המסלול"), style = K.type.body, color = K.muted)
                             }

@@ -9423,9 +9423,10 @@ class LiveTrips:
         with self.lock, closing(self.connect()) as db, db:
             if self.owned(db, live, token) is None:
                 return False
-            db.execute("DELETE FROM live WHERE id = ?", (live,))
+            # First what is only in memory, where the rider is above all: the file can't be written on a full disk.
             for held in (self.newest, self.planned, self.asked):
                 held.pop(live, None)
+            db.execute("DELETE FROM live WHERE id = ?", (live,))
             return True
 
     def get(self, live, whole):
@@ -9941,12 +9942,17 @@ main{position:fixed;top:20px;inset-inline-start:20px;width:380px;max-height:calc
     draw(); show();
   }
 
+  // Given up after 12 seconds: on a weak signal a request can hang for minutes, and the page said "just now" all along.
+  function get(what) {
+    var most = window.AbortSignal && AbortSignal.timeout;
+    return fetch("/api/live/" + id + what, {cache: "no-store", signal: most ? AbortSignal.timeout(12000) : undefined});
+  }
   // The rider's bus by the buses on its route: the newest of what this page and the phone last said.
   async function follow() {
     var b = status && !status.end && status.bus;
     if (!b || !b.route || !b.journey) { busAt = null; return; }
     try {
-      var answer = await fetch("/api/live/" + id + "/line/" + encodeURIComponent(b.route), {cache: "no-store"});
+      var answer = await get("/line/" + encodeURIComponent(b.route));
       if (!answer.ok) return;
       var found = ((await answer.json()).v || []).filter(function (v) { return v[0] === b.journey; })[0];
       busAt = found && found[3] > (b.at || 0) && good([found[1], found[2]]) ? [found[1], found[2]] : null;
@@ -9957,13 +9963,13 @@ main{position:fixed;top:20px;inset-inline-start:20px;width:380px;max-height:calc
   async function ask() {
     if (asking) return; asking = true; clearTimeout(timer);
     try {
-      var answer = await fetch("/api/live/" + id + (mark ? "/now" : ""), {cache: "no-store"});
+      var answer = await get(mark ? "/now" : "");
       if (answer.status === 410 || answer.status === 404) over = true;
       else if (!answer.ok) throw new Error(answer.status);
       else {
         var doc = await answer.json(); lost = 0; skew = doc.now * 1000 - Date.now();
         // Planned again on the way: the new trip in place of the old one.
-        if (mark && doc.mark !== mark) { answer = await fetch("/api/live/" + id, {cache: "no-store"}); if (!answer.ok) throw new Error(answer.status); doc = await answer.json(); }
+        if (mark && doc.mark !== mark) { answer = await get(""); if (!answer.ok) throw new Error(answer.status); doc = await answer.json(); }
         if (doc.plan && doc.mark !== mark) { await read(doc.plan); mark = doc.mark; }
         if (doc.status) { status = await unlock(doc.status, "status"); heard = doc.at; }
       }

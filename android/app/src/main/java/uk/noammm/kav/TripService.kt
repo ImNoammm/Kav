@@ -62,6 +62,7 @@ class TripService : Service() {
             advance()
             retune()
             post()
+            askLive()
             tellArrival()
             tellLive()
             handler.postDelayed(this, TICK_MS)
@@ -326,6 +327,8 @@ class TripService : Service() {
         val sent = getSharedPreferences("trip-alerts", MODE_PRIVATE)
         val now = System.currentTimeMillis() / 1000
         if (trip != firedFor) {
+            // As MainActivity leaves out a position from before the trip.
+            fix?.let { if (it.at < now - OLD_FIX_S && firedFor.isNotEmpty()) fix = null }
             // One trip begun in place of another: what was said of that one leaves the shade.
             if (firedFor.isNotEmpty()) NotificationManagerCompat.from(this).cancel(ALERT_ID)
             firedFor = trip
@@ -354,7 +357,7 @@ class TripService : Service() {
             sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
         }
         // An alert whose step is over leaves the shade: the bus boarded or gone, the ride got off, the walk done.
-        shownAlert()?.let { (shown, until) -> if (!alertStillDue(shown, journey, step, now, until)) NotificationManagerCompat.from(this).cancel(ALERT_ID) }
+        shownAlert()?.let { (shown, until) -> if (!alertStillDue(shown, journey, step, now, until, latest)) NotificationManagerCompat.from(this).cancel(ALERT_ID) }
         val missed = rideGone(gone, journey.steps(), step, journey.resolved, journey.chosen, latest, now)
         if (missed != 0L && missed != gone) showAgain()
         gone = missed
@@ -410,6 +413,34 @@ class TripService : Service() {
         getSystemService(android.app.NotificationManager::class.java).activeNotifications
             .firstOrNull { it.id == ALERT_ID }?.notification?.extras?.let { e -> e.getString(EXTRA_ALERT)?.let { it to e.getLong(EXTRA_UNTIL) } }
     }.getOrNull()
+
+    // The trip's live times with Kav's screen gone, swiped from the recent apps or closed by Android, as often as with it
+    // there (MainActivity): without them the notification went on by the timetable. Not waited for by anything else here, so
+    // on a thread of its own.
+    private var askedLiveAt = 0L
+
+    private fun askLive() {
+        if (TripBridge.journey != null) return
+        val (journey, _) = journey() ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (askedLiveAt != 0L && now - askedLiveAt < (if (resting) REST_POLL_MS else journey.resolved.pollSecs.coerceIn(15, 120) * 1000L) - WAKE_SLACK_MS / 2) return
+        if (!uk.noammm.kav.data.KavPlan.refreshes(journey.trip)) return
+        val first = askedLiveAt == 0L
+        askedLiveAt = now
+        Thread({
+            val fresh = runCatching {
+                if (first) Prefs.loadSources(this)
+                liveNow(journey)
+            }.getOrNull() ?: return@Thread
+            handler.post {
+                // Unless it ended, changed its route or got its screen back meanwhile.
+                val (on, step) = cached ?: return@post
+                if (ending || TripBridge.journey != null || on.trip !== journey.trip) return@post
+                cached = on.copy(resolved = fresh) to step
+                post()
+            }
+        }, "kav-trip-live").apply { isDaemon = true }.start()
+    }
 
     private var arrivedAt = 0L
 
@@ -611,6 +642,8 @@ class TripService : Service() {
         val showing get() = running != null
         // The ride waited for that left without the rider, as the service knows it: what is opened later starts from it.
         val goneNow get() = running?.gone ?: 0L
+        // The trip under way as the service has it, with its live times, which its file doesn't keep.
+        val kept get() = running?.journey()
 
         // The phone's screen is off and nothing of the trip comes for minutes yet: its live times can be asked for less
         // often, and no alert waits for them.

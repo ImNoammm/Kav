@@ -1,6 +1,7 @@
 package uk.noammm.kav.ui
 
 import android.os.Build
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onSizeChanged
@@ -77,13 +82,34 @@ private fun Modifier.shade(radius: Dp, solid: Boolean = false, outline: Boolean 
     return if (outline) pane.cardOutline(shape) else pane
 }
 
+// How much of the page covers what scrolls under a page's title, from all of it down to none: easing away from both ends,
+// as in a straight ramp the content was cut by a line where it began.
+private val EDGE = Array(13) { i -> (i / 12f).let { t -> t to 1f - t * t * t * (t * (6f * t - 15f) + 10f) } }
+
 @Composable
-fun ScrollEdge(scrolled: Boolean, height: Dp = 28.dp) {
+fun ScrollEdge(scrolled: Boolean, height: Dp = 40.dp) {
     val shown by animateFloatAsState(if (scrolled) 1f else 0f, tween(180), label = "scrollEdge")
     if (shown > 0f) Box(
         Modifier.fillMaxWidth().height(height).graphicsLayer { alpha = shown }
-            .background(Brush.verticalGradient(listOf(K.bg, K.bg.copy(alpha = 0f)))),
+            .background(edgeBrush()),
     )
+}
+
+private fun edgeBrush(end: Float = Float.POSITIVE_INFINITY) =
+    Brush.verticalGradient(*Array(EDGE.size) { i -> EDGE[i].let { (at, cover) -> at to K.bg.copy(alpha = cover) } }, endY = end)
+
+// A page that scrolls whole, with that fade at its top.
+@Composable
+fun Modifier.scrolledPage(): Modifier = rememberScrollState().let { scrollEdge(it).verticalScroll(it) }
+
+// The fade alone, for a page with its own scroll state: put before its verticalScroll.
+@Composable
+fun Modifier.scrollEdge(scroll: ScrollState, height: Dp = 40.dp): Modifier {
+    val shown = animateFloatAsState(if (scroll.canScrollBackward) 1f else 0f, tween(180), label = "scrollEdge")
+    return drawWithContent {
+        drawContent()
+        if (shown.value > 0f) drawRect(edgeBrush(height.toPx()), size = Size(size.width, height.toPx()), alpha = shown.value)
+    }
 }
 
 @Composable

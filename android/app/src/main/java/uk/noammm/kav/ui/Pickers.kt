@@ -152,7 +152,8 @@ fun KavField(
 // its sign, and its town.
 internal fun stopDetail(net: Net, stop: Int, town: Boolean = true): String = listOfNotNull(
     net.platform.getOrElse(stop) { "" }.takeIf { it.isNotEmpty() }?.let { T.iso(T("Platform $it", "רציף $it").replace(' ', '\u00A0')) },
-    net.code.getOrElse(stop) { 0 }.takeIf { it > 0 }?.let { T.iso(T("Stop $it", "תחנה $it").replace(' ', '\u00A0')) },
+    // Not a weekend line's stop, whose number is Kav's own and on no sign.
+    net.code.getOrElse(stop) { 0 }.takeIf { it in 1..999_999 }?.let { T.iso(T("Stop $it", "תחנה $it").replace(' ', '\u00A0')) },
     net.cityName(stop).takeIf { town && it.isNotBlank() }?.let { T.iso(it) },
 ).joinToString(" · ")
 

@@ -1,7 +1,14 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -111,7 +118,7 @@ internal fun HomeScreen(
                         ) {
                             // The bell and what edits the row fade into each other as the words ease over for them.
                             androidx.compose.animation.AnimatedContent(
-                                arranging, transitionSpec = { inPlace() }, contentAlignment = Alignment.CenterEnd, label = "savedTripEnd",
+                                arranging, Modifier.overlapsHeight(), transitionSpec = { inPlace() }, contentAlignment = Alignment.CenterEnd, label = "savedTripEnd",
                             ) { editing ->
                                 if (editing) Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
                                     Icon(Icons.Rounded.Close, contentDescription = T("Remove ${entry.journey.toLabel}", "הסרת ${entry.journey.toLabel}"), tint = K.textTertiary,
@@ -146,11 +153,20 @@ internal fun HomeScreen(
                 items(recents.size, key = { keys[it] }) { index ->
                     val trip = recents[index]
                     Box(listMotion(quick = true).groupItem(first = index == 0, last = index == recents.lastIndex, inset = RECENT_INSET)) {
-                        RecentTripRow(trip, onClick = if (removing) null else ({ allTrips = false; onTrip(trip) }), trailing = if (!removing) null else ({
-                            Icon(Icons.Rounded.Close, contentDescription = T("Remove ${trip.to.name}", "הסרת ${trip.to.name}"), tint = K.textTertiary,
-                                modifier = Modifier.size(48.dp).clip(CircleShape)
-                                    .clickable(role = Role.Button) { Prefs.forgetTrip(ctx, trip); recents = recents - trip }.padding(12.dp))
-                        }))
+                        // The X takes no height of its own: a row that grew for it had the page showing between the rows as they
+                        // closed up again.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { RecentTripRow(trip, onClick = if (removing) null else ({ allTrips = false; onTrip(trip) })) }
+                            AnimatedVisibility(
+                                removing, Modifier.overlapsHeight(),
+                                enter = fadeIn(tween(200, delayMillis = 60)) + expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
+                                exit = fadeOut(tween(120)) + shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = T("Remove ${trip.to.name}", "הסרת ${trip.to.name}"), tint = K.textTertiary,
+                                    modifier = Modifier.padding(end = K.gap1).size(48.dp).clip(CircleShape)
+                                        .clickable(role = Role.Button) { Prefs.forgetTrip(ctx, trip); recents = recents - trip }.padding(12.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -418,14 +434,14 @@ internal fun recentStart(trip: RecentTrip): Transit.Place? = trip.from?.takeUnle
 private val RECENT_INSET = K.gap4 + 24.dp + K.gap3
 
 @Composable
-internal fun RecentTripRow(trip: RecentTrip, onClick: (() -> Unit)?, trailing: (@Composable () -> Unit)? = null) {
+internal fun RecentTripRow(trip: RecentTrip, onClick: (() -> Unit)?) {
     ListRow(
         trip.to.name,
         subtitle = trip.from?.name?.takeUnless { it in SAVED_STARTS }?.let { T("from $it", fromPlaceHe(it)) }
             ?: T("from Current location", "מהמיקום הנוכחי"),
         value = tripWhen(trip.at),
         leading = { Icon(Icons.Rounded.Schedule, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(24.dp)) },
-        trailing = trailing, onClick = onClick,
+        onClick = onClick,
         chevron = false,
         subtitleMaxLines = Int.MAX_VALUE, titleMaxLines = Int.MAX_VALUE,
     )

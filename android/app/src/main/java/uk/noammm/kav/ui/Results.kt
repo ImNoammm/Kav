@@ -546,15 +546,10 @@ internal fun clockLabel(t: Long, days: Long): String {
 }
 
 // waited: a trip's own train, listed past its time while it may still stand at the station (Resolved.stillDue).
-// seconds: how many are left to the first one, said in place of its "now" (LastMinute). All in one size,
-// each after its own mark, as on a stop's card.
+// All in one size, each after its own mark, as on a stop's card.
 @Composable
-internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Long = 0L, seconds: Long? = null) {
-    val (labels, allMinutes) = departLabels(deps, now, waited = waited).let { (all, minutes) ->
-        val first = all.firstOrNull()
-        if (seconds == null || first == null || !first.isNow) all to minutes
-        else listOf(DepLabel(T("${seconds}s", "$seconds שנ׳"), first.dep, isNow = true)) + all.drop(1) to minutes
-    }
+internal fun DepartureTimes(deps: List<Transit.Departure>, now: Long, waited: Long = 0L) {
+    val (labels, allMinutes) = departLabels(deps, now, waited = waited)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalArrangement = Arrangement.spacedBy(K.gap1)) {
         labels.forEach { l ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -853,7 +848,8 @@ internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
 }
 
 // The rides few of whose departures are left today, each in a tag's words: the lines on its badge and how many more
-// times they leave that stop, the ride's own counted (data/LeftToday). A route tagged the last trip doesn't say so
+// times they leave that stop, the ride's own counted (data/LeftToday). The lines only where the route has more rides than
+// that one: with one bus on the card, its number says nothing. A route tagged the last ride doesn't say so
 // again for a line. No "today" in the words: the ride's day may be tomorrow's, or run past midnight ("Leaves tomorrow
 // 2:05 AM" beside "last today" read as a mistake).
 @Composable
@@ -872,11 +868,11 @@ internal fun fewLeftTags(trip: Transit.Itinerary, r: Transit.Resolved): List<Str
     val lastTrip = "last_departure" in trip.tags
     return rides.mapIndexedNotNull { i, ride ->
         val n = counts.getOrNull(i)?.takeIf { it <= LeftToday.FEW && !(it == 1 && lastTrip) } ?: return@mapIndexedNotNull null
+        if (rides.size == 1) return@mapIndexedNotNull if (n == 1) T("Last ride", "נסיעה אחרונה") else T("$n rides left", "נשארו $n נסיעות")
         val numbers = ride.lineChoices.mapNotNull { id ->
             ride.options.firstOrNull { it.lineId == id }?.shortName?.ifBlank { null } ?: r.line(id)?.number?.ifBlank { null }
         }.distinct()
-        val shown = numbers.joinToString(" / ") { T.iso(it) }
-        val lines = if (numbers.size == 1) T("Line $shown", "קו $shown") else T("Lines $shown", "קווים $shown")
+        val lines = numbers.joinToString(" / ") { "\u2066$it\u2069" }
         if (n == 1) T("$lines: last ride", "$lines: נסיעה אחרונה") else T("$lines: $n rides left", "$lines: נשארו $n נסיעות")
     }
 }
@@ -1039,17 +1035,17 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
                 withStyle(SpanStyle(color = K.dim)) { append(T(" min", " דק׳")) }
             }
             if (stop != null) {
-                withStyle(SpanStyle(color = K.dim)) {
-                    append(if (labels.isEmpty()) T("From ", "מ" + heMark(stop, "־")) else T(" from ", " מ" + heMark(stop, "־")))
-                    // Isolated, so a Hebrew name in an English line doesn't pull the fare's bullet to its other side.
-                    append("\u2068$stop\u2069")
-                }
+                // On a line of its own under the times: where to go is what's read next, and in their line it was lost.
+                if (labels.isNotEmpty()) append("\n")
+                withStyle(SpanStyle(color = K.dim)) { append(T("From ", "מ" + heMark(stop, "־"))) }
+                // Isolated, so a Hebrew name in an English line doesn't pull the fare's bullet to its other side.
+                withStyle(SpanStyle(color = K.text, fontWeight = FontWeight.SemiBold)) { append("\u2068$stop\u2069") }
             }
             // The platform belongs to the stop, so it follows its name, and never parts from its number at a line's end.
             if (platform.isNotBlank()) withStyle(SpanStyle(color = K.dim)) {
                 append(if (stop != null) T(", platform\u00A0$platform", ", רציף\u00A0$platform") else T(" • Platform\u00A0$platform", " • רציף\u00A0$platform"))
             }
-            if (fare != null) withStyle(SpanStyle(color = K.dim)) { append(" • $fare") }
+            if (fare != null) withStyle(SpanStyle(color = K.dim)) { append(" •\u00A0$fare") }
         },
         inlineContent = mapOf(
             // The mark keeps a little room of its own, so the first time never touches it.
@@ -1064,9 +1060,9 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
         ),
         modifier = labels.firstOrNull { l -> l.own }?.let { o -> Modifier.semantics { stateDescription = ownSaid(o) } } ?: Modifier,
         style = K.type.subhead,
-        // A third line only with a platform, so a long station's name never costs the line its fare; one more at a large
-        // text size, where two hold less.
-        maxLines = (if (platform.isNotBlank()) 3 else 2) + if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 1 else 0,
+        // The times' line, the stop's, and one more for whichever is long, so it never costs the line its fare; more with a
+        // platform, and at a large text size.
+        maxLines = (if (platform.isNotBlank()) 4 else 3) + androidx.compose.ui.platform.LocalDensity.current.fontScale.let { if (it > 1.6f) 3 else if (it > 1.2f) 1 else 0 },
         overflow = TextOverflow.Ellipsis,
     )
     }

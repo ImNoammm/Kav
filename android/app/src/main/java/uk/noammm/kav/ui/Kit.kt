@@ -531,7 +531,8 @@ fun ListRow(
     ) {
         leading?.invoke()
         Column(Modifier.weight(1f)) {
-            Text(title, style = K.type.body.inFont(titleFont), color = titleColor, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
+            // Two lines of about the same length, so no word is left alone on the second.
+            Text(title, style = K.type.body.inFont(titleFont).let { if (titleMaxLines > 1) it.copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading) else it }, color = titleColor, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
             subtitle?.let { Text(it, style = K.type.subhead, color = subtitleColor ?: Color.Unspecified, maxLines = subtitleMaxLines, overflow = TextOverflow.Ellipsis) }
         }
         // A value that comes later (a distance once you're found) fades in, and a new one rolls over the old.

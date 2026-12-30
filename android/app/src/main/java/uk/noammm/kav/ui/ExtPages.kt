@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -407,7 +406,7 @@ internal fun ExtSettingsForm(identity: String, header: String? = null, first: Li
 private fun ExtSettingsScreen(identity: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(K.bg)) {
         ScreenHeader(T("Settings", "הגדרות"), back = onBack)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = K.gap4, vertical = K.gap3)) { ExtSettingsForm(identity) }
+        Column(Modifier.fillMaxSize().scrolledPage().padding(horizontal = K.gap4, vertical = K.gap3)) { ExtSettingsForm(identity) }
     }
 }
 

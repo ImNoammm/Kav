@@ -300,7 +300,7 @@ def names_from(text):
 # list's table heading "מק"ט תחנה / שם תחנה" as "There's a station there."
 PHRASES = {
     "מק\"ט תחנה": "Stop code", "מק\"ט": "Stop code", "שם תחנה": "Stop name", "שם התחנה": "Stop name",
-    "תחנות מבוטלות": "Cancelled stops", "תחנה מבוטלת": "Cancelled stop",
+    "תחנות מבוטלות": "Canceled stops", "תחנה מבוטלת": "Canceled stop",
     "תחנה חלופית": "Alternative stop", "תחנות חלופיות": "Alternative stops", "תחנה זמנית חלופית": "Temporary stop",
     "תחנה זמנית": "Temporary stop", "תחנת מוצא חלופית": "Alternative first stop", "תחנה מוצא חלופית": "Alternative first stop",
     "ללא שינוי": "No change", "לשני הכיוונים": "In both directions", "בשני הכיוונים": "In both directions",

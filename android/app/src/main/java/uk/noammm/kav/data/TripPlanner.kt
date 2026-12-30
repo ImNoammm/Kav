@@ -124,7 +124,7 @@ fun plannerFor(at: String): TripPlanner = uk.noammm.kav.ext.Extensions.plannerAt
 
 // The labels Kav's server gives its routes (server/live.py tag()), worked out on the phone for routes that come with
 // none: routes joined part by part. Warnings first, then what a route is best at; two at most.
-// Whether a ride is a line's last of the day isn't known here, so "Last trip" never shows.
+// Whether a ride is a line's last of the day isn't known here, so "Last ride" never shows.
 internal object RouteTags {
     private const val TIGHT = 120L // seconds to spare at a change, at most, for a tight connection
     private const val LONG_WALK = 1200 // metres walked in all

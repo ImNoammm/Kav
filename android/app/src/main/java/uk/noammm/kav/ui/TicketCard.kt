@@ -5,7 +5,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -352,7 +351,7 @@ internal fun TicketScreen(t: Ticket, model: uk.noammm.kav.KavModel?, onClose: ()
             .put("line", t.line).put("from", t.from).put("to", t.to).put("validUntil", t.validUntil) }
         KavPart("ticket.header", t, about) { ScreenHeader(kindName(t.kind), back = onClose) }
         Column(
-            Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = K.gap4)
+            Modifier.fillMaxSize().scrolledPage().padding(horizontal = K.gap4)
                 .padding(top = K.gap2, bottom = K.gap4 + LocalBottomBarInset.current).animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
             horizontalAlignment = Alignment.CenterHorizontally,

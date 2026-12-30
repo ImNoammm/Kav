@@ -548,7 +548,7 @@ object KavPlan {
         "direct" to ("No transfers" to "ללא החלפות"),
         "least_walking" to ("Least walking" to "הכי פחות הליכה"),
         "low_transfer" to ("Fewest transfers" to "הכי מעט החלפות"),
-        "last_departure" to ("Last trip" to "נסיעה אחרונה"),
+        "last_departure" to ("Last ride" to "נסיעה אחרונה"),
         "long_walk" to ("Long walk" to "הליכה ארוכה"),
         "long_wait_time" to ("Long wait" to "המתנה ארוכה"),
         "risky_transfer" to ("Tight connection" to "החלפה צפופה"),

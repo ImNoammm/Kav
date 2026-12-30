@@ -91,6 +91,7 @@ internal object UsualRides {
             .apply { r.told?.let { put("told", JSONObject().put("day", it.day).put("kind", it.kind.name).put("minutes", it.minutes)) } })
     }
 
+    // A backup can hold anything: a ride with a time of day there isn't is left out, or it would close Kav at each start.
     internal fun read(a: JSONArray): List<Ride> = (0 until a.length()).mapNotNull { i ->
         runCatching {
             val o = a.getJSONObject(i)
@@ -98,7 +99,8 @@ internal object UsualRides {
             Ride(o.getLong("id"), JourneyFile.parse(o.getJSONObject("journey"))!!.first, o.getInt("minute"),
                 days.keys().asSequence().associate { it.toInt() to days.getInt(it) }, o.optLong("checked"),
                 o.optJSONObject("told")?.let { Times.Told(it.getLong("day"), Times.Kind.valueOf(it.getString("kind")), it.getInt("minutes")) },
-                o.optJSONArray("notices")?.let { n -> (0 until n.length()).mapTo(HashSet()) { n.getString(it) } }.orEmpty()).takeIf { it.days.isNotEmpty() }
+                o.optJSONArray("notices")?.let { n -> (0 until n.length()).mapTo(HashSet()) { n.getString(it) } }.orEmpty())
+                .takeIf { it.days.isNotEmpty() && (it.days.values + it.minute).all { m -> m in 0..1439 } && JourneyFile.real(it.journey.trip) }
         }.getOrNull()
     }
 

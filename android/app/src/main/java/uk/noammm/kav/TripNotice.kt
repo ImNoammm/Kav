@@ -278,7 +278,7 @@ internal fun tripNotice(
         is Step.Wait -> {
             val own = pick(step.ride, step.wait, step.legIndex)
             val lines = Transit.boardingOptions(step.ride, step.wait)
-            val dep = nextWaited(own.first, own.second, r, now, gone, lines)
+            val dep = nextWaited(own.first, own.second, r, now, gone, lines, step.legIndex in journey.chosen)
             val (ride, wait) = lineOf(dep, listOf(own) + lines, r, now) ?: own
             val glyph = Glyph(legMode(ride, r))
             if (dep.status == 3) Say(
@@ -348,7 +348,9 @@ internal fun tripNotice(
             Say(
                 "$soon · ${place(ride.toStop)}",
                 T("On ${lineName(ride)} · $stopsText · $timed", "ב${lineName(ride)} · $stopsText · $timed"),
-                soon, Glyph(legMode(ride, r)), colourOf(ride), soon, bus?.departure() ?: Transit.Departure(ride.tripId, ride.arr),
+                soon, Glyph(legMode(ride, r)), colourOf(ride), soon,
+                // As live as the minutes it stands by: the rider's own place on the ride makes them so with no word of the bus.
+                bus?.departure()?.takeIf { it.live || !isLive } ?: Transit.Departure(ride.tripId, ride.arr, rtUtc = if (isLive) now + mins * 60 else 0),
                 brief = stopsText, line = ride, place = place(ride.toStop),
             )
         }
@@ -474,18 +476,30 @@ internal fun waitedDeparture(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.R
 }
 
 // The same for the notification: once the plan's own has gone, the next one of any line the wait offers (lines), as the
-// wait card shows by then and the arrival goes by (liveArrival).
+// wait card shows by then and the arrival goes by (liveArrival). picked: the rider chose the line themselves. Otherwise
+// another line's bus is it when it leaves sooner and gets there no later, as the walk there names it (walkBus) and the wait
+// card lists it first: on the platform the notice jumped from the train coming in to the one after it.
 internal fun nextWaited(
     ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, gone: Long = 0,
-    lines: List<Pair<Transit.Leg, Transit.Leg?>> = listOf(ride to wait),
+    lines: List<Pair<Transit.Leg, Transit.Leg?>> = listOf(ride to wait), picked: Boolean = true,
 ): Transit.Departure {
     val dep = waitedDeparture(ride, wait, r, now)
     val left = gone != 0L && dep.tripId == gone || r.offBoard(ride, wait, now)
-    if (!left && (dep.status == 3 || r.stillDue(ride, dep, now))) return dep
+    if (!left && (dep.status == 3 || r.stillDue(ride, dep, now))) return if (picked || dep.status == 3) dep else soonerLine(ride, dep, lines, r, now, gone)?.second ?: dep
     return lines.flatMap { (o, w) ->
         r.departures(o, w, now).filter { (gone == 0L || it.tripId != gone) && r.stillDue(o, it, now) && it.status != 3 }
     }.minByOrNull { it.timeUtc } ?: dep
 }
+
+// Of a stop's other lines, the soonest to leave before that departure of the ride's and get off no later than it does.
+internal fun soonerLine(
+    ride: Transit.Leg, dep: Transit.Departure, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, gone: Long, from: Long = 0,
+): Pair<Transit.Leg, Transit.Departure>? = lines.filter { (o, _) -> o.lineId != ride.lineId }.flatMap { (o, w) ->
+    r.departures(o, w, now).filter {
+        it.status != 3 && (gone == 0L || it.tripId != gone) && r.stillDue(o, it, now) && it.timeUtc > from && it.timeUtc < dep.timeUtc &&
+            it.timeUtc + (o.arr - o.dep) <= dep.timeUtc + (ride.arr - ride.dep)
+    }.map { o to it }
+}.minByOrNull { it.second.timeUtc }
 
 // Which of a wait's lines a departure is of.
 private fun lineOf(dep: Transit.Departure, lines: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long) =
@@ -494,14 +508,14 @@ private fun lineOf(dep: Transit.Departure, lines: List<Pair<Transit.Leg, Transit
 // The bus a wait step's notification counts to (nextWaited).
 internal fun nextWaited(step: Step.Wait, journey: ActiveJourney, now: Long, gone: Long): Transit.Departure {
     val (ride, wait) = boardingChoice(step.ride, step.wait, journey.chosen[step.legIndex] ?: 0)
-    return nextWaited(ride, wait, journey.resolved, now, gone, Transit.boardingOptions(step.ride, step.wait))
+    return nextWaited(ride, wait, journey.resolved, now, gone, Transit.boardingOptions(step.ride, step.wait), step.legIndex in journey.chosen)
 }
 
 // Whether the alert given under this key is still about where the trip is, or its step is over and it leaves the shade:
 // "is arriving" while the rider waits for that ride and it hasn't left, "get off" while on that ride, a turn while
-// walking, a missed bus until the trip sees the rider on that ride after all. A plan that stopped working otherwise and a
-// transfer running out aren't about one step, and stay.
-internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, now: Long, until: Long = 0): Boolean {
+// walking, a missed bus until the trip sees the rider on that ride after all, being off the route until they are back on it.
+// A plan that stopped working otherwise and a transfer running out aren't about one step, and stay.
+internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, now: Long, until: Long = 0, fix: Fix? = null): Boolean {
     val leg = key.substringAfter('-').substringBefore('-').toIntOrNull()
     val steps = journey.steps()
     val step = steps.getOrNull(current.coerceIn(0, maxOf(steps.lastIndex, 0)))
@@ -526,6 +540,7 @@ internal fun alertStillDue(key: String, journey: ActiveJourney, current: Int, no
             val boarded = steps.indexOfFirst { it is Step.Ride && it.legIndex == gone }
             boarded < 0 || current < boarded
         } ?: true
+        key.startsWith("replan-off-") -> fix?.isFresh(now) != true || uk.noammm.kav.ui.replanAlert(journey, current, fix, now) != null
         else -> true
     }
 }

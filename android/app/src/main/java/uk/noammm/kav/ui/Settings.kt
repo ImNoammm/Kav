@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.UnfoldMore
@@ -288,7 +289,7 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         CompositionLocalProvider(LocalSettingsScroll provides scroll) {
         Box(Modifier.fillMaxSize().background(K.bg)) {
         if (open?.id == "extensions") PageBanner(scroll, headHeight + ExtUi.bannerHeader, active)
-        Column(Modifier.fillMaxSize().verticalScroll(scroll)
+        Column(Modifier.fillMaxSize().then(if (open?.id == "extensions" && ExtUi.banner != null) Modifier else Modifier.scrollEdge(scroll)).verticalScroll(scroll)
             .padding(bottom = LocalBottomBarInset.current + K.gap8)) {
             if (open == null) {
                 ScreenHeader(T("Settings", "הגדרות"), back = onClose)
@@ -591,23 +592,41 @@ private fun smallWindowAllowed(ctx: android.content.Context): Boolean =
         android.app.AppOpsManager.OPSTR_PICTURE_IN_PICTURE, android.os.Process.myUid(), ctx.packageName,
     ) == android.app.AppOpsManager.MODE_ALLOWED
 
-// When a ride tells the rider to get off: any of the three, or none.
+// When a ride tells the rider to get off: any of the three, or none. The menu stays open while they're picked.
 @Composable
 private fun GetOffRow(times: Set<Int>, onChange: (Set<Int>) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = K.gap4, vertical = K.gap3), horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = toggleInk(times.isNotEmpty()), modifier = Modifier.size(20.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(T("Get-off alerts", "התראות לפני הירידה"), style = K.type.body)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
-                for (t in GET_OFF_TIMES) KavChip(
-                    if (t == GET_OFF_CLOSE) T("Near the stop", "ליד התחנה") else T("$t min", "$t דק׳"),
-                    t in times, { onChange(if (t in times) times - t else times + t) }, check = true,
-                )
-            }
-        }
+    var open by remember { mutableStateOf(false) }
+    fun name(t: Int) = if (t == GET_OFF_CLOSE) T("Near the stop", "ליד התחנה") else T("$t min", "$t דק׳")
+    val value = when (times.size) {
+        0 -> T("Off", "כבוי")
+        GET_OFF_TIMES.size -> T("All", "הכול")
+        else -> GET_OFF_TIMES.filter { it in times }.joinToString(" · ", transform = ::name)
     }
+    ListRow(T("Get-off alerts", "התראות לפני הירידה"), titleMaxLines = 2, onClick = { open = true }, chevron = false,
+        leading = {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Notifications, contentDescription = null, tint = toggleInk(times.isNotEmpty()), modifier = Modifier.size(20.dp))
+            }
+        },
+        trailing = {
+            PickValue(open, { open = false }, { LiveText(value, style = K.type.subhead, color = K.textSecondary, maxLines = 1) }) {
+                for (t in GET_OFF_TIMES) {
+                    val on = t in times
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(name(t), style = K.type.body, color = if (on) K.accentInk else K.text) },
+                        trailingIcon = {
+                            Box(Modifier.size(20.dp)) {
+                                androidx.compose.animation.AnimatedVisibility(on, enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = K.accentInk, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        },
+                        onClick = { onChange(if (on) times - t else times + t) },
+                        modifier = Modifier.semantics { toggleableState = if (on) ToggleableState.On else ToggleableState.Off },
+                    )
+                }
+            }
+        })
 }
 
 // How bus lines look: in Look.
@@ -933,7 +952,7 @@ internal fun PlanChoices(model: KavModel) {
             }
             row {
                 ToggleRow(
-                    T("Usual lateness on timetable times", "איחור רגיל ליד זמני הלוח"), Shown.usualLate,
+                    T("Usual lateness", "איחור רגיל"), Shown.usualLate,
                     { Icon(Icons.Rounded.Schedule, null, tint = toggleInk(Shown.usualLate), modifier = Modifier.size(22.dp)) },
                     titleMaxLines = 2,
                     info = T(
@@ -1046,25 +1065,33 @@ internal fun spareInfo() = T(
 internal fun PickRow(title: String, options: List<String>, selected: Int, fonts: List<androidx.compose.ui.text.font.FontFamily?> = emptyList(), onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     ListRow(title, onClick = { open = true }, chevron = false, trailing = {
-        Box {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap1)) {
-                Text(options[selected], style = K.type.subhead.inFont(fonts.getOrNull(selected)), color = K.textSecondary, maxLines = 1)
-                Icon(Icons.Rounded.UnfoldMore, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(16.dp))
-            }
-            androidx.compose.material3.DropdownMenu(
-                open, onDismissRequest = { open = false }, modifier = Modifier.background(K.bg),
-                containerColor = K.bg, tonalElevation = 0.dp, shadowElevation = 8.dp,
-                shape = RoundedCornerShape(K.rTile), border = androidx.compose.foundation.BorderStroke(0.5.dp, K.separator),
-            ) {
-                options.forEachIndexed { i, label ->
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(label, style = K.type.body.inFont(fonts.getOrNull(i)), color = if (i == selected) K.accentInk else K.text) },
-                        onClick = { open = false; onSelect(i) },
-                    )
-                }
+        PickValue(open, { open = false }, {
+            Text(options[selected], style = K.type.subhead.inFont(fonts.getOrNull(selected)), color = K.textSecondary, maxLines = 1)
+        }) {
+            options.forEachIndexed { i, label ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(label, style = K.type.body.inFont(fonts.getOrNull(i)), color = if (i == selected) K.accentInk else K.text) },
+                    onClick = { open = false; onSelect(i) },
+                )
             }
         }
     })
+}
+
+// What's picked, at the end of its row, and the menu that opens from it.
+@Composable
+private fun PickValue(open: Boolean, onClose: () -> Unit, value: @Composable () -> Unit, items: @Composable () -> Unit) {
+    Box {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap1)) {
+            value()
+            Icon(Icons.Rounded.UnfoldMore, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(16.dp))
+        }
+        androidx.compose.material3.DropdownMenu(
+            open, onDismissRequest = onClose, modifier = Modifier.background(K.bg),
+            containerColor = K.bg, tonalElevation = 0.dp, shadowElevation = 8.dp,
+            shape = RoundedCornerShape(K.rTile), border = androidx.compose.foundation.BorderStroke(0.5.dp, K.separator),
+        ) { items() }
+    }
 }
 
 private fun fareProfileName(profile: uk.noammm.kav.data.FareProfile): String = when (profile) {
