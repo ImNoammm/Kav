@@ -13,6 +13,8 @@ val liveKey: String = System.getenv("KAV_LIVE_KEY")?.takeIf { it.isNotBlank() }
     ?: Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) } }
         .getProperty("kav.liveKey").orEmpty()
 
+val unsigned = project.hasProperty("kavUnsigned")
+
 // -PkavDevId's id, as the block below reads it, for Kav payments' package beside this Kav's (null without it).
 val devId: String? = project.findProperty("kavDevId")?.toString()?.trim()?.let { if (it.isEmpty() || it == "true") "dev" else it }
 // Kav payments (pay/), the second app paying needs: its package pairs with this Kav's (uk.noammm.kav.pay, or
@@ -33,7 +35,6 @@ android {
         // MapLibre's renderer is native code. Every phone Kav can reach is arm64;
         // x86_64 stays so the release APK still installs on the emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
-        buildConfigField("String", "KAV_LIVE_KEY", "\"$liveKey\"")
         buildConfigField("String", "PAY_PACKAGE", "\"$payPackage\"")
         // Where setup offers turning Play Protect's scanning off for Kav payments (PlayProtect): after an install it
         // blocked, or with -PkavProtectFirst=true before the first try too.
@@ -53,7 +54,8 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Signed with the local debug key: there is no store listing, and an update
             // only installs over the previous one if both carry the same signature.
-            signingConfig = signingConfigs.getByName("debug")
+            // -PkavUnsigned: GitHub's release build, which Noam's PC signs (tools/sign_release.sh).
+            signingConfig = if (unsigned) null else signingConfigs.getByName("debug")
         }
     }
 
@@ -105,16 +107,31 @@ abstract class PackKavPay : DefaultTask() {
     }
 }
 
+// The key as assets/kav-server-key, and no such file without one: outside the code, it is all a build by anyone else
+// lacks (tools/rebuild.sh).
+abstract class PackServerKey : DefaultTask() {
+    @get:Input abstract val key: Property<String>
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction fun run() {
+        val file = out.get().asFile.resolve("kav-server-key")
+        if (key.get().isEmpty()) file.delete() else file.writeText(key.get())
+    }
+}
+
 androidComponents {
     onVariants { v ->
         val type = v.buildType ?: return@onVariants
         val cap = type.replaceFirstChar { it.uppercase() }
         val pack = tasks.register<PackKavPay>("packKavPay${v.name.replaceFirstChar { it.uppercase() }}") {
             dependsOn(":pay:assemble$cap")
-            apk.set(project(":pay").layout.buildDirectory.file("outputs/apk/$type/pay-$type.apk"))
+            val name = if (unsigned && type == "release") "pay-release-unsigned" else "pay-$type"
+            apk.set(project(":pay").layout.buildDirectory.file("outputs/apk/$type/$name.apk"))
             versionCode.set(project.property("kav.payVersionCode").toString().toInt())
         }
         v.sources.assets?.addGeneratedSourceDirectory(pack, PackKavPay::out)
+        val serverKey = tasks.register<PackServerKey>("packServerKey${v.name.replaceFirstChar { it.uppercase() }}") { key.set(liveKey) }
+        v.sources.assets?.addGeneratedSourceDirectory(serverKey, PackServerKey::out)
     }
 }
 

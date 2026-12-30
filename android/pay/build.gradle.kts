@@ -37,7 +37,7 @@ android {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Kav's own key, as Kav's release build uses: PayBridge only answers an app signed by it.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (project.hasProperty("kavUnsigned")) null else signingConfigs.getByName("debug")
         }
     }
 

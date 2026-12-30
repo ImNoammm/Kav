@@ -14,7 +14,6 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import uk.noammm.kav.BuildConfig
 
 // Live buses from Kav's ministry-feed server or a self-hosted copy. Both use the ministry's route ids; a tracked journey's key
 // is route_firstdeparture_vehicle, so the same arrival model serves every screen.
@@ -61,9 +60,12 @@ object KavLive {
     // The server the week's timetable comes from (Sources.timetableFrom), null for GitHub's.
     val timetableServer get() = Sources.timetableFrom(Schedules.source, ownServer)
 
+    // The key Kav is built with for its server (assets/kav-server-key, KavApp); empty in a build without it.
+    @Volatile var appKey = ""
+
     // What requests to a server are signed with: the key Kav is built with for Kav's, the rider's for their own.
     fun keyFor(at: String, own: String = key): String = when (at) {
-        KAV_SERVER, OLD_KAV_SERVER -> BuildConfig.KAV_LIVE_KEY
+        KAV_SERVER, OLD_KAV_SERVER -> appKey
         else -> own
     }
 
