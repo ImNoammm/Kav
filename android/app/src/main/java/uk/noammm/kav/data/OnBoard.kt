@@ -114,7 +114,12 @@ object OnBoard {
     internal fun followId(t: Int, st: Int) = "$FOLLOW$t-$st"
 
     private fun stopsOf(net: Net, stops: List<Int>) = stops.distinct().associate { s ->
-        (STOPS + s) to Transit.StopInfo(STOPS + s, net.name[s], net.code[s].toString(), net.lat[s], net.lon[s])
+        (STOPS + s) to stopInfo(net)(s)
+    }
+
+    // A stop of the timetable as a trip's own.
+    internal fun stopInfo(net: Net): (Int) -> Transit.StopInfo = { s ->
+        Transit.StopInfo(STOPS + s, net.name[s], net.code[s].toString(), net.lat[s], net.lon[s])
     }
 
     private fun built(net: Net, t: Int, board: Int, off: Int, base: Long, road: List<Pair<Double, Double>>): Built {
@@ -159,10 +164,13 @@ object OnBoard {
             .minByOrNull { kotlin.math.abs(it.second) }?.first
     }
 
-    // The stretch of the road from the first stop to the last, where the road passes them; else stop to stop.
-    internal fun along(road: List<Pair<Double, Double>>, points: List<Pair<Double, Double>>): List<Pair<Double, Double>> {
+    // The stretch of the road from the first stop to the last, where the road passes them (within near metres); else stop to
+    // stop.
+    internal fun along(
+        road: List<Pair<Double, Double>>, points: List<Pair<Double, Double>>, near: Double = ROAD_M,
+    ): List<Pair<Double, Double>> {
         val a = points.first(); val b = points.last()
-        if (road.size < 2 || points.any { distanceToPath(it.first, it.second, road) > ROAD_M }) return points
+        if (road.size < 2 || points.any { distanceToPath(it.first, it.second, road) > near }) return points
         val ahead = splitPath(road, a.first, a.second).second
         val piece = splitPath(ahead, b.first, b.second).first
         return if (piece.size >= 2) piece else points
