@@ -172,6 +172,12 @@ object TripEvents {
         Native.tripEvent(*events.map { e.put("event", it).toString() }.toTypedArray())
     }
 
+    // A trip the trip service moved on to another step with Kav's screen gone, when nothing sees it move (changes).
+    fun moved(j: ActiveJourney, step: Int, fix: Fix?) {
+        if (!Native.listensToTrips()) return
+        Native.tripEvent(json("step", j, step, j.steps(), fix = fix).toString())
+    }
+
     // A trip the trip service ended with Kav's screen gone, when nothing sees it go (changes).
     fun ended(j: ActiveJourney, step: Int, fix: Fix?) {
         if (!Native.listensToTrips()) return

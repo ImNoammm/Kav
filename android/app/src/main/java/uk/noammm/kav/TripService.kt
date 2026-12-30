@@ -430,6 +430,7 @@ class TripService : Service() {
         JourneyFile.save(this, noted, moved)
         cached = noted to moved
         cachedAt = JourneyFile.mtime(this)
+        if (moved != step) tellStep(noted, moved)
     }
 
     // The Pay or Show ticket the notification offers now, with paying turned on (set up or not: PayEntry.chosen).
@@ -485,6 +486,13 @@ class TripService : Service() {
         val alarms = getSystemService(AlarmManager::class.java) ?: return
         beatAt = at
         if (at == 0L) alarms.cancel(beat) else alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, "kav-live-share", beat, handler)
+    }
+
+    // The trip moved on to another step here with Kav's screen gone (advance): extensions following it are told. With the
+    // screen there, MainActivity tells them as it sees the step change.
+    private fun tellStep(journey: ActiveJourney, step: Int) {
+        val latest = fix
+        arrivals.execute { runCatching { uk.noammm.kav.ext.TripEvents.moved(journey, step, latest) } }
     }
 
     // A trip ended here with Kav's screen gone: extensions following it are told, after any arrival still on its way to
