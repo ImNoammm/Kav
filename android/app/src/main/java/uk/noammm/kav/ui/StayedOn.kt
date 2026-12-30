@@ -138,7 +138,7 @@ internal fun ridingOn(
     val r = journey.resolved
     val kept = journey.copy(
         trip = trip.with(legs), cut = null, toLabel = journey.endLabel(), chosen = journey.chosen - on.leg,
-        resolved = Transit.Resolved(r.lines, r.stops + stop.stops.associateBy { it.id }, r.routeTypes, r.live, r.shapes, r.pollSecs, r.patterns, r.delays),
+        resolved = Transit.Resolved(r.lines, r.stops + stop.stops.associateBy { it.id }, r.routeTypes, r.live, r.pollSecs, r.patterns, r.delays),
     )
     return RidingOn(kept, ReplanFrom(stop.stop.point ?: return null, stop.at, on.leg + 1, on.leg + 1), planned)
 }
