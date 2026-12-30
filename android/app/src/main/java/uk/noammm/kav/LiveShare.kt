@@ -22,6 +22,7 @@ import uk.noammm.kav.data.RiderProxy
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.TripShare
 import uk.noammm.kav.ext.TripEvents
+import uk.noammm.kav.ui.Favourite
 import uk.noammm.kav.ui.Fix
 import uk.noammm.kav.ui.Step
 import uk.noammm.kav.ui.T
@@ -33,6 +34,7 @@ import uk.noammm.kav.ui.distanceToPath
 import uk.noammm.kav.ui.endLabel
 import uk.noammm.kav.ui.isFresh
 import uk.noammm.kav.ui.metres
+import uk.noammm.kav.ui.realName
 import uk.noammm.kav.ui.riderTrip
 import uk.noammm.kav.ui.routeTints
 import uk.noammm.kav.ui.sharedNames
@@ -177,7 +179,7 @@ object LiveShare {
         if (!belongs(s, j)) { tripGone(ctx); return }
         synchronized(lock) { if (s.trips.add(tripKey(j.trip)) && share === s) keep(ctx, s) }
         val now = System.currentTimeMillis() / 1000
-        val status = runCatching { status(j, step, fix, now) }.getOrNull() ?: return
+        val status = runCatching { status(j, step, fix, now, Prefs.favourites(ctx)) }.getOrNull() ?: return
         lastKind = status.optString("kind"); lastArr = j.cutTrip().arr
         if (busy || now < s.retryAt) return
         val plan = planKey(j)
@@ -330,7 +332,9 @@ object LiveShare {
         val (fromName, toName) = sharedNames(trip, j.fromLabel, j.endLabel(), Prefs.favourites(ctx))
         val colors = routeTints(trip.legs.filter { it.shape.size >= 2 && it.kind != Transit.LegKind.WALK }, r)
             .map { "#%06x".format(Locale.US, it.toArgb() and 0xffffff) }
-        return checkNotNull(KavPlan.sharePayload(trip, fromName, toName, r, rides = KavPlan.owns(trip), colors = colors, style = style)) {
+        return checkNotNull(KavPlan.sharePayload(trip, fromName, toName, r, rides = KavPlan.owns(trip), colors = colors, style = style) {
+            Prefs.favourites(ctx).realName(it, null)
+        }) {
             "This trip can't be shared"
         }
     }
@@ -344,7 +348,7 @@ object LiveShare {
 
     // What the page shows now: the step and where it's about, when the trip gets there, and where the rider is, or their
     // bus. On a ride, the rider's own place only once they're off the bus: off its road, or far from the bus itself.
-    private fun status(j: ActiveJourney, step: Int, fix: Fix?, now: Long): JSONObject {
+    private fun status(j: ActiveJourney, step: Int, fix: Fix?, now: Long, favourites: List<Favourite>): JSONObject {
         val steps = j.steps()
         val s = steps.getOrNull(step)
         val r = j.resolved
@@ -355,7 +359,8 @@ object LiveShare {
         val o = JSONObject().put("v", 1).put("at", now).put("kind", TripEvents.kind(s)).put("step", step)
             .put("leg", if (s is Step.Walk) s.legs.first else TripEvents.legIndex(s, j.trip))
             .put("eta", if (s is Step.Arrive && j.arrived > 0) j.arrived else journeyArrival(j, steps, step, fix, now))
-        place?.let { o.put("place", it) }
+        // The place itself, never what the rider calls it (sharedNames).
+        place?.let { o.put("place", favourites.realName(it, null)) }
         // There, the page says so with no place, as after the trip's end.
         var me = fresh.takeIf { s !is Step.Arrive }
         if ((s is Step.Wait || s is Step.Ride) && leg != null) {

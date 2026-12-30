@@ -55,11 +55,12 @@ internal suspend fun shareText(
 ): String {
     val style = uk.noammm.kav.Prefs.linkStyle(ctx).resolved(uk.noammm.kav.Prefs.lang(ctx).code,
         uk.noammm.kav.Prefs.stopNamesEnglish(ctx), uk.noammm.kav.Prefs.look(ctx).name.lowercase(Locale.US))
-    val (fromName, toName) = sharedNames(trip, fromLabel, toLabel, uk.noammm.kav.Prefs.favourites(ctx))
+    val favourites = uk.noammm.kav.Prefs.favourites(ctx)
+    val (fromName, toName) = sharedNames(trip, fromLabel, toLabel, favourites)
     return if (RailTrip.owns(trip)) {
         val picture = card()
         val link = withContext(Dispatchers.IO) {
-            uk.noammm.kav.data.TripShare.create(checkNotNull(KavPlan.sharePayload(trip, fromName, toName, r, rides = false, style = style)), style.expiryDays, picture)
+            uk.noammm.kav.data.TripShare.create(checkNotNull(KavPlan.sharePayload(trip, fromName, toName, r, rides = false, style = style) { favourites.realName(it, null) }), style.expiryDays, picture)
         }
         railShare(trip, r, fromName, toName, link)
     } else {
@@ -68,7 +69,7 @@ internal suspend fun shareText(
         val picture = card()
         val url = withContext(Dispatchers.IO) {
             uk.noammm.kav.data.TripShare.create(checkNotNull(KavPlan.sharePayload(trip, fromName, toName, r, rides = KavPlan.owns(trip),
-                colors = colors, style = style)), style.expiryDays, picture)
+                colors = colors, style = style) { favourites.realName(it, null) }), style.expiryDays, picture)
         }
         "$fromName ${T.arrow} $toName\n$url"
     }

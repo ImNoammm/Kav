@@ -156,7 +156,7 @@ private fun StationList(model: KavModel, net: Net, list: StationListState) {
 
     // The stops saved, and those with line alerts, each with its next departures, live where they can be.
     val yours = remember(net, model.savedStops, model.lineAlerts) {
-        (model.savedStops + model.lineAlerts.map { it.stop }).distinct().map { net.stopOfKey(it) }.filter { it >= 0 }
+        (model.savedStops + model.lineAlerts.map { it.stop }).distinct().map { net.stopOfKey(it) }.filter { it >= 0 }.distinct()
     }
     // The saved stops in the rider's own order, which they can change by dragging a row's handle (or by TalkBack's Move
     // up and Move down) in Edit, where a tap on a row names it. Only Kav's saved stops move and take a name; a stop with

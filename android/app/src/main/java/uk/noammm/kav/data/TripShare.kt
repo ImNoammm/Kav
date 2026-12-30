@@ -82,7 +82,8 @@ internal object TripShare {
         } finally { c.disconnect() }
     }
 
-    fun encode(trip: Transit.Itinerary, r: Transit.Resolved, colors: List<String> = emptyList(), stopNamesEnglish: Boolean? = null): String {
+    fun encode(trip: Transit.Itinerary, r: Transit.Resolved, colors: List<String> = emptyList(), stopNamesEnglish: Boolean? = null,
+        placeName: (String) -> String = { it }): String {
         fun legs(l: Transit.Leg): List<Transit.Leg> = listOf(l) + l.alternatives.flatMap(::legs)
         val parts = trip.legs.flatMap(::legs)
         val stopIds = parts.flatMap { it.stops + listOf(it.fromStop, it.toStop) }.toSet()
@@ -95,7 +96,10 @@ internal object TripShare {
         o.getJSONArray("trips").getJSONObject(0).put("dep", uk.noammm.kav.ui.plannedLeave(trip))
         // Of a ride in someone's car, its road, its times and where it lets the rider out: not which extension added it.
         o.getJSONArray("trips").getJSONObject(0).getJSONArray("legs").let { a ->
-            for (i in 0 until a.length()) a.getJSONObject(i).optJSONObject("car")?.remove("by")
+            for (i in 0 until a.length()) {
+                a.getJSONObject(i).optJSONObject("car")?.remove("by")
+                a.getJSONObject(i).optJSONObject("visit")?.let { it.put("place", placeName(it.getString("place"))) }
+            }
         }
         if (stopNamesEnglish != null) {
             val net = uk.noammm.kav.Loaded.net

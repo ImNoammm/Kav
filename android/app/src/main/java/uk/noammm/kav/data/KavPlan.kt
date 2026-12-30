@@ -126,6 +126,8 @@ object KavPlan {
         trip: Transit.Itinerary, fromName: String, toName: String, resolved: Transit.Resolved,
         rides: Boolean = true, colors: List<String> = emptyList(),
         style: ShareStyle = ShareStyle(),
+        // What a stop on the way goes by: the place itself, never what the rider calls it (sharedNames).
+        placeName: (String) -> String = { it },
     ): JSONObject? {
         val start = trip.legs.firstNotNullOfOrNull { leg -> leg.shape.firstOrNull() }
             ?: trip.legs.firstNotNullOfOrNull { resolved.stop(it.fromStop)?.point } ?: return null
@@ -136,7 +138,7 @@ object KavPlan {
         fun point(p: Pair<Double, Double>) = String.format(Locale.US, "%.6f,%.6f", p.first, p.second)
         return style.page().put("from", point(start)).put("to", point(end))
             .put("fromName", net?.shown(fromName, inEnglish) ?: fromName).put("toName", net?.shown(toName, inEnglish) ?: toName)
-            .put("at", trip.dep.toString()).put("data", TripShare.encode(trip, resolved, colors, inEnglish))
+            .put("at", trip.dep.toString()).put("data", TripShare.encode(trip, resolved, colors, inEnglish, placeName))
             .put("trip", if (rides) trip.rides.joinToString("~") { "${it.lineId}.${it.tripId}.${it.dep}" } else "")
     }
 
