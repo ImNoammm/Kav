@@ -61,6 +61,9 @@ TRAIN_CHANGE = 180
 # The ministry's feed now and then has stop_times.txt name a few trips trips.txt doesn't list (54 trains beside 407,355
 # listed trips on 3 Dec 2026), which retime leaves out. Above this share of the trips it isn't a few.
 UNLISTED_MOST = 0.01
+# The trips of the day before that still run after midnight (add_night): what their ids end with, and their service.
+LATE = "~late"
+LATE_SERVICE = "kav-late"
 # Israel Railways' own timetable (rail-api.rail.co.il, with the public key its website sends, as server/live.py asks it
 # for platforms) for the next RAILWAY_DAYS days puts right the trains the ministry's feed has otherwise (a line cut
 # short for works, evening specials the feed hasn't). On a day the railway runs a train otherwise,
@@ -1099,6 +1102,120 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None, line
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
+def services_on(src, day):
+    """The ids of the services a feed runs on day."""
+    stamp, on = day.strftime("%Y%m%d"), set()
+    for name in ("calendar.txt", "calendar_dates.txt"):
+        if name not in src.namelist():
+            continue
+        head, *table = rows(src, name)
+        for r in (dict(zip(head, r)) for r in table):
+            if name == "calendar.txt":
+                if r[WEEKDAYS[day.weekday()]] == "1" and r["start_date"] <= stamp <= r["end_date"]:
+                    on.add(r["service_id"])
+            elif r["date"] == stamp:
+                (on.add if r["exception_type"] == "1" else on.discard)(r["service_id"])
+    return on
+
+
+def late_trips(feed, out, day):
+    """Writes to out the trips of feed that run on day and past the midnight after it, on a service of that day alone, with
+    the routes, operators and stops they need. Returns how many."""
+    with zipfile.ZipFile(feed) as src:
+        on = services_on(src, day)
+        trips = rows(src, "trips.txt")
+        trip_id, route_id, service_id = (trips[0].index(k) for k in ("trip_id", "route_id", "service_id"))
+        running = {r[trip_id] for r in trips[1:] if r[service_id] in on}
+        late, calls = set(), []
+        with io.TextIOWrapper(src.open("stop_times.txt"), encoding="utf-8-sig", newline="") as f:
+            head = next(csv.reader([f.readline()]))
+            t, arr, stop = (head.index(k) for k in ("trip_id", "arrival_time", "stop_id"))
+            for line in f:
+                r = line.split(",", max(t, arr) + 1)
+                if r[t] in running and seconds(r[arr]) >= 86400:
+                    late.add(r[t])
+        # All their stops, those before midnight too.
+        with io.TextIOWrapper(src.open("stop_times.txt"), encoding="utf-8-sig", newline="") as f:
+            next(f)
+            for line in f:
+                if line.split(",", t + 1)[t] in late:
+                    calls += csv.reader([line])
+        trips = [trips[0]] + [r for r in trips[1:] if r[trip_id] in late]
+        routes, agency, stops = (rows(src, name) for name in ("routes.txt", "agency.txt", "stops.txt"))
+    used = {r[route_id] for r in trips[1:]}
+    routes = [routes[0]] + [r for r in routes[1:] if r[routes[0].index("route_id")] in used]
+    # A stop's station too, which its own row names.
+    sid, parent = stops[0].index("stop_id"), stops[0].index("parent_station")
+    used = {r[stop] for r in calls}
+    used |= {r[parent] for r in stops[1:] if r[sid] in used}
+    stops = [stops[0]] + [r for r in stops[1:] if r[sid] in used]
+    for r in trips[1:]:
+        r[trip_id] += LATE
+        r[service_id] = LATE_SERVICE
+    for r in calls:
+        r[t] += LATE
+    stamp = day.strftime("%Y%m%d")
+    calendar = [["service_id", *WEEKDAYS, "start_date", "end_date"],
+                [LATE_SERVICE, *("1" if k == day.weekday() else "0" for k in range(7)), stamp, stamp]]
+    with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED) as dst:
+        for name, table in (("agency.txt", agency), ("routes.txt", routes), ("stops.txt", stops), ("calendar.txt", calendar),
+                            ("trips.txt", trips), ("stop_times.txt", [head] + calls)):
+            dst.writestr(name, text(table))
+    os.replace(out + ".part", out)
+    return len(late)
+
+
+def with_late_trips(raw, out, late):
+    """Writes raw to out with the tables of late (late_trips) at the end of its own: of the operators, routes and stops, only
+    those raw doesn't have."""
+    keys = {"agency.txt": "agency_id", "routes.txt": "route_id", "stops.txt": "stop_id"}
+    with zipfile.ZipFile(raw) as src, zipfile.ZipFile(late) as more, \
+            zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as dst:
+        for info in src.infolist():
+            with src.open(info) as f, dst.open(info.filename, "w", force_zip64=True) as g:
+                tail = Tail(g)
+                shutil.copyfileobj(f, tail, 1 << 20)
+                if info.filename not in more.namelist():
+                    continue
+                with io.TextIOWrapper(src.open(info), encoding="utf-8-sig", newline="") as h:
+                    header = next(csv.reader(h))
+                head, *table = rows(more, info.filename)
+                key = keys.get(info.filename)
+                if key:
+                    have = {r[header.index(key)] for r in rows(src, info.filename)[1:]}
+                    table = [r for r in table if r[head.index(key)] not in have]
+                if tail.last not in (b"", b"\n"):
+                    g.write(b"\n")
+                g.write(text(in_order(header, [dict(zip(head, r)) for r in table])).encode("utf-8"))
+
+
+def add_night(raw, out, official, today):
+    """raw with the trips of the day before that run past midnight, written to out; raw itself when there are none to add.
+    The ministry's timetable starts on its own day, so one fetched after midnight has none of the trips still on the road
+    since the evening. They come from the timetable of the build before, kept in official, and are kept there too, for
+    another build on the same day."""
+    day = today - datetime.timedelta(days=1)
+    before, kept = os.path.join(official, "mot-gtfs.zip"), os.path.join(official, "late-gtfs.zip")
+
+    def has(path):
+        if not os.path.exists(path):
+            return False
+        with zipfile.ZipFile(path) as src:
+            return bool(services_on(src, day))
+    try:
+        if has(raw):
+            return raw
+        if has(before):
+            print("late trips of", day, "kept:", late_trips(before, kept, day), flush=True)
+        if not has(kept):
+            return raw
+        with_late_trips(raw, out, kept)
+        return out
+    except (KeyError, ValueError, IndexError, OSError, zipfile.BadZipFile) as e:
+        print("late trips of", day, "left out:", repr(e), flush=True)
+        return raw
+
+
 def trip_patterns(src, days):
     """Each trip running on `days` (service dates), by route and first departure (seconds after its day's midnight), with
     its stops' codes in order, when it ends (`ends`, the same way) and the timetable's own clock at each of its stops
@@ -1209,8 +1326,13 @@ def main(where):
     today = datetime.datetime.now(ISRAEL).date()
     railway = railway_runs([today + datetime.timedelta(days=k) for k in range(RAILWAY_DAYS)])
     sababus = fetch_sababus(official)
-    print("cleaned:", clean(raw, os.path.join(where, "israel-gtfs.zip"), extra=fetch_naim(official),
-                            railway=railway, sababus=sababus, lines=os.path.join(official, "bus-lines.tsv")), flush=True)
+    # Outside the planner's folder, as the ministry's own timetable is.
+    joined = os.path.join(official, "mot-late-gtfs.zip")
+    print("cleaned:", clean(add_night(raw, joined, official, today), os.path.join(where, "israel-gtfs.zip"),
+                            extra=fetch_naim(official), railway=railway, sababus=sababus,
+                            lines=os.path.join(official, "bus-lines.tsv")), flush=True)
+    if os.path.exists(joined):
+        os.remove(joined)
     print("trip patterns:", write_patterns(raw, where), flush=True)
     os.replace(raw, os.path.join(official, "mot-gtfs.zip"))
     osm = os.path.join(where, "israel.osm.pbf")
