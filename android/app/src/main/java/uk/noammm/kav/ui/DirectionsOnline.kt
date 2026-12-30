@@ -67,6 +67,19 @@ internal class RefreshLimit {
     companion object { const val MOST = 3 }
 }
 
+// Whether the results show, and the planner's tab picked on them. The tab is for that search: the next one opens
+// on the rider's own choice (KavPlan.opensOn). It's forgotten as they open, not as they close, so the tabs don't move on
+// their way out; a search started elsewhere while they're open (a stop's board, a recent trip) forgets it itself.
+internal class ResultsShown {
+    var tab by mutableStateOf<String?>(null)
+    private var shown by mutableStateOf(false)
+    operator fun getValue(owner: Any?, property: kotlin.reflect.KProperty<*>) = shown
+    operator fun setValue(owner: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) {
+        if (value && !shown) tab = null
+        shown = value
+    }
+}
+
 // A route an extension pinned on top of its tab: its title, and the route as Kav read it.
 private class PinnedRoute(val title: String, val trip: Transit.Itinerary, val resolved: Transit.Resolved)
 
@@ -189,7 +202,8 @@ fun DirectionsOnline(model: KavModel) {
     var picking by remember { mutableStateOf<String?>(null) }
     // Places the rider wants to pass on the way, planned in one request.
     var stopovers by remember { mutableStateOf<List<Transit.Place>>(emptyList()) }
-    var showResults by remember { mutableStateOf(false) }
+    val results = remember { ResultsShown() }
+    var showResults by results
     var hereOrigin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
     var plan by remember { mutableStateOf(Transit.Plan()) }
@@ -282,9 +296,8 @@ fun DirectionsOnline(model: KavModel) {
     var lastLink by remember { mutableStateOf<TripLink.Plan?>(null) }
     val filters = model.filters
     // Whose routes show, by its tab's key (KavPlan.plannerTabs): the tab picked, else the one results open on.
-    var tab by remember { mutableStateOf<String?>(null) }
     val tabs = KavPlan.plannerTabs()
-    val planner = tab?.takeIf { it in tabs } ?: KavPlan.opensOn(tabs) ?: KavPlan.source.key
+    val planner = results.tab?.takeIf { it in tabs } ?: KavPlan.opensOn(tabs) ?: KavPlan.source.key
     fun openSearch() {
         hereOrigin = null; stopovers = emptyList(); linkError = null; fromPlace = null
         departAt = 0L; timeType = Transit.TIME_DEPARTURE; picking = "to"
@@ -355,7 +368,7 @@ fun DirectionsOnline(model: KavModel) {
             val key = a.optString("source")
             if (a.optBoolean("default")) chooseOpensOn(c, key)
             if (model.tab == Tab.Directions && !model.settingsOpen && showResults && open == null)
-                KavPlan.plannerTabs().firstOrNull { it == key }?.let { tab = it }
+                KavPlan.plannerTabs().firstOrNull { it == key }?.let { results.tab = it }
         }
         onDispose { }
     }
@@ -384,6 +397,7 @@ fun DirectionsOnline(model: KavModel) {
     }
     fun planRecent(t: RecentTrip) {
         recent = t
+        results.tab = null
         hereOrigin = null; stopovers = t.stopovers; linkError = null; fromPlace = recentStart(t); toPlace = t.to
         departAt = 0L; timeType = Transit.TIME_DEPARTURE
         linkTrip = null; lastLink = null
@@ -407,6 +421,7 @@ fun DirectionsOnline(model: KavModel) {
             recent = RecentTrip(from, to, 0L, journey.stopovers, journey.trip.provider)
             departAt = 0L; timeType = Transit.TIME_DEPARTURE
             againTrip = journey.trip
+            results.tab = null
             showResults = true
         }
     }
@@ -421,7 +436,7 @@ fun DirectionsOnline(model: KavModel) {
     LaunchedEffect(model.pendingRecent) { model.pendingRecent?.let { model.pendingRecent = null; planRecent(it) } }
     LaunchedEffect(model.pendingFrom, model.pendingTo) {
         if (model.pendingFrom != null || model.pendingTo != null) {
-            hereOrigin = null; stopovers = emptyList(); showResults = true
+            hereOrigin = null; stopovers = emptyList(); results.tab = null; showResults = true
             backToBoard = model.stationStop >= 0
         }
         model.pendingFrom?.let { fromPlace = it; model.pendingFrom = null }
@@ -447,7 +462,7 @@ fun DirectionsOnline(model: KavModel) {
         lastLink = incoming; openingLink = true; linkError = null
         hereOrigin = null; stopovers = emptyList()
         open = null; picking = null; linkTrip = null
-        fromPlace = null; toPlace = null; showResults = true
+        fromPlace = null; toPlace = null; results.tab = null; showResults = true
         try {
             // A trip shared from another app by its id: that app's servers have its ends.
             val link = incoming.shared?.let { withContext(Dispatchers.IO) { TripLink.resolve(it) } } ?: incoming
@@ -1057,7 +1072,7 @@ fun DirectionsOnline(model: KavModel) {
                 if (tabs.size > 1) item(key = "planners") {
                     KavPart("results.planners", tabs to planner, { JSONObject().put("source", planner).put("sources", JSONArray(tabs)) }) {
                         PlannerTabs(tabs, planner, { picked ->
-                            resultAction("results.planner.select", { JSONObject().put("source", picked) }) { tab = picked }
+                            resultAction("results.planner.select", { JSONObject().put("source", picked) }) { results.tab = picked }
                         }, listMotion().padding(horizontal = K.gap4, vertical = K.gap2))
                     }
                 }
