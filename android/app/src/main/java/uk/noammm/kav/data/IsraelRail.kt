@@ -135,26 +135,39 @@ object IsraelRail {
     }
 }
 
-// The platforms of a train another planner planned, asked of the railway once a trip with it is opened: the train is
-// found among the railway's direct trains between its two stations by its time, and its number when the plan has it.
-// Kept while Kav runs. The railway learns the two stations and the day, as when its card is opened.
+// The platforms of a train another planner planned, asked of the railway while a trip with it is open: the train is
+// found among the railway's direct trains between its two stations by its number, and its time. Kept while Kav runs, and
+// asked again as its departure comes nearer: the railway changes a platform, or gives one only late. The railway learns
+// the two stations and the day, as when its card is opened.
 object RailPlatforms {
     class Platforms(val from: String, val to: String)
 
     // A train to ask about: its two stations (the railway's ids), when it leaves and its number, if the plan has one.
     class Ask(val from: Int, val to: Int, val dep: Long, val number: String)
 
+    // An answer older than this is asked again: a platform can change up to the train's departure, and one the railway
+    // hadn't given yet is given nearer to it.
+    private const val FRESH_S = 60
+
     private val known = androidx.compose.runtime.mutableStateMapOf<String, Platforms>()
-    private val asked = HashSet<String>()
+
+    // When each train was last asked, so no screen asks it again inside FRESH_S.
+    private val asked = HashMap<String, Long>()
 
     private fun key(from: Int, to: Int, dep: Long) = "$from-$to-${dep / 60}"
 
     fun of(from: Int, to: Int, dep: Long): Platforms? = known[key(from, to, dep)]
 
-    // Blocks, so off the main thread. Asked once a train; again only after the railway couldn't be reached.
+    // Blocks, so off the main thread. Asks a train Kav hasn't asked inside FRESH_S; one the railway couldn't be reached
+    // for is asked again at the next ask.
     fun ask(a: Ask) {
         val k = key(a.from, a.to, a.dep)
-        synchronized(asked) { if (!asked.add(k)) return }
+        val now = System.currentTimeMillis() / 1000
+        synchronized(asked) {
+            val at = asked[k]
+            if (at != null && now - at < FRESH_S) return
+            asked[k] = now
+        }
         val journeys = runCatching { IsraelRail.search(a.from, a.to, (a.dep - 60) * 1000) }.getOrElse {
             synchronized(asked) { asked.remove(k) }
             return
@@ -162,14 +175,21 @@ object RailPlatforms {
         keep(a, journeys)
     }
 
-    // The train's platforms from the railway's answer, when it has the train.
+    // The train's platforms from the railway's answer, when it has the train and gives it a platform: one it gives none
+    // for yet isn't kept, so the next ask takes the platform it has by then.
     internal fun keep(a: Ask, journeys: List<IsraelRail.Journey>) {
         val train = match(journeys, a.from, a.to, a.dep, a.number) ?: return
+        if (train.fromPlatform.isBlank() && train.toPlatform.isBlank()) return
         known[key(a.from, a.to, a.dep)] = Platforms(train.fromPlatform, train.toPlatform)
     }
 
-    internal fun match(journeys: List<IsraelRail.Journey>, from: Int, to: Int, dep: Long, number: String): IsraelRail.Train? =
-        journeys.mapNotNull { it.trains.singleOrNull() }
+    // The railway's train for this one: by its number where the plan has a train's, so a train leaving at the same
+    // minute isn't taken for it, and by its time where it hasn't.
+    internal fun match(journeys: List<IsraelRail.Journey>, from: Int, to: Int, dep: Long, number: String): IsraelRail.Train? {
+        val numbered = number.isNotBlank() && number.all(Char::isDigit)
+        return journeys.mapNotNull { it.trains.singleOrNull() }
             .filter { it.from == from && it.to == to && kotlin.math.abs(it.dep - dep) <= 120 }
-            .minByOrNull { (if (it.number.toString() == number) 0 else 1_000) + kotlin.math.abs(it.dep - dep) }
+            .filter { !numbered || it.number.toString() == number }
+            .minByOrNull { kotlin.math.abs(it.dep - dep) }
+    }
 }

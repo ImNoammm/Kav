@@ -8,9 +8,14 @@ import uk.noammm.kav.data.Transit
 // "Turn left" alone. At a roundabout on foot, which way it takes the rider, from the walk's own road: the planner only
 // says "round the roundabout" (issue 74: "At the roundabout, take the path" where Yair just turned left along the
 // pavement). The first one says where to set out along.
-internal fun turnText(t: Transit.Turn, walk: Transit.Leg? = null): String {
+internal fun turnText(t: Transit.Turn, walk: Transit.Leg? = null, platform: String = "", last: Boolean = false): String {
+    // The last turn of a walk that ends at a train's stop, onto a way named for a platform of the station's: the platform
+    // the train leaves from is the one to go to, and the way's own name says another.
+    if (last && platform.isNotBlank() && isPlatformWay(t.street)) {
+        return T("Continue to platform $platform", "המשיכו לרציף $platform")
+    }
     // A street in the other language's script kept whole, so it doesn't turn the sentence round it.
-    val named = t.street.takeIf { it.isNotBlank() }?.let { "\u2068$it\u2069" }
+    val named = t.street.takeIf { it.isNotBlank() && !isPlatformWay(it) }?.let { "\u2068$it\u2069" }
     return when (t.way) {
         "DEPART" -> if (named == null) T("Start walking", "התחילו ללכת") else T("Head along $named", "התחילו ללכת ב$named")
         "LEFT" -> if (named == null) T("Turn left", "פנו שמאלה") else T("Turn left onto $named", "פנו שמאלה ל$named")
@@ -34,6 +39,16 @@ internal fun turnText(t: Transit.Turn, walk: Transit.Leg? = null): String {
         else -> if (named == null) T("Continue straight", "המשיכו ישר") else T("Continue along $named", "המשיכו ב$named")
     }
 }
+
+// A way named only for a platform ("Platform 3;4", "רציף 3;4", "3;4"): the footpaths inside a station are named after
+// the platforms they run along, so a turn onto one says nothing of the platform the train leaves from, which the card
+// gives beside the stop. Such a name is left out and the turn says where to go alone, never a platform to walk to.
+private val PLATFORM_WAY = Regex(
+    """^\s*(platform|platforms|רציף|רציפים|פלטפורמה)\s*[0-9א-תA-Za-z]{1,3}(\s*[;,\-/]\s*[0-9א-תA-Za-z]{1,3})*\s*$|^\s*[0-9]{1,2}\s*[;,]\s*[0-9]{1,2}\s*$""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun isPlatformWay(name: String): Boolean = PLATFORM_WAY.matches(name)
 
 // A turn as said to the rider, and where along the walk's road it begins and ends, in metres. The planner tells a roundabout
 // in steps (round it, then the turn off it, sometimes a bend into it), so a rider going straight on was told to turn right and
