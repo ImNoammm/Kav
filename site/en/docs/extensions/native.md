@@ -729,6 +729,7 @@ try { pieces = kav.pieces(); } catch (LinkageError older) { pieces = null; /* as
 kav.provide("trip.notification", input -> {
     JSONObject in = new JSONObject(input);
     if (in.getString("event").equals("tap")) { quickPay(); return "null"; }   // {"event": "tap", "id"}
+    if (in.getString("event").equals("end")) { tripOver(); return "null"; }   // {"event": "end"}
     // {"event": "buttons", "buttons": [{"id", "label"}], "ride": <the ride Kav's Pay would pay, or null>}
     return "{\"buttons\": [{\"id\": \"quick\", \"label\": \"QUICK PAY\"}, {\"id\": \"end\"}]}";
 });
@@ -743,6 +744,11 @@ paying is on, then `end` ("End trip"). The answer is the buttons to show, in ord
 one or one Kav can't read, Kav shows its own. When your buttons change (a ride kept, then paid), call
 `kav.provide("trip.notification", ...)` again: Kav posts the notification again at once. Kav 5.1 and older never ask,
 and show their own buttons.
+
+When the trip ends and its notification goes, each extension Kav asked for that trip's buttons is told once,
+`{"event": "end", "buttons": [], "ride": null}`, so it can take down what it showed for the trip. It isn't told why the
+trip ended; for that, and for the trip itself, the rider lets it follow their trips (`trips.follow`). Ignore an event you
+don't know: a later Kav may add more. Kav 5.5 and older don't tell the end.
 
 ### A round button on the results
 
