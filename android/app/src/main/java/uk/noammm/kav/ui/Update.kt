@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import uk.noammm.kav.BuildConfig
 import uk.noammm.kav.KavModel
 import uk.noammm.kav.Prefs
@@ -61,7 +62,7 @@ fun UpdatePrompt(model: KavModel) {
     if (model.updateDismissed || !(Shown.updatePrompts || Prefs.autoUpdate(ctx))) return
     ReleasePrompt("Kav", "${Updates.installedVersion(ctx)} → ${release.version}", release, { model.updateDismissed = true }, {
         AnimatedVisibility(model.updateError != null && model.updateProgress == null, enter = opening, exit = closing) { UpdateFailed(model) }
-    }) {
+    }, share = model.updateProgress) {
         UpdateButton(model, Modifier.weight(1f)) { model.startUpdate(ctx) }
     }
 }
@@ -112,7 +113,7 @@ internal fun ReadyPrompt(notice: AutoUpdate.Notice, onLater: () -> Unit) {
 @Composable
 private fun ReleasePrompt(
     title: String, versions: String, release: Updates.Release, onLater: () -> Unit, status: @Composable () -> Unit = {},
-    later: Boolean = true, action: @Composable RowScope.() -> Unit,
+    share: Float? = null, later: Boolean = true, action: @Composable RowScope.() -> Unit,
 ) {
     StartDialog(onDismissRequest = onLater) {
         Column(
@@ -133,6 +134,9 @@ private fun ReleasePrompt(
             }
             ReleaseNotes(release, maxHeight = 260.dp)
             status()
+            // The download as it arrives, for an extension to draw on (part "update.status"): Kav's own arrow in the
+            // button stays as it is, and an extension may put what it likes here, under the notes.
+            KavPart("update.status", share, { updateStatusArgs(release, share) }) {}
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {
                 if (later) KavButton(T("Later", "אחר כך"), onLater, Modifier.weight(1f).heightIn(min = 52.dp), style = ButtonStyle.Secondary)
                 action()
@@ -362,6 +366,8 @@ fun UpdateSection(model: KavModel) {
                 download = model.updateProgress,
             )
         }
+        // The download as it arrives, for an extension to draw on (part "update.status"), under the row it started from.
+        KavPart("update.status", model.updateProgress, { updateStatusArgs(release, model.updateProgress) }) {}
         // The notes, once fetched, and the download open under the row as InfoHeader's text does.
         val notes = release ?: installedNotes
         var lastNotes by remember { mutableStateOf(notes) }
@@ -381,6 +387,11 @@ fun UpdateSection(model: KavModel) {
         }
     }
 }
+
+// What an extension drawing on part "update.status" is told: the version on offer, and how much of it has arrived, from
+// 0 to 1, or -1 when nothing is downloading.
+private fun updateStatusArgs(release: Updates.Release?, share: Float?): JSONObject =
+    JSONObject().put("version", release?.version ?: "").put("share", share?.toDouble() ?: -1.0)
 
 // Said once, the first time Kav opens after an update, one it downloaded itself (AutoUpdate) or one installed by hand
 // (WhatsNew): the version it came from, when known, and the one it's on, and what's new in it, open from the start as
