@@ -12,10 +12,11 @@ import org.json.JSONObject
 //   asked:    {"event": "buttons", "buttons": [{"id", "label"}], "ride": <the ride's pay JSON or null>}
 //   answered: {"buttons": [{"id"}, {"id", "label"}]}
 //   a tap:    {"event": "tap", "id"}
+//   the trip over, its notification gone: {"event": "end", "buttons": [], "ride": null}
 object TripButtons {
     const val CAPABILITY = "trip.notification"
     private const val ASK_MS = 300L
-    private const val TAP_MS = 3_000L
+    private const val TELL_MS = 3_000L
     private const val MOST = 3
 
     // owner: the extension whose button it is; null for Kav's own.
@@ -24,6 +25,9 @@ object TripButtons {
     // TripService: post the notification again (set while it runs).
     @Volatile var changed: (() -> Unit)? = null
 
+    // The extensions asked for this trip's buttons, told once it ends (ended).
+    private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     // The extension answering for the notification: of those that provide it, the one switched on last.
     private fun holder(): String? = Native.providing(CAPABILITY).maxByOrNull { it.second }?.first
         ?.takeIf { id -> Hooks.offered(CAPABILITY).any { it.first.identity == id } }
@@ -31,9 +35,10 @@ object TripButtons {
     fun of(own: List<Pair<String, String>>, ride: JSONObject?): List<Button> {
         val kav = own.map { Button(it.first, it.second, null) }
         val identity = holder() ?: return kav
-        val asked = JSONObject().put("event", "buttons").put("ride", ride ?: JSONObject.NULL)
+        asked.add(identity)
+        val question = JSONObject().put("event", "buttons").put("ride", ride ?: JSONObject.NULL)
             .put("buttons", JSONArray(own.map { JSONObject().put("id", it.first).put("label", it.second) }))
-        val text = Native.hook(identity, CAPABILITY, asked.toString(), ASK_MS)?.getOrNull()?.takeIf { it != "null" } ?: return kav
+        val text = Native.hook(identity, CAPABILITY, question.toString(), ASK_MS)?.getOrNull()?.takeIf { it != "null" } ?: return kav
         return parse(text, own, identity) ?: kav
     }
 
@@ -49,7 +54,16 @@ object TripButtons {
     }.getOrNull()
 
     // A tap on one of its own buttons, told to it on a thread of Kav's.
-    fun tap(identity: String, id: String) {
-        Thread { Native.hook(identity, CAPABILITY, JSONObject().put("event", "tap").put("id", id).toString(), TAP_MS) }.start()
+    fun tap(identity: String, id: String) = tell(identity, JSONObject().put("event", "tap").put("id", id))
+
+    // The trip ended and its notification is gone: told to whoever was asked for its buttons. It has the question's fields,
+    // empty, for an extension that reads them before it looks at the event.
+    fun ended() {
+        val over = JSONObject().put("event", "end").put("buttons", JSONArray()).put("ride", JSONObject.NULL)
+        asked.toList().forEach { asked.remove(it); tell(it, over) }
+    }
+
+    private fun tell(identity: String, event: JSONObject) {
+        Thread { Native.hook(identity, CAPABILITY, event.toString(), TELL_MS) }.start()
     }
 }

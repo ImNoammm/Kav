@@ -169,6 +169,9 @@ class TripService : Service() {
         tracking = null
         if (running === this) { running = null; uk.noammm.kav.ext.TripButtons.changed = null }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        // However the trip ended (in Kav, on the notification or by itself), the service stops with it. One that never got
+        // to the foreground stops with the trip still on.
+        if (foreground) uk.noammm.kav.ext.TripButtons.ended()
         PayEntry.sync(this)
         super.onDestroy()
     }
