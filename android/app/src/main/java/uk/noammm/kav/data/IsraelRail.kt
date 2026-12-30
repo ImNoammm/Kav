@@ -183,13 +183,8 @@ object RailPlatforms {
         known[key(a.from, a.to, a.dep)] = Platforms(train.fromPlatform, train.toPlatform)
     }
 
-    // The railway's train for this one: by its number where the plan has a train's, so a train leaving at the same
-    // minute isn't taken for it, and by its time where it hasn't.
-    internal fun match(journeys: List<IsraelRail.Journey>, from: Int, to: Int, dep: Long, number: String): IsraelRail.Train? {
-        val numbered = number.isNotBlank() && number.all(Char::isDigit)
-        return journeys.mapNotNull { it.trains.singleOrNull() }
+    internal fun match(journeys: List<IsraelRail.Journey>, from: Int, to: Int, dep: Long, number: String): IsraelRail.Train? =
+        journeys.mapNotNull { it.trains.singleOrNull() }
             .filter { it.from == from && it.to == to && kotlin.math.abs(it.dep - dep) <= 120 }
-            .filter { !numbered || it.number.toString() == number }
-            .minByOrNull { kotlin.math.abs(it.dep - dep) }
-    }
+            .minByOrNull { (if (it.number.toString() == number) 0 else 1_000) + kotlin.math.abs(it.dep - dep) }
 }

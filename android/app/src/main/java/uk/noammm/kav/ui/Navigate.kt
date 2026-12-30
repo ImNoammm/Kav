@@ -526,14 +526,7 @@ fun NavigateScreen(
     // map its bus is the soonest of its line to come. A followed bus is that very one.
     val waitingFor = if (trip.followsBus) null else steps.drop(currentStep).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
         ?.let { it as Step.Wait }?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
-    // How many stops the ride under way is past, as the map counts them: the trains the trip still has to board are asked
-    // of the railway again at each one, and at each card the rider moves on to (KeepPlatforms).
-    val riding = (steps.getOrNull(currentStep) as? Step.Ride)?.let { boardingChoice(it.ride, it.wait, chosen[it.legIndex] ?: 0) }
-    val passed = remember(riding, fix, now / 5) {
-        riding?.let { (ride, _) -> stopsProgress(ride, r.stops, busOn(ride, r, riderTrip(ride, r, fix, now)), fix, now) }
-            ?.toInt()?.coerceAtLeast(0) ?: 0
-    }
-    KeepPlatforms(shown, r, currentStep, passed)
+    KeepPlatforms(shown, r)
     // The vehicle tapped on the map: its card takes the step cards' place until closed.
     var tappedBus by remember(trip) { mutableStateOf<Long?>(null) }
     val bus = chosenLegs(shown, chosen).firstOrNull { it.kind == Transit.LegKind.RIDE && shownArrival(it, waitingFor, r, now)?.tripId == tappedBus }

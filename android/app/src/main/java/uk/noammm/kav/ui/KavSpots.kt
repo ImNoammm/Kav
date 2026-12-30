@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -173,13 +174,21 @@ internal fun PlannedPlatforms(trip: Transit.Itinerary, r: Transit.Resolved) {
     }
 }
 
-// The trains a trip still has to board, asked of the railway again as the trip goes by: at each stop the ride under way
-// comes to, and at each card the rider moves on to (RailPlatforms asks no train twice inside a minute). A platform the
-// railway changes on the way is then the one the cards show, not the one the plan made.
+// The trains a trip still has to board, asked of the railway again every KEEP_MS while the trip is in front, the wait on
+// the platform too: a platform the railway changes is then the one the cards show, not the one the plan made.
 @Composable
-internal fun KeepPlatforms(trip: Transit.Itinerary, r: Transit.Resolved, step: Int, passed: Int) {
-    LaunchedEffect(trip, step, passed) {
-        val trains = r.trainsToKeep(trip.rides, System.currentTimeMillis() / 1000)
-        if (trains.isNotEmpty()) withContext(Dispatchers.IO) { trains.forEach(RailPlatforms::ask) }
+internal fun KeepPlatforms(trip: Transit.Itinerary, r: Transit.Resolved) {
+    val resolved by rememberUpdatedState(r)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(trip, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val trains = resolved.trainsToKeep(trip.rides, System.currentTimeMillis() / 1000)
+                if (trains.isNotEmpty()) withContext(Dispatchers.IO) { trains.forEach(RailPlatforms::ask) }
+                delay(KEEP_MS)
+            }
+        }
     }
 }
+
+private const val KEEP_MS = 120_000L

@@ -4573,7 +4573,6 @@ query($o: PlanLabeledLocationInput!, $d: PlanLabeledLocationInput!, $t: PlanDate
         stopCalls {
           stopLocation { ... on Stop { gtfsId code name lat lon platformCode } }
           schedule { time { ... on ArrivalDepartureTime { arrival departure } } }
-          realTime { departure { time } }
         }
         nextLegs(numberOfLegs: 3) { start { scheduledTime } route { gtfsId } trip { gtfsId } }
       }
@@ -5181,75 +5180,6 @@ def stops_once(calls):
     return out if len(out) > 1 else calls
 
 
-def stop_departure(call):
-    """When a trip leaves the stop of one of OpenTripPlanner's stop calls: its real-time estimate where it has one, the
-    timetable's otherwise; None where neither says (a trip on a time window)."""
-    return (((call.get("realTime") or {}).get("departure") or {}).get("time")
-            or (((call.get("schedule") or {}).get("time")) or {}).get("departure"))
-
-
-def stay_put(prev, walk, nxt):
-    """The next ride boarded where the rider got off, the walk to its stop gone, where it is the same trip calling there
-    and leaving at or after the rider is there (#302). OpenTripPlanner sends a rider walking to a later stop of a bus
-    they could board where they are when its slack rules the change out at that stop (router-config.json's boardSlack,
-    plan_variables()'s board and transfer slack): the rider is already at the stop, so the minute the change is short by
-    is no walk to make, and staying catches the bus whenever it is late (Kav's times run late more often than not) and
-    never loses one that walking would have caught. True where the ride is rewritten to start there (its times, stops
-    and road), the walk then to be taken out; False where the trip doesn't call at that stop again after where it was
-    boarded, or leaves before the rider is there, and the walk stays as the planner had it."""
-    off = ((prev.get("to") or {}).get("stop") or {}).get("gtfsId")
-    on = ((nxt.get("from") or {}).get("stop") or {}).get("gtfsId")
-    calls = nxt.get("stopCalls") or []
-    walked = (((walk.get("from") or {}).get("stop") or {}).get("gtfsId"),
-              ((walk.get("to") or {}).get("stop") or {}).get("gtfsId"))
-    if not off or walked != (off, on) or not calls or walk.get("via") or walk.get("stay") or nxt.get("via"):
-        return False
-    there = epoch((prev["end"].get("estimated") or {}).get("time") or prev["end"]["scheduledTime"])
-    at = None
-    for k, call in enumerate(calls):
-        if k and ((call.get("stopLocation") or {}).get("gtfsId")) == off:
-            leaves = stop_departure(call)
-            if leaves and epoch(leaves) >= there:
-                at = k
-                break
-    if at is None:
-        return False
-    call = calls[at]
-    nxt["start"] = {"scheduledTime": ((((call.get("schedule") or {}).get("time")) or {}).get("departure"))
-                                    or stop_departure(call)}
-    real = ((call.get("realTime") or {}).get("departure") or {}).get("time")
-    if real:
-        nxt["start"]["estimated"] = {"time": real}
-    stop = call.get("stopLocation") or {}
-    if stop.get("lat") is not None and stop.get("lon") is not None:
-        nxt["from"] = {"lat": stop["lat"], "lon": stop["lon"], "stop": {"gtfsId": off}}
-    calls = calls[at:]
-    nxt["stopCalls"] = calls
-    # The road from the stop boarded at, where the answer has one: the stops' own, as the line draws it.
-    points = (nxt.get("legGeometry") or {}).get("points")
-    placed = [(c["stopLocation"]["lat"], c["stopLocation"]["lon"]) for c in calls
-              if (c.get("stopLocation") or {}).get("lat") is not None and (c.get("stopLocation") or {}).get("lon") is not None]
-    if points and len(placed) >= 2:
-        nxt.setdefault("legGeometry", {})["points"] = encode(stretch(decode(points), placed))
-    nxt["stayed"] = True
-    return True
-
-
-def stayed_transfers(doc):
-    """Each route of OpenTripPlanner's answer with a walk to a later stop of the bus the rider could board where they
-    got off made a stay there (stay_put()), the walk taken out of the route."""
-    for edge in ((doc.get("data") or {}).get("planConnection") or {}).get("edges") or []:
-        node = edge.get("node") or {}
-        legs = node.get("legs") or []
-        out = []
-        for i, leg in enumerate(legs):
-            if (leg.get("mode") == "WALK" and out and i + 1 < len(legs) and out[-1].get("route")
-                    and legs[i + 1].get("route") and stay_put(out[-1], leg, legs[i + 1])):
-                continue
-            out.append(leg)
-        node["legs"] = out
-
-
 def itineraries(doc, stops, lines, agencies, alike=False, onward=False):
     """OpenTripPlanner's answer as Kav's routes, filling in the stops and lines they use. It lists the routes its filters
     would remove too, each with the filters' names (router-config.json): every one goes but those only the walking one
@@ -5257,7 +5187,6 @@ def itineraries(doc, stops, lines, agencies, alike=False, onward=False):
     sets out from is live once its run reports: the stations' lists give the planner its times before it sets out.
     onward: asked from the stop a ride ends at (buses_onward()), whose first walk is out of a station from its platform, not
     from its door."""
-    stayed_transfers(doc)
     found, reporting = [], None
     for edge in ((doc.get("data") or {}).get("planConnection") or {}).get("edges") or []:
         node = edge["node"]
@@ -5321,7 +5250,7 @@ def itineraries(doc, stops, lines, agencies, alike=False, onward=False):
                          "stops": stops_once(calls), "shape": shape, "next": nxt, "head": leg.get("headsign") or "",
                          # A trip the timetable marks wheelchair accessible (trains are marked neither way).
                          "acc": marked(leg.get("trip")) and route["type"] != 2})
-            legs[-1].update({k: leg[k] for k in ("via", "stay", "stayed") if leg.get(k)})
+            legs[-1].update({k: leg[k] for k in ("via", "stay") if leg.get(k)})
         metres = {i: l["m"] for i, l in enumerate(legs) if l["k"] == "w"}
         if onward:
             ends.pop(0, None)
@@ -5458,9 +5387,7 @@ def changes_kept(legs, lines=None, stops=None):
     rode = None
     for i, leg in enumerate(legs):
         if leg["k"] == "r":
-            # A change the rider makes by standing still (stay_put(), #302): the bus leaves as they are there, and the
-            # least a change leaves is what walking to another stop costs them.
-            if rode is not None and not leg.get("stayed") and leg["dep"] - legs[i - 1]["arr"] < spare(2):
+            if rode is not None and leg["dep"] - legs[i - 1]["arr"] < spare(2):
                 return False
             if rode is not None and train(rode) and train(leg) and leg["dep"] - rode["arr"] < TRAIN_CHANGE \
                     and not (leg["dep"] - rode["arr"] >= ISLAND_CHANGE and across(rode, leg, stops)):
@@ -5518,6 +5445,60 @@ def ask_graphql(query):
     req = urllib.request.Request(OTP_URL, data=json.dumps({"query": query}).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.load(r).get("data") or {}
+
+
+STAY_TRIP = """y%d: trip(id: "1:%s") { stoptimesForDate(serviceDate: "%s") { stop { gtfsId code name lat lon platformCode }
+  serviceDay scheduledDeparture realtimeDeparture pickupType } }"""
+
+
+def stay_put(routes, stops, ask=ask_graphql, until=None):
+    """A change that walks from the stop a ride ends at to a later stop of the next ride's own trip is made without the
+    walk, at the stop the rider is already at, where that trip takes riders on there and leaves no sooner than they get
+    there (#302). The planner walks them on because it wants its slack before every bus, which a bus leaving within that
+    minute doesn't give it there; but it's the same bus, and staying also catches it when it comes late. Gone by then, the
+    walk stays. A route is left as it was when the planner doesn't answer by until."""
+    changes, keys = [], {}
+    for it in routes:
+        legs = it["legs"]
+        for rode, walk, ride in zip(legs, legs[1:], legs[2:]):
+            if (rode["k"], walk["k"], ride["k"]) != ("r", "w", "r") or any(l.get("via") or l.get("stay") for l in (rode, walk, ride)) \
+                    or not rode["stops"] or not ride["stops"] or rode["stops"][-1] == ride["stops"][0]:
+                continue
+            changes.append((it, rode, walk, ride))
+            for back in (0, 86400):  # a trip after midnight can belong to the day before
+                day = datetime.datetime.fromtimestamp((ride["first"] or ride["dep"]) - back, ISRAEL).strftime("%Y%m%d")
+                keys.setdefault((ride["trip"], day), len(keys))
+    if not changes:
+        return
+    try:
+        found = ask_in_parts(ask, [STAY_TRIP % (n, trip, day) for (trip, day), n in keys.items()], until)
+    except Exception as e:
+        log("stops to stay at failed:", repr(e))
+        return
+    for it, rode, walk, ride in changes:
+        leaves = lambda st: st["serviceDay"] + st["realtimeDeparture"]
+        runs = [times for (trip, _), n in keys.items() if trip == ride["trip"]
+                for times in [(found.get("y%d" % n) or {}).get("stoptimesForDate") or []]]
+        # The pass of the run the ride is boarded on, and the last one before it at the stop the rider is at.
+        ons = [(abs(leaves(st) - ride["dep"]), times, n) for times in runs for n, st in enumerate(times)
+               if local_id(st["stop"]["gtfsId"]) == ride["stops"][0]]
+        gap, times, on = min(ons, key=lambda x: x[0], default=(None, [], 0))
+        at = next((n for n in range(on - 1, -1, -1) if local_id(times[n]["stop"]["gtfsId"]) == rode["stops"][-1]), None)
+        if at is None or gap > 600 or times[at].get("pickupType") == "NONE" or leaves(times[at]) < rode["arr"]:
+            continue
+        passed = [local_id(st["stop"]["gtfsId"]) for st in times[at:on]]
+        for sid, st in zip(passed, times[at:on]):
+            x = st["stop"]
+            stops.setdefault(sid, [x.get("code") or "", x.get("name") or "", x.get("lat"), x.get("lon"), x.get("platformCode") or ""])
+        scheduled = [times[n]["serviceDay"] + times[n]["scheduledDeparture"] for n in (at, on)]
+        placed = [(stops[s][2], stops[s][3]) for s in passed + ride["stops"][:1]]
+        road = stretch(decode(catalog["shapes"].get(int(ride["line"])) or "") if ride["line"].isdigit() else [], placed)
+        # The line's next departures were from the stop walked to.
+        sooner = dict(ride, dep=leaves(times[at]), sdep=scheduled[0], stops=stops_once(passed + ride["stops"]),
+                      shape=encode(road + decode(ride["shape"])),
+                      next=[[t - (scheduled[1] - scheduled[0]), trip] for t, trip in ride["next"]])
+        it["walk"] -= walk["arr"] - walk["dep"]
+        it["legs"] = [sooner if l is ride else l for l in it["legs"] if l is not walk]  # routes can share a leg
 
 
 ALTERNATIVE_PARTS = 4  # questions the alternatives' parts are asked in at once: the planner answers each part in turn
@@ -8209,6 +8190,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
     if mine is not None:
         picks = picks + [mine]
     if ask is not None:
+        stay_put(picks + added + [b for _, b in buses] + [i for i in extra if i["rides"]], stops, ask, until)
         alternatives(picks + added + [b for _, b in buses] + [i for i in extra if i["rides"]], stops, lines, agencies, ask,
                      None if arrive else when, until)
         if mine is not None:
