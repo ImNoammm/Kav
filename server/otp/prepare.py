@@ -18,10 +18,12 @@ A walk into a train or light rail station goes through its entrances and then sp
 leaves <dir>/israel-gtfs.zip and <dir>/israel.osm.pbf for `--build`. Only the standard library, so it runs in any
 Python image.
 """
+import bisect
 import csv
 import datetime
 import http.client
 import io
+import itertools
 import json
 import math
 import os
@@ -248,6 +250,65 @@ def fill_times(times):
             raise ValueError("missing time at a terminus")
 
 
+# The least a bus needs: this many metres a second, in a straight line from stop to stop (90 km/h), and seconds at each stop
+# it passes. The city's times are whole minutes, so a stretch can be up to a minute short of it.
+BUS_SPEED, BUS_STOP, WHOLE_MINUTE = 25, 10, 60
+# A trip with such a stretch whose whole way takes this much of what it should is a minute off there and right elsewhere: it
+# stays (715 in October 2026, five stops in one minute).
+MOSTLY_RIGHT = 0.8
+
+
+def too_fast(run):
+    """Whether no bus can drive a trip's stops as timed, [(metres along, seconds)]: some stretch is short of what it needs."""
+    spare = [t - m / BUS_SPEED - BUS_STOP * k for k, (m, t) in enumerate(run)]
+    return any(a - b > WHOLE_MINUTE + BUS_STOP for a, b in zip(itertools.accumulate(spare, max), spare))
+
+
+def mend_times(times, route, line, point):
+    """Times the trips no bus can drive (too_fast()) again, in place, and gives the lines' names with how many of each. On 1
+    January 2027 the city had 706 cross from Kiryat Shaul to Holon in 6 minutes, 707 from Herzliya in 35 and 709 from Ramat
+    HaSharon in 57; their buses took 80, 84 and 92. Such a trip leaves its first stop when the file says, as its buses do, and
+    goes at the pace of the same line the other way, read from its end back: fast and slow in the same places. Where no bus
+    can drive that either, at the even pace of the trip whose stops are as far apart. times: the rows; route: {trip: its
+    route}; line: {route: its name}; point: {stop: (lat, lon)}."""
+    trips, good, bad, mended = {}, {}, [], {}
+    for r in times:
+        trips.setdefault(r["trip_id"], []).append(r)
+    for trip, calls in trips.items():
+        if not all(r["departure_time"] for r in calls):
+            continue
+        calls.sort(key=lambda r: int(r["stop_sequence"]))
+        at = [point[r["stop_id"]] for r in calls]
+        metres = itertools.accumulate((far(a, b) * 111_195 for a, b in zip(at, at[1:])), initial=0)
+        start = seconds(calls[0]["departure_time"])
+        run = [(m, seconds(r["departure_time"]) - start) for m, r in zip(metres, calls)]
+        if too_fast(run):
+            bad.append((route[trip], calls, at, run, start))
+        elif run[-1][0]:
+            good.setdefault(route[trip], (at, run))
+    for own, calls, at, run, start in bad:
+        back = [w for r, w in good.items() if r != own and line[r] == line[own]]
+        if back:
+            _, other = min(back, key=lambda w: far(w[0][0], at[-1]))
+            pace = [(other[-1][0] - m, other[-1][1] - t) for m, t in reversed(other)]
+        elif good and run[-1][0]:
+            apart = run[-1][0] / len(run)
+            _, other = min(good.values(), key=lambda w: abs(w[1][-1][0] / len(w[1]) - apart))
+            pace = [other[0], other[-1]]
+        else:
+            continue
+        scale = run[-1][0] / pace[-1][0]
+        if run[-1][1] > MOSTLY_RIGHT * scale * pace[-1][1]:
+            continue
+        for r, (m, _) in zip(calls[1:], run[1:]):
+            k = min(max(bisect.bisect_left(pace, (m / scale,)), 1), len(pace) - 1)
+            (m0, t0), (m1, t1) = pace[k - 1], pace[k]
+            t = start + round(scale * (t0 + (t1 - t0) * (m / scale - m0) / (m1 - m0) if m1 > m0 else t1))
+            r["arrival_time"] = r["departure_time"] = "%02d:%02d:%02d" % (t // 3600, t // 60 % 60, t % 60)
+        mended[line[own]] = mended.get(line[own], 0) + 1
+    return mended
+
+
 def weekend_feed(path, head, stops, *, sababus):
     prefix = "sababus_" if sababus else "naim_"
 
@@ -316,6 +377,10 @@ def weekend_feed(path, head, stops, *, sababus):
         times, ends = table("stop_times.txt"), {}
         if sababus:
             fill_times(times)
+        mended = mend_times(times, {t["trip_id"]: t["route_id"] for t in table("trips.txt")}, {r["route_id"]: r["route_short_name"] for r in routes},
+                            {s["stop_id"]: (float(s["stop_lat"]), float(s["stop_lon"])) for s in table("stops.txt")})
+        if mended:
+            print("weekend trips no bus can drive, timed again:", sum(mended.values()), mended, flush=True)
         for s in times:
             n = int(s["stop_sequence"])
             a, b = ends.get(s["trip_id"], (n, n))
@@ -1069,7 +1134,10 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None, line
                 if info.filename == "stop_times.txt":
                     unlisted = retime(f, tail, times, {trip for trip, _ in tangled}, {r[t_id] for r in trips[1:]})
                 elif info.filename == "shapes.txt" and lines:
-                    on_roads = bus_shapes.put(f, tail, lines, trips, routes)
+                    runs = bus_shapes.next_runs(
+                        *(rows(src, name) if name in src.namelist() else [[]] for name in ("calendar.txt", "calendar_dates.txt")),
+                        datetime.datetime.now(ISRAEL).date())
+                    on_roads = bus_shapes.put(f, tail, lines, trips, routes, runs)
                 else:
                     shutil.copyfileobj(f, tail, 1 << 20)
                 if weekend.get(info.filename):

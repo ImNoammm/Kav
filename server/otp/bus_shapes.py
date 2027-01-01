@@ -43,6 +43,8 @@ STOP = 40  # metres a stop may be from the match there: a line that leaves one b
 ROADS = frozenset("motorway trunk primary secondary tertiary unclassified residential living_street service busway road".split())
 JOIN = 10  # metres apart at most where one line takes over from the other
 EASE = 25  # metres of the ministry's line a join is spread over
+STUB = 40  # metres into a side street and straight back that are left out: no bus turns there, whichever line says so
+ROUND = 200  # metres at most of a second time round the same circle, left out as well
 SHORTEST = 150  # a matched stretch shorter than this, metres, between two of the ministry's isn't worth its two joins
 KX, KY = 111320 * math.cos(math.radians(31.9)), 110574  # metres a degree: one flat plane for the country
 
@@ -115,11 +117,30 @@ def lines_ridden(trips, at, routes, kind):
     return {s: c for s, c in seen.items() if s and s not in others}
 
 
-def put(src, out, store, trips, routes):
+NEVER = 99  # next_runs() for a service that doesn't run anymore
+
+
+def next_runs(calendar, changes, today):
+    """{service id: in how many days it next runs, 0 for today} from calendar.txt's and calendar_dates.txt's tables, as live.py's
+    next_runs()."""
+    days = [today + datetime.timedelta(n) for n in range(NEVER)]
+    days = [(n, d.strftime("%Y%m%d"), d.strftime("%A").lower()) for n, d in enumerate(days)]
+    table = lambda rows: [dict(zip(rows[0], r)) for r in rows[1:]]
+    changed = {(r["service_id"], r["date"]): r["exception_type"] == "1" for r in table(changes)}
+    rows = {r["service_id"]: r for r in table(calendar)}
+    found = {}
+    for service in {*rows, *(s for s, _ in changed)}:
+        r = rows.get(service)
+        found[service] = next((n for n, date, weekday in days if changed.get(
+            (service, date), r is not None and r[weekday] == "1" and r["start_date"] <= date <= r["end_date"])), NEVER)
+    return found
+
+
+def put(src, out, store, trips, routes, runs):
     """The planner's shapes.txt from the ministry's (binary files, src to out) with the lines the store has on the roads;
-    trips and routes are prepare.py's tables, their heads first. Returns
+    trips and routes are prepare.py's tables, their heads first, runs next_runs(). Returns
     {"roads": [line, ...], "routes": {route id: its line's index}} for kav-live: each route's line as live.py's
-    shapes_from() picks it, the one most of its trips take, where it's one of those."""
+    shapes_from() picks it, the one most of its trips take today or on its next day, where it's one of those."""
     columns = lambda head: {name: i for i, name in enumerate(head)}
     kept, found = load(store), {}
     buses = lines_ridden(trips[1:], columns(trips[0]), routes[1:], columns(routes[0]))
@@ -139,14 +160,14 @@ def put(src, out, store, trips, routes):
         out.write(text.getvalue().encode())
         text.seek(0)
         text.truncate()
-    most = {}
-    for shape, seen in buses.items():
-        for route, n in seen.items():
-            if n > most.get(route, (0,))[0]:
-                most[route] = n, shape
-    lines = sorted({found[s] for _, s in most.values() if s in found})
+    at, seen = columns(trips[0]), collections.defaultdict(collections.Counter)
+    for r in trips[1:]:
+        if r[at["shape_id"]] in buses:
+            seen[r[at["route_id"]]][runs.get(r[at["service_id"]], NEVER), r[at["shape_id"]]] += 1
+    most = {route: min(roads, key=lambda road: (road[0], -roads[road]))[1] for route, roads in seen.items()}
+    lines = sorted({found[s] for s in most.values() if s in found})
     index = {line: i for i, line in enumerate(lines)}
-    return {"roads": lines, "routes": {r: index[found[s]] for r, (_, s) in most.items() if s in found}}
+    return {"roads": lines, "routes": {r: index[found[s]] for r, s in most.items() if s in found}}
 
 
 def spaced(path):
@@ -464,6 +485,51 @@ def mended(theirs, ours, far, bare):
     return None
 
 
+def rounds(q):
+    """(from, to), metres along, of each time round that brings a line back to where it was, going the same way."""
+    z = dense(q, 2.0)
+    d, step = np.diff(z, axis=0), length(q) / (len(z) - 1)
+    way, n = np.unwrap(np.arctan2(d[:, 1], d[:, 0])), len(d)
+    turned, most = np.r_[0, np.cumsum(np.abs(np.diff(way)))], int(ROUND / step)
+    for i in np.nonzero(turned[np.minimum(np.arange(n) + most, n - 1)] - turned > 5.9)[0]:
+        j = np.arange(i + int(30 / step), min(i + most, n))
+        j = j[np.abs(np.abs(way[j] - way[i]) - 2 * np.pi) < 0.35]
+        apart = np.hypot(*(z[j] - z[i]).T)
+        if apart.min(initial=9) < 1.5:
+            yield i * step, j[apart.argmin()] * step
+
+
+def stubs(q):
+    """(from, to), metres along, of each place where a line goes under STUB metres out and comes back along itself."""
+    z, whole = dense(q, 2.0), length(q)
+    for p, out in spurs(q):
+        at, on = np.hypot(*(z - p).T).argmin() * whole / (len(z) - 1), np.arange(4.0, out + 1)
+        on = on[(on < min(at, whole - at)) & (out < STUB)]
+        on = on[np.hypot(*(places_at(q, at - on) - places_at(q, at + on)).T) < 3]
+        if len(on):
+            yield at - on[-1], at + on[-1]
+
+
+def cured(q, stops):
+    """A line without its rounds() and stubs(), but for those that take it to a stop. Both the ministry's lines and the match have them."""
+    def beside(q):
+        z = dense(q, 2)
+        return np.array([furthest(p[None], z) for p in stops])
+
+    was, stay = beside(q), set()
+    was[was > STOP] = np.inf
+    while True:
+        a, b = next((c for c in itertools.chain(rounds(q), stubs(q)) if tuple(places_at(q, c[:1])[0].round()) not in stay), (0, 0))
+        if not b:
+            return q
+        s = np.r_[0, np.cumsum(steps(q))]
+        less = np.vstack((places_at(q, np.r_[s[s < a], a]), places_at(q, np.r_[b, s[s > b]])))
+        if (beside(less) > was + 5).any():
+            stay.add(tuple(places_at(q, [a])[0].round()))
+        else:
+            q = less
+
+
 def pinned(q, stops):
     """The line with a point at each stop, and none over EVERY apart: live.py's stretch() cuts it at its nearest point."""
     s, d, since, more = np.r_[0, np.cumsum(steps(q))], np.diff(q, axis=0), 0.0, []
@@ -477,7 +543,8 @@ def pinned(q, stops):
     at = np.union1d(s, more)
     at = np.r_[np.concatenate([np.linspace(a, b, max(1, math.ceil((b - a) / EVERY)), endpoint=False)
                                for a, b in zip(at, at[1:])]), at[-1]]
-    return places_at(q, at[np.r_[True, np.diff(at) > 0.5]])
+    # Two points closer than that would be a step to the side, once they're rounded to a metre.
+    return places_at(q, at[np.r_[True, np.diff(at) > 2]])
 
 
 def pieces(path, places, shape, cuts):
@@ -497,7 +564,7 @@ def pieces(path, places, shape, cuts):
 def matched(theirs, ours, far, stops, bare=()):
     """A line on the roads as [(lat, lon)], or None where the ministry's stays. bare: as fits() has it."""
     line = mended(theirs, ours, far, bare)
-    return None if line is None else [(y / KY, x / KX) for x, y in pinned(line, flat(stops))]
+    return None if line is None else [(y / KY, x / KX) for x, y in pinned(cured(line, flat(stops)), flat(stops))]
 
 
 def keep(store, where):

@@ -32,6 +32,7 @@ import polars as pl
 import inputs as I
 import motion as V
 import rail_inputs as R
+import road
 
 HISTORY = os.environ.get("HISTORY", "/history")
 BACKFILL = os.environ.get("BACKFILL", "/backfill")
@@ -45,6 +46,9 @@ RAIL = os.environ.get("RAIL", "/models/rail")  # the train and light-rail models
 # bus model unless set; no nudge.json there, or set to nothing, and there's no second look.
 NUDGE = os.environ.get("NUDGE", os.path.join(os.path.dirname(MODEL), "nudge"))
 NUDGE_LIMIT = 4  # seconds its model may take in a round before the times go out without it
+# The last look at every bus time (Look): look.txt and look.json, with its models beside the bus model unless set. Without
+# them, or should it fail, the nudge's times go out.
+LOOK = os.environ.get("LOOK", os.path.join(os.path.dirname(MODEL), "look"))
 REALTIME = os.environ.get("REALTIME", "/realtime")
 OUT = os.environ.get("OUT", "/eta")
 KAV_LIVE = os.environ.get("KAV_LIVE", "http://kav-live:8080")
@@ -90,16 +94,16 @@ def history_files(folders):
     return files
 
 
-def load_day(path):
+def load_day(path, keep=()):
     """A day's history file as load_history reads it, from its .gz when live.py's Recorder has put the day away since
     the folder was listed: it does that just after midnight, on a thread of its own, and removes the .tsv only once
     the .gz is whole."""
     try:
-        return I.load_history([path])
+        return I.load_history([path], keep)
     except FileNotFoundError:
         if path.endswith(".gz") or not os.path.exists(path + ".gz"):
             raise
-        return I.load_history([path + ".gz"])
+        return I.load_history([path + ".gz"], keep)
 
 
 def medians(files, day, look_back=LOOK_BACK, off=I.HOLIDAYS):
@@ -174,6 +178,8 @@ class Day:
         self.sched = schedule(gtfs, day).with_columns(pl.col("route").cast(pl.Int32))
         # Where each stop is along its route, for position_blend; the model's own inputs stay as the lab built them.
         self.road = road_of(self.sched, day)
+        self.stops = stops_of(self.sched)
+        self.roads = self.usual = None  # road.Roads and its usual times, once learn_roads() has them
         self.sched = self.sched.drop("dist")
         # The bus model's times go out for buses only: trains and light rail have models of their own.
         routes = pl.read_csv(io.BytesIO(zipfile.ZipFile(gtfs).read("routes.txt")), columns=["route_id", "agency_id", "route_type"],
@@ -182,6 +188,46 @@ class Day:
         self.rail = {a: set(routes.filter(pl.col("agency_id") == a)["route_id"].to_list()) for a in OPERATORS}
         plan = I.with_calendar(self.sched.with_columns(pl.lit(day).alias("service")))
         self.plan = self.with_medians(plan).with_columns(pl.col("route").cast(pl.Utf8))
+
+    def learn_roads(self, files, folder):
+        """Every stretch's usual times for the last look (road.py), from the days before of this one's kind that weren't
+        special. A day's sums are kept in folder, so each is worked out once; the day just over is again the next night,
+        with its last buses, which are recorded in the file after it."""
+        roads = road.Roads(self.stops)
+        off, wanted = I.HOLIDAYS | special_days(), []
+        for back in range(road.BACK, 0, -1):
+            past = self.day - datetime.timedelta(days=back)
+            if kind(past) == kind(self.day) and past not in off and past.isoformat() in files:
+                wanted.append(past)
+        os.makedirs(folder, exist_ok=True)
+        held = {}  # the last file read: a day's night buses are in the next one's
+
+        def rows_of(past):
+            got = []
+            for name in (past.isoformat(), (past + datetime.timedelta(days=1)).isoformat()):
+                if name in files:
+                    if name not in held:
+                        held.clear()
+                        held[name] = load_day(files[name], ("ref",))
+                    got.append(held[name].filter(pl.col("service") == past))
+            return each_stop_once(pl.concat(got))
+
+        def sums():
+            for past in wanted:
+                path = os.path.join(folder, past.isoformat() + ".npz")
+                if not os.path.exists(path):
+                    got = roads.day_sums(rows_of(past), past)
+                    if (self.day - past).days > 1:
+                        road.save_sums(path, roads, got)
+                    yield past, got
+                else:
+                    yield past, road.load_sums(path, roads)
+
+        usual = roads.usual(sums(), self.day)
+        self.roads, self.usual = roads, usual
+        for name in os.listdir(folder):
+            if name[:10] < (self.day - datetime.timedelta(days=road.BACK + 7)).isoformat():
+                os.remove(os.path.join(folder, name))
 
     def with_medians(self, rows):
         for table, on in self.tables:
@@ -193,6 +239,13 @@ class Day:
         rows = I.with_calendar(rows.with_columns(pl.col("route").cast(pl.Int32)))
         rows = self.with_medians(rows).join(self.sched.drop("code"), on=["route", "start_sec", "order"], how="left")
         return rows.with_columns(pl.col("route").cast(pl.Utf8))
+
+
+def stops_of(sched):
+    """One run of each route, for road.Roads: the middle one of the day."""
+    runs = (sched.select("route", "start_sec").unique().sort("route", "start_sec").group_by("route", maintain_order=True)
+            .agg(pl.col("start_sec").get(pl.len() // 2)))
+    return sched.join(runs, on=["route", "start_sec"], how="semi").select("route", "order", "code", "dist", "sched")
 
 
 class Recorded:
@@ -753,20 +806,22 @@ class Nudge:
 
     FEATURES = ["source", "ahead", "pooling", "blend", "base", "push", "sched_left", "elapsed", "stops_ahead", "order_j",
                 "since_first", "hour", "weekday"]
+    FILE = "nudge"
+    nudge = None  # what to go by should this fail
 
     def __init__(self, folder, limit=NUDGE_LIMIT):
         import lightgbm as lgb
-        with open(os.path.join(folder, "nudge.json")) as f:
+        with open(os.path.join(folder, self.FILE + ".json")) as f:
             saved = json.load(f)
         if saved.get("features") != self.FEATURES:
-            raise ValueError("a nudge model for other inputs: %s" % saved.get("features"))
-        with open(os.path.join(folder, "nudge.txt"), "rb") as f:
+            raise ValueError("a %s model for other inputs: %s" % (self.FILE, saved.get("features")))
+        with open(os.path.join(folder, self.FILE + ".txt"), "rb") as f:
             model = f.read()
         # LightGBM crashes the whole process on a model file cut short, which nothing here could catch: it is given
         # only the very bytes nudge.json names.
         if hashlib.sha256(model).hexdigest() != saved.get("sha256"):
-            raise ValueError("nudge.txt isn't the file nudge.json names (sha256)")
-        self.full, self.none, self.name = saved["full"], saved["none"], saved.get("name", "nudge")
+            raise ValueError("%s.txt isn't the file %s.json names (sha256)" % (self.FILE, self.FILE))
+        self.full, self.none, self.name = saved.get("full"), saved.get("none"), saved.get("name", self.FILE)
         # The least and the most seconds the model said on the days it was made from: what it says is kept within.
         self.least, self.most = saved["least"], saved["most"]
         self.booster = lgb.Booster(model_str=model.decode())
@@ -812,19 +867,73 @@ class Nudge:
         return self.busy.result(timeout=self.limit)
 
 
+class Look(Nudge):
+    """The last look, in the nudge's place, at the times of every bus: also those just set out, and at any distance. Learnt
+    the same way, but told what the nudge isn't: what the road ahead takes, by every bus that took each stretch lately and
+    the days before, where the bus is on it, and how it has kept to those times itself (road.INPUTS). A time none of
+    that is known of gets the nudge's."""
+
+    FEATURES = ["started", "ahead", "pooling", "blend", "base", "push", "elapsed", "ahead_sched", "stops_ahead", "order_j",
+                "since_first", "hour", "weekday", "d_from_stop", "d_from_place", "d_live_stop", "d_live_place", "r_slow", "r_later",
+                "r_sched"] + road.INPUTS
+    FILE = "look"
+
+    def __init__(self, folder, nudge=None, limit=NUDGE_LIMIT):
+        super().__init__(folder, limit)
+        self.nudge = nudge
+        # How many seconds sooner than its middle guess each kind of time goes out, by how far ahead it is ([[ahead, sooner],
+        # ...]): a rider who comes a little too late for a bus just set out, or one far off, would miss it more than before.
+        with open(os.path.join(folder, self.FILE + ".json")) as f:
+            self.sooner = {kind: np.array(steps, dtype=np.float64).T for kind, steps in json.load(f)["sooner"].items()}
+
+    @classmethod
+    def inputs(cls, x):
+        """The model's inputs for the rows handed over, as Nudge.inputs() has them, with road.INPUTS."""
+        f = lambda c: x[c].cast(pl.Float64).to_numpy() if c in x.columns else np.full(x.height, np.nan)
+        t, eta, pooled = f("t"), f("eta"), f("pooled")
+        local = pl.from_epoch(x["t"], time_unit="s").dt.replace_time_zone("UTC").dt.convert_time_zone("Asia/Jerusalem")
+        usually = np.maximum(f("k_now"), 30)
+        cols = {"started": (x["source"] == "started").to_numpy(), "ahead": pooled - t, "pooling": pooled - eta, "blend": eta - f("eta_model"),
+                "push": eta - t - f("base"), "since_first": t - f("first"),
+                "hour": (local.dt.hour() + local.dt.minute() / 60).cast(pl.Float64).to_numpy(),
+                "weekday": local.dt.weekday().cast(pl.Float64).to_numpy(), "r_slow": f("k_slow") / usually,
+                "r_later": f("k_later") / usually, "r_sched": f("k_now") / np.maximum(f("k_sched"), 30)}
+        cols.update({"d_" + c: f(c) - (pooled - t) for c in ("from_stop", "from_place", "live_stop", "live_place")})
+        return np.column_stack([cols[c] if c in cols else f(c) for c in cls.FEATURES]).astype(np.float32)
+
+    def moved(self, x):
+        """The seconds to add to each row's time (pooled), never to before a second after the moment asked."""
+        known = x["k_now"].is_not_null() if "k_now" in x.columns else pl.Series([False] * x.height, dtype=pl.Boolean)
+        on = (x["source"].is_in(["bus", "started"]) & known).to_numpy()
+        out = np.zeros(x.height, np.int64)
+        if self.nudge is not None and not on.all():
+            out[~on] = self.nudge.moved(x.filter(pl.Series(~on)))
+        if on.any():
+            rows = x.filter(pl.Series(on))
+            ahead = (rows["pooled"] - rows["t"]).cast(pl.Float64).to_numpy()
+            said = np.asarray(self.booster.predict(self.inputs(rows)), dtype=np.float64)
+            if said.shape != (int(on.sum()),) or not np.isfinite(said).all():
+                raise ValueError("the look's model said something that isn't a time for each row")
+            said = said.clip(self.least, self.most)
+            for source, (due, sooner) in self.sooner.items():
+                said -= np.where((rows["source"] == source).to_numpy(), np.interp(ahead + said, due, sooner), 0)
+            out[on] = np.maximum(np.round(said), 1 - ahead)
+        return out
+
+
 def hand_over(made, buses, now, nudge=None):
     """The buses' predictions for live.py, which gives them to the planner and to the app instead of the ministry's
     expected times: each journey's stops ahead by route and first departure, as [place on the trip, stop code, when],
     the nearest in order along the trip (in_order_ahead()). With a nudge (Nudge; made then with its inputs, handing()),
     the times of buses due soon after its second look, put in order again; should any of that fail, or take too long,
-    every time goes out as it was."""
+    every time goes out as it was, or as the nudge has it where that's the Look."""
     rows = made.filter(pl.col("route").is_in(sorted(buses))).sort("route", "first", "order_j")
     runs = {}
     for route, first, order, code, eta in rows.select("route", "first", "order_j", "code_j", "eta").iter_rows():
         runs.setdefault("%s_%d" % (route, first), []).append([order, code, eta])
     for stops in runs.values():
         in_order_ahead(stops, now)
-    if nudge is not None:
+    while nudge is not None:
         try:
             # A run's rows are together in rows and in the order runs has them, so the times line up one to one.
             pooled = pl.Series("pooled", [stop[2] for stops in runs.values() for stop in stops], dtype=pl.Int64)
@@ -838,8 +947,10 @@ def hand_over(made, buses, now, nudge=None):
                     in_order_ahead(new, now)
                 nudged[key] = new
             runs = nudged  # only now, with every run done: a failure part way leaves each time as it was
-        except Exception:  # the times go out as they were
-            log("nudge failing:", traceback.format_exc())
+            break
+        except Exception:  # the look's place is the nudge's, and without one the times go out as they were
+            log(nudge.FILE, "failing:", traceback.format_exc())
+            nudge = nudge.nudge
     path = os.path.join(OUT, "now.json")
     with open(path + ".part", "w") as f:
         # The predictions file, version 1 (server/PREDICTOR.md): what live.py reads, and any predictor of one's own writes.
@@ -848,7 +959,29 @@ def hand_over(made, buses, now, nudge=None):
     return len(runs)
 
 
-NUDGE_INPUTS = ["order", "stops_ahead", "ahead_sched", "elapsed", "base", "eta_model"]
+def moment_of(day, rows, now):
+    """The road as it is now (road.Now), for with_road(); None before the day's usual times are known."""
+    if day.usual is None:
+        return None
+    try:
+        return road.Now(day.roads, day.usual, rows, day.day, now)
+    except Exception:  # the times get the nudge
+        log("the road now failing:", traceback.format_exc())
+        return None
+
+
+def with_road(made, moment, where):
+    """Times with what the look goes by (road.INPUTS), where the moment has it."""
+    if moment is None:
+        return made
+    try:
+        return road.inputs(made, moment, where)
+    except Exception:  # the times get the nudge
+        log("the look's inputs failing:", traceback.format_exc())
+        return made
+
+
+NUDGE_INPUTS = ["order", "stops_ahead", "ahead_sched", "elapsed", "base", "eta_model"] + road.INPUTS
 
 
 def handing(made, started, rail_made, buses, inputs=False):
@@ -886,6 +1019,16 @@ def prepare(day):
     made = Day(day, history_files([HISTORY, BACKFILL]))
     log("day", day, "ready in %.0f s:" % (time.time() - t), made.plan.height, "planned stops, peak", peak_gb(), "GB")
     return made
+
+
+def learn(day):
+    """A Day's usual times for the look, on the thread that made it or one like it; its buses have the nudge until then."""
+    t = time.time()
+    try:
+        day.learn_roads(history_files([HISTORY, BACKFILL]), os.path.join(OUT, "roads"))
+        log("day", day.day, "roads known in %.0f s, peak" % (time.time() - t), peak_gb(), "GB")
+    except Exception:
+        log("learning the roads failing:", traceback.format_exc())
 
 
 PACK_VERSION = 1  # the model pack format this reads (server/PREDICTOR.md)
@@ -941,6 +1084,13 @@ def main():
             log("nudge", nudge.name, "in full to", nudge.full, "s ahead, none from", nudge.none)
         except Exception as e:  # the times go out without their second look
             log("nudge not read:", repr(e))
+    look = None
+    if LOOK and os.path.exists(os.path.join(LOOK, "look.json")):
+        try:
+            look = Look(LOOK, nudge)
+            log("look", look.name)
+        except Exception as e:  # the nudge goes on
+            log("look not read:", repr(e))
     days, recorded, logged = {}, Recorded(), 0
     # A new day is prepared on a thread of its own, one day at a time, so the rounds for the day still on the road go on
     # meanwhile; until it's ready, its buses keep the ministry's times, as any trip not handed over does.
@@ -962,6 +1112,8 @@ def main():
                 # With no day ready (just started) the round waits for one, as it has nothing else to go by.
                 if preparing[day].done() or not any(d in days for d in active):
                     days[day] = preparing.pop(day).result()
+                    if look is not None:
+                        making.submit(learn, days[day])
             for day in [d for d in days if d not in active]:
                 del days[day]
             ready = [d for d in active if d in days]
@@ -983,6 +1135,8 @@ def main():
                     # have timed by its nearest planned trip.
                     own = each_stop_once(of_day)
                     of_day = of_day.drop("ref", strict=False)
+                    # A special day's buses keep the nudge, which was measured on such days; the look has seen none.
+                    moment = moment_of(days[day], own, int(start)) if look is not None and day not in special else None
                     part = predict(with_unplanned(days[day], own), own, model, int(start), on_road, moving)
                     try:
                         part = position_blend(part, days[day].road, where)
@@ -991,31 +1145,32 @@ def main():
                     if part is not None and day in special:
                         part = sooner(part, quicker(days[day], of_day, int(start), below=1.0))
                     if part is not None:
-                        made.append(part)
+                        made.append(with_road(part, moment, where))
                     # On a special day the buses just set out keep the ministry's own times, which beat set_out()'s
                     # there.
                     part = None if day in special else set_out(days[day], of_day, on_road, int(start), where)
                     if part is not None:
-                        started.append(part)
+                        started.append(with_road(part, moment, where))
                     for agency, rm in rail.items():
                         part = predict_rail(days[day], of_day, rm, days[day].rail[agency], int(start), on_road)
                         if part is not None:
                             rail_made.append(part.with_columns(pl.lit(agency).alias("agency")))
-            made = pl.concat(made) if made else None
-            started = pl.concat(started) if started else None
+            made = pl.concat(made, how="diagonal") if made else None
+            started = pl.concat(started, how="diagonal") if started else None
             rail_made = pl.concat(rail_made) if rail_made else None
             status["just set out"] = 0 if started is None else started.select(I.RUN).unique().height
             status["rail predictions"] = 0 if rail_made is None else rail_made.height
             buses = set().union(*(days[d].buses for d in ready))
-            given = handing(made, started, rail_made, buses, inputs=nudge is not None)
+            given = handing(made, started, rail_made, buses, inputs=(look or nudge) is not None)
             if given is not None:
                 routes = buses.union(*(days[d].rail[a] for d in ready for a in RAIL_HANDOVER))
-                status["journeys handed over"] = hand_over(given, routes, start, nudge)
+                status["journeys handed over"] = hand_over(given, routes, start, look or nudge)
             status.update(rows=0 if rows is None else rows.height, predictions=0 if made is None else made.height,
                           buses=0 if made is None else made.select(I.RUN).unique().height, seconds=round(time.time() - start, 2),
                           peak_gb=peak_gb())
             if made is not None and LOG_EVERY and start - logged >= LOG_EVERY:
-                keep_log(start, made, rail_made, started)
+                bare = lambda x: None if x is None else x.drop(road.INPUTS, strict=False)
+                keep_log(start, bare(made), rail_made, bare(started))
                 logged = start
         except Exception as e:
             status["error"] = repr(e)

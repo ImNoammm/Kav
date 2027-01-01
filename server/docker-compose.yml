@@ -176,6 +176,7 @@ services:
       - ./eta/inputs.py:/app/inputs.py:ro
       - ./eta/motion.py:/app/motion.py:ro
       - ./eta/rail_inputs.py:/app/rail_inputs.py:ro
+      - ./eta/road.py:/app/road.py:ro
       - ./history:/history:ro
       # Older days replayed from Hasadna's archive, for the six weeks of medians until kav-live has recorded them.
       - ./eta/history-backfill:/backfill:ro

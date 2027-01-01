@@ -3,8 +3,9 @@ riders do. Each fix names the exact ways and nodes it expects and is skipped as 
 
 KERBS joins a sidewalk to the carriageway the bus stops on, across the kerb at the stop: OTP ties a stop to the one
 street nearest it, and where the two aren't joined anywhere near, half the riders around get sent the long way round.
-UNTAG takes a tag off a way it was wrongly put on. LINKS joins two ways the map leaves apart where the ground between
-them is open (one parking lot drawn as two unconnected aisles, say), by a footway between two nodes they already have.
+UNTAG takes a tag off a way it was wrongly put on. ON_FOOT opens a private way to walkers where they do pass. LINKS
+joins two ways the map leaves apart where the ground between them is open (one parking lot drawn as two unconnected
+aisles, say), by a footway between two nodes they already have.
 
     python3 walks.py <dir>/israel.osm.pbf
 
@@ -32,6 +33,10 @@ KERBS = {
 }
 # Way: tags it has wrongly and loses. Ahuza street's sidewalk in Raanana is tagged one-way, which OTP holds walkers to.
 UNTAG = {1096980397: {"oneway": "yes"}}
+# Private ways that walkers pass, for the gate on them says foot=yes, with nothing said of walkers on the way itself: OTP lets a
+# walk use a private way only where it starts or ends. Bar-Ilan University's path to its gate on Max ve'Anna Webb street and
+# the drive through it: from the campus to the stop at Derech Eshkol (38128) was a 1,080 m walk, where that gate makes it 588.
+ON_FOOT = {358669123, 1260758904}
 # Name: ((way, node), (way, node)) to join on foot.
 LINKS = {
     # Jerusalem, Malha Mall: the lane along the mall's east side and the car park's loop end 10 m apart on the same
@@ -52,7 +57,7 @@ def foot(point, a, b):
     return round(a[0] + t * (b[0] - a[0]), 7), round(a[1] + t * (b[1] - a[1]), 7)
 
 
-def plan(ways, points, kerbs=KERBS, untag=UNTAG, links=LINKS, first=FIRST_ID, ours=()):
+def plan(ways, points, kerbs=KERBS, untag=UNTAG, links=LINKS, first=FIRST_ID, ours=(), on_foot=ON_FOOT):
     """The edits for this map. ways: id -> (node ids, tags) of the ways the fixes name; points: node id -> (lat, lon);
     first: the lowest id free for new nodes and ways; ours: the node ids of each way an earlier run added.
     Returns (new nodes {id: (lat, lon)}, changed ways {id: (node ids, tags)}, new ways [(id, node ids, tags)])."""
@@ -93,12 +98,16 @@ def plan(ways, points, kerbs=KERBS, untag=UNTAG, links=LINKS, first=FIRST_ID, ou
         refs, tags = changed.get(way) or ways.get(way, (None, None))
         if tags and all(tags.get(k) == v for k, v in wrong.items()):
             changed[way] = (refs, {k: v for k, v in tags.items() if k not in wrong})
+    for way in on_foot:
+        refs, tags = changed.get(way) or ways.get(way, (None, None))
+        if tags and tags.get("access") == "private" and "foot" not in tags:
+            changed[way] = (refs, {**tags, "foot": "yes"})
     changed = {w: v for w, v in changed.items() if v != ways.get(w)}
     return nodes, changed, added
 
 
-def named(kerbs=KERBS, untag=UNTAG, links=LINKS):
-    ways = {w for _, *sides in kerbs.values() for w, _, _ in sides} | set(untag) | {w for l in links.values() for w, _ in l}
+def named(kerbs=KERBS, untag=UNTAG, links=LINKS, on_foot=ON_FOOT):
+    ways = {w for _, *sides in kerbs.values() for w, _, _ in sides} | set(untag) | set(on_foot) | {w for l in links.values() for w, _ in l}
     points = {n for _, *sides in kerbs.values() for _, a, b in sides for n in (a, b)} | {n for l in links.values() for _, n in l}
     return ways, points
 

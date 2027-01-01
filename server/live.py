@@ -60,7 +60,7 @@ import urllib.request
 import zipfile
 import zlib
 import zoneinfo
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import alerts
@@ -145,6 +145,7 @@ def log(*parts):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *parts, flush=True)
 
 
+@functools.lru_cache(maxsize=32768)
 def epoch(text):
     return int(datetime.datetime.fromisoformat(text).timestamp())
 
@@ -649,6 +650,9 @@ def sababus_update(data, held, now, stamp, updates, until=None):
         if 1 in event:
             delay = (event[1] + 2**31) % 2**32 - 2**31
         due = event.get(2, int(on[1]) + at + (delay or 0))
+        # Past midnight the feed counts the evening's trips from the new day: every time is a day late (2 Jan 2027).
+        if abs(due - 86400 - on[1] - at) <= NAIM_LATE:
+            due -= 86400
         if (2 in event or delay is not None) and abs(due - on[1] - at) <= NAIM_LATE:
             times[seq] = due
     if not times and delay is not None and abs(delay) <= NAIM_LATE:
@@ -1034,18 +1038,40 @@ def own_road(route, geometry, stops, start=0):
     return stretch(path, stops, start) if start else path
 
 
-def shapes_from(archive):
-    """route id: the road its trips most often take, encoded. A shape's points come one after another in shapes.txt,
-    so only one shape is held at a time."""
+NEVER = 99  # next_runs() for a service that doesn't run anymore
+
+
+def next_runs(rows, changes, today):
+    """service id: in how many days it next runs, 0 for today, from calendar.txt's rows and calendar_dates.txt's (otp/bus_shapes.py
+    has the same)."""
+    days = [today + datetime.timedelta(n) for n in range(NEVER)]
+    days = [(n, d.strftime("%Y%m%d"), d.strftime("%A").lower()) for n, d in enumerate(days)]
+    changed = {(r["service_id"], r["date"]): r["exception_type"] == "1" for r in changes}
+    rows = {r["service_id"]: r for r in rows}
+    found = {}
+    for service in {*rows, *(s for s, _ in changed)}:
+        r = rows.get(service)
+        found[service] = next((n for n, date, weekday in days if changed.get(
+            (service, date), r is not None and r[weekday] == "1" and r["start_date"] <= date <= r["end_date"])), NEVER)
+    return found
+
+
+def shapes_from(archive, today=None):
+    """route id: the road its trips take today, or on the next day it has any, encoded; the one most of them take. The ministry
+    gives a line another road from some date on, in trips of their own, so those of other days don't count. A shape's points
+    come one after another in shapes.txt, so only one shape is held at a time."""
+    def table(name):
+        return csv.DictReader(io.TextIOWrapper(archive.open(name), encoding="utf-8-sig")) if name in archive.namelist() else []
+    runs = next_runs(table("calendar.txt"), table("calendar_dates.txt"), today or datetime.datetime.now(ISRAEL).date())
     counts = {}
-    with archive.open("trips.txt") as f:
-        for r in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
-            if r["shape_id"]:
-                seen = counts.setdefault(int(r["route_id"]), {})
-                seen[r["shape_id"]] = seen.get(r["shape_id"], 0) + 1
+    for r in table("trips.txt"):
+        if r["shape_id"]:
+            seen = counts.setdefault(int(r["route_id"]), {})
+            road = runs.get(r["service_id"], NEVER), r["shape_id"]
+            seen[road] = seen.get(road, 0) + 1
     wanted = {}
     for route, seen in counts.items():
-        wanted.setdefault(max(seen, key=seen.get), []).append(route)
+        wanted.setdefault(min(seen, key=lambda road: (road[0], -seen[road]))[1], []).append(route)
     found = {}
     with archive.open("shapes.txt") as f:
         rows = csv.reader(io.TextIOWrapper(f, encoding="utf-8-sig"))
@@ -1239,13 +1265,22 @@ def keep_rail_copies():
             time.sleep(300)
 
 
+def shapes_last(now):
+    """When the roads loaded now are another day's: the first 01:30 over 6 hours ahead. The planner's rebuild brings the new day's
+    a while before that; this is for the night it doesn't."""
+    soon = datetime.datetime.fromtimestamp(now + 6 * 3600, ISRAEL)
+    until = soon.replace(hour=1, minute=30, second=0, microsecond=0)
+    return (until if until > soon else until + datetime.timedelta(days=1)).timestamp()
+
+
 def keep_shapes():
+    """The lines' roads, each day's own (shapes_from())."""
     while True:
         try:
             written = bus_shapes_written()
             catalog["shapes"] = load_shapes()
             log("shapes loaded:", len(catalog["shapes"]))
-            until = time.time() + 24 * 3600
+            until = shapes_last(time.time())
             while time.time() < until and bus_shapes_written() == written:
                 time.sleep(10)
             # The planner's new ones at once; the ministry's, asked for again next, may take a while to come.
@@ -1267,6 +1302,9 @@ FARE_NEAR = {"201", "221"}  # up to 15 km: the one fare that includes changing t
 TRANSFER_WINDOW = 90 * 60  # those rides are boarded within this of the fare's validation
 TRANSFER_SPARE = 5 * 60  # a change boarded this near the window's end may fall either side of it on the day
 NEAR_KM, NEAR_SPARE_KM = 15, 0.5  # the reach of the fare up to 15 km, and how far off it a distance worked out here may be
+# As near as that in within_reach(): past 150 m off the 15 km, 996 in 1,000 of the ministry's own pairs of stops have the
+# fare of the distance worked out here (31 December 2026, 54,711 pairs between 14 and 16 km).
+REACH_SPARE_KM = 0.15
 # The kinds of line (route_line()'s) priced: buses, shuttles, light rail, the cable car and the Carmelit, which share
 # fares and changes; and trains.
 FARE_KINDS = {3: "bus", 711: "bus", 0: "bus", 5: "bus", 7: "bus", 2: "rail"}
@@ -1328,6 +1366,8 @@ def keep_fares():
         try:
             table = load_fares()
             fares_held["table"] = table
+            if any(table["price"].get(f, p) != p for f, p in DAY_PASS_WITH.items()):
+                log("fares changed: DAY_PASS and DAY_PASS_WITH have to be brought up to date")
             log("fares loaded:", len(table["pairs"]), "stop pairs,", len(table["routes"]), "routes")
             time.sleep(24 * 3600)
         except Exception as e:
@@ -1350,7 +1390,7 @@ def pair_fare(table, origin, to):
 
 def within_reach(table, a, b):
     """Whether two stops, as [code, name, lat, lon, ...] (plan_answer's), are within the reach of the fare up to 15 km of
-    each other: by the ministry's fare between them, else as the crow flies, with NEAR_SPARE_KM either side of NEAR_KM,
+    each other: by the ministry's fare between them, else as the crow flies, with REACH_SPARE_KM either side of NEAR_KM,
     or a stop that moved, unknown (None)."""
     if a[0] == b[0]:
         return True
@@ -1361,7 +1401,7 @@ def within_reach(table, a, b):
     if int(a[0]) in table["unsure"] or int(b[0]) in table["unsure"] or None in (a[2], a[3], b[2], b[3]):
         return None
     km = distance_km(a[2:4], b[2:4])
-    return True if km <= NEAR_KM - NEAR_SPARE_KM else False if km > NEAR_KM + NEAR_SPARE_KM else None
+    return True if km <= NEAR_KM - REACH_SPARE_KM else False if km > NEAR_KM + REACH_SPARE_KM else None
 
 
 def ride_fare(table, kind, route, board, alight):
@@ -1392,6 +1432,9 @@ def same_station(code):
 # pti.org.il/derekh-shava), and an app's day starts at APP_DAY_FROM (section 1, "יום").
 DAY_PASS = {"bus": (1750, 2900, 3750, 3750, 6050), "rail": (2300, 3250, 4200, 4700, 8050)}
 APP_DAY_FROM = 4 * 3600
+# The single fares these go with, in agorot. The timetable brings new ones by itself the day fares go up, but no day pass
+# has a price in it: until DAY_PASS is brought up to date, only a route of one paid ride has a fare (app_fare()).
+DAY_PASS_WITH = {"201": 800, "202": 1450, "204": 1900, "205": 3050, "211": 1150, "212": 2100, "213": 2700, "214": 3050, "215": 5250}
 FARE_BANDS = {"201": (0,), "221": (0,), "211": (0,), "202": (1,), "222": (1,), "212": (1,), "213": (2,), "214": (3,),
               "204": (2, 3), "224": (2, 3), "205": (4,), "225": (4,), "215": (4,)}  # each fare's in DAY_PASS
 # The discounts the app's fare profiles take off single fares but not off day passes (section 7: youth, students, the
@@ -1415,11 +1458,14 @@ def app_fare(table, paid, boarded):
     """{"fare": what a rider paying in an app pays for these paid rides [(kind, fare id, boarding stop, alighting stop)],
     the least of their single fares and a day pass with the rest, and "singles": their single fares, which a Rav-Kav's
     stored value pays, where that is more}. A trip alone in its day: the app counts in the month's other rides too.
-    None where that least isn't sure: a ride between 75 km and a day pass's band either side of it, a trip to or from
+    None where that least isn't sure: more than one paid ride once the single fares aren't those the day passes go with
+    (DAY_PASS_WITH), a ride between 75 km and a day pass's band either side of it, a trip to or from
     Eilat (its day passes up to 15 km come without VAT) or boarded on two of an app's days that a pass would make
     cheaper, or one a fare profile's discount off single fares alone (SINGLES_ONLY_OFF) wouldn't price as FareProfile
     does, the least of its discounted single fares and fare."""
     singles = sum(table["price"][fare] for _, fare, _, _ in paid)
+    if any(table["price"].get(f, p) != p for f, p in DAY_PASS_WITH.items()):
+        return {"fare": singles} if len(paid) == 1 else None
     eilat = any(fare.startswith("22") for _, fare, _, _ in paid)
     days = {k: tuple(p * 100 // 118 for p in v) for k, v in DAY_PASS.items()} if eilat else DAY_PASS
     found = set()
@@ -2397,6 +2443,25 @@ ISRAEL = zoneinfo.ZoneInfo("Asia/Jerusalem")  # a bus's day, whatever the server
 recorder = Recorder(HISTORY)
 # Each route's usual time on each 100 m of its road, from the same snapshots (pace.py).
 paced = pace.Pace(HISTORY, lambda route: catalog["shapes"].get(route))
+profiling = ThreadPoolExecutor(2, "pace")
+profiles_due = {}  # route: its road and the work on its profile, while that goes on
+PROFILE_WAIT = 0.1  # seconds a road waits for its profile
+
+
+def road_answer(route, shape):
+    """A route's road, with its usual time on each 100 m (pace.py) once enough of it is known. The first ask in hours has
+    that worked out, up to 0.6 s of it alone and seconds with other routes' before it, which a line tapped on the Live map
+    waited for with only its stops drawn: past PROFILE_WAIT the road goes without, "soon" says to ask again for it."""
+    body = {"route": route, "shape": shape}
+    due = profiles_due.get(route)
+    if due is None or due[0] != shape:
+        due = profiles_due[route] = (shape, profiling.submit(paced.profile, route, shape))
+        due[1].add_done_callback(lambda _: profiles_due.pop(route, None))
+    if not wait([due[1]], PROFILE_WAIT).done:
+        body["soon"] = True
+    elif (profile := due[1].result()) is not None:
+        body["profile"] = profile
+    return body
 
 
 class Stations:
@@ -3365,8 +3430,8 @@ def quiet(rows, now, trips=None, same=None, along=None, feed=None):
 
 
 def by_timetable(row, due):
-    """The row as a trip no bus is heard on: due by the timetable, white."""
-    return row[:5] + [due, due, None, None, 0, None, None] + row[12:]
+    """The row as a trip no bus is heard on: due by the timetable, white, that being the ministry's time for it too."""
+    return row[:5] + [due, due, None, None, 0, None, None] + row[12:14] + [due]
 
 
 def astray(rows, now, buses=None, feed=None):
@@ -3402,7 +3467,12 @@ def along_road(route, lat, lon, furthest=False):
     """Where a place is along its route's road (catalog["shapes"]): (metres along it, metres off it). None without a
     road, or where another stretch of it, apart along it from the nearest, passes within SHAPE_TWICE of the place too.
     furthest: the metres along it of its furthest stretch within SHAPE_TWICE of the place instead, None with none."""
-    text = catalog["shapes"].get(route)
+    return along_path(catalog["shapes"].get(route), lat, lon, furthest)
+
+
+@functools.lru_cache(maxsize=32768)
+def along_path(text, lat, lon, furthest):
+    """along_road() on an encoded path, kept: every answer asks it of the same buses and stops between two reports."""
     points = road(text) if text else ()
     k = 111_320 * math.cos(math.radians(lat))
     px, py, run, hits = lon * k, lat * 111_320, 0.0, []
@@ -3580,7 +3650,10 @@ def timetabled(rows, codes, now, ask=None, trips=None, heard=None, moved=None, f
             once = first_heard is not None and state is not None and first_heard >= r[4] + 60 and (state[0][1] == first_heard or still)
             if now - (r[9] or now) >= (UNTIMETABLED_ONCE if once else UNTIMETABLED_STALE):
                 continue
-        if r[7] is not None or trips is None or not now - LATE_START <= r[6] <= now + BOARD_AHEAD:
+        # A bus setting out that Kav has no time for yet stays at the planner's too, as before it was heard.
+        setting_out = (r[7] is not None and same and kind in BUSES and now - r[4] <= JUST_OUT and r[14:] == [r[6]]
+                       and predictions.at_stop(r[1], r[4], r[0], now) is None)
+        if r[7] is not None and not setting_out or trips is None or not now - LATE_START <= r[6] <= now + BOARD_AHEAD:
             out.append(r)
             continue
         if not same:
@@ -3588,10 +3661,18 @@ def timetabled(rows, codes, now, ask=None, trips=None, heard=None, moved=None, f
         trip = min(same, key=lambda t: (t[3] != r[12], abs(t[2] - r[6])))
         # A bus under way with no place, from the list or the snapshot (placed() has run), is the timetable's: its time
         # there comes as the aimed one, so the app shows it white, as timetabled, rather than as a live bus.
-        if not r[5] and (catalog["lines"].get(r[1]) or [None] * 7)[6] in BUSES:
+        if r[7] is None and not r[5] and kind in BUSES:
             r = r[:5] + [trip[2]] + r[6:]
         out.append(r[:6] + [far_ahead(trip[6], r, now)] + r[7:] if trip[6] >= now - 60 else r)
     return out
+
+
+# A bus out on its trip this long at most, or heard before it, that Kav has no time for yet keeps the planner's time there
+# (timetabled()). The ministry's is mostly the timetable's then, until Kav's comes half a minute later: on 31 December
+# 2026 line 8 at stop 25609 said 23:47, 23:41 and 23:48 within a minute. Such rows on 29 and 30 December, 455 of them:
+# gone when the rider comes by the time shown 28.6% by the ministry's, 19.6% by the planner's WAITING sooner, and off by
+# 5.2 and 3.9 minutes.
+JUST_OUT = 90
 
 
 def far_ahead(planned, row, now):
@@ -3623,11 +3704,29 @@ def kav_times(row, now, ministry=True, trips=None, reached=None):
 SOONER = 30
 
 
+# One at the planner's moved timetable (otp/predict.py), not set out or just out, goes out this many seconds sooner.
+# The least that has no more riders miss it than the plain timetable does: on 24 to 26, 29 and 30 December 2026, 560,000
+# stops, gone when the rider comes by the time shown 20.8% by the plain timetable, 31.3% by the moved one, 24.1% 30 s
+# sooner, 21.4% 45 s, 19.5% 60 s; and off by 8 minutes on average by the plain one, 4 so. Lines with the next bus within
+# 15 minutes alone are missed more, 19.3% against 8.9%: the plain one is 10 minutes off there, and the next bus comes soon.
+WAITING = 60
+
+
 def sooner(rows, now):
-    """A stop's rows as they go out, each bus Kav has a time for SOONER, and never before now. Last of all: what goes by
-    a bus's time (board()'s other steps, the planner's updates) goes by Kav's own."""
-    return [r if r[6] <= now or (catalog["lines"].get(r[1]) or [None] * 7)[6] not in BUSES
-            or predictions.at_stop(r[1], r[4], r[0], now) is None else r[:6] + [max(r[6] - SOONER, int(now))] + r[7:] for r in rows]
+    """A stop's rows as they go out: each bus Kav has a time for SOONER, and one at the planner's time (timetabled()), not
+    the ministry's (the row's last), WAITING, but not before it leaves its first stop; never before now. Last of all: what
+    goes by a bus's time (board()'s other steps, the planner's updates) goes by Kav's own."""
+    out = []
+    for r in rows:
+        ministry = r[14] if len(r) > 14 else None
+        if r[6] > now and (catalog["lines"].get(r[1]) or [None] * 7)[6] in BUSES:
+            if predictions.at_stop(r[1], r[4], r[0], now) is not None:
+                r = r[:6] + [max(r[6] - SOONER, int(now))] + r[7:]
+            # The weekend lines' timetable isn't moved.
+            elif (r[5] if r[7] is None else ministry) and r[6] != ministry and r[1] < RAIL_OFFSET:
+                r = r[:6] + [min(r[6], max(r[6] - WAITING, r[4], int(now)))] + r[7:]
+        out.append(r)
+    return out
 
 
 def since_kav(row, now, trips=None, reached=None):
@@ -4278,6 +4377,19 @@ def after_its_end(row, feed=None):
     return end is not None and row[6] - end > AFTER_END
 
 
+LONG_OVER = 45 * 60  # seconds past its trip's end in the timetable that a bus off its route isn't running it any more
+
+
+def long_over(row, now, feed=None):
+    """Whether a snapshot's bus is over OFF_ROUTE from its trip's road and its trip ended LONG_OVER ago: the ministry's
+    list still has it on a trip it has finished. On Thursday 31 December 2026 those were 1.2% of the buses on Live's map,
+    and 3 in 10,000 of them went on with that trip."""
+    if (catalog["lines"].get(row[0]) or [None] * 7)[6] not in BUSES:
+        return False
+    end = (live_feed if feed is None else feed).end_of(row[0], epoch(row[1].split("_")[1]))
+    return end is not None and now - end > LONG_OVER and off_route(row[0], row[2], row[3]) > OFF_ROUTE
+
+
 def arrivals(doc):
     """Every bus due at the stops asked, one per trip: [stop, route, key, number, first departure, aimed, expected,
     lat, lon, recorded, bearing, speed, order, platform]. Times in seconds; no position when the bus isn't reporting
@@ -4640,6 +4752,10 @@ LAST_WINDOW = "PT5H"  # how far back from three in the morning the last ways the
 # take several seconds, up to 18 s on a Friday afternoon in Gush Dan, so that question has until LAST_DAY_BY seconds
 # after the trip was asked for, or the five hours' routes stand: the app gives up on a plan after 15 s.
 LAST_DAY_WINDOW, LAST_DAY_BY = "PT14H", 9
+# The last way there is the last that gets there by three. Over LONG_KM that isn't the last to set out (Tel Aviv to Eilat
+# on a Saturday night said 21:02, with two more at 23:51 that get there by 5:16), so the same is asked beside it with the
+# ride's own time added: LONG_PACE km/h is about the quickest such rides go (1 January 2027, 22 pairs of places).
+LONG_KM, LONG_PACE = 100, 65
 # How far back from the time arriving by a time looks: the planner's own window can find no way at all where there are
 # three (Haifa to Nazareth by 18:30).
 ARRIVE_WINDOW = "PT2H"
@@ -4690,9 +4806,12 @@ def morning_after(when):
 # Shabbat and the holidays, when the timetable has hardly a bus: a trip asked for from noon the day before (a Friday, a
 # holiday's eve) to when the days off end, with nothing to ride, gets the first routes after them: the routes list's
 # question from REST_BEFORE seconds before nightfall over REST_WINDOW, or else the next morning's (morning_after()).
+# Eight hours in one question took the planner five seconds alone, on one processor, and past REST_BY beside other trips:
+# it is asked as REST_PARTS questions, all but the last at once, and those that come in time are taken. The last, the
+# hours late at night, costs as much as another and is hardly ever shown: only when those before it have no ride.
 # Those whose first ride sets out after nightfall (the sun REST_SUN degrees below the horizon where the trip starts)
 # are tagged after_shabbat, or after_holiday when the last day off is a holiday on a weekday, whatever found them.
-REST_BEFORE, REST_WINDOW, REST_SUN = 3 * 3600, "PT8H", 8.5
+REST_BEFORE, REST_WINDOW, REST_PARTS, REST_SUN = 3 * 3600, 8 * 3600, 4, 8.5
 # Over the days off the planner is slow across their empty hours: the question after them, and the last way's earlier
 # question asked before or during them, have until REST_BY seconds after the trip was asked for, inside the app's 15 s.
 REST_BY = 12
@@ -5832,8 +5951,8 @@ DIRECT_WINDOW = "PT2H"
 # walks no longer than LIST_END_WALK first or last and LIST_CHANGE_WALK at a change, up to LIST_RIDES
 # rides, the cheapest of each line sequence by ROUTE_COST, from the cheapest on, leaving out a route that is a chosen
 # one plus more rides; the LIST_SHOWN cheapest, and one more when it costs at most LIST_ONE_MORE more than the
-# cheapest. The route that gets there soonest joins them when it arrives LIST_SOONER seconds or more before all of
-# them, that again for each ride it takes beyond the fewest of theirs; else the soonest with no more rides than that,
+# cheapest. The soonest of the routes that arrive LIST_SOONER seconds or more before all of them, that again for each
+# ride one takes beyond the fewest of theirs, joins them; else the soonest with no more rides than that,
 # costing at most LIST_TIE more than the dearest of them, when it arrives LIST_SOONER_SIMPLE or more before all of
 # them. A one-line route is listed at its next run: the copy getting there LIST_SOONER or more before the cheapest,
 # when it costs at most LIST_NEXT_RUN more.
@@ -5854,6 +5973,11 @@ LIST_MINDED, LIST_LESS_WALK, LIST_REACH, LIST_REACH_SHARE = 2, 180, 900, 0.5
 # doesn't lead with one when a route with room at its changes is about as good: one costing at most LIST_TIGHT more
 # and getting there at most LIST_TIGHT minutes later leads instead (led()). The cards are the same.
 LIST_TIGHT, LIST_TIGHT_SPARE = 8, 180
+# A walk longer than the list's is taken all the same when every route within them gets there LIST_HOURS seconds or more
+# after it (recipe_list(), and at night beside the next morning's routes, plan_answer()). On a Friday at 13:06 the only one
+# to the Mount of Olives within them got there the next evening, where three got there by 15:45 with 2.2 km on foot; on a
+# Tuesday at 23:01 the list was the 05:50 alone, where a train and a bus got there by 00:15 after 1.7 km.
+LIST_HOURS = 2 * 3600
 
 
 def rank(it, arrive=False):
@@ -7081,7 +7205,9 @@ def recipe_list(pool, when, lines, stops):
     it joins, then the route with fewer rides and the one walking less of the riders who mind those more (LIST_MINDED):
     each a route no listed one shares a line sequence or a card with."""
     pool = [i for i in pool if i["rides"]]
-    pool = [i for i in pool if walks_ok(i)] or pool
+    near = [i for i in pool if walks_ok(i)]
+    if near and min(i["arr"] for i in near) < min(i["arr"] for i in pool) + LIST_HOURS:
+        pool = near
     cost = lambda i: route_cost(i, when, lines)
     # The cheapest of each line sequence (a train by its line); of those taken between the same platforms, one card.
     once = {}
@@ -7113,9 +7239,9 @@ def recipe_list(pool, when, lines, stops):
     fewest, first, dearest = min(i["rides"] for i in shown), min(i["arr"] for i in shown), max(cost(i) for i in shown)
     new = lambda i: signature(i, lines, stops) not in {signature(s, lines, stops) for s in shown} and \
         signature(i, lines, stops, False) not in {signature(s, lines, stops, False) for s in shown}
-    soonest = min(pool, key=lambda i: (i["arr"], i["rides"], cost(i)))
-    if soonest["arr"] <= first - LIST_SOONER * max(1, soonest["rides"] - fewest) and new(soonest):
-        shown.append(soonest)
+    sooner = [i for i in pool if i["arr"] <= first - LIST_SOONER * max(1, i["rides"] - fewest) and new(i)]
+    if sooner:
+        shown.append(min(sooner, key=lambda i: (i["arr"], i["rides"], cost(i))))
     else:
         simple = [i for i in pool if i["rides"] <= fewest and cost(i) <= dearest + LIST_TIE and
                   i["arr"] <= first - LIST_SOONER_SIMPLE and new(i)]
@@ -7234,6 +7360,12 @@ def with_train_changes(doc, other):
     return dict(doc, data=dict(doc["data"], planConnection=dict(mine, edges=(mine["edges"] or []) + edges)))
 
 
+def joined_answers(docs):
+    """OpenTripPlanner's answers to one question asked a part of its time at a time, in order, as one answer."""
+    plans = [(doc.get("data") or {}).get("planConnection") or {} for doc in docs]
+    return dict(docs[0], data=dict(docs[0].get("data") or {}, planConnection=dict(plans[0], edges=[e for p in plans for e in p.get("edges") or []])))
+
+
 def shown_order(it):
     """Where a route goes in the list shown, leaving at a time: rank() with SHOWN_CHANGE for each change."""
     return rank(it) + (SHOWN_CHANGE - RANK_CHANGE) * max(it["rides"] - 1, 0)
@@ -7317,9 +7449,11 @@ def merged(picks, lines, stops, arrive=False):
     show in one card, the lines side by side. So are routes boarding and leaving every ride at the same stops where one's
     lines are all among the other's at each ride (15 November 2026: 9 / 304 / 73א beside 9 / 73א, the same stops). The
     card is the one setting out first (last, arriving by a time), leading with the first bus of any of its lines. One
-    that gets there sooner, setting out later, is a card of its own (crossed())."""
+    that gets there sooner, setting out later, is a card of its own (crossed()), but not one setting out on the same bus,
+    which only takes the next of the card's lines after it: of the two the card is the one there first."""
     out, cards = [], []
     first = lambda it: next((l["dep"] for l in it["legs"] if l["k"] == "r"), it["dep"])
+    boards = lambda it: next(((l["line"], l["dep"]) for l in it["legs"] if l["k"] == "r"), None)
     for it in picks:
         key, ends = [], []
         for l in it["legs"]:
@@ -7330,14 +7464,29 @@ def merged(picks, lines, stops, arrive=False):
             ends.append((l["stops"][0], l["stops"][-1]) if l.get("stops") else None)
         key, ends = tuple(key), tuple(ends)
         card = next((n for n, (k, e) in enumerate(cards) if (k == key or e == ends and None not in ends and lines_within(k, key))
-                     and not crossed(it, out[n])), None)
+                     and (boards(it) == boards(out[n]) or not crossed(it, out[n]))), None)
         if card is None:
             cards.append((key, ends))
             out.append(it)
-        elif (first(it) > first(out[card])) if arrive else (first(it) < first(out[card])):
+        elif (it["arr"] < out[card]["arr"] if boards(it) == boards(out[card]) else
+              first(it) > first(out[card]) if arrive else first(it) < first(out[card])):
             out[card] = it
             cards[card] = (key, ends)
     return out
+
+
+# Filling the list to three can bring a detour nobody would take: from Eilat to Tel Aviv at night the bus to Haifa and a train
+# back, beside the bus that sets out a minute later and is there an hour and forty minutes sooner (2 January 2027).
+OUTDONE_SECONDS, OUTDONE_PART = 1800, 4
+
+
+def outdone(it, others, lines):
+    """Whether another of the routes sets out no earlier than it and gets there much sooner (OUTDONE_SECONDS, and that
+    route's time over OUTDONE_PART), with no more rides or walking. Never a route without a train by one with a train, which costs more."""
+    train = lambda i: any((lines.get(l["line"]) or [None] * 7)[6] == 2 for l in i["legs"] if l["k"] == "r")
+    return it["rides"] > 0 and any(
+        o["rides"] and it["rides"] >= o["rides"] and o["dep"] >= it["dep"] and o["walk"] <= it["walk"] and (train(it) or not train(o))
+        and it["arr"] - o["arr"] >= max(OUTDONE_SECONDS, (o["arr"] - o["dep"]) / OUTDONE_PART) for o in others)
 
 
 # A route that ends with a walk of BUS_WALK metres or more is only one way to finish the trip: where a bus (or any other
@@ -8037,14 +8186,16 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
             walked_less = any(i["rides"] and longest_walk(i) <= WALK_MOST for i in picks)
         except Exception as e:
             log("planner failed walking less:", repr(e))
-    # At night with no route still running within WALK_MOST, the next morning's first routes instead. Beside
-    # tonight's found only walking less, the next morning's first route.
+    # At night with no route still running within WALK_MOST, the next morning's first routes instead, after tonight's
+    # soonest where it gets there LIST_HOURS before them. Beside tonight's found only walking less, the next morning's
+    # first route.
     if morning is not None and not arrive and (walked_less or not any(i["rides"] and longest_walk(i) <= WALK_MOST for i in picks)):
         try:
             early = itineraries(morning(), stops, lines, agencies)
             if any(i["rides"] for i in early):
                 first = choose(early, when, arrive, lines, stops, now=now)
-                picks = picks[:MOST_SHOWN - 1] + first[:1] if walked_less else first
+                tonight = [i for i in picks[:1] if i["rides"] and i["arr"] <= min(f["arr"] for f in first) - LIST_HOURS]
+                picks = picks[:MOST_SHOWN - 1] + first[:1] if walked_less else tonight + first[:MOST_SHOWN - len(tonight)]
                 dawned = True
         except Exception as e:
             log("planner failed on the morning:", repr(e))
@@ -8200,6 +8351,7 @@ def answer_for(own, doc, when, arrive, ask, more, frm, to, again, last, morning,
             # The rider's route took one of the usual's cards (its lines that card's other lines there): the card stays the
             # usual's, so the usual's lead is always in the rider's list (below).
             picks = list(usual_cards)
+    usual_cards, picks = ([i for i in cards if i is mine or not outdone(i, cards, lines)] for cards in (usual_cards, picks))
     if recipe:
         picks = led(picks, when, lines, stops)
     else:
@@ -9100,12 +9252,13 @@ a.go,dialog{background:var(--card);border-color:var(--edge)}a.go:hover,a.go:acti
         var span = minutes(leg.dep, leg.arr);
         if (leg.kind === "RIDE") {
           var info = lines[leg.line] || {}, hops = (leg.stops || []).length - 1;
-          var dest = (info.dest || "").slice(0, 80);
-          step((info.number || "").slice(0, 8) || t("Bus", "אוטובוס"), color, false,
+          var dest = (info.dest || "").slice(0, 80), kind = (saved.types || {})[info.agency];
+          // A train has no line number.
+          step((info.number || "").slice(0, 8) || (kind === 2 ? t("Train", "רכבת") : kind === 0 ? t("Light rail", "רכבת קלה") : t("Bus", "אוטובוס")), color, false,
             dest ? t("To ", "לכיוון ") + dest : t("Ride", "נסיעה"),
             [clock(leg.dep) + "  " + t("Board at ", "עלייה ב") + stopName(leg.fromStop),
              clock(leg.arr) + "  " + t("Get off at ", "ירידה ב") + stopName(leg.toStop),
-             span + (hops > 0 ? " · " + hops + t(hops === 1 ? " stop" : " stops", hops === 1 ? " תחנה" : " תחנות") : ""),
+             span + (hops > 0 ? " · " + (hops === 1 ? t("1 stop", "תחנה אחת") : hops + t(" stops", " תחנות")) : ""),
              (leg.alertText || "").slice(0, 200)]);
           shown++;
         } else if (walking) {
@@ -9851,26 +10004,34 @@ main{position:fixed;top:20px;inset-inline-start:20px;width:380px;max-height:calc
   }
   function draw() {
     if (drawn) drawn.all.remove();
-    drawn = {all: L.layerGroup().addTo(map), me: null, bus: null, lines: L.layerGroup()}; drawn.lines.addTo(drawn.all);
-    parts.forEach(function (p) {
+    drawn = {all: L.layerGroup().addTo(map), me: null, bus: null, stops: [], lines: L.layerGroup()}; drawn.lines.addTo(drawn.all);
+    parts.forEach(function (p, i) {
       if (p.kind !== "RIDE") return;
       p.stops.forEach(function (stop, n) {
         if (!stop.at) return; var ends = n === 0 || n === p.stops.length - 1;
-        L.circleMarker(stop.at, {pane: "stops", radius: ends ? 6 : 2.6, color: ends ? "#fff" : p.color, weight: ends ? 3 : 1.5, fillColor: ends ? p.color : "#fff", fillOpacity: 1}).bindTooltip(put("span", "", stop.name)).addTo(drawn.all);
+        var dot = L.circleMarker(stop.at, {pane: "stops", radius: ends ? 6 : 2.6, color: ends ? "#fff" : p.color, weight: ends ? 3 : 1.5, fillColor: ends ? p.color : "#fff", fillOpacity: 1}).bindTooltip(put("span", "", stop.name)).addTo(drawn.all);
+        drawn.stops.push({dot: dot, part: i, m: p.road.length > 1 ? along(p.road, stop.at).m : 0, ahead: {color: dot.options.color, fillColor: dot.options.fillColor}});
       });
     });
     var road = parts[parts.length - 1].road, end = road[road.length - 1];
     if (end) L.marker(end, {keyboard: false, icon: L.divIcon({html: '<div class="pin"></div>', className: "", iconSize: [26, 26], iconAnchor: [13, 31]})}).bindTooltip(put("span", "", toName)).addTo(drawn.all);
+  }
+  // The stops behind them are gray, as the way there is: those of the parts before cur, and of cur up to m meters along it.
+  function pass(cur, m, grey) {
+    drawn.stops.forEach(function (x) {
+      var look = x.part < cur || x.part === cur && x.m < m ? {color: grey, fillColor: grey} : x.ahead;
+      if (x.dot.options.color !== look.color || x.dot.options.fillColor !== look.fillColor) x.dot.setStyle(look);
+    });
   }
   function room() {
     var wide = innerWidth >= 760, rtl = root.dir === "rtl";
     return {paddingTopLeft: [wide && !rtl ? 430 : 34, 40], paddingBottomRight: [wide && rtl ? 430 : 34, wide ? 40 : $("peek").offsetHeight + 34], maxZoom: 16};
   }
   function paint(cur, frac, at, bus, p) {
-    var cut = null; drawn.lines.clearLayers();
+    var cut = null, light = root.dataset.theme === "light", grey = light ? "#77777f" : "#9a9aa4"; drawn.lines.clearLayers(); pass(cur, 0, grey);
     parts.forEach(function (x, i) {
       var road = x.road; if (road.length < 2) return;
-      var walk = x.walk, light = root.dataset.theme === "light", grey = light ? "#77777f" : "#9a9aa4";
+      var walk = x.walk;
       var line = function (points, gone) {
         var two = walk || gone ? [] : [L.polyline(points, {color: light ? "#fff" : "#000", weight: 9, opacity: .55, interactive: false}).addTo(drawn.lines)];
         two.push(L.polyline(points, {color: walk || gone ? grey : x.color, weight: walk || gone ? 4 : 6, opacity: gone ? .45 : 1, dashArray: walk ? "0.1 9" : null, interactive: false}).addTo(drawn.lines));
@@ -9881,7 +10042,7 @@ main{position:fixed;top:20px;inset-inline-start:20px;width:380px;max-height:calc
       cut = function (m) {
         var c = point(road, m), parts = [m > 0 ? road.slice(0, c.i + 1).concat([c.p]) : [], [c.p].concat(road.slice(c.i + 1))];
         ways.forEach(function (way, n) { way.forEach(function (l) { l.setLatLngs(parts[n]); }); });
-        return c.p;
+        pass(cur, m, grey); return c.p;
       };
     });
     drawn.me = place(drawn.me, at, function () { return put("div", "me"); }, [22, 22], W.here, 800);
@@ -10697,11 +10858,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(503, {"error": "no shapes yet"})
             if route not in catalog["shapes"]:
                 return self.answer(404, {"error": "no shape for this route"})
-            body = {"route": route, "shape": catalog["shapes"][route]}
-            # The route's usual time on each 100 m (pace.py), once enough of it is known.
-            if (profile := paced.profile(route, body["shape"])) is not None:
-                body["profile"] = profile
-            return self.answer(200, body)
+            return self.answer(200, road_answer(route, catalog["shapes"][route]))
         if (bus := BUS.match(path)) is not None:
             return self.bus(bus.group(1))
         asked = FOLLOW.match(path)
@@ -10743,7 +10900,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(503, {"error": "no recent snapshot"})
         # A bus that stopped reporting ten minutes ago isn't somewhere to show; a train is where its times put it.
         rows = [r for r in trains_placed(fresh.rows, now)
-                if south <= r[2] <= north and west <= r[3] <= east and now - r[4] < OLD_POSITION]
+                if south <= r[2] <= north and west <= r[3] <= east and now - r[4] < OLD_POSITION and not long_over(r, now)]
         self.answer(200, {
             "at": fresh.at, "next": self.snapshot_next(woke, now),
             "v": [list(r[1:]) for r in rows], "lines": lines_of(r[0] for r in rows),
@@ -10766,7 +10923,7 @@ class Handler(BaseHTTPRequestHandler):
             # Kav's own share of requests spent (board()) isn't the ministry going quiet: the app asks again, and says nothing.
             return self.answer(503, {"error": "busy" if str(e) == "busy" else "the ministry didn't answer"})
         self.answer(200, {
-            "at": int(now), "next": int(now + FOLLOW_TTL), "a": rows, "past": past,
+            "at": int(now), "next": int(now + FOLLOW_TTL), "waiting": WAITING, "a": rows, "past": past,
             "lines": lines_of(r[1] for r in rows + past),
         })
 
@@ -10910,17 +11067,17 @@ class Handler(BaseHTTPRequestHandler):
         rest, resting = (rest_end(when, frm) if way in "nda" and not via else None), []
         off = rest_end(asked, frm)
 
-        def ask_rest():
+        def ask_rest(parts=range(REST_PARTS - 1)):
             """The routes list's question after the days off, asked once: its answer is taken only when the list has
             nothing to ride (plan_answer()), so it goes out once the routes list's own answer has nothing to ride, or
-            when plan_answer() wants it. From noon before Shabbat it is an eight-hour question, beside every trip's."""
-            if not resting:
-                asking = ThreadPoolExecutor(1)
-                rest_from = max(when, rest[0] - REST_BEFORE)
-                resting.append(asking.submit(ask_planner, plan_variables(frm, to, rest_from, False, allowed, "main", via,
-                                                                         REST_WINDOW, (), at)))
+            when plan_answer() wants it: all but the last of its parts, or parts of them."""
+            if len(resting) <= parts[0]:
+                asking = ThreadPoolExecutor(len(parts))
+                rest_from, part = max(when, rest[0] - REST_BEFORE), REST_WINDOW // REST_PARTS
+                resting.extend(asking.submit(ask_planner, plan_variables(frm, to, rest_from + n * part, False, allowed, "main", via,
+                                                                         "PT%dM" % (part // 60), (), at)) for n in parts)
                 asking.shutdown(wait=False)
-            return resting[0]
+            return resting
         if MORNING_TOO and dawn and not via:
             asking = ThreadPoolExecutor(1)
             dawning = asking.submit(ask_planner, plan_variables(frm, to, dawn, False, allowed, "main", via, MORNING_TOO_WINDOW, (), at))
@@ -10944,6 +11101,12 @@ class Handler(BaseHTTPRequestHandler):
             asking = ThreadPoolExecutor(1)
             sparing = asking.submit(ask_planner, spared)
             asking.shutdown(wait=False)
+        longer = None
+        if way == "l" and distance_km(frm, to) > LONG_KM:
+            riding = int(distance_km(frm, to) / LONG_PACE * 3600)
+            asking = ThreadPoolExecutor(1)
+            longer = asking.submit(ask_planner, plan_variables(frm, to, when + riding, arrive, allowed, "main", via, window, at=at))
+            asking.shutdown(wait=False)
         try:
             doc, more = ask_all(frm, to, when, arrive, allowed, way == "n", via, window, at, main_answer.set_result)
         except Exception as e:
@@ -10954,6 +11117,13 @@ class Handler(BaseHTTPRequestHandler):
                 doc = with_train_changes(doc, sparing.result(timeout=spared_wait(started, until, time.time())))
             except Exception as e:
                 log("planner failed on the spared question:", repr(e))
+        if longer is not None:
+            try:
+                later = longer.result(timeout=max(0.1, started + LAST_DAY_BY - time.time()))
+                if any(i["rides"] for i in itineraries(later, {}, {}, {})):
+                    doc, when = joined_answers([later, doc]), when + riding
+            except Exception as e:
+                log("planner failed on the last way of a long trip:", repr(e))
         if rest and not any(i["rides"] for i in itineraries(doc, {}, {}, {})):
             ask_rest()
         again = lambda routes: ask_planner(plan_variables(frm, to, when, arrive, allowed, "main", via, window, routes, at))
@@ -10969,7 +11139,16 @@ class Handler(BaseHTTPRequestHandler):
                 doc = ask_planner(plan_variables(frm, to, morning_after(rest[0] + 6 * 3600), False, allowed, "main",
                                                  via, MORNING_WINDOW, (), at), left)
             else:
-                doc = ask_rest().result(timeout=max(0.1, left))
+                for parts in (range(REST_PARTS - 1), [REST_PARTS - 1]):
+                    wait(ask_rest(parts), timeout=max(0.1, REST_BY - (time.time() - started)))
+                    came = [part.result() for part in resting if part.done() and not part.exception()]
+                    if not came:
+                        raise TimeoutError("no time left")
+                    doc = joined_answers(came)
+                    if any(i["rides"] for i in itineraries(doc, {}, {}, {})):
+                        break
+                if len(came) < len(resting):
+                    log("planner failed on %d of %d parts after the days off" % (len(resting) - len(came), len(resting)))
             return doc, rest[0], rest[1]
 
         def earlier(routes, window=LAST_DAY_WINDOW):
