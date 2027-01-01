@@ -57,11 +57,13 @@ https://github.com/user-attachments/assets/e24440ee-d630-4a5f-b054-bbb5be0134e7
 
 את הAPK מורידים מ[דף ההורדה](https://kavapp.link/download) או מ[Releases](https://github.com/ImNoammm/kav/releases), ומשם הוא מתעדכן לבד. אפשר גם להוסיף את Kav ל[F-Droid](https://fdroid.link/#https://imnoammm.github.io/kav-fdroid/repo?fingerprint=01A2D98E221F2F0F7AE6211094D65D2E99BE2D7C2254B2264606E6BFD02B0D88) או ל[Obtainium](https://kavapp.link/obtainium.html).
 
-כל APK נבנה בGitHub ישר מהקוד, ואפשר לבדוק את שלכם עם [GitHub CLI](https://cli.github.com):
+כל APK נבנה בGitHub ישר מהקוד ונחתם במחשב שלי, ואפשר [לבדוק את שלכם](https://kavapp.link/docs/verify):
 
 ```sh
-gh attestation verify kav-5.5.apk --repo ImNoammm/kav
+tools/verify_release.sh kav-6.0.apk
 ```
+
+המפתח שאני חותם בו: `0699 BC45 D1CA FF01 A02D  39C6 229D 464E 76EE 3306`
 
 <details>
 <summary>אם Play Protect חוסם את ההתקנה</summary>
@@ -89,7 +91,8 @@ tools/android_build.sh :app:assembleRelease
 <details>
 <summary>האפליקציה בנויה על מפות, נתונים וקוד של אחרים, ועל אנשים שעזרו</summary>
 
-- מפה: נתונים © תורמי OpenStreetMap, מהבנייה של Protomaps, מוצגת עם MapLibre. תמונות הלוויין מEsri
+- מפה: נתונים © תורמי OpenStreetMap, מהבנייה של Protomaps. מציירים אותה המנוע של Kav ([android/map](android/map)), ובטלפונים שהוא לא עובד בהם [MapLibre](https://maplibre.org) (BSD 2-Clause). תמונות הלוויין מEsri
+- מנוע המפה של Kav: עיצובי המפה והמראה שלהם כמו בMapLibre, על בסיס ספריות הRust האלה:<br><span dir="ltr">[earcut](https://github.com/georust/earcut), [glow](https://github.com/grovesNL/glow), [jni](https://github.com/jni-rs/jni-rs), [serde_json](https://github.com/serde-rs/json), [flate2](https://github.com/rust-lang/flate2-rs), [unicode-bidi](https://github.com/servo/unicode-bidi)</span><br>והספריות שהן משתמשות בהן (כולן ברישיון MIT, רובן גם בApache 2.0, והרשימה בCargo.lock)
 - מפות OpenFreeMap:<br><span dir="ltr">[OpenFreeMap](https://openfreemap.org) (© OpenMapTiles, © OpenStreetMap contributors). Styles: OSM Bright (© MapTiler, OpenMapTiles contributors and Mapbox), OSM Liberty (Maputnik), Dark Matter and Fiord Color (© MapTiler, OpenMapTiles contributors and CARTO). Code under BSD 3-Clause, design under CC BY, Noto fonts under the SIL Open Font License.</span>
 - מספרי הכבישים מצוירים כמו תמרור 611 של משרד התחבורה
 - נתונים: לוחות הזמנים והאוטובוסים בזמן אמת ממשרד התחבורה, תיקופי הרב-קו ([tikufim-2021](https://data.gov.il/dataset/tikufim-2021)) וצי האוטובוסים ([bus_fleet](https://data.gov.il/dataset/bus_fleet)) מdata.gov.il

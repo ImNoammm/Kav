@@ -71,12 +71,9 @@ KAV_FROM=today KAV_REGION=il KAV_BBOX=national KAV_MANIFEST=1 python3 tools/expo
 ## איך יוצאת גרסה רשמית {#how-releases-are-made}
 
 כשדוחפים תג גרסה (`v4.0`), מופעל [תהליך הrelease](https://github.com/ImNoammm/kav/blob/main/.github/workflows/release.yml)
-בGitHub. הוא בונה APK מאותו commit בדיוק, חותם עליו במפתח של Kav, בודק שזו אותה תעודה ששימשה בכל הגרסאות עד היום,
-שומר אישור בנייה ומצרף את הAPK לגרסה של התג. כל אחד יכול לבדוק שהקובץ הגיע משם:
-
-```sh
-gh attestation verify kav-4.0.apk --repo ImNoammm/kav
-```
+בGitHub. הוא בודק שאני חתמתי על התג, בונה APK מאותו commit בדיוק, שומר אישור בנייה ומצרף את הAPK לטיוטה של הגרסה,
+בלי חתימה. אני חותם עליו במחשב שלי עם `tools/sign_release.sh` ומפרסם. איך בודקים את כל זה, ואיך בונים גרסה בעצמכם
+ומשווים, כתוב ב[לבדוק את ההורדה](/docs/verify).
 
 ## השרת {#the-server}
 

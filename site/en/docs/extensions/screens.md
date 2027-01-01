@@ -52,7 +52,7 @@ kav.card("results") { context, about ->
 ```
 
 - A card shows once the extension is on, in the order the extensions were switched on. The
-  rider can turn each one off, and back on, at the end of its row under "It can" on the extension's page in
+  rider can turn each one off, and back on, with its switch in the "Settings" card on the extension's page in
   Settings › Extensions.
 - Kav calls `create` on the main thread each time the screen shows the card. Make the view quickly and load anything
   slow on a thread of your own. A call that runs past 3 seconds counts as a crash ([native.md](/en/docs/extensions/native)).
@@ -90,7 +90,7 @@ kav.screen("log") { context, args -> RidesView(context, kav) }
 
 ## The Home body
 
-An extension can offer a Home screen of its own. The rider chooses it ("Use it as my Home screen"); switching the
+An extension can offer a Home screen of its own. The rider chooses it ("Use as my Home screen"); switching the
 extension on does not replace anything.
 
 ```json
@@ -145,7 +145,7 @@ code.
 
 A `key` is lower-case letters, digits, `.`, `_` and `-`, up to 40. A `label` needs English words.
 
-Kav draws them on your extension's page in Settings › Extensions, under "Its settings", always with Kav's own
+Kav draws them on your extension's page in Settings › Extensions, in its "Settings" card, always with Kav's own
 controls: a switch for a `toggle`, buttons or chips for a `choice`, a field for `text`, a stepper for a `number`
 (`step` at a time, never outside `min` and `max`), Kav's place search for a `place` and a `stop` (the same "Where
 to?" search riders plan with, with their saved places and a pick on the map), Kav's time entry for a `time`, its day
@@ -353,13 +353,14 @@ hides Home's suggestions card.
 
 ## Languages
 
-A language is a package that says `"kind": "language"` in its manifest: Kav's words in another language. Kav lists it
+Kav 6.0 or newer. A language is a package that says `"kind": "language"` in its manifest: Kav's words in another
+language. Kav itself comes in English, Hebrew, Arabic and Russian, and a language adds one more. Kav lists it
 apart from extensions and themes, and applies one at a time, with any theme and font. It is data, so leave out
 `"native"`: Kav reads its file of texts and runs nothing.
 
 ```json
 {
-  "format": 1, "kind": "language", "minKav": 48, "api": 5,
+  "format": 1, "kind": "language", "minKav": 58, "api": 5,
   "name": "my-language", "displayName": "My language", "version": "1.0.0", "release": 1,
   "description": "Kav in my language.",
   "language": { "name": "My language", "code": "xx", "direction": "ltr", "words": "words.json" }
@@ -408,23 +409,26 @@ adds or rewords, so Kav works with any part of its texts done. The rider picks w
 it starts as the one Kav was in.
 
 **Using it.** The rider applies it in Settings, Extensions, Languages, or in Settings, Language and time, beside Kav's
-own languages. Stop names and the map's names stay as the rider has them. Alerts said out loud use the phone's voice for
+own languages. Stop names and the map's names stay as the rider has them (Kav's own Arabic and Russian bring theirs). Alerts said out loud use the phone's voice for
 `code`; a phone without one says them in the rider's English or Hebrew. While your language is off or gone, and in safe
 mode, all of Kav is in that too.
 
 Not in your language: names of stops, streets and lines, service alerts, the texts of extensions that don't have it,
 a shared trip's picture, and what Android shows for Kav by itself (its name and its list of widgets).
 
-**Extensions in the rider's language.** An extension that has its own words in an added language shows them, as it does
-Hebrew ones:
+**Extensions in the rider's language.** An extension that has its own words in the language the rider picked, one of
+Kav's own or an added one, shows them, as it does Hebrew ones:
 
-- In code, `kav.language()` (API 5) is the language's `code`, or `"en"` or `"he"` with none added. Look for yours in it,
-  and use `kav.locale()` when you don't have it: that stays `"en"` or `"he"`, the rider's choice for what isn't in their
-  language. A Kav from before languages has no `language()`: catch `LinkageError` and use `locale()`.
+- In code, `kav.language()` (API 5) is the language's `code`: `"ar"` or `"ru"` for Kav's own Arabic and Russian, else
+  `"en"` or `"he"` with none added. Look for yours in it, and use `kav.locale()` when you don't have it: that stays
+  `"en"` or `"he"`, the rider's choice for what isn't in their language. Kav 5.5 and older have no `language()`: catch
+  `LinkageError` and use `locale()`.
+- Arabic is right to left, and `kav.locale()` can be `"en"` there. Take the direction from your view
+  (`view.getLayoutDirection()`), not from `locale()`.
 - In the manifest, every text given as `{ "en", "he" }` takes more languages by their code (`"fr"`), and `displayNames`
   and `descriptions` do for the name and the description: `"displayNames": { "fr": "..." }`. `"pt"` serves `"pt-BR"` too.
 
-A Kav from before languages lists it as made for an older version of Kav, and doesn't run it.
+Kav 5.5 and older list it as made for an older version of Kav, and don't run it.
 
 ## Home screen widgets
 
@@ -432,7 +436,7 @@ API 5. Android only knows the widgets an app declares in its own manifest, and y
 Kav owns the widgets: two of its own in the launcher's list, "Kav extension" (2 × 2) and "Kav extension, wide"
 (4 × 2), both resizable. As the rider places one, Kav asks which extension's widget it shows, and lists every widget
 of the extensions that are on. Your page in Settings › Extensions also has "Add &lt;title> to the home screen" for each,
-which places the one of your `size`. Riders see "Adds widgets to your home screen" under "It can".
+which places the one of your `size`. Riders see "Home screen widgets" under "Details" on that page.
 
 ```json
 "contributions": [{ "id": "widgets", "capability": "widget.provide" }],

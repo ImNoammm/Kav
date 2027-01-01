@@ -54,7 +54,7 @@ Taxi cards (a route with a taxi leg and no ride) are never sent to a rule and ke
 | `at` | number | The time asked about, in seconds since 1970 (UTC). When the rider asked to leave now, the time of the search. |
 | `now` | number | When the search was made, same unit. |
 | `settings` | string | The rider's own planner settings, four letters (`data/PlanSettings.kt`): pace `s` slow, `n` usual, `f` fast; walking `l` less, `n` usual, `m` more; changes `n` usual, `f` fewer; time to spare `t` tight, `n` usual, `r` relaxed. The usual is `"nnnn"`. |
-| `locale` | string | `"he"` or `"en"`. |
+| `locale` | string | `"he"` or `"en"`, as `kav.locale()`. |
 
 ### A route
 
@@ -93,9 +93,9 @@ A card on a trip's page and a line under a search result are told about their ro
 | `stopList` | object[] | For a ride: the stops it calls at, first to last, each `{ stop, name, lat, lon }` as `from` and `to` are. Empty for every other leg. Kav 5.2.4 and older don't give it. |
 | `shape` | string | The leg's road as a Google encoded polyline at five decimal places (the encoding a planner's `shape` already has). For a ride it runs from the stop it's boarded at to the one it's left at. `""` when Kav has no road for the leg. Kav 5.2.4 and older don't give it. |
 | `liveDep`, `liveArr` | number or null | API 5. For a ride: when Kav's live times have it leave the stop it's boarded at and get to the one it's left at, in seconds since 1970. `null` without a live time, and for every other leg. |
-| `plate` | string or null | Newer than Kav 5.5. For a ride: the plate of the bus Kav's live times have coming for it to the stop it's boarded at, as `"12-345-67"`, the bus its ticket is matched by. `null` while Kav doesn't know which bus it is, and for every other leg. Kav 5.5 and older leave it out. |
+| `plate` | string or null | Kav 6.0 or newer. For a ride by bus: the plate of the bus Kav's live times have coming for it to the stop it's boarded at, as `"12-345-67"`, the bus its ticket is matched by. `null` while Kav doesn't know which bus it is, and for every other leg. Kav 5.5 and older leave it out. |
 | `turns` | object[] | API 5. For a walk: its turns as its planner gives them, each `{ way, street, metres, lat, lon }`: `way` OpenTripPlanner's relative direction (`DEPART`, `LEFT`, `SLIGHTLY_RIGHT`, `CONTINUE`...), `street` the street it goes onto (`""` for a path with no name), `metres` how far along it. Empty for a walk without them and for every other leg. |
-| `car` | object or null | For a ride in a car (`"car"`): `{ by, name }`, `by` the identity of the extension that added it (as its `kav.id()`), `name` its name for the place the car lets the rider out (`""` for none). `null` for every other leg. A Kav before car rides has no such field. |
+| `car` | object or null | For a ride in a car (`"car"`): `{ by, name }`, `by` the identity of the extension that added it (as its `kav.id()`), `name` its name for the place the car lets the rider out (`""` for none). `null` for every other leg. Kav 5.5 and older have no such field. |
 
 A `wait` comes before each ride. It is at one stop, the one the ride leaves from: its `from` and `to` are both that
 stop.
@@ -404,7 +404,8 @@ rider picked it in Settings (where they can change it back).
 {"stopNames": "en", "clock": 24, "locale": "en"}
 ```
 
-`stopNames` is `"en"` or `"he"`, the language the rider reads stop names in; `clock` is `12` or `24`; `locale` is
+`stopNames` is `"en"` or `"he"`, the language the rider reads stop names in (for one who reads them in Arabic or
+Russian, which Kav 6.0 has, the one of the two a stop with no name in those shows); `clock` is `12` or `24`; `locale` is
 Kav's language, as `kav.locale()`. Ask again when you need them: the rider can change them at any time. `kav.prefs()`
 needs `"api": 5` in the manifest, or check `kav.apiVersion() >= 5` before calling it: an older Kav has no such method.
 
@@ -536,13 +537,18 @@ kav.onTrip { event ->
   minute; only `eta` changed), `"alight"` (Kav's estimate of `step.alightAt` moved to another minute; only it changed.
   When both move at once, Kav tells `"eta"` and then `"alight"`, each with both new times), `"reach"` (`step.reachAt`
   or `step.boardAt` moved to another minute; it comes after `"eta"` and `"alight"` when they move too) or `"end"`, with
-  `"reason": "arrived"` when it ended at its last step, or `"ended"` when the rider ended it before. Ignore an event
-  you don't know: a later Kav may add more.
+  `"reason": "arrived"` when it ended at its last step, `"ended"` when the rider ended it before, or `"not allowed"`
+  when the rider turned "Follow your trips" off during it. Ignore an event you don't know: a later Kav may add more.
 - `trip`: the trip as slots, parts and route rules get it (its legs, stops, lines and times).
+- **A bus followed from its stop** (Kav 6.0 or newer): a rider can have Kav follow one bus until it leaves their stop,
+  with no trip planned. You're told it as a trip of one step, a `wait`: `step.count` is 1, with no `start` or `arrive`
+  step, `trip.legs` are that wait and the bus's ride on to its last stop, and `eta` is when it leaves the rider's stop.
+  Its `"end"` has the reason `"ended"`, both when the bus has left and when the rider stops following it.
+  `kav.switchTrip` answers `false` for it.
 - `step`: the step the trip is on, the one navigation marks as current: its `index` and the `count` of steps, its
   `kind` (`start`, `walk`, `wait`, `ride`, `taxi`, `cycle`, `car` or `arrive`), its leg (`leg`, as a leg of `trip`; for a
-  wait or a ride, the line the rider chose to take) and that leg's place in `trip.legs` (`legIndex`, `-1` for a walk
-  or the start and end). For a wait or a ride, `alightAt` is when its ride gets to the stop the rider gets off at, as
+  wait or a ride, the line the rider chose to take, or with none chosen the one Kav's notification names) and that
+  leg's place in `trip.legs` (`legIndex`, `-1` for a walk or the start and end). For a wait or a ride, `alightAt` is when its ride gets to the stop the rider gets off at, as
   Kav estimates it now, in seconds since 1970: on board, by the bus the rider is on and where they are on its road
   (as Kav's warning that a change won't work counts it), not only by its live times as `leg.liveArr`. `null` for
   other steps; Kav 5.2.5 and older don't give it, nor `"alight"` events. For a ride in a car (`car`), `alightAt` is
@@ -587,7 +593,7 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
 ```
 
 - `from`, `to`: `[lat, lon]`, required. `at`: seconds since 1970, `0` or none for now. `way`: `"d"` to leave at `at`
-  (the default), `"a"` to get there by it, or `"l"` for the last way there that night (newer than Kav 5.5; `at` the
+  (the default), `"a"` to get there by it, or `"l"` for the last way there that night (Kav 6.0 or newer; `at` the
   night's day, `0` for tonight). `settings`: the planner settings' four letters, in this order: pace
   (`s` slow, `n` normal, `f` fast), walking (`l` less, `n` normal, `m` more), changes (`n` normal, `f` fewer) and time
   at the stop (`t` tight, `n` normal, `r` relaxed); the rider's own by default. `modes`: the route types to take
@@ -598,7 +604,7 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
   `ref` for 15 minutes (the last 60 of yours), for `results.add` and `kav.switchTrip`; another extension's `ref` is
   unknown to you. No routes when the planner found none, `null` when it can't be reached. A query that isn't right
   throws.
-- **From several places at once** (newer than Kav 5.5), for an extension that plans with a car (a ride from a
+- **From several places at once** (Kav 6.0 or newer), for an extension that plans with a car (a ride from a
   friend, park and ride): `starts` in place of `from`, 1 to 8 places, each `{"from": [lat, lon], "at"}`, `at` the
   soonest the rider can set out from it, in seconds since 1970. `way` is `"d"`, `"a"` or `"l"` (the last way there that
   night); with `"a"` and `"l"`, the query's own `at` is the time to get there by. `stops` as with `from`: the way to
@@ -611,7 +617,7 @@ val answer = kav.plan("""{"from": [32.0853, 34.7818], "to": [32.0745, 34.7920], 
   can't be reached or is from before it (a rider's own server not yet updated). **Kav 5.5 and older** take
   no `starts` and throw, as for a query without `from`.
 
-**`kav.drives(query)`: how long drives take** (newer than Kav 5.5), from the same server, on its roads as for a taxi
+**`kav.drives(query)`: how long drives take** (Kav 6.0 or newer), from the same server, on its roads as for a taxi
 and with no traffic, for an extension that plans with a car: a ride from a friend, park and ride. Off the main thread.
 No contribution needed.
 
@@ -699,11 +705,11 @@ to in less than a minute by its estimate now (aboard, by where the rider is), to
 to ask the bus to stop. **Kav 5.5 and older ignore `off`** and would go on with your route from the ride's own end: offer
 it only when the trip event has `stops`, which those don't give.
 
-**From a car ride** (newer than Kav 5.5), while the rider is in it: `after` is the car leg's index, and `"car"` the
+**From a car ride** (Kav 6.0 or newer), while the rider is in it or about to set out in it: `after` is the car leg's index, and `"car"` the
 car going on to another place, as `results.add`'s, its road from where the rider is now (within 500 metres) to where your
 route starts, `dep` now; plan the route from there. Kav keeps the car ride one ride, from where the rider got in, at its
 own start and time, with the road behind them and then the new one, and lays your route out from when the car lets them
-out. Refused (`false`) when the rider isn't in that car, for a trip with stops on the way, and as below.
+out. Refused (`false`) when the trip isn't at that car ride, for a trip with stops on the way, and as below.
 
 **During a car ride, New route from here** (when the driver takes another road or the bus can't be made, or the rider
 taps it) asks `results.add` with `"reason": "replan"` from where the rider is. A route of yours with `"car"` (from

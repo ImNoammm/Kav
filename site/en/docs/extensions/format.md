@@ -33,7 +33,7 @@ map-pins/classes.dex
   show `name` only.
   `icon` names the source's picture, a file at the top beside `bundle.json`: a PNG or JPEG of at most 256 KB and 1024
   by 1024 pixels. Without one, Kav shows the GitHub owner's picture, or a letter.
-  `banner` and `screenshots` (newer than Kav 5.5, which ignores them) are pictures for the source's page, as an app's
+  `banner` and `screenshots` (Kav 6.0 or newer; older ones ignore them) are pictures for the source's page, as an app's
   page in a store has: a wide one behind the whole top of the page (1200 by 900, say; Kav cuts it to
   the screen's width, darkens it and fades its bottom into the page, and the name stands over its lower middle), and up to 8 under it, which a tap opens large. Each is the path of a file in an extension's folder,
   `"speed-card/shots/1.png"`, as Kav 5.5 and older refuse a bundle with more at its top: a PNG or JPEG of at most 2 MB and
@@ -104,20 +104,20 @@ At most 64 KB.
 | `name` | `a` to `z`, digits, `.`, `_`, `-`; starts with a letter or digit; at most 64 characters. Its folder in the bundle has this name. With the source it is the extension's identity, so it never changes. |
 | `displayName` | What riders see. Any language and emoji. Kav cleans it ("Names" below) and cuts it at 64 characters; never refused. Defaults to `name`. |
 | `displayNameHe` | Optional: its name for riders who have Kav in Hebrew, shown in place of `displayName` there and cleaned the same way. Without it, or empty after cleaning, they see `displayName`. Kav 5.2 and later read it, for any `api`; an older Kav ignores it. |
-| `displayNames`, `descriptions` | Optional: its name and description in languages riders added, by code: `{ "fr": "..." }` ([screens.md](/en/docs/extensions/screens#languages)). |
+| `displayNames`, `descriptions` | Optional: its name and description in other languages, by code: `{ "ar": "...", "ru": "...", "fr": "..." }`. Kav 6.0 comes with Arabic and Russian, and riders can add others; older ones ignore both fields ([screens.md](/en/docs/extensions/screens#languages)). |
 | `kind` | `"theme"` for a theme ([screens.md](/en/docs/extensions/screens#themes)): Kav calls it a theme, lists it with themes and applies one at a time. `"language"` for a language ([screens.md](/en/docs/extensions/screens#languages)), likewise. Anything else, or none, is an extension. API 5. |
 | `version` | What riders see as the version. Any text up to 32 characters. Kav does not compare versions. |
 | `release` | Needed: a whole number from 1. Riders see it beside the version. Raise it with each release. |
-| `minKav` | The lowest Kav version code that can run it. Kav 5 is 45; set at least 45. An extension that needs a newer Kav is listed and can't be switched on. Default 0. |
+| `minKav` | The lowest Kav version code that can run it. Kav 5 is 45 and Kav 6.0 is 58; set at least 45. An extension that needs a newer Kav is listed and can't be switched on. Default 0. |
 | `api` | The API it was made for: `2` or `3` for Kav 5.0, `4` for actions, screen parts, tickets and hooks, with Kav 5.1 (`minKav` 47), `5` for planner tabs, the rider's trips, home screen widgets and Kav's timetable and live vehicles, with Kav 5.2 (`minKav` 48). Default 1. |
 | `description` | At most 2000 characters. |
 | `descriptionHe` | Optional: its description for riders who have Kav in Hebrew, in place of `description`; at most 2000 characters. Read as `displayNameHe` is. |
 | `native` | Its Android code: `{ "dex": "<path in its folder>", "entry": "<full class name>" }`. Needed, except for a theme or a language, which may bring none. See [native.md](/en/docs/extensions/native). |
 | `permissions` | A list of plain words (the same rule as `name`). Kav shows them to riders as written. |
-| `adds` | What it adds that Kav can't see in its code: any of `"map"` (draws on Kav's maps), `"notifications"`, `"location"` (uses the phone's location) and `"settings"` (a settings view of its own). Kav says these, with what the rest of the manifest shows (a Home card, a tab, route rules), on its row in Settings › Extensions and under "It can". Another word is ignored. |
+| `adds` | What it adds that Kav can't see in its code: any of `"map"` (draws on Kav's maps), `"notifications"`, `"location"` (uses the phone's location) and `"settings"` (a settings view of its own). Kav says these, with what the rest of the manifest shows (a Home card, a tab, route rules), on its row in Settings › Extensions and under "Details" on its page. Another word is ignored. |
 | `contributions` | What it offers. Each: `id` (same rule as `name`, unique in the manifest), `capability` (a plain word; one from the table below does something, any other installs and does nothing), and optionally its own `permissions`. A `results.add` also takes `"stops": true`: it's asked on searches with stops on the way too ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)). An old `domain` field is ignored. |
 | `icon` | Optional: a picture in its folder (`.png`, `.jpg`, `.jpeg` or `.webp`), shown where it is listed. |
-| `screenshots` | Optional, newer than Kav 5.5: up to 8 pictures of it at work, shown on its page in this order: `["shots/1.png"]`. Each a PNG or JPEG in its folder, at most 2 MB and 3200 by 3200 pixels. |
+| `screenshots` | Optional, Kav 6.0 or newer: up to 8 pictures of it at work, shown on its page in this order: `["shots/1.png"]`. Each a PNG or JPEG in its folder, at most 2 MB and 3200 by 3200 pixels. |
 | `pages`, `settings` | Its own screens and what the rider can set. See [screens.md](/en/docs/extensions/screens). |
 | `widgets` | Its home screen widgets, for a `widget.provide` contribution (API 5). See [screens.md](/en/docs/extensions/screens#home-screen-widgets). |
 | `theme` | Its look: colors, line badges, corners, a font, outlines, the colors of Kav's map and pictures for some of its parts, for a theme or a `theme` contribution. See [screens.md](/en/docs/extensions/screens#themes). |
@@ -162,25 +162,26 @@ Under any of them you may add one short reason of your own:
 
 | Key | The line it sits under |
 |---|---|
-| `plan.provide`, `board.provide`, `walk.time`, `transfer.policy`, `results.filter`, `results.rank`, `results.annotate` | what the extension is (one line per kind) |
+| `plan.provide`, `board.provide`, `stop.photo`, `trip.notification`, `results.button`, `results.add`, `trips.history`, `trips.follow`, `walk.time`, `transfer.policy`, `results.filter`, `results.rank`, `results.annotate` | what the extension is (one line per kind) |
 | `page.provide` | it has its own screens |
 | `tab` | it has a page the rider can pin as a tab |
 | `home.body` | it can replace the Home screen |
 | `theme` | it changes how Kav looks |
+| `language` | it puts Kav in another language |
 | `map`, `notifications`, `location`, `settings` | what it adds, from `adds` |
 | `slot.home`, `slot.results`, `slot.trip`, `slot.stop` | it can add a card to Home, a line to results, a part to a trip's page, a row to stop boards |
+| `widget.provide` | it adds widgets to the home screen |
 | `actions` | the actions it takes over |
 | `parts` | the parts of Kav's screens it changes |
 | `hooks` | it changes how Kav itself works |
+| `screen.capture` | it sees a picture of Kav's screen |
 | `searches` | it sees the rider's trip searches |
 | `results` | it changes the rider's results |
-| `data` | it keeps its own data on the phone |
-| `native` | it runs its own Android code, with full access |
 | `permissions` | it asks for permissions |
 
 Each value has `en`, `he` or both, each at most 140 characters; longer, or `reasons` that isn't an object of objects,
 refuses the extension. A reason for a line the extension does not have, or for a key Kav does not know, is never
-shown, and `kavx check` warns about it. A reason cannot add, hide or reorder a line.
+shown, and `kavx check` warns about it. Kav also takes `data` and `native`, but shows no line for them, nor a reason. A reason cannot add, hide or reorder a line.
 
 ## Identity
 

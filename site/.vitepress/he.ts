@@ -22,7 +22,7 @@ export const he: LocaleSpecificConfig<DefaultTheme.Config> & { label: string } =
           guide('סקירה כללית', ''),
           guide('למפתחים', 'data'),
           { text: 'איך Kav עובדת', link: '/docs/how-it-works' },
-          guide('לבנות מהקוד', 'building'), guide('רישיון', 'license'),
+          guide('לבנות מהקוד', 'building'), guide('לבדוק את ההורדה', 'verify'), guide('רישיון', 'license'),
         ] },
         { text: 'יצירת תוספים', items: [
           guide('תוספים', 'extensions'),

@@ -73,13 +73,9 @@ or wherever `KAV_OUT` points.
 ## How releases are made
 
 Pushing a version tag (`v4.0`) starts [the release workflow](https://github.com/ImNoammm/kav/blob/main/.github/workflows/release.yml)
-on GitHub. It builds the APK from that exact commit, signs it with Kav's key, checks the certificate is the one every
-release so far has used, records a build attestation, and attaches the APK to the tag's release. Anyone can check a
-download came from there:
-
-```sh
-gh attestation verify kav-4.0.apk --repo ImNoammm/kav
-```
+on GitHub. It checks that I signed the tag, builds the APK from that exact commit, records a build attestation, and puts
+the APK on a draft release, unsigned. I sign it on my own computer with `tools/sign_release.sh` and publish it.
+[Checking a download](/en/docs/verify) shows how to check all of it, and how to build a release yourself and compare.
 
 ## The server
 

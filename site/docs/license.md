@@ -13,10 +13,18 @@ Kav, גם האפליקציה וגם השרת, היא תוכנה חופשית ב�
 ## על מה Kav בנויה {#built-with}
 
 - נתוני המפה © תורמי [OpenStreetMap](https://www.openstreetmap.org/copyright), מהבנייה של
-  [Protomaps](https://protomaps.com), והמפה מוצגת עם [MapLibre](https://maplibre.org). תמונות הלוויין מEsri.
+  [Protomaps](https://protomaps.com). תמונות הלוויין מEsri.
+- מנוע המפה של Kav מצייר את המפה, עם עיצובים ומראה כמו ב[MapLibre](https://maplibre.org) (BSD 2-Clause), שמצייר אותה בטלפונים
+  שהמנוע לא עובד בהם. המנוע בנוי על ספריות הRust
+  [earcut](https://github.com/georust/earcut), [glow](https://github.com/grovesNL/glow),
+  [jni](https://github.com/jni-rs/jni-rs), [serde_json](https://github.com/serde-rs/json),
+  [flate2](https://github.com/rust-lang/flate2-rs), [unicode-bidi](https://github.com/servo/unicode-bidi) והספריות שהן
+  משתמשות בהן, כולן ברישיון MIT ורובן גם בApache 2.0
+  ([הרשימה](https://github.com/ImNoammm/kav/blob/main/android/map/Cargo.lock)).
 - עיריית תל אביב מספקת את נתוני נעים בסופ״ש. עיריית רמת גן וHopOn מספקות את לוח הזמנים ואת הדיווחים בזמן אמת של סבבוס.
 - לוחות הזמנים והאוטובוסים בזמן אמת מגיעים ממשרד התחבורה. [OpenTripPlanner](https://github.com/opentripplanner/OpenTripPlanner)
-  מתכנן מסלולים על בסיס לוח הזמנים הזה וOpenStreetMap.
+  מתכנן מסלולים על בסיס לוח הזמנים הזה וOpenStreetMap. התוואי של אוטובוסים ורכבות מותאם לOpenStreetMap
+  ([ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)) עם [pfaedle](https://github.com/ad-freiburg/pfaedle).
 - העומס של Kav סופר את תיקופי הרב-קו של משרד התחבורה לפי קו ושעה, מ-[data.gov.il](https://data.gov.il/dataset/tikufim-2021).
 - הshaders של הזכוכית הנוזלית לקוחים מ-[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)
   של Kyant0 (רישיון Apache 2.0).

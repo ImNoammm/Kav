@@ -55,6 +55,21 @@ you is stored with it. Links last 7 days unless you choose 3 or 30, and expired 
 Someone opening the link sees a page that loads the map library Leaflet from unpkg and map pictures from Esri; both
 receive their IP address, and Esri sees the map area.
 
+## Trips you share live {#live-trips}
+
+Kav makes a live link only when you choose Live in a trip's Share while it's under way. Your phone locks the trip and
+each update with a key that is only in the link, after its "#", which browsers never send, so Kav's server keeps only
+what it can't read: the locked trip, and in memory alone the newest locked update (each replaces the one before) and
+when it came. It also knows when to delete the trip, and can tell that updates belong to one trip, not whose. An
+update says which step you're on, when you'll arrive, and where you are to about 10 meters, or on a bus, which bus. It
+uses only the location your trip already uses, and is sent only when something changed, or every 5 minutes to say your
+phone is still there. Sharing stops when you tap Stop sharing, at the time you chose, and when the
+trip ends: at your destination the page says you arrived for 15 minutes, without your location; ended any other way, the
+link goes at once. Kav's server deletes a live trip at the time you chose, 2 hours after its planned arrival at the latest,
+or 3 hours after its last update. If your phone turns off or loses its connection, the page shows the last update until then. Anyone with the link can follow it. The
+page asks Kav's server for the buses on your bus's route, not for your bus, and loads its map as a shared trip's page
+does: Esri sees the area it shows, so roughly where you are, but not who you are.
+
 ## Services you choose
 
 Some features ask a service directly. They receive what's needed for the request, and your IP address, like any website
@@ -236,6 +251,10 @@ To suggest on Home where you may be going next, Kav keeps on your phone the hour
 last half year, where to, and where from to within about 100 meters. This list is sent nowhere and isn't in backups.
 Clear, above your recent searches, empties it, and turning off Suggested trips under Privacy in Settings deletes it and
 keeps no more.
+
+So that Home can say when to leave, Kav also keeps on your phone the last route you opened to each of up to six places.
+These routes are sent nowhere and are in your backups, as your recent trips are. Removing a trip from your recent trips
+deletes its route, and Clear or turning off Suggested trips deletes them all.
 
 Glyph alerts and trip progress on supported Nothing phones run on the phone and send nothing.
 

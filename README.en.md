@@ -55,11 +55,13 @@ No ads, no account and no tracking. Kav's server only knows which lines, stops o
 
 Get the APK from [the download page](https://kavapp.link/en/download) or [Releases](https://github.com/ImNoammm/kav/releases), and it updates itself from there. You can also add Kav to [F-Droid](https://fdroid.link/#https://imnoammm.github.io/kav-fdroid/repo?fingerprint=01A2D98E221F2F0F7AE6211094D65D2E99BE2D7C2254B2264606E6BFD02B0D88) or [Obtainium](https://kavapp.link/obtainium.html).
 
-Every APK is built on GitHub straight from the code, and you can check yours with [GitHub CLI](https://cli.github.com):
+Every APK is built on GitHub straight from the code and signed on my own computer, and you can [check yours](https://kavapp.link/en/docs/verify):
 
 ```sh
-gh attestation verify kav-5.5.apk --repo ImNoammm/kav
+tools/verify_release.sh kav-6.0.apk
 ```
+
+My signing key: `0699 BC45 D1CA FF01 A02D  39C6 229D 464E 76EE 3306`
 
 <details>
 <summary>If Play Protect blocks installation</summary>
@@ -87,7 +89,8 @@ The first script downloads a JDK and the Android SDK into `~/Android`, without t
 <details>
 <summary>Kav is built on other people's maps, data and code, and on people who helped</summary>
 
-- Map: data © OpenStreetMap contributors, built by Protomaps, drawn with MapLibre. Satellite photos from Esri
+- Map: data © OpenStreetMap contributors, built by Protomaps. Drawn by Kav's own engine ([android/map](android/map)), and with [MapLibre](https://maplibre.org) (BSD 2-Clause) on phones that can't run it. Satellite photos from Esri
+- Kav's map engine: map styles and their look as in MapLibre, built on the Rust libraries [earcut](https://github.com/georust/earcut), [glow](https://github.com/grovesNL/glow), [jni](https://github.com/jni-rs/jni-rs), [serde_json](https://github.com/serde-rs/json), [flate2](https://github.com/rust-lang/flate2-rs), [unicode-bidi](https://github.com/servo/unicode-bidi) and the ones they use (all under MIT, most under Apache 2.0 too; the list is in [Cargo.lock](android/map/Cargo.lock))
 - OpenFreeMap maps: from [OpenFreeMap](https://openfreemap.org) (© OpenMapTiles, © OpenStreetMap contributors), in the styles OSM Bright (© MapTiler, OpenMapTiles contributors and Mapbox), OSM Liberty (Maputnik), Dark Matter and Fiord Color (© MapTiler, OpenMapTiles contributors and CARTO). Code under BSD 3-Clause, design under CC BY, Noto fonts under the SIL Open Font License
 - Road numbers drawn like the Ministry of Transport's sign 611
 - Data: timetables and live buses from the Ministry of Transport, Rav-Kav taps ([tikufim-2021](https://data.gov.il/dataset/tikufim-2021)) and the bus fleet ([bus_fleet](https://data.gov.il/dataset/bus_fleet)) from data.gov.il

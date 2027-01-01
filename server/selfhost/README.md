@@ -93,7 +93,7 @@ them to your own and the app needs nothing from Kav's server. Everything Kav's s
 | The week's timetable | Yes, built here every night and signed with this server's own key | `/live/v1/bundle/...` |
 | Whether the server works, and how to sign in | Yes | `/live/v1/status` |
 | Signing a phone in and out | Yes, on a server with accounts | `/live/v1/auth/login`, `auth/logout` |
-| Trip links you share (the "Share links made on" choice; until you pick, on your server when Live or Planning is My own) | Yes, made and kept here, on your server's address | `/api/share`, `/<code>` |
+| Trip links you share (the "Share links made on" choice; until you pick, on your server when Live or Planning is My own) | Yes, made and kept here, on your server's address | `/api/share`, `/<code>`; followed live: `/api/live`, `/f/<id>` |
 | Line alerts (detours, delays, moved stops) on your rides, the "Alerts from" choice | Yes, when it has an [alerts source](#line-alerts) | `/live/v1/alerts/<he or en>` |
 
 Two things never came from Kav's server, so your server doesn't take them over:

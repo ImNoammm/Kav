@@ -139,7 +139,7 @@ fresh snapshot.
 ### stops
 
 ```json
-{"at": 1793900000, "next": 1793900015, "a": [[...], ...], "lines": {...}}
+{"at": 1793900000, "next": 1793900015, "waiting": 60, "a": [[...], ...], "past": [[...], ...], "lines": {...}}
 ```
 
 Each arrival in `a` starts with these, in this order:
@@ -154,6 +154,17 @@ train's, once the operator has given it. More fields can follow these; a client 
 
 A bus on its way that Kav times itself is given half a minute sooner than Kav expects it, so that a rider who goes by the
 time shown misses fewer buses.
+
+`waiting`: a bus that hasn't set out yet (no position, and a timetable time) has as its expected time when its line has
+usually got to the stop, given this many seconds sooner for the same reason. Kav's stop pages show that time only from a
+server that sends this field, and the timetable's from any other. A server from before Kav 6.0 doesn't send it.
+A bus that has just set out keeps that time until Kav has one of its own for it, at most a minute and a half after its
+first departure. A bus that went quiet or is far off its road comes at the timetable's time, not sooner.
+
+`past`: the buses that have gone by one of the stops up to ten minutes before their timetabled time there, or whose time
+there was in the last ten: `[stop, route, first departure, timetabled time there]`. The ministry's list drops a bus once
+it has left, so a client that has the timetable too would show its trip as still to come. Buses only, and only once the
+bus was seen past the stop. A server from before December 2026 doesn't send it.
 
 ### bus
 
@@ -204,7 +215,12 @@ light rail have none. A route without levels isn't there. 503 before the first l
 ### shape
 
 `{"route": 10966, "shape": "<polyline>", "profile": {"cell": 100, "steps": "<base64>", "share": "<base64>"}}`. 404 when
-the route has no shape, 503 before the timetable is loaded.
+the route has no shape, 503 before the timetable is loaded. With `"soon": true` the profile is still being worked out and isn't
+in this answer: ask again a few seconds later.
+
+On Kav's server the lines of buses and trains, here and in trips, are matched to the roads and tracks of
+[OpenStreetMap](https://www.openstreetmap.org/copyright): © OpenStreetMap contributors,
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Where a bus line has no match, it is the ministry's.
 
 `profile` is there once the server has seen enough of the route's vehicles ([each route's pace](LIVE.md#each-routes-pace)):
 how long they usually take over each `cell` metres of the road, for the app's estimated live location. `steps` is a byte
@@ -239,7 +255,7 @@ Gzipped for a client that takes it (Android's does), about 70 KB.
 ```json
 {"at": 1794226400, "lang": "en", "source": "gtfsrt",
  "lines": [{"name": "קניון עופר/הורדה-פתח תקווה<->ת. מרכזית פתח תקווה-פתח תקווה-1#", "category": 4, "label": "Delays",
-            "ids": ["3162118693", "3162118694"]}],
+            "ids": ["3162118693", "3162118694"], "skips": {"3162118693": [33001]}}],
  "notices": {"3162118693": {"category": 3, "label": "Detour", "title": "...", "body": "...", "html": false,
                             "from": 1608841800, "to": 1608850800, "url": "https://www.afikim-t.co.il",
                             "detour": {"skipped": [33001], "added": [33002, 33003]}}}}
@@ -247,9 +263,11 @@ Gzipped for a client that takes it (Android's does), about 70 KB.
 
 - `lines`: each way of a line with an alert, by the ministry's own name for it (GTFS `route_long_name`, the way the app
   names it too), the worse `category` of its alerts (4 a disruption, 3 a change of service) with its `label`, and the
-  ids of every alert on it.
+  ids of every alert on it. `skips`: by alert, the stop codes this way surely passes by whenever the alert is in force.
+  Left out when the alert may mean only some hours, days or lines, so the app says "doesn't stop here" by this alone.
 - `notices`: each alert once. `html`: the body is HTML (the English list has plain text).
-  `from` and `to` are unix seconds, 0 when open. `detour`, when the source says: the stop codes not served and the ones
+  `from` and `to` are unix seconds, 0 when open; `periods`, when there are several (each night of a week's works), has
+  each one's. `detour`, when the source says: the stop codes not served, on any line at any of its hours, and the ones
   added. `label` is the kind in Kav's own words, or the source's.
 - In English, a notice not translated yet comes in Hebrew; the server translates it within a minute or two.
 
@@ -414,3 +432,31 @@ while links already made keep opening: 503 `{"error": "too many new trip links j
 when the allowance for all riders together is spent (60 links and 8 MB an hour, up to 20 links or 4 MB at once, refilled
 as the hour goes; a restart of the server fills it again), and 507 `{"error": "no room for new trip links"}` when the
 server keeps 50,000 links, or its file would pass 6 GiB, or its disk is down to its last 5%.
+
+## Live trips
+
+A trip under way shared with Share live: whoever has its link follows it until the rider arrives. The phone locks the
+trip and each update (AES-256-GCM, a 12-byte IV before the ciphertext, base64url) with a key it puts only in the link,
+after its `#`, which browsers never send. The server keeps and hands out only what it can't read.
+
+| Path | What it answers |
+|---|---|
+| `POST /api/live` (signed as above) | `{"plan": "<locked trip>", "until": <unix seconds>}` → 201 `{"id": "<16 letters and digits>", "token": "...", "until": <unix seconds>, "url": "https://<server>/f/<id>"}` |
+| `POST /api/live/<id>` (`X-Kav-Live: <token>`) | `{"status": "<locked update>", "plan": "<locked trip>", "until": <unix seconds>}`, `plan` and `until` when they change → 200, 404 once it's gone, 429 within 3 seconds of the update before, or 20 of the last `plan` |
+| `POST /api/live/<id>/end` (`X-Kav-Live: <token>`) | Ends it at once → 200, or 404 |
+| `GET /api/live/<id>` (anyone) | `{"plan", "mark", "status", "at", "until", "now"}`: `status` is the newest update (null before the first, and after a restart until the next), `at` when it came, `mark` changes when `plan` does; 410 once it's gone |
+| `GET /api/live/<id>/now` (anyone) | The same without `plan`, for asking again |
+| `GET /api/live/<id>/line/<route>` (anyone, while the trip is on) | The route's buses in the server's last snapshot, in the form [follow](#area-follow-line) answers; the page picks its rider's bus from them. 429 past 240 a minute for one trip |
+| `GET /f/<id>` (anyone) | The trip's page; it reads the key after the `#` |
+
+The trip is what `POST /api/share` takes as `trip`, locked with the additional data `kav-live-plan`. An update, locked with
+`kav-live-status`, is `{"v": 1, "at", "kind", "step", "leg", "eta", "place", "line", "mode", "me": [lat, lon], "bus": {"lat",
+"lon", "at", "route", "journey"}, "off", "end"}`, each where it applies: `kind` is the step's (`start`, `walk`, `wait`,
+`ride`, `taxi`, `cycle` or `arrive`), `leg` is the index of its leg in the trip (-1 with none), `me` is left out on board, where `bus` says where the rider is, `off` says the rider
+left the bus, and `end` is `"arrived"` in the last one.
+
+A live trip goes at its `until` (the phone's, never more than 12 hours after it was made, and at least a minute ahead),
+3 hours after its last update, or when its phone ends it. New ones can be refused while those already made go on: 503
+when the allowance for all riders together is spent (120 an hour, up to 30 at once), and 507 when the server keeps 5,000,
+or their file would pass 256 MB, or its disk is down to its last 5%. The locked trips are in `live-trips.sqlite3`, beside
+the trip links; the updates are in memory alone.

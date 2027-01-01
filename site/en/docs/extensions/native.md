@@ -13,11 +13,12 @@ Kav loads it and calls your entry class once. From there you add cards to Kav's 
 and a tab, things on Kav's maps, a trip planner, route rules and stop boards. Anything else (location,
 notifications, the camera, files, the network) you do with Android itself.
 
-It runs in Kav's own process, with Kav's permissions and full access. Riders are told exactly that ("Runs its own
-Android code: full access"), and they switch it on at their own risk, the way browser add-ons work. Kav does not
+It runs in Kav's own process, with Kav's permissions and full access. Riders are told so before they add
+their first source ("They're someone else's code, and can do anything Kav can on this phone."), and they switch it on
+at their own risk, the way browser add-ons work. Kav does not
 review, sandbox or approve it.
 
-Taken from Kav 5's code: `android/app/src/main/java/kav/kavapp/api/` (the API) and `ext/Native.kt`,
+Taken from Kav 6.0's code: `android/app/src/main/java/kav/kavapp/api/` (the API) and `ext/Native.kt`,
 `ext/NativeMap.kt`, `ext/NativeRules.kt`, `ext/Hooks.kt` (how Kav loads, calls and guards it).
 
 ## What you need
@@ -100,7 +101,8 @@ loads your code, so they never go into your dex.
   actions, screen parts, tickets and hooks ([below](#api-4-taking-over-kav)). API 4 came with Kav 5.1, version code 47:
   with `"api": 4`, set `minKav` to 47, so an older Kav lists your extension as needing a newer Kav. API 5 adds
   `kav.prefs()`, `kav.trips()`, `kav.onTrip()`, `kav.widget()` and `kav.refreshWidget()` and came with Kav 5.2, version code 48: with `"api": 5`, set `minKav` to 48. A Kav with an older API than your manifest says doesn't start your
-  code.
+  code. What is marked "Kav 6.0 or newer" below came later with the same API 5: Kav 6.0 is version code 58. An extension
+  that can't do without it sets `minKav` to 58; any other checks for it, as said beside each.
 - A manifest without `"native"`, or with `"runtime"`, was made for an older version of Kav: Kav lists it and never
   runs it.
 
@@ -168,8 +170,8 @@ class Hello : KavExtension {
 | `apiVersion()` | the API level of the Kav that loaded you |
 | `context()` | the application's `Context` |
 | `id()` | your identity: your source and your name, `"github.<owner>.<repo>/<name>"`, or `"file.<digest>/<name>"` for a bundle added from a file |
-| `locale()` | Kav's language, `"en"` or `"he"` |
-| `language()` | API 5: the language the rider reads Kav in, `"fr"` for an added one, else as `locale()` |
+| `locale()` | `"en"` or `"he"`: Kav's language. For a rider who has Kav in another one (Arabic and Russian come with Kav 6.0), the one of the two they picked for what isn't translated |
+| `language()` | API 5, Kav 6.0 or newer: the language the rider reads Kav in: `"ar"` or `"ru"` for the Arabic and Russian that come with Kav, an added language's own code (`"fr"`), else as `locale()` ([screens.md](/en/docs/extensions/screens#languages)) |
 | `prefs()` | API 5: the rider's display settings as JSON text, `{"stopNames": "en", "clock": 24, "locale": "en"}` ([hooks.md](/en/docs/extensions/hooks#planner-tabs-and-display-settings)) |
 | `trips()` | API 5: the rider's recent trips as JSON text, `null` until the rider allows it ([hooks.md](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)) |
 | `onTrip(listener)` | API 5: told as the trip the rider follows starts, moves from step to step and ends, once the rider allows it (the same) |
@@ -181,13 +183,13 @@ class Hello : KavExtension {
 | `departures(query)` | API 5: a stop's next departures, as its board in Kav shows them (the same) |
 | `addRides(rides)` | API 5: rides already over, into Kav's ride history (the same) |
 | `plan(query)` | API 5: Kav's own planner, its routes each with a `ref` ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
-| `drives(query)` | API 5, newer than Kav 5.5: how long drives take, on empty roads, from Kav's server ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
+| `drives(query)` | API 5, Kav 6.0 or newer: how long drives take, on empty roads, from Kav's server ([hooks.md](/en/docs/extensions/hooks#kavs-own-planner-kavplan-resultsadd-and-kavswitchtrip-api-5)) |
 | `switchTrip(change)` | API 5: the trip under way goes on with a route `plan` gave (the same) |
 | `alarm(id, atMillis)` | API 5: wakes Kav at a time, with Kav closed too, and tells `onAlarm` ([below](#alarms-and-files)) |
 | `onAlarm(listener)` | API 5: told each of your alarms by its id (the same) |
 | `onStop(listener)` | API 5: told once when Kav stops calling your code, and why ([below](#the-crash-guard-and-safe-mode)) |
 | `pickFile(types, picked)` | API 5: Android's photo or file picker over Kav's screen; told the file chosen, or `null` (the same) |
-| `resultsButton(button)` | API 5, newer than Kav 5.5: one round button on a search's results, under the swap button ([below](#a-round-button-on-the-results)) |
+| `resultsButton(button)` | API 5, Kav 6.0 or newer: one round button on a search's results, under the swap button ([below](#a-round-button-on-the-results)) |
 | `capture(captured)` | API 5: a picture of Kav's screen as it shows now and the boxes of its pieces, on the main thread ([below](#over-the-whole-screen)) |
 | `captureBehind(captured)` | API 5: the same, and with it the screen without its pieces (the same) |
 | `pieces()` | API 5: the boxes of Kav's screen's pieces as they are now, at once and without a picture, on the main thread; not in Kav 5.2.5 and older (the same) |
@@ -205,6 +207,7 @@ class Hello : KavExtension {
 | `ui()` | Kav's components and theme (`KavUi`) |
 | `action(name, action)` | API 4: take over one of Kav's actions ([below](#actions)) |
 | `kavAction(name, activity, args)` | API 4: Kav's own handling of an action, with no extension asked |
+| `openIntent(name, args)` | API 5, Kav 6.0 or newer: a tap for your own notification that opens Kav and runs an action there ([below](#from-your-own-notification)) |
 | `part(name, where, card)` | API 4: a view `"before"` or `"after"` one of Kav's screen parts, or one that `"replace"`s it ([below](#screen-parts)) |
 | `addTicket(ticket)` | API 4: a ticket in Kav's own tickets and ride history ([below](#tickets)) |
 | `hook(method, before, after)` | API 4: a hook on one of Kav's own methods, or Android's ([below](#hooks-into-kav-itself)) |
@@ -301,7 +304,7 @@ val size = ui.textSize("body")                            // sp
 val font = ui.typeface(c, 600)                            // Kav's font at a weight, for your own TextViews
 ```
 
-- Icons for `row` and `iconButton`: `back`, `star`, `heart`, `bus`, `train`, `walk`, `bike`, `car` (newer than Kav 5.5),
+- Icons for `row` and `iconButton`: `back`, `star`, `heart`, `bus`, `train`, `walk`, `bike`, `car` (Kav 6.0 or newer),
   `clock`, `map`, `pin`, `info`, `warning`, `check`, `plus`, `edit`, `delete`, `search`, `list`, `home`, `calendar`,
   `settings`. Another name shows none.
 - Colors: `bg`, `surface`, `surfaceRaised`, `fill`, `fillStrong`, `separator`, `text`, `textSecondary`,
@@ -358,6 +361,9 @@ a tap counts where the icon is drawn. Kav holds each within 48 dp of the place, 
 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch that and add the marker
 without an offset.
 
+In Kav 6.0 and newer, lines and areas lie under Kav's stops, vehicles and the rider, and your shapes are drawn in the
+order you first added them, a later one over those before it. Older ones draw them over everything, in no set order.
+
 `stopLook` is asked once per stop (its reference is `"il.mot/gtfs/stop/<code>"`) and the answer is kept until you
 set a look again, so keep it quick. Return `null` for Kav's own look for that stop; `stopLook(null)` gives every stop
 back Kav's look. When two extensions set a stop look, the last one set wins. `samples/native/map-pins` uses all of
@@ -387,16 +393,16 @@ kav.addRides("""[{"key": "r1", "removed": true}]""")
 
 - `stops` answers `null` until Kav's timetable has loaded; nearest first with `near`, else by name. At most `limit`,
   200 at most; with a `mode` other than bus (3) there is no cap, so a list of every station of one is whole. `name` is
-  the stop's name as Kav shows it, `nameHe` and `nameEn` the timetable's own Hebrew and English names whichever Kav
+  the stop's name as Kav shows it (in Kav 6.0 also in Arabic or Russian, for a rider who reads stop names so), `nameHe` and `nameEn` the timetable's own Hebrew and English names whichever Kav
   shows, so a name you kept can be matched to its stop in either language. `nameEn` is `""` for a stop the timetable has
   no English name for; Kav 5.5 and older don't give it. From any thread.
 - `vehicles` and `departures` throw on the main thread. `vehicles` answers `null` when Kav's live source can't be
   reached; for `near`, Kav's server is told only the box around the place, in whole hundredths of a degree, as for the
   Live tab. With both `line` and `near`, the line's vehicles come nearest the place first, each with `metres`. `at` is
   when the vehicle last said where it was, `bearing` and `speed` are `-1` when it didn't say.
-- `departures` is the stop's board as Kav shows it now: the timetable's provider where Kav asks one, else the week on
-  the phone, each with its live time where there is one. `at` is the timetable's time, `live` the live one or `null`,
-  both in seconds. `vehicle` is the live vehicle Kav's board shows for that departure, or `null` with none: its `key`,
+- `departures` is the stop's board as Kav shows it now, from the timetable on the phone, each with its live time where
+  there is one. `at` is the timetable's time (for a bus that hasn't set out, the time its row shows), `live` the live one or `null`, both in seconds. `cancelled` is always
+  `false` in Kav 6.0: none of its sources says it. `vehicle` is the live vehicle Kav's board shows for that departure, or `null` with none: its `key`,
   the same `vehicles` gives it, and, when it said where it was, `lat`, `lon`, `bearing`, `speed` and `at`, as
   `vehicles` has them. `null` for a stop Kav doesn't know.
 - `addRides` takes `kind` `BUS`, `TRAIN` or `LIGHT_RAIL`, `at` in milliseconds, `band` the fare's reach in km and
@@ -438,7 +444,7 @@ API 4 lets an extension change anything in Kav, in two layers:
   everything else, and may break when Kav's code changes.
 
 Each needs `"api": 4` and a contribution with the matching capability in your manifest; without them the call throws.
-Riders see it under "It can": "Takes over: paying", "Changes parts of Kav's screens: Home's pay card", and for hooks
+Riders see it on your extension's page, under "Details": "Takes over actions", "Changes screen parts", and for hooks
 "Changes how Kav itself works". Everything API 3 had works as before, so an extension built for API 3 needs no change.
 
 ### Actions
@@ -456,62 +462,62 @@ it to the next, then to Kav. A throw is counted by the crash guard. `null` remov
 `trip.open`, `trip.start`, `trip.end`, `share`, `plan`, `report`, `alert.open`, `street.open` and `place.save` is
 for the screen it was asked from, so `kavAction` on one of those works while that screen is open, on what it shows.
 
-| Name | Args | Where Kav handles it | Kav source |
+| Name | Args | Where Kav handles it | Kav source (6.0) |
 |---|---|---|---|
-| `pay` | a ride (below), `{}` from Home's "Pay for a ride" and the shortcuts, `{"section": "train"}` for a train's exit ticket | every Pay button, the trip's notification, the Pay shortcut and tile: `ui/RavPass.kt` `RavPass.open` | `ui/RavPass.kt:159` |
+| `pay` | a ride (below), `{}` from Home's "Pay for a ride" and the shortcuts, `{"section": "train"}` for a train's exit ticket | every Pay button, the trip's notification, the Pay shortcut and tile: `ui/RavPass.kt` `RavPass.open` | `ui/RavPass.kt:166` |
 | `ticket.open` | `{"key"}` | a ticket opened from Home, a ride or the ride history: `ui/ExtActions.kt` `openTicket` | `ui/ExtActions.kt:54` |
 | `stop.open` | `{"stop": "il.mot/gtfs/stop/<code>", "name"}` | a stop's board opened (Stops tab, a trip, an alert): `KavModel.openStation`, `ui/Stations.kt` | `ui/ExtActions.kt:26` |
 | `line.open` | `{"number", "stop"}` (`stop` the board it was opened from, or `null`) | a line's page opened: `ui/Lines.kt` `openTimetableLine`, `KavModel.openSchedule` | `ui/ExtActions.kt:48` |
-| `trip.open` | `{"trip": <the route>}` | a trip's page opened from results, Home's latest route, the trip under way, a train: `ui/DirectionsOnline.kt` `openTrip` | `ui/DirectionsOnline.kt:166` |
-| `trip.start` | `{"trip"}` | a trip's Start: `ui/TripDetail.kt` | `ui/TripDetail.kt:203` |
-| `trip.end` | `{"trip"}` | End trip in navigation: `ui/TripDetail.kt` (the trip notification's own End always ends it) | `ui/TripDetail.kt:226` |
-| `share` | `{"trip"}` | a trip's Share: `ui/TripDetail.kt` | `ui/TripDetail.kt:205` |
-| `plan` | `{"from": {"name", "lat", "lon"}, "to": {...}, "at": <seconds, 0 for now>, "way": "depart" \| "arrive" \| "last"}` | a search started: `ui/DirectionsOnline.kt`. Taken over, Kav plans nothing and closes the results | `ui/DirectionsOnline.kt:410` |
-| `report` | `{"line", "agency", "origin", "destination", "at", "plate", "stops": [names]}` | a bus reported, from a trip, navigation, Live or a line: `KavModel.openReport` | `MainActivity.kt:426` |
-| `alert.open` | `{"label", "ids"}` | a service alert opened: `ui/Common.kt` `ServiceAlerts` | `ui/Common.kt:580` |
+| `trip.open` | `{"trip": <the route>}` | a trip's page opened from results, Home's latest route, the trip under way, a train: `ui/DirectionsOnline.kt` `openTrip` | `ui/DirectionsOnline.kt:254` |
+| `trip.start` | `{"trip"}` | a trip's Start: `ui/TripDetail.kt` | `ui/TripDetail.kt:183` |
+| `trip.end` | `{"trip"}` | End trip in navigation: `ui/TripDetail.kt` (the trip notification's own End always ends it) | `ui/TripDetail.kt:184` |
+| `share` | `{"trip"}` | a trip's Share: `ui/TripDetail.kt` | `ui/TripDetail.kt:146` |
+| `plan` | `{"from": {"name", "lat", "lon"}, "to": {...}, "at": <seconds, 0 for now>, "way": "depart" \| "arrive" \| "last"}` | a search started: `ui/DirectionsOnline.kt`. Taken over, Kav plans nothing and closes the results | `ui/DirectionsOnline.kt:266` |
+| `report` | `{"line", "agency", "origin", "destination", "at", "plate", "stops": [names]}` | a bus reported, from a trip, navigation, Live or a line: `KavModel.openReport` | `MainActivity.kt:680` |
+| `alert.open` | `{"label", "ids"}` | a service alert opened: `ui/Common.kt` `ServiceAlerts` | `ui/Common.kt:748` |
 | `taxi` | `{"link": "gett://..."}` | a taxi ordered: `ui/Gett.kt` | `ui/Gett.kt:56` |
 | `street.open` | `{"name", "lat", "lon"}` | a stop's Street View: `ui/StreetView.kt` `openStreet` | `ui/StreetView.kt:68` |
-| `place.save` | `{"places": [{"id", "name", "lat", "lon"}]}`, the whole list as it would be kept | Home's places added, edited, moved or removed: `KavModel.saveFavourites` | `MainActivity.kt:456` |
-| `stop.save` | `{"stops": [keys]}` | a stop saved or removed: `KavModel.saveStops` | `MainActivity.kt:470` |
-| `line.save` | `{"lines": [keys]}` | a line saved or removed: `KavModel.saveLines` | `MainActivity.kt:476` |
-| `settings.open` | `{}` | Home's Settings button: `ui/Home.kt` | `ui/Home.kt:108` |
-| `tab.open` | `{"tab": "directions" \| "stations" \| "lines" \| "live" \| ...}` | a tap on the tab bar: `MainActivity.kt` `TabBar` | `MainActivity.kt:1548` |
-| `settings.page.open` | `{"page", "extension"}` | Opens a Settings page by ID. See the Settings parts below. With `"page": "extensions"` and `"extension"` your own `id()`, Kav opens your extension's own page there, with its switches; any other id opens the list of extensions, as does Kav 5.5 and older. | `ui/Settings.kt:266` |
-| `pay.history.open` | `{"source": "home" \| "settings"}` | Opens ride history. Both entry points use the same default action. | `ui/PayHistory.kt:43` |
+| `place.save` | `{"places": [{"id", "name", "lat", "lon"}]}`, the whole list as it would be kept | Home's places added, edited, moved or removed: `KavModel.saveFavourites` | `MainActivity.kt:730` |
+| `stop.save` | `{"stops": [keys]}` | a stop saved or removed: `KavModel.saveStops` | `MainActivity.kt:744` |
+| `line.save` | `{"lines": [keys]}` | a line saved or removed: `KavModel.saveLines` | `MainActivity.kt:762` |
+| `settings.open` | `{}` | Home's Settings button: `ui/Home.kt` | `ui/Home.kt:220` |
+| `tab.open` | `{"tab": "directions" \| "stations" \| "lines" \| "live" \| ...}` | a tap on the tab bar: `MainActivity.kt` `TabBar` | `MainActivity.kt:2055` |
+| `settings.page.open` | `{"page", "extension"}` | Opens a Settings page by ID. See the Settings parts below. With `"page": "extensions"` and `"extension"` your own `id()`, Kav opens your extension's own page there, with its switches; any other id opens the list of extensions, as does Kav 5.5 and older. | `ui/Settings.kt:310` |
+| `pay.history.open` | `{"source": "home" \| "settings"}` | Opens ride history. Both entry points use the same default action. | `ui/PayHistory.kt:42` |
 | `plan.stop` | `{"end": "from" \| "to", "stop", "name", "place": {"name", "detail", "lat", "lon", "type", "mode"}}` | Sets the start or destination from a ministry or extension stop board and opens the planner. The default uses the coordinates in `place`. | `ui/ExtActions.kt:29` |
-| `live.show` | `{"show": "all" \| "vehicles" \| "stops"}` | Changes the Live map filter. | `ui/LiveScreen.kt:605` |
-| `search.open` | `{}` | Opens Home's destination search. | `ui/DirectionsOnline.kt:682` |
-| `results.place.pick` | `{"end": "from" \| "to" \| "stop", "index"}` | Opens the place picker. Omit the index to add an intermediate stop. Indices start at zero. | `ui/DirectionsOnline.kt:227` |
-| `results.endpoints.swap` | `{}` | Swaps the start and destination. | `ui/DirectionsOnline.kt:784` |
-| `results.stop.remove` | `{"index"}` | Removes one intermediate stop by zero-based index. | `ui/DirectionsOnline.kt:770` |
-| `results.stop.stay` | `{"index", "minutes"}` | Sets a stay from 0 to 60 minutes at a zero-based intermediate stop. | `ui/DirectionsOnline.kt:766` |
-| `results.time.select` | `{"at", "way": "depart" \| "arrive" \| "last"}` | Sets the requested time from the time sheet or the Earlier/Later row. Time is Unix seconds. Use 0 for now or last departure. | `ui/DirectionsOnline.kt:232` |
-| `results.order.select` | `{"order"}` | Sorts the current search. See order values below. | `ui/DirectionsOnline.kt:1140` |
-| `results.refresh` | `{}` | Searches again for what the results show, as pulling them down does; the page stays where it is, with a loading bar above the places. While they are being found it waits until they are there. Ignored when they can't be asked again (an error, a required rule that failed). At most 3 times for one search until the rider pulls it down, taps your round button or searches for something else, so never run it from `results.add`. Kav 5.5 and older don't have it. | `ui/DirectionsOnline.kt:906` |
-| `results.planner.select` | `{"source": "kav" \| "own" \| "ext:<publisher>/<dataset>", "default"}` | Selects one of the available planner tabs. With `"default": true`, results open on that tab from then on ([hooks.md](/en/docs/extensions/hooks#planner-tabs-and-display-settings)). | `ui/DirectionsOnline.kt:843` |
-| `trip.track` | `{"trip", "leg", "tripId", "line"}` | Live location on a ride's card follows its bus. `leg` is the ride's place in the trip's `legs`, `tripId` the bus Kav found for it. | `ui/TripDetail.kt:201` |
-| `nav.step` | `{"trip", "step", "current", "steps"}` | Shows one step of a trip under way: the step dots, their arrows and Current step. Steps count from zero. | `ui/Navigate.kt:406` |
-| `nav.board.select` | `{"trip", "leg", "option"}` | Picks which bus to take on a wait card. Option 0 is the planned bus. | `ui/Navigate.kt:409` |
-| `nav.replan` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | New route from here, when the plan stopped working. | `ui/Navigate.kt:451` |
-| `nav.replan.keep` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | Keeps the route and closes that warning. | `ui/Navigate.kt:452` |
-| `nav.plan` | `{"trip"}` | Shows the trip's plan over navigation. | `ui/TripDetail.kt:228` |
-| `nav.exit` | `{"trip"}` | Leaves navigation for Home, by its back button or Back. The trip goes on. | `ui/TripDetail.kt:138` |
-| `share.send` | `{"target": "copy" \| "more" \| <app package>, "name", "link"}` | A target in a trip's share sheet. `link` is `null` until Kav has made it. | `ui/ShareSheet.kt:583` |
-| `pay.mode` | `{"on": <boolean>, "from": "home" \| "settings" \| "setup"}` | Paying turned on (at once, or through setup) or off (Kav asks first), from Home's offer, the Paying switch or setup. | `ui/RavPass.kt:472` |
-| `pay.offer.hide` | `{}` | Hides Home's offer to set up paying, its pay button with a yellow dot. From Kav 5.2 the rider has no way to hide it, so Kav never asks an extension for this one; `kavAction` still hides the offer. | `ui/ExtActions.kt:104` |
-| `pay.place.open` | `{"place"}` | Opens one of Rav-Pass's pages from Settings' Paying. See the place names below. | `ui/RavPass.kt:604` |
-| `pay.history.clear` | `{"rides"}` | Clear history in Settings' Paying. Kav's own asks first. | `ui/RavPass.kt:548` |
-| `ticket.ravpass.open` | Same as `ticket.header`. | Open in Rav-Pass on a Rav-Pass ticket. | `ui/TicketCard.kt:343` |
-| `live.vehicle.open` | `{"key", "plate", "line", "to", "mode", "lat", "lon", "at"}` | A vehicle opened on Live: tapped on the map, in the list or on a stop's card. `key` is the one `vehicles` gives, `at` when it last said where it was (seconds). Kav's own opens its card, for a vehicle of those around. Needs `"api": 5`. | `ui/LiveScreen.kt:363` |
-| `live.stop.open` | `{"stop", "name"}` | A stop tapped on Live's map. `stop` is `null` for one that isn't the timetable's. Kav's own opens its card, for a stop of those around. Needs `"api": 5`. | `ui/LiveScreen.kt:366` |
-| `stop.alerts.open` | `{"stop", "name"}` | The Alerts button on a stop's board. Kav's own opens its line alerts while that board is open. Needs `"api": 5`. | `ui/Stations.kt:405` |
-| `line.alerts.save` | `{"alerts": [{"id", "stop", "name", "lines", "days", "from", "to", "toward", "kind", "walk", "warnMin", "leave"}]}`, the whole list as it would be kept | A line alert added or deleted. `days` has bit 0 for Sunday, `from` and `to` are minutes of the day, `toward` (a train station's) the places the trains end. `kind` is left out for an alert of the next rides' times, `"leave"` for one of when to leave (`walk`: the minutes of the walk to the stop) and `"last"` for one before the day's last ride (`warnMin`: how many minutes before; `leave`: `true` when it says when to leave for that ride too, by `walk`). Kav's own keeps the list given. Needs `"api": 5`. | `MainActivity.kt:484` |
-| `line.getoff` | `{"number", "operator", "stop", "name", "index"}` | "Get off here" on a line's page: the trip on board to that stop. `index` is the stop's place on the way shown, from zero. Kav's own works while that page is open. Needs `"api": 5`. | `ui/Lines.kt:1638` |
-| `report.send` | `report`'s args, with `"about"`, `"issue"`, `"line"` and `"words"` | "Fill in the ministry's form" at the end of a report. Never told who reports it: the rider's name, phone, ID and photos stay in Kav's form. Kav's own opens the form while that step is open. Needs `"api": 5`. | `ui/Report.kt:939` |
-| `place.pick` | `{"place": {"name", "detail", "lat", "lon", "type", "mode"}, "title"}` | A place chosen in Kav's place search (a result, a saved place, a recent one, a stop), for any end of a trip. `title` is the search's heading. Kav's own uses the place given, so `kavAction` can give another; while the search is open. Needs `"api": 5`. | `ui/Pickers.kt:223` |
-| `link.open` | `{"from", "to", "toName", "at", "shared"}` | A trip link Kav was opened with (`kav://trip`, a shared trip, a `geo:` place). Each place is `{"name", "lat", "lon"}`, or `null` when the link leaves it to the rider; `at` in seconds, 0 for now; `shared` for a whole trip someone shared. Kav's own opens it in the planner. Needs `"api": 5`. | `MainActivity.kt:1065` |
-| `link.shared` | `{"text", "links"}` | Text shared to Kav (Android's Share) with no link Kav opens itself: another app's link, say. `text` is what was shared, at most 8,000 characters; `links` every `http(s)` link in it, in order. Shared as Kav starts, Kav waits for its extensions to start before asking. Kav's own says there's no trip link in it. Needs `"api": 5`. | `MainActivity.kt` |
-| `results.route.pin` | `{"plan", "title"}`: a plan in `plan.provide`'s format with the one route to pin, and its title; no `plan` takes the pin away | Kav's own only, for `kavAction`: pins a route on top of the calling extension's own results tab (a route someone shared, say). It is Kav's own route card, with the lines extensions add under routes, opening its trip page when tapped, framed and tinted in the rider's accent color with a pin and its title ("Pinned route" without one) at its top, so it stands apart from the routes under it. It shows over the tab's routes in any sort, while they're found, and when there are none, until the extension takes it away. Kav reads `plan` as the extension's planner answers are read, in its namespace. Works while the planner screen is open. Kav sets `"caller"` to the calling extension itself. | `ui/DirectionsOnline.kt` |
+| `live.show` | `{"show": "all" \| "vehicles" \| "stops"}` | Changes the Live map filter. | `ui/LiveScreen.kt:602` |
+| `search.open` | `{}` | Opens Home's destination search. | `ui/DirectionsOnline.kt:338` |
+| `results.place.pick` | `{"end": "from" \| "to" \| "stop", "index"}` | Opens the place picker. Omit the index to add an intermediate stop. Indices start at zero. | `ui/DirectionsOnline.kt:328` |
+| `results.endpoints.swap` | `{}` | Swaps the start and destination. | `ui/DirectionsOnline.kt:347` |
+| `results.stop.remove` | `{"index"}` | Removes one intermediate stop by zero-based index. | `ui/DirectionsOnline.kt:349` |
+| `results.stop.stay` | `{"index", "minutes"}` | Sets a stay from 0 to 60 minutes at a zero-based intermediate stop. | `ui/DirectionsOnline.kt:350` |
+| `results.time.select` | `{"at", "way": "depart" \| "arrive" \| "last"}` | Sets the requested time from the time sheet or the Earlier/Later row. Time is Unix seconds. Use 0 for now or last departure. | `ui/DirectionsOnline.kt:333` |
+| `results.order.select` | `{"order"}` | Sorts the current search. See order values below. | `ui/DirectionsOnline.kt:361` |
+| `results.refresh` | `{}` | Searches again for what the results show, as pulling them down does; the page stays where it is, with a loading bar above the places. While they are being found it waits until they are there. Ignored when they can't be asked again (an error, a required rule that failed). At most 3 times for one search until the rider pulls it down, taps your round button or searches for something else, so never run it from `results.add`. Kav 5.5 and older don't have it. | `ui/DirectionsOnline.kt:348` |
+| `results.planner.select` | `{"source": "kav" \| "own" \| "ext:<publisher>/<dataset>", "default"}` | Selects one of the available planner tabs. With `"default": true`, results open on that tab from then on ([hooks.md](/en/docs/extensions/hooks#planner-tabs-and-display-settings)). | `ui/DirectionsOnline.kt:367` |
+| `trip.track` | `{"trip", "leg", "tripId", "line"}` | Live location on a ride's card follows its bus. `leg` is the ride's place in the trip's `legs`, `tripId` the bus Kav found for it. | `ui/TripDetail.kt:188` |
+| `nav.step` | `{"trip", "step", "current", "steps"}` | Shows one step of a trip under way: the step dots, their arrows and Current step. Steps count from zero. | `ui/Navigate.kt:687` |
+| `nav.board.select` | `{"trip", "leg", "option"}` | Picks which bus to take on a wait card. Option 0 is the planned bus. | `ui/Navigate.kt:690` |
+| `nav.replan` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | New route from here, when the plan stopped working. | `ui/Navigate.kt:695` |
+| `nav.replan.keep` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | Keeps the route and closes that warning. | `ui/Navigate.kt:696` |
+| `nav.plan` | `{"trip"}` | Shows the trip's plan over navigation. | `ui/TripDetail.kt:187` |
+| `nav.exit` | `{"trip"}` | Leaves navigation for Home, by its back button or Back. The trip goes on. | `ui/TripDetail.kt:148` |
+| `share.send` | `{"target": "copy" \| "more" \| <app package>, "name", "link"}` | A target in a trip's share sheet. `link` is `null` until Kav has made it. | `ui/ShareSheet.kt:693` |
+| `pay.mode` | `{"on": <boolean>, "from": "home" \| "settings" \| "setup"}` | Paying turned on (at once, or through setup) or off (Kav asks first), from Home's offer, the Paying switch or setup. | `ui/RavPass.kt:595` |
+| `pay.offer.hide` | `{}` | Hides Home's offer to set up paying, its pay button with a yellow dot. From Kav 5.2 the rider has no way to hide it, so Kav never asks an extension for this one; `kavAction` still hides the offer. | `ui/ExtActions.kt:109` |
+| `pay.place.open` | `{"place"}` | Opens one of Rav-Pass's pages from Settings' Paying. See the place names below. | `ui/RavPass.kt:732` |
+| `pay.history.clear` | `{"rides"}` | Clear history in Settings' Paying. Kav's own asks first. | `ui/RavPass.kt:668` |
+| `ticket.ravpass.open` | Same as `ticket.header`. | Open in Rav-Pass on a Rav-Pass ticket. | `ui/TicketCard.kt:401` |
+| `live.vehicle.open` | `{"key", "plate", "line", "to", "mode", "lat", "lon", "at"}` | A vehicle opened on Live: tapped on the map, in the list or on a stop's card. `key` is the one `vehicles` gives, `at` when it last said where it was (seconds). Kav's own opens its card, for a vehicle of those around. Needs `"api": 5`. | `ui/LiveScreen.kt:389` |
+| `live.stop.open` | `{"stop", "name"}` | A stop tapped on Live's map. `stop` is `null` for one that isn't the timetable's. Kav's own opens its card, for a stop of those around. Needs `"api": 5`. | `ui/LiveScreen.kt:392` |
+| `stop.alerts.open` | `{"stop", "name"}` | The Alerts button on a stop's board. Kav's own opens its line alerts while that board is open. Needs `"api": 5`. | `ui/Stations.kt:457` |
+| `line.alerts.save` | `{"alerts": [{"id", "stop", "name", "lines", "days", "from", "to", "toward", "kind", "walk", "warnMin", "leave"}]}`, the whole list as it would be kept | A line alert added or deleted. `days` has bit 0 for Sunday, `from` and `to` are minutes of the day, `toward` (a train station's) the places the trains end. `kind` is left out for an alert of the next rides' times, `"leave"` for one of when to leave (`walk`: the minutes of the walk to the stop) and `"last"` for one before the day's last ride (`warnMin`: how many minutes before; `leave`: `true` when it says when to leave for that ride too, by `walk`). Kav's own keeps the list given. Needs `"api": 5`. | `MainActivity.kt:811` |
+| `line.getoff` | `{"number", "operator", "stop", "name", "index"}` | "Get off here" on a line's page: the trip on board to that stop. `index` is the stop's place on the way shown, from zero. Kav's own works while that page is open. Needs `"api": 5`. | `ui/Lines.kt:1669` |
+| `report.send` | `report`'s args, with `"about"`, `"issue"`, `"line"` and `"words"` | "Fill in the ministry's form" at the end of a report. Never told who reports it: the rider's name, phone, ID and photos stay in Kav's form. Kav's own opens the form while that step is open. Needs `"api": 5`. | `ui/Report.kt:930` |
+| `place.pick` | `{"place": {"name", "detail", "lat", "lon", "type", "mode"}, "title"}` | A place chosen in Kav's place search (a result, a saved place, a recent one, a stop), for any end of a trip. `title` is the search's heading. Kav's own uses the place given, so `kavAction` can give another; while the search is open. Needs `"api": 5`. | `ui/Pickers.kt:230` |
+| `link.open` | `{"from", "to", "toName", "at", "shared"}` | A trip link Kav was opened with (`kav://trip`, a shared trip, a `geo:` place). Each place is `{"name", "lat", "lon"}`, or `null` when the link leaves it to the rider; `at` in seconds, 0 for now; `shared` for a whole trip someone shared. Kav's own opens it in the planner. Needs `"api": 5`. | `MainActivity.kt:1458` |
+| `link.shared` | `{"text", "links"}` | Text shared to Kav (Android's Share) with no link Kav opens itself: another app's link, say. `text` is what was shared, at most 8,000 characters; `links` every `http(s)` link in it, in order. Shared as Kav starts, Kav waits for its extensions to start before asking. Kav's own says there's no trip link in it. Needs `"api": 5`. | `MainActivity.kt:1469` |
+| `results.route.pin` | `{"plan", "title"}`: a plan in `plan.provide`'s format with the one route to pin, and its title; no `plan` takes the pin away | Kav's own only, for `kavAction`: pins a route on top of the calling extension's own results tab (a route someone shared, say). It is Kav's own route card, with the lines extensions add under routes, opening its trip page when tapped, framed and tinted in the rider's accent color with a pin and its title ("Pinned route" without one) at its top, so it stands apart from the routes under it. It shows over the tab's routes in any sort, while they're found, and when there are none, until the extension takes it away. Kav reads `plan` as the extension's planner answers are read, in its namespace. Works while the planner screen is open. Kav sets `"caller"` to the calling extension itself. | `ui/DirectionsOnline.kt:270` |
 
 The sort orders are `recommended`, `fastest`, `earliest_departure`, `earliest_arrival`, `least_transfers`,
 `least_walking`, `cheapest` and `lowest_co2` (when emissions are shown). Call the default `results.*` actions
@@ -548,6 +554,24 @@ The shortcut, the tile and the notification's Pay may start Kav for the tap. It 
 `pay`, 6 seconds at most, and goes on without you after that: Kav's own paying if it's on, else a word that you didn't
 start. So take it in `start` itself, before anything slow.
 
+### From your own notification
+
+A notification of yours can't open a screen through a service or a receiver on Android 12 and newer. `openIntent`
+gives you a tap that opens Kav's own screen and runs an action there, as a tap in Kav does: the extensions that hold it
+first (yours too), then Kav's own. Set it as the notification's content intent, or on one of its buttons.
+
+```kotlin
+val pay = kav.openIntent("pay", ride.toString())   // the ride, as the pay action is told it
+NotificationCompat.Builder(ctx, channel).setContentTitle("Line 37 is coming").setContentIntent(pay).setAutoCancel(true)
+```
+
+It takes `pay`, `ticket.open`, `stop.open`, `line.open` and `settings.page.open`, with the args each is told; another
+name throws. Kav opens even when it was closed, and waits for its extensions to start (6 seconds at most) before it runs
+the action. A tap for `pay` or `ticket.open` is kept by Android with the notification; for the others, Kav keeps the
+action while it runs, and a tap after Kav was closed opens Kav only, so post your notification again as your extension
+starts. Kav 5.5 and older don't have it (it throws `NoSuchMethodError` or `AbstractMethodError` there): catch
+`LinkageError`.
+
 ### Screen parts
 
 ```java
@@ -566,82 +590,83 @@ When what your view shows changes while its part is on screen, call `kav.part` a
 with the same card or another: Kav asks for the view again wherever that part shows. Kav 5.1 and older ask again only
 when the part next shows.
 
-| Name | About | What it is | Kav source |
+| Name | About | What it is | Kav source (6.0) |
 |---|---|---|---|
-| `home.places` | `{}` | Home's row of saved places (`ui/Home.kt`) | `ui/Home.kt:124` |
-| `home.journey` | `{"trip"}` | Home's card of the trip under way | `ui/Home.kt:138` |
-| `home.suggestions` | `{}` | Home's suggestions card (latest route, nearest station) | `ui/Home.kt:143` |
-| `home.latest` | `{"trip"}` | the latest route inside it (`ui/HomeSuggestions.kt`) | `ui/HomeSuggestions.kt:207` |
-| `home.pay` | `{}` | Home's pay card, when paying, tickets or ride history are shown | `ui/Home.kt:151` |
-| `home.recent` | `{}` | Home's recent trips | `ui/Home.kt:154` |
-| `trip.header` | `{"trip"}` | a trip page's top row: Back, its title, Share, Start (`ui/TripDetail.kt`) | `ui/TripDetail.kt:272` |
-| `trip.map` | `{"trip"}` | its map | `ui/TripDetail.kt:294` |
-| `trip.summary` | `{"trip"}` | its summary under the map | `ui/TripDetail.kt:298` |
-| `trip.timeline` | `{"trip"}` | all its steps | `ui/TripDetail.kt:300` |
-| `trip.ride` | `{"trip", "leg", "index"}` | each ride's card under its boarding stop, with its Pay button | `ui/TripDetail.kt:475` |
-| `trip.walk` | `{"trip", "leg", "index", "metres", "minutes"}` | each walk's line | `ui/TripDetail.kt:446` |
-| `results.route` | `{"trip", "index"}` | each route's card in a search's results (`ui/DirectionsOnline.kt`) | `ui/DirectionsOnline.kt:1037` |
-| `stop.header` | `{"stop", "name"}` | a stop board's name, picture and buttons (`ui/Stations.kt`) | `ui/Stations.kt:363` |
-| `stop.board` | `{"stop", "name"}` | its departures, as rows of their own | `ui/Stations.kt:449` |
-| `line.header` | `{"number", "operator"}` | a line page's name and star (`ui/Lines.kt`) | `ui/Lines.kt:1658` |
-| `settings.root` | `{}` | Settings' list of pages (`ui/Settings.kt`) | `ui/Settings.kt:263` |
-| `tabbar` | `{"tab"}` | the tab bar (`MainActivity.kt`) | `MainActivity.kt:1241` |
-| `settings.page.header` | `{"page", "title"}` | A Settings subpage's heading and navigation controls. | `ui/Settings.kt:277` |
-| `stops.header` | `{}` | The Stops tab heading. | `ui/Stations.kt:218` |
-| `stops.search` | `{"query"}` | Search field and Select on map on the Stops tab. | `ui/Stations.kt:225` |
-| `lines.header` | `{}` | The Lines tab heading in both timetable modes. | `ui/Lines.kt:204` |
-| `lines.search` | `{"query"}` | The line search field in both timetable modes. | `ui/Lines.kt:245` |
-| `lines.filters` | `{"modes": [<GTFS route type>]}` | The mode filters in the Lines tab. An empty list selects all modes. | `ui/Lines.kt:251` |
-| `live.header` | `{"showingInfo": <boolean>}` | The Live tab heading and its info button. | `ui/LiveScreen.kt:545` |
-| `live.filters` | `{"show"}` | The Live map's All, Vehicles and Stops picker. Values match `live.show`. | `ui/LiveScreen.kt:599` |
-| `ticket.header` | `{"key", "kind", "line", "from", "to", "validUntil"}` | The ticket heading. Optional fields are omitted, and times are in milliseconds. | `ui/TicketCard.kt:297` |
-| `ticket.validity` | Same as `ticket.header`. | The expiry, fare range and payment time. | `ui/TicketCard.kt:339` |
-| `ticket.ride` | Same as `ticket.header`. | The ticket's line and boarding and exit stops, when shown. | `ui/TicketCard.kt:396` |
-| `pay.history.header` | `{}` | The ride history title and Back button. | `ui/PayHistory.kt:85` |
-| `pay.history.summary` | `{"thisMonth", "lastMonth"}` | Monthly totals. The JSON fields count rides. | `ui/PayHistory.kt:93` |
-| `pay.history.empty` | `{}` | The notice when the ride history is empty. | `ui/PayHistory.kt:110` |
-| `pay.history.month` | `{"year", "month", "rides"}` | One month heading. January is 1. | `ui/PayHistory.kt:116` |
-| `pay.history.ride` | `{"key", "kind", "line", "from", "to", "at", "riders", "band", "price"}` | One ride. Optional fields are omitted. Time is in milliseconds, fare range in kilometres, and price in agorot. | `ui/PayHistory.kt:127` |
-| `settings.page.trips` | `{"page", "title"}` | The Trips Settings page body. | `ui/Settings.kt:284` |
-| `settings.page.paying` | `{"page", "title"}` | The Paying Settings page body. | `ui/Settings.kt:284` |
-| `settings.page.live` | `{"page", "title"}` | Live times and trips, on the Privacy Settings page (once its own page, Providers; opening `live` opens Privacy). | `ui/Settings.kt:191` |
-| `settings.page.look` | `{"page", "title"}` | The Look Settings page body. | `ui/Settings.kt:284` |
-| `settings.page.language` | `{"page", "title"}` | The Language and time body, which opens in a sheet over Settings. | `ui/Settings.kt:284` |
-| `settings.page.map` | `{"page", "title"}` | The Map Settings page body. | `ui/Settings.kt:284` |
-| `settings.page.privacy` | `{"page", "title"}` | The Privacy Settings page body. | `ui/Settings.kt:284` |
-| `settings.page.extensions` | `{"page", "title"}` | The Extensions Settings page body. | `ui/Settings.kt:284` |
-| `settings.page.kav` | `{"page", "title"}` | The Kav Settings page body. | `ui/Settings.kt:284` |
-| `results.endpoints` | `{"from", "to", "stops": [{"name", "minutes"}]}` | The endpoint picker, stopovers, swap, and Back. Destination is omitted when unset. | `ui/DirectionsOnline.kt:751` |
-| `results.options` | `{"at", "way", "order"}` | The time and sort controls above results. Values match the corresponding actions. | `ui/DirectionsOnline.kt:790` |
-| `results.time.shift` | `{"firstDeparture"}` | The Earlier/Later row and the displayed time of the first departure. | `ui/DirectionsOnline.kt:808` |
-| `results.planners` | `{"source", "sources"}` | The current and available planner tabs, by key: `kav`, `own`, or an extension's `ext:<publisher>/<dataset>`. | `ui/DirectionsOnline.kt:841` |
-| `nav.header` | `{"trip"}` | Navigation's top bar: Back to Home, the time left, and Show trip plan. | `ui/Navigate.kt:440` |
-| `nav.problem` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | The warning when the plan stopped working, with New route from here. | `ui/Navigate.kt:521` |
-| `nav.card` | `{"trip", "step", "current"}` | Each step's card under way. | `ui/Navigate.kt:520` |
-| `nav.wait.details` | `{"trip", "leg", "index", "option"}` | In a step's Wait for card, after how busy the line usually is, once for each line the rider can take there. `leg` is that line's ride, `index` its place in `trip.legs`, `option` the line's place among them (0 the planned one). Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:876` |
-| `nav.ride.details` | `{"trip", "leg", "index"}` | In a step's Ride card, after the line's row and above paying. `leg` is the ride the rider chose, `index` its place in `trip.legs`. Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:922` |
-| `nav.banner` | `{"trip", "step", "kind", "leg", "index", "shown"}` | Under navigation's row of step dots, as wide as the row. `step` is the step the trip is on (from zero) and `kind` its kind (as in [trip events](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)); `leg` is that step's leg, for a wait or a ride the line the rider chose, and `index` its place in `trip.legs` (`null` and `-1` for a step with no leg of its own, as a walk, the start and the end); `shown` is the step whose card the rider swiped to (Kav 5.2). Made again as the trip moves on to another step, the rider picks another line or swipes to another card. Kav draws nothing here itself: each view sits on a glass card as wide as the row of dots, since it's over the map, and with no view navigation looks as it always did. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:464` |
-| `ride.pay` | `{"trip", "leg", "index"}` | The pay row of a ride's card, on a trip's page, in navigation's cards and on Home's current trip card: "Pay for this ride" (or a station's) and what to do, under which Kav shows the ride's ticket instead once it has one (and then no part). `leg` is the ride, `index` its place in `trip.legs`. Replaced, your view sits in Kav's own rounded row and is all of it, so its taps are yours. On navigation's ride card a bus ride's own row is a pay button beside its line instead: your views before and after it sit under the line, in that rounded row, and a replacement takes the button's place too. Kav 5.1 and older have no such part, and `kav.part` throws there. | `ui/RavPass.kt:337` |
-| `share.targets` | `{"link"}` | The share sheet's row of targets. | `ui/ShareSheet.kt:588` |
-| `ticket.codes` | `ticket.header`'s, with `"code"` and `"codes"` | The ticket's codes and the line under them. `code` is the one shown, from zero. | `ui/TicketCard.kt:311` |
-| `pay.setup` | `{"page": "get" \| "allow" \| "reader" \| "done"}` | The paying setup popup's page. | `ui/PaySetup.kt:137` |
-| `stops.row` | `{"stop", "name", "list", "metres"}` | Each stop in the Stops tab. `list` is `saved`, `nearby` or `search`; `metres` only for `nearby`. Needs `"api": 5`. | `ui/Stations.kt:240` |
-| `stop.departure` | `{"stop", "name", "departure"}` | Each departure on a stop's board, as its own row. `departure` is as `departures` gives it. Rows sit with no space between them. Needs `"api": 5`. | `ui/Stations.kt:486` |
-| `stop.alerts` | `{"stop", "name"}` | Everything under the heading of a stop's line alerts. Needs `"api": 5`. | `ui/AlertSheet.kt:106` |
-| `lines.row` | `{"number", "operator", "mode", "from", "to"}` | Each line in the Lines tab, in both timetable modes. Needs `"api": 5`. | `ui/Lines.kt:226` |
-| `line.live` | `{"number", "operator"}` | A line page's next departures and how busy it usually is, under its name. Needs `"api": 5`. | `ui/Lines.kt:1759` |
-| `line.map` | `{"number", "operator"}` | A line page's map. Needs `"api": 5`. | `ui/Lines.kt:1788` |
-| `line.stop` | `{"number", "operator", "stop", "name", "index", "count"}` | Each stop on a line's page, with its card when open. `index` is its place on the way shown, from zero. Needs `"api": 5`. | `ui/Lines.kt:1942` |
-| `live.list` | `{"vehicles"}` | The list under Live's map, or its note when there are none. Needs `"api": 5`. | `ui/LiveScreen.kt:822` |
-| `live.vehicle` | `live.vehicle.open`'s, `{}` once it stops reporting | A vehicle's card on Live. Needs `"api": 5`. | `ui/LiveScreen.kt:761` |
-| `live.stop` | `{"stop", "name"}` | A stop's card on Live. Needs `"api": 5`. | `ui/LiveScreen.kt:751` |
-| `home.nearest` | `{"stop", "name", "metres"}` | The nearest station in Home's suggestions. Needs `"api": 5`. | `ui/HomeSuggestions.kt:233` |
-| `results.empty` | `{"reason"}` | The note when a search shows no routes. `reason` is `none`, `filtered` (the rider's filters hide them all), `shabbat`, `error` or `too_close`. Needs `"api": 5`. | `ui/DirectionsOnline.kt:854` |
-| `results.hidden` | `{"count", "reasons"}` | The row of routes the rider's rules hid, and why. Needs `"api": 5`. | `ui/DirectionsOnline.kt:927` |
-| `alert.sheet` | `{"label", "ids"}` | A service alert's notices, under its heading. Needs `"api": 5`. | `ui/Common.kt:611` |
+| `home.places` | `{}` | Home's row of saved places (`ui/Home.kt`) | `ui/Home.kt:270` |
+| `home.journey` | `{"trip"}` | Home's card of the trip under way | `ui/Home.kt:302` |
+| `home.suggestions` | `{}` | Home's suggestions card (latest route, nearest station) | `ui/Home.kt:311` |
+| `home.latest` | `{"trip"}` | the latest route inside it (`ui/HomeSuggestions.kt`) | `ui/HomeSuggestions.kt:236` |
+| `home.pay` | `{}` | Home's pay card, when paying, tickets or ride history are shown | `ui/Home.kt:319` |
+| `home.recent` | `{}` | Home's recent trips | `ui/Home.kt:324` |
+| `trip.header` | `{"trip"}` | a trip page's top row: Back, Share, Save, Start, and its title when there is no map behind it (`ui/TripDetail.kt`) | `ui/TripDetail.kt:352` |
+| `trip.map` | `{"trip"}` | its map. In Kav 6.0 the map fills the page behind a sheet: views before and after it sit in the sheet, under the summary and above the steps, and a replacement shows there and takes the map away | `ui/TripDetail.kt:344` |
+| `trip.summary` | `{"trip"}` | its summary, at the top of the sheet over the map | `ui/TripDetail.kt:362` |
+| `trip.timeline` | `{"trip"}` | all its steps | `ui/TripDetail.kt:370` |
+| `trip.ride` | `{"trip", "leg", "index"}` | each ride's card under its boarding stop, with its Pay button | `ui/TripDetail.kt:570` |
+| `trip.walk` | `{"trip", "leg", "index", "metres", "minutes"}` | each walk's line | `ui/TripDetail.kt:530` |
+| `results.route` | `{"trip", "index"}` | each route's card in a search's results (`ui/DirectionsOnline.kt`) | `ui/DirectionsOnline.kt:1297` |
+| `stop.header` | `{"stop", "name"}` | a stop board's name, picture and buttons (`ui/Stations.kt`) | `ui/Stations.kt:444` |
+| `stop.board` | `{"stop", "name"}` | its departures, as rows of their own | `ui/Stations.kt:625` |
+| `line.header` | `{"number", "operator"}` | a line page's name and star (`ui/Lines.kt`) | `ui/Lines.kt:1767` |
+| `settings.root` | `{}` | Settings' list of pages (`ui/Settings.kt`) | `ui/Settings.kt:307` |
+| `tabbar` | `{"tab"}` | the tab bar (`MainActivity.kt`) | `MainActivity.kt:1712` |
+| `settings.page.header` | `{"page", "title"}` | A Settings subpage's heading and navigation controls. | `ui/Settings.kt:323` |
+| `stops.header` | `{}` | The Stops tab heading. | `ui/Stations.kt:75` |
+| `stops.search` | `{"query"}` | Search field and Select on map on the Stops tab. | `ui/Stations.kt:255` |
+| `lines.header` | `{}` | The Lines tab heading. | `ui/Lines.kt:106` |
+| `lines.search` | `{"query"}` | The line search field. | `ui/Lines.kt:283` |
+| `lines.filters` | `{"modes": [<GTFS route type>]}` | The mode filters in the Lines tab. An empty list selects all modes. | `ui/Lines.kt:287` |
+| `live.header` | `{"showingInfo": <boolean>}` | The Live tab heading and its info button. | `ui/LiveScreen.kt:592` |
+| `live.filters` | `{"show"}` | The Live map's All, Vehicles and Stops picker. Values match `live.show`. | `ui/LiveScreen.kt:596` |
+| `ticket.header` | `{"key", "kind", "line", "from", "to", "validUntil"}` | The ticket heading. Optional fields are omitted, and times are in milliseconds. | `ui/TicketCard.kt:352` |
+| `ticket.validity` | Same as `ticket.header`. | The expiry, fare range and payment time. | `ui/TicketCard.kt:397` |
+| `ticket.ride` | Same as `ticket.header`. | The ticket's line and boarding and exit stops, when shown. | `ui/TicketCard.kt:454` |
+| `pay.history.header` | `{}` | The ride history title and Back button. | `ui/PayHistory.kt:87` |
+| `pay.history.summary` | `{"thisMonth", "lastMonth"}` | Monthly totals. The JSON fields count rides. | `ui/PayHistory.kt:95` |
+| `pay.history.empty` | `{}` | The notice when the ride history is empty. | `ui/PayHistory.kt:112` |
+| `pay.history.month` | `{"year", "month", "rides"}` | One month heading. January is 1. | `ui/PayHistory.kt:118` |
+| `pay.history.ride` | `{"key", "kind", "line", "from", "to", "at", "riders", "band", "price"}` | One ride. Optional fields are omitted. Time is in milliseconds, fare range in kilometres, and price in agorot. | `ui/PayHistory.kt:129` |
+| `settings.page.trips` | `{"page", "title"}` | The Trips Settings page body. | `ui/Settings.kt:332` |
+| `settings.page.paying` | `{"page", "title"}` | The Paying Settings page body. | `ui/Settings.kt:332` |
+| `settings.page.live` | `{"page", "title"}` | Live times and trips, on the Privacy Settings page (once its own page, Providers; opening `live` opens Privacy). | `ui/Settings.kt:232` |
+| `settings.page.look` | `{"page", "title"}` | The Look Settings page body. | `ui/Settings.kt:332` |
+| `settings.page.language` | `{"page", "title"}` | The Language and time body, which opens in a sheet over Settings. | `ui/Settings.kt:332` |
+| `settings.page.map` | `{"page", "title"}` | The Map Settings page body. | `ui/Settings.kt:332` |
+| `settings.page.privacy` | `{"page", "title"}` | The Privacy Settings page body. | `ui/Settings.kt:332` |
+| `settings.page.extensions` | `{"page", "title"}` | The Extensions Settings page body. | `ui/Settings.kt:332` |
+| `settings.page.kav` | `{"page", "title"}` | The Kav Settings page body. | `ui/Settings.kt:332` |
+| `results.endpoints` | `{"from", "to", "stops": [{"name", "minutes"}]}` | The endpoint picker, stopovers, swap, and Back. Destination is omitted when unset. | `ui/DirectionsOnline.kt:999` |
+| `results.options` | `{"at", "way", "order"}` | The row above results with the time, Earlier and Later at its two ends, and the order. Values match the corresponding actions. | `ui/DirectionsOnline.kt:1048` |
+| `results.time.shift` | `{"firstDeparture"}` | Earlier and Later, the arrows at the two ends of the time in `results.options`, and the time the first route leaves. Views sit under that row, and one that replaces it takes its arrows away. | `ui/DirectionsOnline.kt:1045` |
+| `results.planners` | `{"source", "sources"}` | The current and available planner tabs, by key: `kav`, `own`, or an extension's `ext:<publisher>/<dataset>`. | `ui/DirectionsOnline.kt:1074` |
+| `nav.header` | `{"trip"}` | Navigation's top bar: Back to Home, the time left, and Show trip plan. | `ui/Navigate.kt:745` |
+| `nav.problem` | `{"trip", "reason", "key", "arrive", "leaves", "next", "missed"}` | The warning when the plan stopped working, with New route from here. | `ui/Navigate.kt:819` |
+| `nav.card` | `{"trip", "step", "current"}` | Each step's card under way. | `ui/Navigate.kt:886` |
+| `nav.wait.details` | `{"trip", "leg", "index", "option"}` | In a step's Wait for card, after how busy the line usually is, once for each line the rider can take there. `leg` is that line's ride, `index` its place in `trip.legs`, `option` the line's place among them (0 the planned one). Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:1432` |
+| `nav.ride.details` | `{"trip", "leg", "index"}` | In a step's Ride card, after the line's row and above paying. `leg` is the ride the rider chose, `index` its place in `trip.legs`. Kav draws nothing here itself. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. | `ui/Navigate.kt:1510` |
+| `nav.banner` | `{"trip", "step", "kind", "leg", "index", "shown", "eta"}` | Under navigation's row of step dots, as wide as the row. `step` is the step the trip is on (from zero) and `kind` its kind (as in [trip events](/en/docs/extensions/hooks#the-riders-trips-tripshistory-and-tripsfollow-api-5)); `leg` is that step's leg, for a wait or a ride the line the rider chose, and `index` its place in `trip.legs` (`null` and `-1` for a step with no leg of its own, as a walk, the start and the end); `shown` is the step whose card the rider swiped to (Kav 5.2). Made again as the trip moves on to another step, the rider picks another line or swipes to another card. Kav draws nothing here itself: each view sits on a glass card as wide as the row of dots, since it's over the map, and with no view navigation looks as it always did. Needs `"api": 5`: a Kav with API 4 has no such part, and `kav.part` throws there. `eta` (Kav 6.0 or newer) is when the trip gets there as navigation's header says it, in seconds since 1970. | `ui/Navigate.kt:808` |
+| `ride.pay` | `{"trip", "leg", "index"}` | The pay row of a ride's card, on a trip's page, in navigation's cards and on Home's current trip card: "Pay for this ride" (or a station's) and what to do, under which Kav shows the ride's ticket instead once it has one (and then no part). `leg` is the ride, `index` its place in `trip.legs`. Replaced, your view sits in Kav's own rounded row and is all of it, so its taps are yours. On a trip's page, and on navigation's ride card for a bus, the row is a pay button beside the line instead (Kav 6.0 or newer on a trip's page): your views before and after it sit under the line, in that rounded row, and a replacement takes the button's place too. Kav 5.1 and older have no such part, and `kav.part` throws there. | `ui/RavPass.kt:390` |
+| `share.targets` | `{"link"}` | The share sheet's row of targets. | `ui/ShareSheet.kt:698` |
+| `ticket.codes` | `ticket.header`'s, with `"code"` and `"codes"` | The ticket's codes and the line under them. `code` is the one shown, from zero. | `ui/TicketCard.kt:366` |
+| `pay.setup` | `{"page": "get" \| "allow" \| "reader" \| "done"}` | The paying setup popup's page. | `ui/PaySetup.kt:247` |
+| `stops.row` | `{"stop", "name", "list", "metres"}` | Each stop in the Stops tab. `list` is `saved`, `nearby` or `search`; `metres` only for `nearby`. Needs `"api": 5`. | `ui/Stations.kt:269` |
+| `stop.departure` | `{"stop", "name", "departure", "later"}` | Each line on a stop's board, to one destination, as its own row: one view for the line, however many of its departures the row shows. `departure` is its next one, as `departures` gives it, and `later` (Kav 6.0 or newer) an array of the ones the row shows after it, `[]` with none. Kav 5.5 and older have a row, and ask for a view, for each departure. Rows sit with no space between them. Needs `"api": 5`. | `ui/Stations.kt:653` |
+| `stop.alerts` | `{"stop", "name"}` | Everything under the heading of a stop's line alerts. Needs `"api": 5`. | `ui/AlertSheet.kt:204` |
+| `lines.row` | `{"number", "operator", "mode", "from", "to"}` | Each line in the Lines tab. Needs `"api": 5`. | `ui/Lines.kt:251` |
+| `line.live` | `{"number", "operator"}` | A line page's next departures and how busy it usually is, under its name. Needs `"api": 5`. | `ui/Lines.kt:1839` |
+| `line.map` | `{"number", "operator"}` | A line page's map. In Kav 6.0 it fills the page behind a sheet: your views, a replacement too, sit in the sheet, and a replacement takes the map away. Needs `"api": 5`. | `ui/Lines.kt:1705` |
+| `line.stop` | `{"number", "operator", "stop", "name", "index", "count"}` | Each stop on a line's page, with its card when open. `index` is its place on the way shown, from zero. Needs `"api": 5`. | `ui/Lines.kt:1943` |
+| `live.list` | `{"vehicles"}` | The list under Live's map, or its note when there are none. Needs `"api": 5`. | `ui/LiveScreen.kt:765` |
+| `live.vehicle` | `live.vehicle.open`'s, `{}` once it stops reporting | A vehicle's card on Live. Needs `"api": 5`. | `ui/LiveScreen.kt:816` |
+| `live.stop` | `{"stop", "name"}` | A stop's card on Live. Needs `"api": 5`. | `ui/LiveScreen.kt:803` |
+| `home.nearest` | `{"stop", "name", "metres"}` | The nearest station in Home's suggestions. Needs `"api": 5`. | `ui/HomeSuggestions.kt:263` |
+| `results.empty` | `{"reason"}` | The note when a search shows no routes. `reason` is `none`, `filtered` (the rider's filters hide them all), `shabbat`, `error` or `too_close`. Needs `"api": 5`. | `ui/DirectionsOnline.kt:1096` |
+| `results.hidden` | `{"count", "reasons"}` | The row of routes the rider's rules hid, and why. Needs `"api": 5`. | `ui/DirectionsOnline.kt:1168` |
+| `alert.sheet` | `{"label", "ids"}` | A service alert's notices, under its heading. Needs `"api": 5`. | `ui/Common.kt:782` |
 | `report.step` | `report`'s args, with `"step"` | Each page of the report form: `about`, `what`, `ride`, `more`, `you` or `check`. Needs `"api": 5`. | `ui/Report.kt:713` |
-| `search.result` | `{"place", "section", "index"}` | Each result of Kav's place search. `place` is as `place.pick` gives it; `section` is `frequent` (places the rider often goes to), `recent`, `around` (busy stations around the rider's town, while nothing is typed), `places` or `stops`. Needs `"api": 5`. | `ui/Pickers.kt:443` |
-| `screen.overlay` | `{"tab"}` | Over the whole of Kav's screen, under its dialogs and sheets: `"after"` only ([below](#over-the-whole-screen)). Needs `"api": 5`. | `MainActivity.kt:939` |
+| `search.result` | `{"place", "section", "index"}` | Each result of Kav's place search. `place` is as `place.pick` gives it; `section` is `saved` (the rider's own saved places, while they type; Kav 6.0), `frequent` (places the rider often goes to), `recent`, `around` (busy stations around the rider's town, while nothing is typed), `places` or `stops`. Needs `"api": 5`. | `ui/Pickers.kt:465` |
+| `update.status` | `{"version", "share"}` | Kav's own update, under the notes in its prompt and in Settings > Updates. `version` is the one on offer; `share` is how much of the download has arrived, 0 to 1, or -1 when nothing is downloading. Empty without an extension. Needs `"api": 5` and Kav 6.0. | `ui/Update.kt:138` |
+| `screen.overlay` | `{"tab"}` | Over the whole of Kav's screen, under its dialogs and sheets: `"after"` only ([below](#over-the-whole-screen)). Needs `"api": 5`. | `MainActivity.kt:1231` |
 
 `{"trip"}` is the route as route rules get it ([hooks.md](/en/docs/extensions/hooks)); `leg` one of its `legs`, and `index` its place
 in them. API 3's cards still sit where they always did, beside these parts: `home` after `home.suggestions`, `trip`
@@ -682,7 +707,7 @@ The picture is yours: `recycle()` it when you're done.
 What you are never given: a piece's text, description or value, and what is typed. Each field's inside is painted
 over in its own color in the picture, so a search, a name or a password typed in Kav isn't in it. Everything else
 Kav shows is in the picture as the rider sees it. Riders are told on your extension's page that it "Sees a picture of
-Kav's screen, without what you type"; say why in a reason (`"reasons": {"screen.capture": ...}`).
+the screen"; say why in a reason (`"reasons": {"screen.capture": ...}`).
 
 `kav.captureBehind(captured)` tells you the same, and with it `behind`: Kav's screen without its pieces, a second
 `Bitmap` the same size, made off the screen, so nothing on Kav's screen changes while it's made. Where each piece is,
@@ -729,6 +754,7 @@ try { pieces = kav.pieces(); } catch (LinkageError older) { pieces = null; /* as
 kav.provide("trip.notification", input -> {
     JSONObject in = new JSONObject(input);
     if (in.getString("event").equals("tap")) { quickPay(); return "null"; }   // {"event": "tap", "id"}
+    if (in.getString("event").equals("end")) { tripOver(); return "null"; }   // {"event": "end"}
     // {"event": "buttons", "buttons": [{"id", "label"}], "ride": <the ride Kav's Pay would pay, or null>}
     return "{\"buttons\": [{\"id\": \"quick\", \"label\": \"QUICK PAY\"}, {\"id\": \"end\"}]}";
 });
@@ -743,6 +769,11 @@ paying is on, then `end` ("End trip"). The answer is the buttons to show, in ord
 one or one Kav can't read, Kav shows its own. When your buttons change (a ride kept, then paid), call
 `kav.provide("trip.notification", ...)` again: Kav posts the notification again at once. Kav 5.1 and older never ask,
 and show their own buttons.
+
+When the trip ends and its notification goes, each extension Kav asked for that trip's buttons is told once,
+`{"event": "end", "buttons": [], "ride": null}`, so it can take down what it showed for the trip. It isn't told why the
+trip ended; for that, and for the trip itself, the rider lets it follow their trips (`trips.follow`). Ignore an event you
+don't know: a later Kav may add more. Kav 5.5 and older don't tell the end.
 
 ### A round button on the results
 
@@ -763,7 +794,7 @@ extensions that set a button, the one the rider switched on last has it, and the
 
 Kav asks `look` on the main thread each time the search changes (a place, the time, a stop on the way) and when you call
 `kav.resultsButton` again, so keep it quick. Answer `{"icon", "label", "on"}`: `icon` one of Kav's icon names (as for
-`row`, `car` among them), `label` the words screen readers say for it, and `on` `true` for its icon in the accent
+`row`, `car` among them), `label` the words screen readers say for it (cut at 60 characters), and `on` `true` for its icon in the accent
 color, as a saved line's star. `null`, or an answer with no label or an icon Kav doesn't have, shows no button on that
 search. `tapped` is told a tap, on the main thread, with the screen's `Activity` to open a sheet or a screen of yours.
 
@@ -863,8 +894,9 @@ caused it:
   nothing to catch. `start` runs on a thread of its own and Kav waits 5 seconds for it before going on without it;
   a start that never finished (Kav closed during it) is counted at the next start.
 - **2 crashes within 5 minutes, and at the next start your extension is switched off** before any of its code
-  loads. Kav says which extension it turned off and why ("It made Kav close twice"). The rider turns it on again on
-  its page in Settings › Extensions; its count starts again.
+  loads. Kav says so as it opens ("&lt;name> was turned off after making Kav close"), and your extension's page in
+  Settings › Extensions says "Turned off by Kav", "Made Kav close twice". The rider turns it on again there; its count
+  starts again.
 - **Switched off, removed or blocked** while Kav runs, your extension stops being called at once: its cards,
   screens, hooks and map shapes go. What your code started on its own (a notification, a thread, a listener) runs
   until Kav closes, so stop it then. API 5: `kav.onStop { reason -> ... }`, set in `start`, is told once as Kav
@@ -901,8 +933,8 @@ Try it in Kav itself, on a phone or an emulator with Kav 5 or newer ([testing.md
 
 1. `kavx bundle <folder>`.
 2. Copy the `.kavb` to the device (`adb push hello-kotlin.kavb /sdcard/Download/`).
-3. In Kav: Settings › Extensions › Sources › + › Add a bundle file, and pick it. The sheet lists your extension and what
-   it can do, first "Runs its own Android code: full access". Add.
+3. In Kav: Settings › Extensions › Sources › + › Add a bundle file, and pick it. A popup shows the bundle's name and
+   picture. Add.
 4. Switch your extension on in Settings › Extensions. It starts at once. Your Home card shows on Home, with your
    extension's name as its title; your screens open from your extension's page. logcat says
    `KavNative: <id>: started, 1 cards, 1 screens`.
