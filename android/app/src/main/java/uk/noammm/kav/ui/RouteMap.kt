@@ -45,7 +45,7 @@ private fun routeBase(ride: Transit.Leg, r: Transit.Resolved, light: Boolean, fa
     val info = r.line(ride.lineId) ?: return fallback
     val type = r.routeType(info.agencyId)
     return plateFor(type, info.agencyId)?.fill
-        ?: busOperator(type, info.agencyId) { Operators.of(r, info.agencyId) }?.takeIf(::hued)?.let { onScreen(it, light) }
+        ?: busOperator(type, info.agencyId) { sababusColor(info.number) ?: Operators.of(r, info.agencyId) }?.takeIf(::hued)?.let { onScreen(it, light) }
         ?: fallback
 }
 
