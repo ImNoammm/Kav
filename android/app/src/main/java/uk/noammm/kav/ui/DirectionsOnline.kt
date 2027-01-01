@@ -9,17 +9,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.*
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -96,6 +94,8 @@ private data class OpenTrip(
     val asked: Long = 0,
     // Home fades into it (HomePull) rather than it coming in from the side.
     val fades: Boolean = false,
+    // With the trip's page over navigation.
+    val page: Boolean = false,
 )
 
 private enum class Sort(val labelText: () -> String) {
@@ -164,24 +164,23 @@ internal fun startedNow(trip: Transit.Itinerary, now: Long): Transit.Itinerary {
     )
 }
 
+// A trip's end as it's kept: where the rider was as they planned it is a point like any other once they're on their way.
+private fun endName(p: Place?): String = if (p == null) T("Destination", "יעד") else if (isHere(p)) pointName(p.lat, p.lon) else p.name
+
 private fun endpointName(p: Place?) = p?.let { placeLabel(it.name) }
 
 // Whether the rider is where the trip starts as they begin it: by a fresh position when there is one, else by the trip
 // being planned from where they are.
 private fun startsHere(trip: Transit.Itinerary, model: KavModel, plannedHere: Boolean): Boolean {
-    val start = trip.legs.firstNotNullOfOrNull { it.shape.firstOrNull() }
+    val start = trip.start
     val here = model.here?.takeIf { model.hereFresh }
     return if (start != null && here != null) metres(here.first, here.second, start.first, start.second) < 150 else plannedHere
 }
 
 // A shared trip's end by the name it came with. The sender's own location isn't the rider's: it shows as a pinned
-// location. A point shared without a name shows as its coordinates.
+// location. A point shared without a name goes by what's near it (nameOf).
 internal fun sharedPlace(name: String?, lat: Double, lon: Double) = Place(
-    when {
-        name in HERE -> T("Pinned location", "מיקום מסומן")
-        !name.isNullOrBlank() -> name
-        else -> "%.5f, %.5f".format(java.util.Locale.US, lat, lon)
-    },
+    if (name in HERE) T("Pinned location", "מיקום מסומן") else nameOf(name, lat, lon),
     "", lat, lon,
 )
 
@@ -244,7 +243,12 @@ fun DirectionsOnline(model: KavModel) {
     var popKey by remember { mutableStateOf<Any?>(null) }
     var resolved by remember { mutableStateOf(Transit.Resolved()) }
 
-    var open by remember { mutableStateOf<OpenTrip?>(null) }
+    // The trip under way, to open as it was left.
+    fun underWay() = model.activeJourney?.let { j ->
+        OpenTrip(j.trip, j.resolved, j.fromLabel, j.toLabel, resume = true, stopovers = j.stopovers, page = model.openTripPage)
+    }.also { model.openTripPage = false }
+    var open by remember { mutableStateOf(if (model.tripWasOpen) underWay() else null) }
+    SideEffect { model.tripWasOpen = false }
     // Routes extensions pinned on top of their own tabs (results.route.pin), by tab.
     var pinned by remember { mutableStateOf<Map<String, PinnedRoute>>(emptyMap()) }
     // A trip page opened by a tap: an extension holding "trip.open" goes first (ext/Actions.kt).
@@ -256,7 +260,7 @@ fun DirectionsOnline(model: KavModel) {
     LaunchedEffect(model.openJourney) {
         if (!model.openJourney) return@LaunchedEffect
         model.openJourney = false
-        model.activeJourney?.let { j -> openTrip(OpenTrip(j.trip, j.resolved, j.fromLabel, j.toLabel, resume = true, stopovers = j.stopovers)) }
+        underWay()?.let(::openTrip)
     }
     // Kav's own search for Kav.kavAction("plan"): this search planned again, no extension asked.
     var planOwn by remember { mutableStateOf(false) }
@@ -293,6 +297,8 @@ fun DirectionsOnline(model: KavModel) {
     var againTrip by remember { mutableStateOf<Transit.Itinerary?>(null) }
     var openingLink by remember { mutableStateOf(false) }
     var linkError by remember { mutableStateOf<(() -> String)?>(null) }
+    // The link's trip is gone: trying again brings nothing.
+    var linkGone by remember { mutableStateOf(false) }
     var lastLink by remember { mutableStateOf<TripLink.Plan?>(null) }
     val filters = model.filters
     // Whose routes show, by its tab's key (KavPlan.plannerTabs): the tab picked, else the one results open on.
@@ -374,7 +380,7 @@ fun DirectionsOnline(model: KavModel) {
     }
     val everyScope = rememberCoroutineScope()
     val every = remember { EveryPlanner(everyScope) }
-    // Routes a tab already had when it was picked: their live times are from when they were planned.
+    // The routes' live times are still to be asked for: a search shows its routes without them, and a tab's are from when it was left.
     var kept by remember { mutableStateOf(false) }
     // Each tab's routes as they were shown for the search on screen, so picking a tab again shows them as they were.
     val shownTabs = remember { TabsShown() }
@@ -395,6 +401,8 @@ fun DirectionsOnline(model: KavModel) {
         showResults = false
         if (backToBoard) { backToBoard = false; model.tab = uk.noammm.kav.Tab.Stations }
     }
+    // Only for that search: with its trip started and ended, Back from the next one, on Home, went to the stop's board.
+    LaunchedEffect(showResults) { if (!showResults) backToBoard = false }
     fun planRecent(t: RecentTrip) {
         recent = t
         results.tab = null
@@ -404,9 +412,10 @@ fun DirectionsOnline(model: KavModel) {
         planAgain++
         showResults = true
     }
-    // A route kept as it was, the latest one or a saved trip, opens as it was while its first bus is still ahead.
-    fun openKept(journey: ActiveJourney) {
-        val start = journey.trip.legs.firstOrNull { it.shape.isNotEmpty() }?.shape?.firstOrNull()
+    // A route kept as it was, the latest one or a saved trip, opens as it was while its first bus is still ahead. leaving: the
+    // time it's planned for after that, 0 for now.
+    fun openKept(journey: ActiveJourney, leaving: Long = 0L) {
+        val start = journey.trip.start
         val end = journey.trip.legs.lastOrNull { it.shape.isNotEmpty() }?.shape?.lastOrNull()
         if (!departed(journey.trip) || start == null || end == null) {
             openTrip(OpenTrip(journey.trip, journey.resolved, journey.fromLabel, journey.toLabel, backHome = true, stopovers = journey.stopovers))
@@ -419,7 +428,7 @@ fun DirectionsOnline(model: KavModel) {
             fromPlace = from; toPlace = to
             // Planned again by the planner that planned it, when that was an extension (as a recent trip is).
             recent = RecentTrip(from, to, 0L, journey.stopovers, journey.trip.provider)
-            departAt = 0L; timeType = Transit.TIME_DEPARTURE
+            departAt = leaving; timeType = Transit.TIME_DEPARTURE
             againTrip = journey.trip
             results.tab = null
             showResults = true
@@ -430,7 +439,8 @@ fun DirectionsOnline(model: KavModel) {
         val entry = withContext(Dispatchers.IO) { uk.noammm.kav.data.SavedTrips.read(uk.noammm.kav.data.SavedTrips.dir(ctx), id) }
         if (uk.noammm.kav.PendingSavedTrip.id == id) {
             uk.noammm.kav.PendingSavedTrip.id = null
-            if (entry != null) openKept(entry.journey)
+            if (entry != null) openKept(entry.journey,
+                uk.noammm.kav.SavedTripReminders.planFor(uk.noammm.kav.PendingSavedTrip.departure, System.currentTimeMillis() / 1000))
         }
     }
     LaunchedEffect(model.pendingRecent) { model.pendingRecent?.let { model.pendingRecent = null; planRecent(it) } }
@@ -438,6 +448,8 @@ fun DirectionsOnline(model: KavModel) {
         if (model.pendingFrom != null || model.pendingTo != null) {
             hereOrigin = null; stopovers = emptyList(); results.tab = null; showResults = true
             backToBoard = model.stationStop >= 0
+            // Leaving now, as any new search: one after a search for tomorrow morning planned for tomorrow morning too.
+            departAt = 0L; timeType = Transit.TIME_DEPARTURE
         }
         model.pendingFrom?.let { fromPlace = it; model.pendingFrom = null }
         model.pendingTo?.let { toPlace = it; model.pendingTo = null }
@@ -466,6 +478,7 @@ fun DirectionsOnline(model: KavModel) {
         try {
             // A trip shared from another app by its id: that app's servers have its ends.
             val link = incoming.shared?.let { withContext(Dispatchers.IO) { TripLink.resolve(it) } } ?: incoming
+            if (noName(link.toName) || link.fromLat != null && noName(link.fromName)) netToName(ctx)
             val exact = link.exact
             if (exact != null) {
                 val trip = exact.plan.itineraries.first()
@@ -481,12 +494,12 @@ fun DirectionsOnline(model: KavModel) {
                 open = OpenTrip(trip, exact.resolved, start?.name ?: T("Start", "התחלה"),
                     end?.name ?: T("Destination", "יעד"), backHome = true)
             } else {
-                // A geo: link may name a place without a point: Google's place search finds it.
+                // A geo: link may name a place without a point: the place search finds it.
                 val found = if (link.toLat == null && link.toName != null) withContext(Dispatchers.IO) {
-                    uk.noammm.kav.data.Search.provider.suggest(link.toName, model.here).places.firstOrNull()
+                    uk.noammm.kav.data.Addresses.named(link.toName, model.here)
                 } else null
-                val toLat = found?.lat ?: link.toLat ?: throw IllegalArgumentException("Missing destination coordinates")
-                val toLon = found?.lon ?: link.toLon ?: throw IllegalArgumentException("Missing destination coordinates")
+                val toLat = found?.lat ?: link.toLat ?: throw NoSuchElementException()
+                val toLon = found?.lon ?: link.toLon ?: throw NoSuchElementException()
                 fromPlace = if (link.fromLat != null && link.fromLon != null) sharedPlace(link.fromName, link.fromLat, link.fromLon) else null
                 toPlace = found ?: sharedPlace(link.toName, toLat, toLon)
                 // A link that names its rides plans from a little before its time, so the planner still reaches that very
@@ -498,11 +511,8 @@ fun DirectionsOnline(model: KavModel) {
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
-            linkError = {
-                if (e is TripLink.Expired) T("This shared trip is no longer available. Ask for a new link.",
-                    "הנסיעה המשותפת כבר לא זמינה. בקשו קישור חדש.")
-                else T("Couldn't open this shared trip. ${e.message.orEmpty()}", "לא ניתן לפתוח את הנסיעה המשותפת. ${e.message.orEmpty()}")
-            }
+            linkGone = e is TripLink.Expired
+            linkError = { linkFailedWords(incoming, e) }
         } finally {
             openingLink = false
             if (model.pendingLink === incoming) model.pendingLink = null
@@ -608,13 +618,12 @@ fun DirectionsOnline(model: KavModel) {
                 every.routes(search, planner, others,
                     if (departAt == 0L) LEAVE_NOW_KEPT_MS else Long.MAX_VALUE) { by ->
                     val at = KavPlan.plannerOf(by) ?: throw java.io.IOException("no planner answering")
-                    KavPlan.plan(fromLL, toLL, departAt, timeType, types, taxi, stopovers, at, settings)
-                }.also { kept = it.isCompleted }.await().getOrThrow()
+                    KavPlan.plan(fromLL, toLL, departAt, timeType, types, taxi, stopovers, at, settings, withLive = false)
+                }.await().getOrThrow()
             } else {
-                kept = false
                 val at = pinned ?: (if (link != null) KavPlan.linkPlanner() else KavPlan.planner())
                     ?: throw java.io.IOException("no planner answering")
-                withContext(Dispatchers.IO) { KavPlan.plan(fromLL, toLL, departAt, timeType, types, taxi, stopovers, at, settings = settings) }
+                withContext(Dispatchers.IO) { KavPlan.plan(fromLL, toLL, departAt, timeType, types, taxi, stopovers, at, settings, withLive = false) }
             }
             val res = kav.plan
             var planned = res.laidOut()
@@ -624,7 +633,8 @@ fun DirectionsOnline(model: KavModel) {
                         ?.let { planned = listOf(it) + planned }
                 }
             }
-            var known = kav.resolved
+            // The routes a pull finds keep the live times on screen until their own come: they went and came back.
+            var known = if (refresh) kav.resolved.liveOf(resolved) else kav.resolved
             var note: (() -> String?)? = null
             var hidden = emptyList<uk.noammm.kav.ext.Pipeline.Hidden>()
             var failure: uk.noammm.kav.ext.Pipeline.Failure? = null
@@ -632,7 +642,8 @@ fun DirectionsOnline(model: KavModel) {
             // A search shows its routes as they come; a pull keeps the ones on screen, and tappable, until the new ones
             // are all in, and they come together.
             fun show() {
-                plan = res; raw = planned; resolved = known
+                // Once an extension answered it shows them again, and their live times may have come before that.
+                plan = res; raw = planned; resolved = if (refresh) known else known.liveOf(resolved); kept = true
                 ruleNote = note; hiddenRoutes = hidden; ruleFailure = failure; unchecked = notChecked
             }
             if (!refresh) show()
@@ -715,7 +726,7 @@ fun DirectionsOnline(model: KavModel) {
             val match = named?.let { raw.firstOrNull { exactTrip(it, named) } ?: raw.firstOrNull { sameLines(it, named) } }
                 ?: again?.let { raw.filter { sharesLines(it, again) }.minByOrNull { it.dep } }
             val fromName = fromPlace?.name ?: hereKept()
-            val toName = toPlace?.name ?: T("Destination", "יעד")
+            val toName = endName(toPlace)
             if (match != null) {
                 open = OpenTrip(match, resolved, fromName, toName, stopovers = stopovers)
             }
@@ -770,7 +781,7 @@ fun DirectionsOnline(model: KavModel) {
         if (!showResults || raw.isEmpty() || (active != null && open?.trip === active)) return@LaunchedEffect
         val otherTrips = raw.filterNot { it === active }
         if (otherTrips.isEmpty()) return@LaunchedEffect
-        // A search comes with its live times. A tab's kept routes get theirs at once, then every poll.
+        // A search's routes, and a tab's kept ones, get their live times at once, then every poll.
         var wait = !kept
         var back = false
         // Only while Home is in front: behind another tab, or with Kav away, they wait, and come at once on coming back.
@@ -783,6 +794,8 @@ fun DirectionsOnline(model: KavModel) {
                 // From the server live locations come from; any other routes stay as they were kept.
                 if (!otherTrips.all { KavPlan.refreshes(it) }) break
                 val refreshed = withContext(Dispatchers.IO) { KavPlan.live(otherTrips, resolved) }
+                // The poll they bring begins this anew: not to ask again at once.
+                kept = false
                 resolved = Transit.Resolved(
                     refreshed.lines + resolved.lines, refreshed.stops + resolved.stops,
                     refreshed.routeTypes + resolved.routeTypes, refreshed.live,
@@ -833,6 +846,12 @@ fun DirectionsOnline(model: KavModel) {
             Sort.LOWEST_CO2 -> kept.sortedWith(compareBy({ uk.noammm.kav.data.Emissions.grams(it, resolved).let { g -> if (g < 0) Int.MAX_VALUE else g } }, ::length))
         }
     }
+    val first = remember(shown, plan, resolved, departAt, timeType) {
+        { now: Long -> soonest(shown.filterNot(plan::isTaxiCard), plan::heading, resolved, now, if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L) }
+    }
+    // Its map drawn before it's asked for (MapWarmUp).
+    val ahead = open?.trip ?: if (showResults) shown.firstOrNull(::onMap) else null
+    DisposableEffect(ahead) { MapAhead.route = ahead; onDispose { MapAhead.route = null } }
     // The first route's time to leave, as its card has it, which extensions' views by Earlier and Later are told once routes
     // show; before that, the time they are for (loadingTime()).
     val firstTime = shown.firstOrNull()?.let {
@@ -840,29 +859,46 @@ fun DirectionsOnline(model: KavModel) {
         clockFormat().format(java.util.Date((leave?.at ?: it.dep) * 1000))
     }
 
-    androidx.activity.compose.BackHandler(enabled = showResults && open == null && picking == null && linkTrip == null) {
-        leaveResults()
+    fun closeTrip(trip: OpenTrip) { open = null; if (trip.resume || trip.backHome) showResults = false }
+    fun closeSearch() { picking = null; model.settingFavourite = null }
+    fun closeLink() { linkTrip = null; model.pendingLink = null; openingLink = false; showResults = false }
+    // The trip, the search and a link's page have their own Back, over this one, once they're made. Until then, a moment
+    // after the tap, Back asked whether to leave Kav.
+    androidx.activity.compose.BackHandler(enabled = showResults || open != null || picking != null || linkTrip != null || openingLink) {
+        val trip = open
+        when {
+            picking != null -> closeSearch()
+            trip != null -> closeTrip(trip)
+            linkTrip != null || openingLink -> closeLink()
+            else -> leaveResults()
+        }
     }
 
     TabPage(model, uk.noammm.kav.Tab.Directions, open != null || showResults || picking != null)
-    val under by underSearch(picking != null)
+    // Search is made in pieces, and Home fades under it and it comes in only then: made in one go, it held the tap's first
+    // frame.
+    val searches = remember { SeekableTransitionState(picking) }
+    val search = rememberTransition(searches, "placePicker")
+    val coming = remember { ComingPage() }
+    if (picking != null && searches.currentState == null && searches.targetState == null) coming.page = picking
+    val under by underSearch(picking != null && coming.page == ComingPage.NONE)
     VeilMaps { under > 0f && under < 1f }
     val follow = rememberBackFollow()
-    // What Home fades out under and the trip its handle was pulled to in from under. The trip's page is made in one long frame,
-    // which took the whole of a transition's fade: here it comes while nothing shows (steadily).
-    var cover by remember { mutableFloatStateOf(0f) }
-    val covering = rememberCoroutineScope()
+    val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
     FollowedContent(
         targetState = Triple(open, showResults, linkTrip != null || openingLink), follow,
-        modifier = Modifier.behindStatusBar().fillMaxSize().graphicsLayer { alpha = under }
-            .drawWithContent { drawContent(); if (cover > 0f) drawRect(K.bg, alpha = cover) },
+        modifier = Modifier.behindStatusBar().fillMaxSize().graphicsLayer { alpha = under },
         transitionSpec = {
-            if (targetState.first?.fades == true && initialState.first == null) EnterTransition.None togetherWith ExitTransition.None
+            // Back on Home from a trip as well: Home's first frame is a long one, and it came with nothing on the screen.
+            if (targetState.first?.fades == true && initialState.first == null ||
+                initialState.first != null && targetState == Triple(null, false, false)) fading()
             else if (targetState.first != null || (targetState.second && !initialState.second)) forward()
             else backward()
         },
         label = "directions",
-    ) { (chosen, displayingResults, opening) -> PageRoom(chosen != null || displayingResults) page@{
+        // The routes found stay under the trip opened from them.
+        stays = Staying({ (trip, results, link) -> trip == null && results && !link }, before = { (trip, results) -> trip == null && !results }),
+    ) { (chosen, displayingResults, opening) -> CompositionLocalProvider(LocalSoonest provides first) { PageRoom(chosen != null || displayingResults) page@{
         if (chosen != null) {
             // A trip under way planned again on the way (Replan) shows its new route in the old one's place.
             var trip by remember(chosen) { mutableStateOf(chosen.trip) }
@@ -890,11 +926,12 @@ fun DirectionsOnline(model: KavModel) {
                 stopovers = active?.stopovers ?: chosen.stopovers,
                 // Once started, the trip's times are the journey's, not the search's.
                 asked = if (active == null) chosen.asked else 0L,
-                onBack = { open = null; if (chosen.resume || chosen.backHome) showResults = false },
+                onBack = { closeTrip(chosen) },
                 follow = follow,
                 // What onBack leaves, as targetState has it.
                 before = { BackFollow.Under(Triple(null, showResults && !chosen.resume && !chosen.backHome, linkTrip != null || openingLink)) },
                 startInNavigation = chosen.resume || trip !== chosen.trip,
+                startOnPage = chosen.page && trip === chosen.trip,
                 onStart = {
                     if (active == null) {
                         model.journeyStep = 0
@@ -922,8 +959,8 @@ fun DirectionsOnline(model: KavModel) {
     Box(Modifier.fillMaxSize().padding(top = statusBarHeight())) {
     if (!displayingResults) {
         HomeScreen(
-            model = model,
-            recentTrips = Prefs.trips(ctx),
+            model = model, listState = homeList,
+            recentTrips = Prefs.trips(ctx).let { all -> remember(all) { all.distinctBy(Prefs::tripKey) } },
             onSearch = { resultAction("search.open") { openSearch() } },
             onFavourite = { p ->
                 hereOrigin = null; stopovers = emptyList(); linkError = null; fromPlace = null; toPlace = p
@@ -934,35 +971,24 @@ fun DirectionsOnline(model: KavModel) {
             onTrip = ::planRecent,
             onSavedTrip = { openKept(it.journey) },
             onResume = { pulled ->
-                fun resume() {
-                    model.activeJourney?.let { journey ->
-                        openTrip(OpenTrip(journey.trip, journey.resolved, journey.fromLabel, journey.toLabel, resume = true, stopovers = journey.stopovers, fades = pulled))
-                    }
-                }
-                if (!pulled) resume() else covering.launch {
-                    try {
-                        steadily(120f) { cover = it }
-                        resume()
-                        steadily(240f) { cover = 1f - it }
-                    } finally { cover = 0f }
+                model.activeJourney?.let { journey ->
+                    openTrip(OpenTrip(journey.trip, journey.resolved, journey.fromLabel, journey.toLabel, resume = true, stopovers = journey.stopovers, fades = pulled))
                 }
             },
-            onLatest = ::openKept,
+            onLatest = { openKept(it) },
         )
         return@Box
     }
 
     if (opening) {
-        LoadingScreen(T("Finding your route", "מוצאים לכם מסלול")) {
-            linkTrip = null; model.pendingLink = null; openingLink = false; showResults = false
-        }
+        LoadingScreen(T("Finding your route", "מוצאים לכם מסלול"), ::closeLink)
         return@Box
     }
 
     if (linkError != null) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader(T("Shared trip", "נסיעה משותפת"), back = { linkError = null; showResults = false })
-            PlanFailed(linkError?.invoke().orEmpty(), Modifier.weight(1f).padding(K.gap4), { model.pendingLink = lastLink })
+            ScreenHeader(lastLink?.takeIf { it.shared == null }?.toName ?: T("Shared trip", "נסיעה משותפת"), back = { linkError = null; showResults = false })
+            PlanFailed(linkError?.invoke().orEmpty(), Modifier.weight(1f).padding(K.gap4), if (linkGone) null else ({ model.pendingLink = lastLink }))
         }
         return@Box
     }
@@ -1084,7 +1110,7 @@ fun DirectionsOnline(model: KavModel) {
                         Column(listMotion().padding(horizontal = K.gap4)) {
                             ItineraryCard(p.trip, p.resolved, footer = resultFooter(model, null, p.trip, p.resolved),
                                 pinned = p.title.ifEmpty { T("Pinned route", "מסלול מוצמד") }) {
-                                openTrip(OpenTrip(p.trip, p.resolved, fromPlace?.name ?: hereKept(), toPlace?.name ?: T("Destination", "יעד")))
+                                openTrip(OpenTrip(p.trip, p.resolved, fromPlace?.name ?: hereKept(), endName(toPlace)))
                             }
                             Spacer(Modifier.height(K.gap3))
                         }
@@ -1095,7 +1121,8 @@ fun DirectionsOnline(model: KavModel) {
                 error == TOO_CLOSE -> item(key = "too-close") {
                     KavPartRow("results.empty", "too_close", { emptyArgs("too_close") }, listMotion().padding(K.gap4)) { m ->
                     NoteCard(
-                        T(
+                        if (fromLL == toLL) T("You're already there.", "אתם כבר שם.")
+                        else T(
                             "You're too close to your destination to plan a route.",
                             "אתם קרובים מדי ליעד כדי לתכנן מסלול.",
                         ),
@@ -1198,8 +1225,8 @@ fun DirectionsOnline(model: KavModel) {
                         item(key = "rules") { NoteCard(note, listMotion().padding(horizontal = K.gap4, vertical = K.gap2)) }
                     }
                     // Late at night or on Shabbat there may only be walking and cycling. Routes the planner found after
-                    // Shabbat or a holiday ends say so on their own cards.
-                    if (raw.none { t -> t.legs.any { it.kind == Transit.LegKind.RIDE } }) item(key = "no-transit") {
+                    // Shabbat or a holiday ends say so on their own cards. Beside a short walk there is nothing to explain.
+                    if (raw.none { t -> t.legs.any { it.kind == Transit.LegKind.RIDE } } && !shortWalk(raw)) item(key = "no-transit") {
                         NoteCard(
                             if (daysOff != null) daysOff.note
                             else if (settings.marked) noMarkedRoutes()
@@ -1303,7 +1330,7 @@ fun DirectionsOnline(model: KavModel) {
                                     if (checking) return@ItineraryCard
                                     openTrip(OpenTrip(
                                         shown[i], resolved, fromPlace?.name ?: hereKept(),
-                                        toPlace?.name ?: T("Destination", "יעד"), stopovers = stopovers,
+                                        endName(toPlace), stopovers = stopovers,
                                         asked = if (timeType == Transit.TIME_DEPARTURE) departAt / 1000 else 0L,
                                     ))
                                 }
@@ -1344,16 +1371,21 @@ fun DirectionsOnline(model: KavModel) {
     }
 
     }
-    } }
+    } } }
 
     val settingFav = model.settingFavourite
     LaunchedEffect(settingFav) { if (settingFav != null) picking = "fav" }
 
     val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 76.dp.roundToPx() }
-    val search = androidx.compose.animation.core.updateTransition(picking, "placePicker")
+    LaunchedEffect(picking) {
+        coming.page = ComingPage.NONE
+        if (picking != null && searches.currentState == null && searches.targetState == null && !animationsOff()) coming.leave(searches, picking, search, away = 0, STRIPS)
+        searches.animateTo(picking)
+    }
     search.AnimatedContent(
-        // Nothing of it lies over the page under it while no search is open: that page takes its touches.
-        Modifier.fillMaxSize().then(if (picking == null && search.currentState == null) Modifier else Modifier.noTaps { search.currentState != search.targetState }),
+        // Nothing of it lies over the page under it while no search is open: that page takes its touches. It goes on up
+        // behind the status bar for the map in it (StopMapPicker), which its fade would cut there.
+        Modifier.behindStatusBar().fillMaxSize().then(if (picking == null && search.currentState == null) Modifier else Modifier.noTaps { search.currentState != search.targetState }),
         transitionSpec = { if (targetState != null) searchIn(rise) else searchOut(rise) },
     ) { which ->
         if (which != null) {
@@ -1362,7 +1394,7 @@ fun DirectionsOnline(model: KavModel) {
         val leaving = transition.targetState != androidx.compose.animation.EnterExitState.Visible
         val shownQuery = remember { arrayOf(model.placeQuery) }
         if (!leaving) shownQuery[0] = model.placeQuery
-        PageRoom { PlacePicker(
+        coming.Room(which) { PageRoom { Box(Modifier.fillMaxSize().padding(top = statusBarHeight())) { PlacePicker(
             // "stop" adds a stop on the way, "stop:1" changes the second.
             title = when {
                 which == "from" -> T("Start", "התחלה")
@@ -1397,14 +1429,14 @@ fun DirectionsOnline(model: KavModel) {
                 if (which != "from" || toPlace != null) showResults = true
                 model.placeQuery = ""
             },
-            onDismiss = { picking = null; model.settingFavourite = null },
+            onDismiss = ::closeSearch,
             net = model.net,
             favourites = model.favourites,
             onSaveFavourites = { model.saveFavourites(ctx, it) },
             query = shownQuery[0],
             onQuery = { model.placeQuery = it },
             onLocate = { model.locate(it.first, it.second) },
-        ) }
+        ) } } }
         }
     }
 
@@ -1521,6 +1553,16 @@ internal fun serverFailedWords(own: Boolean, e: Throwable): String = when {
     else -> T("Kav's server didn't answer.", "השרת של Kav לא ענה.")
 }
 
+// Why a link opened in Kav came to nothing: a place its search doesn't know, or can't look for now, or a shared trip.
+internal fun linkFailedWords(link: TripLink.Plan, e: Exception): String = when {
+    e is TripLink.Expired -> T("This shared trip is no longer available. Ask for a new link.", "הנסיעה המשותפת כבר לא זמינה. בקשו קישור חדש.")
+    e is NoSuchElementException -> T("Nothing found.", "לא נמצאו תוצאות.")
+    link.shared == null -> T("The search didn't load. Check your connection and try again.", "החיפוש לא נטען. בדקו את החיבור לאינטרנט ונסו שוב.")
+    e is java.io.IOException -> serverFailedWords(link.shared.host != TripLink.HOST && link.shared.host != TripLink.OLD_HOST, e)
+        .let { T("Couldn't open this shared trip. $it", "לא ניתן לפתוח את הנסיעה המשותפת. $it") }
+    else -> T("Couldn't open this shared trip.", "לא ניתן לפתוח את הנסיעה המשותפת.")
+}
+
 private fun emptyArgs(reason: String) = org.json.JSONObject().put("reason", reason)
 
 // And the row of hidden routes (results.hidden): how many the rules left out, and why, each reason once.
@@ -1584,7 +1626,7 @@ private fun notChecked(f: uk.noammm.kav.ext.Pipeline.Failure): String =
 // way out, when there is one, sits under it as a plain button.
 @Composable
 private fun PlanFailed(
-    text: String, modifier: Modifier, onRetry: () -> Unit, other: Pair<String, () -> Unit>? = null,
+    text: String, modifier: Modifier, onRetry: (() -> Unit)?, other: Pair<String, () -> Unit>? = null,
     icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.SentimentDissatisfied,
 ) {
     Column(
@@ -1601,7 +1643,7 @@ private fun PlanFailed(
         Spacer(Modifier.height(K.gap4))
         Text(text, style = K.type.subhead, color = K.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(K.gap4))
-        KavButton(T("Try again", "נסו שוב"), onRetry, style = ButtonStyle.Secondary)
+        onRetry?.let { KavButton(T("Try again", "נסו שוב"), it, style = ButtonStyle.Secondary) }
         other?.let { (label, go) -> KavButton(label, go, Modifier.padding(top = K.gap2), style = ButtonStyle.Plain) }
     }
 }

@@ -19,6 +19,7 @@ import uk.noammm.kav.data.shownName
 import uk.noammm.kav.ui.Shown
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.clockFormat
+import uk.noammm.kav.ui.numberSaid
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Date
@@ -166,6 +167,24 @@ object LastBus {
         run(ctx, net)
     }
 
+    // When the last ride leaves, at being the timetable's time for it: live only when it's on its way.
+    internal fun text(ride: LastRide.Live?, at: Long): String {
+        val clock = clockFormat()
+        val time = clock.format(Date(at * 1000))
+        val expected = ride?.let { clock.format(Date(it.expected * 1000)) }
+        return when {
+            ride == null -> T(
+                "By the timetable the last one leaves at $time. No live time for it.",
+                "לפי לוח הזמנים האחרון יוצא ב-$time. אין זמן אמת עבורו.",
+            )
+            ride.underWay -> T(
+                "Live: the last one is expected at $expected (timetable: $time)",
+                "זמן אמת: האחרון צפוי ב-$expected (לוח הזמנים: $time)",
+            )
+            else -> T("The last one is expected at $expected (timetable: $time)", "האחרון צפוי ב-$expected (לוח הזמנים: $time)")
+        }
+    }
+
     private fun post(ctx: Context, net: Net, a: LineAlert, at: Long, now: Long) {
         val nm = NotificationManagerCompat.from(ctx)
         if (!nm.areNotificationsEnabled()) return
@@ -178,28 +197,20 @@ object LastBus {
                 ))
                 .build(),
         )
-        val clock = clockFormat()
-        // Live when the server knows this bus, marked as live; the timetable's time otherwise, marked as such.
+        // The server's time when it knows this bus; the timetable's otherwise, marked as such.
         val live = runCatching {
             Prefs.loadSources(ctx)
             val board = KavLive.stops(listOf(a.code))
             val arrivals = board.due.filter { it.stop == a.code && it.expected > 0 }
                 .filter { a.picked.isEmpty() || LineAlerts.forTrain(net, a, it, board.lines[it.route], now) }.map { d ->
-                LastRide.Live(d.number, board.lines[d.route]?.to ?: "", d.expected)
+                LastRide.Live(d.number, board.lines[d.route]?.to ?: "", d.expected, d.underWay)
             }
             LastRide.liveLast(arrivals, a.lines.toSet(), a.toward.map { it.name }.toSet(), at, LIVE_MATCH)
         }.getOrNull()
-        if (!LastRide.ahead(at, live, now)) return
-        val time = clock.format(Date(at * 1000))
-        val text = if (live != null) T(
-            "Live: the last one is expected at ${clock.format(Date(live * 1000))} (timetable: $time)",
-            "זמן אמת: האחרון צפוי ב-${clock.format(Date(live * 1000))} (לוח הזמנים: $time)",
-        ) else T(
-            "By the timetable the last one leaves at $time. No live time for it.",
-            "לפי לוח הזמנים האחרון יוצא ב-$time. אין זמן אמת עבורו.",
-        )
+        if (!LastRide.ahead(at, live?.expected, now)) return
+        val text = text(live, at)
         val lines = if (a.toward.isNotEmpty()) a.stations.joinToString(T.comma) { shownName(it.name) }.let { T("Trains to $it", "רכבות אל $it") }
-            else a.lines.joinToString(T.comma)
+            else a.lines.joinToString(T.comma, transform = ::numberSaid)
         val open = PendingIntent.getActivity(
             ctx, notificationId(a),
             Intent(ctx, MainActivity::class.java).putExtra(EXTRA_STOP, a.stop).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

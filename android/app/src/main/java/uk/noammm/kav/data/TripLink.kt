@@ -77,7 +77,8 @@ object TripLink {
         if (uri.scheme?.lowercase(Locale.US) != "https" || uri.userInfo != null || uri.port != -1) return null
         val host = allowedHost(uri.host) ?: return null
         val id = uri.rawPath.orEmpty().removePrefix("/")
-        if (!id.matches(Regex("[A-Za-z0-9]{7}")) || uri.rawFragment != null || uri.rawQuery != null) return null
+        // What the app it was sent in put behind it (?fbclid=...) says nothing of the trip.
+        if (!id.matches(Regex("[A-Za-z0-9]{7}"))) return null
         return Plan(null, null, null, null, null, null, 0L, true, shared = Shared(Source.KAV, id, host))
     }
 
@@ -125,9 +126,10 @@ object TripLink {
     // Kav plans the way there from where you are, as apps like GeoShare expect of a navigation app.
     private fun geo(body: String): Plan? {
         val q = parameters(body.substringAfter('?', "").substringBefore('#'))["q"]?.trim().orEmpty()
-        val labelled = Regex("^(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)\\s*(?:\\((.*)\\))?$").find(q)
+        // A point with its name behind it, where the name belongs or right behind the address itself.
+        val labelled = Regex("^(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)\\s*(?:\\((.*)\\))?$").find(q.ifEmpty { parameters("q=" + body.substringBefore('?'))["q"].orEmpty() })
         val at = labelled?.let { point("${it.groupValues[1]},${it.groupValues[2]}") }
-            ?: point(body.substringBefore('?').substringBefore(';'))
+            ?: point(body.substringBefore('?').substringBefore(';').substringBefore('('))
         val name = if (labelled != null) labelled.groupValues[3].takeIf { it.isNotBlank() } else q.takeIf { it.isNotBlank() }
         if (at == null && name == null) return null
         return Plan(null, null, null, name, at?.first, at?.second, 0L, autoRun = true)
@@ -137,7 +139,8 @@ object TripLink {
         for (pair in query.split('&')) {
             val key = pair.substringBefore('=')
             if (key.isNotEmpty() && key !in this) put(key, runCatching {
-                URLDecoder.decode(pair.substringAfter('=', "").replace("+", "%2B"), "UTF-8")
+                // A plus is a space, as Android's own examples write it ("?q=1600+Amphitheatre+Parkway").
+                URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
             }.getOrDefault(""))
         }
     }

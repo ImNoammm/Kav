@@ -1,7 +1,5 @@
 package uk.noammm.kav.ui
 
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -74,7 +72,7 @@ fun DrawScope.cover(img: ImageBitmap) {
 @Composable
 fun Modifier.topBar(): Modifier {
     val p = K.skin?.get("topBar") ?: return this
-    val up = WindowInsets.safeDrawing.getTop(LocalDensity.current).toFloat()
+    val up = screenEdges.getTop(LocalDensity.current).toFloat()
     return backdrop { nineSlice(p, top = -up) }
 }
 
@@ -82,7 +80,7 @@ fun Modifier.topBar(): Modifier {
 @Composable
 fun Modifier.clipUnderTopBar(): Modifier {
     if (K.skin?.get("topBar") == null) return clipToBounds()
-    val up = WindowInsets.safeDrawing.getTop(LocalDensity.current).toFloat()
+    val up = screenEdges.getTop(LocalDensity.current).toFloat()
     return drawWithContent { clipRect(top = -up) { this@drawWithContent.drawContent() } }
 }
 

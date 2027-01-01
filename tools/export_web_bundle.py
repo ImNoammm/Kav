@@ -7,7 +7,7 @@ which is what the nightly timetable uses.
 
 Read-only over already-downloaded files; makes no network calls.
 """
-import csv, os, sys, re, datetime
+import collections, csv, os, sys, re, datetime
 
 import zipfile, io
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -310,15 +310,42 @@ try:
             names[r["trans_id"].strip()] = r["translation"].strip()
 except KeyError:
     pass
-def translated(names, he):
-    return names.get(he) or names.get(he.replace("''", '"')) or ""
+# Two names the ministry misspells in English: "Yanve-West" and "King Goerge".
+for he, name in english.items():
+    english[he] = name.replace("Yanve", "Yavne").replace("Goerge", "George")
+# Jerusalem's station named for Yitzhak Navon has Yitzhak Rabin's name in the ministry's Arabic. The railway's own list of
+# stations (IsraelRail.kt's, languageId Arabic, station 680) has it right, "أورشليم - يتسحاق ناڤون": its spelling of the
+# name, for as long as the ministry has the other.
+if arabic.get("ירושלים/יצחק נבון") == "قدس/يتسحاك رابين":
+    arabic["ירושלים/יצחק נבון"] = "قدس/يتسحاق ناڤون"
+# The weekend lines' own feeds have no translations and write some names their way: "קריית אונו" for the ministry's "קרית
+# אונו", a stop's code after its name. Found as the ministry writes it, else each side of its "/" by itself, as most of the
+# ministry's names have it.
+def ministry_name(he):
+    he = re.sub(r"\s*\(\d+\)$", "", he).replace("קריית", "קרית").replace("בית חולים", 'ביה"ח')
+    return "תל אביב יפו" if he == "תל אביב" else he
+def sides(names):
+    seen = collections.defaultdict(collections.Counter)
+    for he, name in names.items():
+        if he.count("/") == name.count("/"):
+            for a, b in zip(he.split("/"), name.split("/")): seen[a.strip()][b.strip()] += 1
+    return {he: found.most_common(1)[0][0] for he, found in seen.items()}
+def translated(names, he, of_sides={}):
+    def known(names, he): return names.get(he) or names.get(he.replace("''", '"')) or ""
+    ours = ministry_name(he)
+    parts = [known(of_sides, side.strip()) for side in ours.split("/")]
+    return known(names, he) or known(names, ours) or ("/".join(parts) if all(parts) else "")
+english_sides = sides(english)
 def in_english(he):
-    return translated(english, he)
+    en = translated(english, he, english_sides)
+    # Where riders only get off, the ministry has eight words for it ("/Alight", "/Disembark", "/Unloading").
+    return en.rpartition("/")[0].strip() + " (drop-off)" if he.endswith("/הורדה") and "/" in en else en
 
 def ends(name):
     left, _, right = name.partition("<->")
     right = re.sub(r"-[0-9]+[#0-9א-ת]*$", "", right)
-    return [part.rpartition("-")[0].strip() if "-" in part else part.strip() for part in (left, right)]
+    # A weekend line has only the town on a side ("-תל אביב").
+    return [part.rpartition("-")[0].strip() or part.strip(" -") for part in (left, right)]
 
 en = bytearray()
 vint(en, len(cities))
@@ -392,7 +419,8 @@ if os.environ.get("KAV_MANIFEST"):
         LETTERS = {"ar": "[\u0621-\u064a]", "ru": "[\u0400-\u04ff]"}
         names = {}
         for lang, known in (("ar", arabic), ("ru", russian)):
-            pairs = [(he, " ".join(translated(known, he).split())) for he in hebrew]
+            of_sides = sides(known) if lang == "ar" else {}  # not a street by a town's name in Russian
+            pairs = [(he, " ".join(translated(known, he, of_sides).split())) for he in hebrew]
             pairs = [(he, n) for he, n in pairs if re.search(LETTERS[lang], n) and not re.search("[\u05d0-\u05ea]", n)]
             if not pairs: continue
             body = gzip.compress("".join(f"{he}\t{n}\n" for he, n in pairs).encode(), 9, mtime=0)

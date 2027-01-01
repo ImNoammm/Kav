@@ -21,18 +21,20 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import uk.noammm.kav.data.JourneyFile
 import uk.noammm.kav.ui.Fix
+import uk.noammm.kav.ui.MADE_LASTS_S
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.journeyProgress
 import uk.noammm.kav.ui.atItsEnd
 import uk.noammm.kav.ui.noted
 import androidx.core.location.LocationRequestCompat
 import uk.noammm.kav.ui.Step
-import uk.noammm.kav.ui.boardingChoice
+import uk.noammm.kav.ui.boardedLine
 import uk.noammm.kav.ui.cutTrip
 import uk.noammm.kav.ui.cutLostAlert
 import uk.noammm.kav.ui.replanAlert
 import uk.noammm.kav.ui.rideGone
 import uk.noammm.kav.ui.firedAfterSwitch
+import uk.noammm.kav.ui.goesAtSwitch
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.ui.RavPass
 import uk.noammm.kav.ui.steps
@@ -50,6 +52,7 @@ class TripService : Service() {
 
     private var cached: Pair<ActiveJourney, Int>? = null
     private var cachedAt = -1L
+    private var writing: Any? = null
 
     private val handler = Handler(Looper.getMainLooper())
     // Set once the trip is ended from the notification: nothing this service still has queued (a fix a second while
@@ -87,6 +90,11 @@ class TripService : Service() {
     private var lastAlert = ""
     // The ride waited for once seen gone, by its trip (rideGone).
     private var gone = 0L
+    // Since when the bus of the "Hurry" in the shade can't be made (hurryLostAt), 0 while it can.
+    private var lostSince = 0L
+    private val upSince = System.currentTimeMillis() / 1000
+    // When the trip last made a sound: its own notification does as it comes up, then each alert.
+    private var soundedAt = upSince
     private val watch = object : Runnable {
         override fun run() {
             if (ending) return
@@ -94,6 +102,7 @@ class TripService : Service() {
             handler.postDelayed(this, ALERT_MS)
         }
     }
+    private val nextSound = Runnable { if (!ending) alertIfDue() }
 
     override fun onBind(intent: Intent?) = null
 
@@ -102,6 +111,9 @@ class TripService : Service() {
         T.lang = Prefs.lang(this)
         uk.noammm.kav.ui.Shown.twelveHour = Prefs.twelveHour(this)
         ensureChannel(this)
+        // Started again by Android without Kav's screens: stops are named in another language than the ministry's by the timetable.
+        if (uk.noammm.kav.Loaded.net == null && (uk.noammm.kav.data.StopNames.english || Prefs.stopNamesAdded(this) != null))
+            arrivals.execute { runCatching { kotlinx.coroutines.runBlocking { loadNet(this@TripService) } } }
         if (Prefs.spokenAlerts(this) || Prefs.spokenTurns(this)) Speaker.warm(this)
         running = this
         // An extension saying its buttons on the notification changed (TripButtons): posted again now.
@@ -130,10 +142,15 @@ class TripService : Service() {
             handler.removeCallbacks(unask)
             return START_STICKY
         }
-        if (!foreground && !goForeground()) { stopSelf(); return START_NOT_STICKY }
+        // The wake that goes through doze: as the listener's. One that comes once the trip is over leaves nothing behind.
+        if (intent?.action == ACT_WAKE) {
+            if (foreground) { wokenInDoze(); return START_STICKY }
+            if (journey() == null) { stopSelf(); return START_NOT_STICKY }
+        }
+        if (!foreground && !goForeground(seen = intent?.action != ACT_BACK)) { stopSelf(); return START_NOT_STICKY }
         if (journey() == null) { finish(); return START_NOT_STICKY }
         // No intent: Android closed Kav during the trip and started this service again.
-        if (intent == null) tellStart()
+        if (intent == null || intent.action == ACT_BACK) { tellStart(); askLive() }
         if (ask) {
             asking = true
             handler.removeCallbacks(unask)
@@ -149,6 +166,8 @@ class TripService : Service() {
         handler.postDelayed(tick, TICK_MS)
         handler.removeCallbacks(watch)
         handler.post(watch)
+        // Started again by Android, the live times are gone with what was there before: a late bus's ride went on by its plan.
+        askLive()
         return START_STICKY
     }
 
@@ -177,13 +196,14 @@ class TripService : Service() {
         super.onDestroy()
     }
 
-    private fun goForeground(): Boolean {
+    // seen: Kav is on the screen, without which Android gives this service no position, on Android 13 and older not even once it is.
+    private fun goForeground(seen: Boolean): Boolean {
         val first = notice()?.let { build(this, it) } ?: NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_trip_notice)
             .setContentTitle(getString(R.string.app_name))
             .build()
         val special = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        val located = hasLocationPermission(this) &&
+        val located = seen && hasLocationPermission(this) &&
             start(first, special or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         if (!located && !start(first, special)) return false
         foreground = true
@@ -253,7 +273,7 @@ class TripService : Service() {
         val eachFix get() = this != CLOSE
     }
     private var need = Need.CLOSE
-    // Seconds until the bus waited for leaves, or the ride gets there, as last looked at; 0 on any other step.
+    // Seconds until the time to leave, the bus waited for leaves, or the ride gets there, as last looked at; 0 on any other step.
     private var left = 0L
 
     private fun needNow(): Need {
@@ -273,13 +293,18 @@ class TripService : Service() {
         val (journey, step) = journey() ?: return Need.CLOSE
         val now = System.currentTimeMillis() / 1000
         return when (val s = journey.steps().getOrNull(step)) {
+            // Once a minute until shortly before the time to leave, a rider who sets out sooner seen by it: a trip started in the
+            // evening for the morning had the phone say exactly where it is every second, all night.
+            is Step.Start -> {
+                left = (uk.noammm.kav.ui.leaveTime(journey.trip, journey.resolved, journey.chosen, now)?.at ?: s.time) - now
+                if (left > 180) Need.WAITING else Need.CLOSE
+            }
             is Step.Wait -> {
                 left = nextWaited(s, journey, now, gone).timeUtc - now
                 if (left > 180) Need.WAITING else Need.CLOSE
             }
             is Step.Ride -> {
-                val ride = boardingChoice(s.ride, s.wait, journey.chosen[s.legIndex] ?: 0).first
-                left = ride.arr - now
+                left = rideLeft(journey, step, fix, now) ?: 0
                 if (left > 480) Need.RIDING else Need.CLOSE
             }
             // A car says nothing of where it is but by the phone in it: close as getting out comes near.
@@ -308,7 +333,7 @@ class TripService : Service() {
     private fun journey(): Pair<ActiveJourney, Int>? {
         TripBridge.journey?.let { return it() }
         val at = JourneyFile.mtime(this)
-        if (at != cachedAt) { cached = JourneyFile.load(this); cachedAt = at }
+        if (at != cachedAt && writing == null) { cached = JourneyFile.load(this); cachedAt = at }
         cached?.let { (journey, step) ->
             if (System.currentTimeMillis() / 1000 > journey.trip.arr + JourneyFile.KEEP_S) {
                 tellEnd(journey, step)
@@ -320,10 +345,22 @@ class TripService : Service() {
         return cached
     }
 
+    // The trip as it goes on, known at once and written behind it: until that is done, its file isn't read again (journey).
+    private fun keep(journey: ActiveJourney, step: Int) {
+        val mine = Any()
+        cached = journey to step
+        writing = mine
+        JourneyFile.saveLater(this, journey, step) {
+            handler.post { if (writing === mine) { cachedAt = JourneyFile.mtime(this); writing = null } }
+        }
+    }
+
     // Kept on disk so a restarted service doesn't repeat them.
     private fun alertIfDue() {
         val (journey, step) = journey() ?: return
         val trip = "${journey.trip.guid}:${journey.trip.dep}"
+        // With its destination as changed on the way: a ride to another stop is told of that one too.
+        val legs = journey.cutTrip().legs
         val sent = getSharedPreferences("trip-alerts", MODE_PRIVATE)
         val now = System.currentTimeMillis() / 1000
         if (trip != firedFor) {
@@ -339,16 +376,16 @@ class TripService : Service() {
             if (before == null || sent.getBoolean(OVER, false)) beganAt = now
             sent.edit().remove(OVER).apply()
             showAgain()
-        } else alertedLegs?.takeIf { it !== journey.trip.legs && it != journey.trip.legs }?.let { was ->
-            // Gone on with a new route under its own name (Replan): the alert of the failure behind it leaves the shade.
-            val kept = firedAfterSwitch(fired, was, journey.trip.legs)
+        } else alertedLegs?.takeIf { it !== legs && it != legs }?.let { was ->
+            // Gone on with a new route under its own name (Replan): the alert of the failure or the ride behind it leaves the shade.
+            val kept = firedAfterSwitch(fired, was, legs)
             fired.clear(); fired.addAll(kept)
             sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
-            if (lastAlert.startsWith("replan-")) NotificationManagerCompat.from(this).cancel(ALERT_ID)
+            if (shownAlert()?.let { (shown, _) -> goesAtSwitch(shown, was, legs) } == true) NotificationManagerCompat.from(this).cancel(ALERT_ID)
             // Other rides than before: a new route, and not only a walk that followed the rider down another street.
-            if (ridesOf(was) != ridesOf(journey.trip.legs)) showAgain()
+            if (ridesOf(was) != ridesOf(legs)) showAgain()
         }
-        alertedLegs = journey.trip.legs
+        alertedLegs = legs
         val latest = listOfNotNull(fix, TripBridge.fixNow?.invoke()).maxByOrNull { it.at }
         // Started with the time to leave already here, the trip's own card says it as it opens: no alert over it too. Known a
         // moment later, once the phone has said where it is.
@@ -356,21 +393,37 @@ class TripService : Service() {
             fired.add(it.key)
             sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
         }
+        // The phone is woken for it all the same, as it may be asleep again before its first place comes.
+        val times = Prefs.getOffAt(this)
+        if (!heard(now, soundedAt, otherSounds())) { wakeFor(journey, step, latest, now, times); askAgain(); return }
         // An alert whose step is over leaves the shade: the bus boarded or gone, the ride got off, the walk done.
-        shownAlert()?.let { (shown, until) -> if (!alertStillDue(shown, journey, step, now, until, latest)) NotificationManagerCompat.from(this).cancel(ALERT_ID) }
+        shownAlert()?.let { (shown, until) ->
+            lostSince = hurryLostAt(shown, journey, step, latest, now, gone, lostSince)
+            if (!alertStillDue(shown, journey, step, now, until, latest) || lostSince != 0L && now - lostSince >= MADE_LASTS_S) NotificationManagerCompat.from(this).cancel(ALERT_ID)
+        }
+        toldTooEarly(journey, step, latest, now, fired)?.let {
+            takeBack(it, journey, step, fired)
+            sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
+            if (lastAlert == it) NotificationManagerCompat.from(this).cancel(ALERT_ID)
+        }
         val missed = rideGone(gone, journey.steps(), step, journey.resolved, journey.chosen, latest, now)
         if (missed != 0L && missed != gone) showAgain()
         gone = missed
-        val getOff = Prefs.getOffAt(this)
+        walkMade(journey, step, latest, now, gone)?.let {
+            if (fired.add(it)) sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
+        }
+        val getOff = if (placeToCome(latest, now - upSince, canLocate(this))) emptySet() else times
         val closeKey = (journey.steps().getOrNull(step) as? Step.Ride)?.let { "ride-${it.legIndex}" }
         val (due, again) = nextAlertOf(journey, step, latest, now, gone, fired, getOff, TicketStore.kept)
-            ?: run { wakeIn(getOffWake(journey, step, latest, now, fired, getOff)); return }
+            ?: run { wakeFor(journey, step, latest, now, times); return }
         // As Kav's own language says it, for a phone with no voice for an added one.
         val own = if (T.words == null) due.spoken else T.inOwn { again()?.spoken } ?: due.spoken
-        fired.add(due.key)
-        wakeIn(getOffWake(journey, step, latest, now, fired, getOff))
+        toldOf(due, now, fired)
+        wakeFor(journey, step, latest, now, times)
         lastAlert = due.key
         if (due.kind != AlertKind.TURN) showAgain()
+        soundedAt = now
+        askAgain()
         sent.edit().clear().putString(trip, fired.joinToString(",")).apply()
         // Getting off a train with its entrance still open in Kav: the exit ticket, one tap away.
         val exit = due.key == closeKey && PayEntry.chosen(this) && exitTicketDue(journey, step, TicketStore.kept, now * 1000)
@@ -384,13 +437,51 @@ class TripService : Service() {
         }
     }
 
+    // When Kav's alerts that aren't the trip's (a followed bus, a saved trip) were last posted, each under a tag of its own.
+    private fun otherSounds(): Long = runCatching {
+        getSystemService(android.app.NotificationManager::class.java).activeNotifications.filter { it.tag != null }.maxOfOrNull { it.postTime / 1000 }
+    }.getOrNull() ?: 0L
+
+    // What else is due is told as soon as the last sound was heard, the phone kept from sleeping before that.
+    private fun askAgain() {
+        handler.removeCallbacks(nextSound)
+        handler.postDelayed(nextSound, AGAIN_MS)
+        runCatching {
+            getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "kav:trip-alert").acquire(2 * AGAIN_MS)
+        }
+    }
+
     // The timers here stop while the phone sleeps, and far from the stop its position comes every two minutes or, with no
     // permission, never: the phone is woken once for the next get-off alert, at the time it's due as known now. An alarm to
-    // this service's own listener, so it needs no permission and goes with the service.
+    // this service's own listener, so it needs no permission and goes with the service. Android puts it off while the phone lies
+    // still for long (doze), by 11 minutes once, so beside it goes one that isn't put off (dozeWake); the second of the two
+    // to come finds nothing due.
     private var wakeAt = 0L
-    private val wake = AlarmManager.OnAlarmListener {
-        wakeAt = 0L
+    // When what that one is set for is due, 0 with none set; and when it came in the last hour, as Android counts them.
+    private var dozeDue = 0L
+    private val dozeCame = ArrayDeque<Long>()
+    private val wake = AlarmManager.OnAlarmListener { woken() }
+
+    private fun woken() {
+        if (wakeAt <= SystemClock.elapsedRealtime()) wakeAt = 0L
         if (!ending) { alertIfDue(); post() }
+    }
+
+    private fun wokenInDoze() {
+        dozeDue = 0L
+        val power = getSystemService(android.os.PowerManager::class.java)
+        if (power != null && (power.isDeviceIdleMode || power.isPowerSaveMode)) dozeCame.add(SystemClock.elapsedRealtime())
+        woken()
+    }
+
+    private fun wakeFor(journey: ActiveJourney, step: Int, fix: Fix?, now: Long, getOff: Set<Int>) {
+        wakeIn(getOffWake(journey, step, fix, now, fired, getOff))
+        while (dozeCame.isNotEmpty() && SystemClock.elapsedRealtime() - dozeCame.first() >= 3_600_000) dozeCame.removeFirst()
+        val doze = dozeWake(journey, step, fix, now, fired, getOff, LineAlerts.exactAllowed(this), dozeCame.size) ?: return
+        val due = SystemClock.elapsedRealtime() + doze.due * 1000
+        if (dozeDue != 0L && kotlin.math.abs(due - dozeDue) < WAKE_SLACK_MS) return
+        dozeDue = due
+        LineAlerts.wake(this, System.currentTimeMillis() / 1000 + doze.at, act(this, ACT_WAKE))
     }
 
     private fun wakeIn(seconds: Long?) {
@@ -398,6 +489,8 @@ class TripService : Service() {
         if (seconds == null) {
             if (wakeAt != 0L) alarms.cancel(wake)
             wakeAt = 0L
+            if (dozeDue != 0L) LineAlerts.wake(this, null, act(this, ACT_WAKE))
+            dozeDue = 0L
             return
         }
         val at = SystemClock.elapsedRealtime() + seconds * 1000
@@ -436,7 +529,8 @@ class TripService : Service() {
                 // Unless it ended, changed its route or got its screen back meanwhile.
                 val (on, step) = cached ?: return@post
                 if (ending || TripBridge.journey != null || on.trip !== journey.trip) return@post
-                cached = on.copy(resolved = fresh) to step
+                val next = on.copy(resolved = fresh)
+                keep(next, step)
                 post()
             }
         }, "kav-trip-live").apply { isDaemon = true }.start()
@@ -450,10 +544,11 @@ class TripService : Service() {
         val steps = journey.steps()
         val now = System.currentTimeMillis() / 1000
         val latest = listOfNotNull(fix, rough).maxByOrNull { it.at }
+        val chosen = boardedLine(steps, step, journey.resolved, journey.chosen, now, latest)
         var moved = journeyProgress(
-            steps, step, journey.resolved, journey.chosen, now,
+            steps, step, journey.resolved, chosen, now,
             latest, canLocate(this), Prefs.beginTripsImmediately(this),
-            journey.fromHere,
+            journey.fromHere, now - upSince, gone,
         )
         // There, as in the app: the trip shows it's arrived, and ends a little later.
         if (tripOver(journey, steps, moved, now, latest, gone)) {
@@ -461,11 +556,9 @@ class TripService : Service() {
             else if (now - arrivedAt >= endsAfter(journey.trip)) { arrivedAt = 0L; end(); return }
             moved = steps.lastIndex
         } else arrivedAt = 0L
-        val noted = journey.noted(moved, arrivedAt != 0L && atItsEnd(steps, journey.resolved, journey.chosen, now, latest), now)
+        val noted = (if (chosen == journey.chosen) journey else journey.copy(chosen = chosen)).noted(moved, arrivedAt != 0L && atItsEnd(steps, journey.resolved, chosen, now, latest), now)
         if (moved == step && noted === journey) return
-        JourneyFile.save(this, noted, moved)
-        cached = noted to moved
-        cachedAt = JourneyFile.mtime(this)
+        keep(noted, moved)
         if (moved != step) tellStep(noted, moved)
     }
 
@@ -556,6 +649,7 @@ class TripService : Service() {
     private fun showAgain() {
         if (!swiped) return
         swiped = false
+        soundedAt = System.currentTimeMillis() / 1000
         shown = null
         handler.post { post(force = true) }
     }
@@ -592,6 +686,7 @@ class TripService : Service() {
         if (TripBridge.end == null) journey()?.let { (journey, step) -> tellEnd(journey, step) }
         cached = null
         cachedAt = -1L
+        writing = null
         // As onDestroy does, which no longer sees itself as running: an extension's button change can't reach it.
         if (running === this) { running = null; uk.noammm.kav.ext.TripButtons.changed = null }
         TripBridge.end?.invoke()
@@ -619,6 +714,8 @@ class TripService : Service() {
         private const val ACT_END_SURE = "uk.noammm.kav.trip.END_SURE"
         private const val ACT_KEEP = "uk.noammm.kav.trip.KEEP"
         private const val ACT_SWIPED = "uk.noammm.kav.trip.SWIPED"
+        private const val ACT_BACK = "uk.noammm.kav.trip.BACK"
+        private const val ACT_WAKE = "uk.noammm.kav.trip.WAKE"
         private const val ACT_EXT = "uk.noammm.kav.trip.EXT"
         private const val EXTRA_EXT = "uk.noammm.kav.trip.EXT_ID"
         private const val EXTRA_ID = "uk.noammm.kav.trip.BUTTON"
@@ -633,6 +730,7 @@ class TripService : Service() {
         private const val OVER = "over"
         private const val MIN_GAP_MS = 2_000L
         private const val ALERT_MS = 5_000L
+        private const val AGAIN_MS = 1_000L
         private const val WAKE_SLACK_MS = 10_000L
         private const val REST_S = 480L
         private const val ASK_MS = 15_000L
@@ -655,6 +753,12 @@ class TripService : Service() {
             running?.let { it.track(); it.post(); return }
             if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
             runCatching { ctx.startForegroundService(Intent(ctx, TripService::class.java)) }
+        }
+
+        // For TripBack: the trip kept goes on being told of, by its times until Kav is opened (track).
+        fun back(ctx: Context) {
+            if (running == null && NotificationManagerCompat.from(ctx).areNotificationsEnabled() && JourneyFile.load(ctx) != null)
+                runCatching { ctx.startForegroundService(Intent(ctx, TripService::class.java).setAction(ACT_BACK)) }
         }
 
         fun repost() { running?.post() }
@@ -808,7 +912,7 @@ class TripService : Service() {
                 .setSubText(arrive(ctx, n))
                 .setLargeIcon(Icon.createWithBitmap(plateIcon(n.glyph, n.tint)))
                 .setStyle(style)
-                .setShortCriticalText(n.chip)
+                .setShortCriticalText(n.chip.ifEmpty { null })
                 .apply { for ((label, pi) in buttons(ctx, pay, n)) addAction(Notification.Action.Builder(null as Icon?, label, pi).build()) }
                 .setContentIntent(openApp(ctx))
                 .setDeleteIntent(act(ctx, ACT_SWIPED))
@@ -880,4 +984,10 @@ object TripBridge {
     @Volatile var fixNow: (() -> Fix?)? = null
     // The trip under way goes on as next, on the step given, when it is still was (Kav.switchTrip). On the main thread.
     @Volatile var switchTo: ((was: ActiveJourney, next: ActiveJourney, step: Int) -> Boolean)? = null
+}
+
+// Kav updated or the phone started again in the middle of a trip: Android brings no service back then, and the trip went on with
+// no notification and nobody to say when to get off until the rider opened Kav.
+class TripBack : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent?) = TripService.back(ctx)
 }

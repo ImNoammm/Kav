@@ -6,11 +6,6 @@ import androidx.compose.runtime.withFrameMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.style.sources.GeoJsonSource
-import org.maplibre.geojson.Feature
-import org.maplibre.geojson.FeatureCollection
-import org.maplibre.geojson.Point
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.Transit
@@ -55,10 +50,10 @@ private fun Net.road(name: String, first: Long, path: List<Pair<Double, Double>>
     }, profile)
 }
 
-// still: when this bus began standing at one spot (standingSince), null while it isn't.
+// still: when this bus began standing at one spot (standingSince), null while it isn't. before: the report before previous.
 internal class GhostTrack(
     val fix: BusFix, val previous: BusFix?, val road: BusRoad?, val estimate: BusGuess?,
-    val since: Long, val correction: Double?, val still: Long? = null,
+    val since: Long, val correction: Double?, val still: Long? = null, val before: BusFix? = null,
 ) {
     fun progress(now: Long) = ((now - since) / 800f).coerceIn(0f, 1f)
 
@@ -79,6 +74,7 @@ private fun MapBus.track(last: GhostTrack?, net: Net, shown: List<Pair<Double, D
     val path = route?.let(KavLive::shapeNow)?.takeIf { shown != null && it.size >= 2 } ?: shown
     if (last != null && last.fix == fix && last.road?.path === path) return last
     val previous = if (last?.fix?.at == fix.at) last.previous else last?.fix
+    val before = if (last?.fix?.at == fix.at) last.before else last?.previous
     val first = arrival.firstUtc.takeIf { it > 0 } ?: KavLive.firstOf(arrival.vehicleId) ?: return null
     val road = if (path == null || routeName.isBlank()) null
         else last?.road?.takeIf { it.path === path } ?: net.road(routeName, first, path,
@@ -86,8 +82,8 @@ private fun MapBus.track(last: GhostTrack?, net: Net, shown: List<Pair<Double, D
     val still = if (road == null || previous == null) null else standingSince(last, previous, fix, road)
     val from = last?.takeIf { it.road === road }?.position(now)
     // A new report whose estimate is a little behind where the bus is drawn: it waits there rather than going back.
-    val estimate = waitingFor(road?.estimate(previous, fix, first, GHOST_S, still?.let { fix.at - it } ?: 0L), from, now)
-    return GhostTrack(fix, previous, road, estimate, now, from, still)
+    val estimate = waitingFor(road?.estimate(previous, fix, first, GHOST_S, still?.let { fix.at - it } ?: 0L, before), from, now)
+    return GhostTrack(fix, previous, road, estimate, now, from, still, before)
 }
 
 // When this bus began standing at one spot: speed 0 and within 10 m of the report before, report after report (as
@@ -104,7 +100,7 @@ internal fun standingSince(last: GhostTrack?, previous: BusFix, fix: BusFix, roa
 // One small source under the real marks. Only ungrouped buses in view go to the renderer. A slow map takes
 // the latest position when it's ready, without queuing frames or resending the rest of the live layer.
 internal suspend fun drawGhosts(
-    view: MapView, source: GeoJsonSource, net: Net, live: () -> MapGeometry?,
+    map: MapDrawer, ghosts: MapStyle.Ghosts, net: Net, live: () -> MapGeometry?,
     visible: (Double, Double) -> Boolean, alpha: (Int) -> Float,
 ) {
     var history = emptyMap<String, GhostTrack>()
@@ -112,10 +108,9 @@ internal suspend fun drawGhosts(
     var sent = 0L
     var shown = false
     // A ghost no longer estimated fades out where it was last drawn instead of vanishing in one frame.
-    var last = emptyMap<String, Feature>()
-    val leaving = HashMap<String, Pair<Feature, Long>>()
-    val taken = MapView.OnSourceChangedListener { if (it == GHOSTS) pending = false }
-    view.addOnSourceChangedListener(taken)
+    var last = emptyMap<String, MapMarker>()
+    val leaving = HashMap<String, Pair<MapMarker, Long>>()
+    val taken = map.onTaken { if (it == GHOSTS) pending = false }
     try {
         snapshotFlow { live()?.let { Triple(it.buses, it.tracks, it.markers) } }.collectLatest { update ->
             val now = System.currentTimeMillis()
@@ -133,11 +128,7 @@ internal suspend fun drawGhosts(
                 if (mark.alpha <= 0f || mark.turns) return@mapNotNull null
                 val track = history[mark.id] ?: return@mapNotNull null
                 if (track.estimate == null) return@mapNotNull null
-                val feature = Feature.fromGeometry(Point.fromLngLat(mark.lon, mark.lat)).apply {
-                    addStringProperty("icon", mark.icon)
-                    addNumberProperty("alpha", .52f)
-                }
-                Triple(mark, track, feature)
+                mark to track
             }
             val debug = android.util.Log.isLoggable("KavMap", android.util.Log.DEBUG)
             if (debug) android.util.Log.d("KavMap", "Ghosts: ${active.size} moving, ${history.size} tracked, ${paths.size} roads")
@@ -148,19 +139,16 @@ internal suspend fun drawGhosts(
                 if (pending && frame - sent < 100) continue
                 val time = System.currentTimeMillis()
                 var fresh = false
-                val features = ArrayList<Feature>()
-                val drawn = HashMap<String, Feature>()
-                for ((mark, track, feature) in active) {
+                val marks = ArrayList<MapMarker>()
+                val drawn = HashMap<String, MapMarker>()
+                for ((mark, track) in active) {
                     val m = track.position(time) ?: continue
                     fresh = true
                     val opacity = alpha(mark.fade) * mark.alpha * if (track.correction == null) track.progress(time) else 1f
                     if (opacity <= .01f || !visible(mark.lat, mark.lon)) continue
                     val (lat, lon) = track.road!!.point(m)
-                    val props = if (opacity == 1f) feature.properties() else feature.properties()?.deepCopy()?.apply {
-                        addProperty("alpha", opacity * .52f)
-                    }
-                    val ghost = Feature.fromGeometry(Point.fromLngLat(lon, lat), props)
-                    features += ghost
+                    val ghost = mark.copy(lat = lat, lon = lon, alpha = opacity * .52f)
+                    marks += ghost
                     mark.id?.let { drawn[it] = ghost }
                 }
                 for ((id, was) in last) if (id !in drawn) leaving.putIfAbsent(id, was to time)
@@ -168,19 +156,17 @@ internal suspend fun drawGhosts(
                 leaving.values.removeAll { time - it.second >= GHOST_OUT_MS }
                 for ((was, since) in leaving.values) {
                     val k = 1f - (time - since).toFloat() / GHOST_OUT_MS
-                    features += Feature.fromGeometry(was.geometry(), was.properties()?.deepCopy()?.apply {
-                        addProperty("alpha", (was.getNumberProperty("alpha")?.toFloat() ?: .52f) * k)
-                    })
+                    marks += was.copy(alpha = was.alpha * k)
                 }
                 last = drawn
-                if (shown || features.isNotEmpty()) {
-                    shown = features.isNotEmpty()
+                if (shown || marks.isNotEmpty()) {
+                    shown = marks.isNotEmpty()
                     sent = frame
                     pending = true
-                    source.setGeoJson(FeatureCollection.fromFeatures(features))
+                    ghosts.put(marks)
                     frames++
                     if (debug && time - began >= 1000) {
-                        android.util.Log.d("KavMap", "Ghosts: $frames frames in ${time - began} ms, ${features.size} visible")
+                        android.util.Log.d("KavMap", "Ghosts: $frames frames in ${time - began} ms, ${marks.size} visible")
                         frames = 0
                         began = time
                     }
@@ -189,6 +175,6 @@ internal suspend fun drawGhosts(
             }
         }
     } finally {
-        view.removeOnSourceChangedListener(taken)
+        taken.close()
     }
 }

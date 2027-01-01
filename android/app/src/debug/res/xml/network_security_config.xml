@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Debug builds only: also trust certificates the tester added on the device, so an extension source served on the
      isolated emulator by a local test server (with its own test authority) can be read over https. Release builds have
-     no network security config and trust the system's authorities alone. -->
+     the file of this name in src/main alone; what it says of GovMap stands here again, as this one takes its place. -->
 <network-security-config>
+    <domain-config>
+        <domain includeSubdomains="true">govmap.gov.il</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/sectigo_root_r46" />
+        </trust-anchors>
+    </domain-config>
     <debug-overrides>
         <trust-anchors>
             <certificates src="system" />

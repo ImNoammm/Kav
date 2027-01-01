@@ -117,8 +117,11 @@ object KavLive {
     class Area(val buses: List<Bus>, val lines: Map<Int, Line>, val next: Long)
 
     // past: the buses that have gone by one of the stops before their timetabled time there or about it (aimed), by the
-    // server; none from a server that doesn't say.
-    class Board(val due: List<Due>, val lines: Map<Int, Line>, val next: Long, val past: List<Due> = emptyList())
+    // server; none from a server that doesn't say. waiting: the server times the buses that haven't set out for a rider to go
+    // by; from any other server they stay at the timetable's time.
+    class Board(
+        val due: List<Due>, val lines: Map<Int, Line>, val next: Long, val past: List<Due> = emptyList(), val waiting: Boolean = false,
+    )
 
     fun routeOf(vehicleId: String): Int? = vehicleId.substringBefore('_', "").toIntOrNull()?.takeIf { it > 0 }
 
@@ -185,7 +188,11 @@ object KavLive {
                 if (why == "busy") throw java.io.IOException("Kav live busy")
                 throw Refused()
             }
-            if (code != 200) throw java.io.IOException("Kav live HTTP $code")
+            if (code != 200) {
+                // Read to its end, or its connection is closed rather than kept for the next request.
+                runCatching { c.errorStream?.use { it.readBytes() } }
+                throw java.io.IOException("Kav live HTTP $code")
+            }
             return c.inputStream.bufferedReader().use { it.readText() }
         } catch (e: java.io.IOException) {
             if (!quick) recheck.trySend(Unit)
@@ -372,6 +379,7 @@ object KavLive {
     class LateFigure(val late: Int, val onTime: Int, val runs: Int, val days: Int)
 
     private val lateness = HashMap<Pair<String, List<Int>>, Pair<Long, Lateness>>()
+    val tellsLateness get() = source.liveProvider == Server
 
     // Only Kav's server or the rider's own has them, and not every copy yet: no answer is no figures, never a server down
     // (asked quick, so it isn't checked again for it). Kept LATE_KEEP_MS, as they change once a day.
@@ -415,11 +423,28 @@ object KavLive {
 
     // Every bus due at these stops in the next hour and a half, straight from the ministry.
     fun stops(codes: Collection<Int>): Board = try {
-        fromSource { it.liveProvider.stops(codes) }.also { stopsUp = true }
+        fromSource { it.liveProvider.stops(codes) }.also { board ->
+            stopsUp = true
+            val now = clock()
+            synchronized(said) { for (c in codes.distinct().sorted().filter { it > 0 }.take(STOPS_MAX)) said[origin to c] = now to board }
+        }
     } catch (e: Refused) {
         refusedAt = clock()
         stopsUp = false
         throw e
+    }
+
+    // What was last heard about each stop, whoever asked, for what shows a stop to start with while it asks again: up to
+    // SAID_MS old.
+    private val said = object : LinkedHashMap<Pair<String, Int>, Pair<Long, Board>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Int>, Pair<Long, Board>>?) = size > 60
+    }
+    private const val SAID_MS = 30_000L
+    fun stopSaid(code: Int): Board? {
+        val (_, board) = synchronized(said) { said[origin to code] }?.takeIf { clock() - it.first in 0..SAID_MS } ?: return null
+        val due = board.due.filter { it.stop == code }; val past = board.past.filter { it.stop == code }
+        val routes = (due + past).mapTo(HashSet()) { it.route }
+        return Board(due, board.lines.filterKeys { it in routes }, board.next, past, board.waiting)
     }
 
     // Whether the ministry answers about stations again: any station would do, Savidor is one.
@@ -428,43 +453,121 @@ object KavLive {
     // The server is up but couldn't get the ministry's answer, or has no fresh one.
     class Refused : java.io.IOException("Kav live HTTP 503")
 
+    // As many as are asked for ahead (shapesAhead) and some: with room for 40 the first ones, the likeliest, were gone again
+    // by the time one was tapped.
+    private const val SHAPES_HELD = 120
     private val shapes = object : LinkedHashMap<Pair<String, Int>, List<Pair<Double, Double>>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Int>, List<Pair<Double, Double>>>?) = size > 40
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Int>, List<Pair<Double, Double>>>?) = size > SHAPES_HELD
     }
 
-    // The road a route takes, from the ministry's timetable. A route's road doesn't change in a day, so it's kept; an
-    // empty answer, as a server gives while it restarts, isn't, so the route is asked about again.
+    // The road a route takes that day, from the ministry's timetable. It doesn't change in a day, so it's kept, on the
+    // phone too (roads); an empty answer, as a server gives while it restarts, isn't, so the route is asked about again.
     fun shape(route: Int): List<Pair<Double, Double>> = source.liveProvider.shape(route)
 
     fun shapeNow(route: Int): List<Pair<Double, Double>> = source.liveProvider.shapeNow(route)
 
+    fun shapeToday(route: Int): List<Pair<Double, Double>> = source.liveProvider.shapeToday(route)
+
     fun profileNow(route: Int): Triple<Double, ByteArray, ByteArray?>? = source.liveProvider.profileNow(route)
 
     private val profiles = HashMap<Pair<String, Int>, Triple<Double, ByteArray, ByteArray?>>()
+    @Volatile internal var roads: Roads? = null
+    private val asking = Once<Pair<String, Int>, List<Pair<Double, Double>>>()
+    private val later = java.util.concurrent.Executors.newScheduledThreadPool(2) { r -> Thread(r, "kav-roads").apply { isDaemon = true } }
+    internal var paceMs = 5_000L
+
+    // The roads of the vehicles a rider may tap next, asked for ahead, AHEAD at a time, the first ones first: those
+    // alone on the map, which one tap opens, then the nearest. A newer list takes the place of what's left of the last
+    // one; what's being asked goes on.
+    private const val AHEAD = 3
+    private val ahead = ArrayDeque<Int>()
+    private var asksAhead = 0
+    private var alone = emptyList<Int>()
+    private var nearest = emptyList<Int>()
+
+    fun shapesAhead(near: List<Int>? = null, onMap: List<Int>? = null) {
+        synchronized(ahead) {
+            near?.let { nearest = it }
+            onMap?.let { alone = it }
+            ahead.clear()
+            (alone + nearest).distinct().filterTo(ahead) { shapeNow(it).isEmpty() }
+            while (asksAhead < minOf(AHEAD, ahead.size)) {
+                asksAhead++
+                kotlin.concurrent.thread(name = "kav-ahead", isDaemon = true) {
+                    while (true) {
+                        val r = synchronized(ahead) { ahead.removeFirstOrNull() ?: run { asksAhead--; null } } ?: break
+                        runCatching { shape(r) }
+                    }
+                }
+            }
+        }
+    }
 
     // Kav's server, or the rider's own copy of it: the one at `server`.
     object Server : LiveProvider {
-        override fun follow(routes: List<Int>) = parse(get("follow/" + routes.distinct().take(FOLLOW_MAX).sorted().joinToString(",")))
-        override fun area(box: DoubleArray) = parseArea(get("area/" + box.joinToString(",") { String.format(java.util.Locale.US, "%.2f", it) }))
-        override fun line(number: String, codes: List<Int>) = parseArea(get("line/" + URLEncoder.encode(number, "UTF-8").replace("+", "%20")))
+        private val going = Once<String, String>()
+        // The same question asked twice at once, by a card and by its list say, is one request.
+        private fun once(path: String): String { val at = server; return going.ask("$at/$path") { get(path, at = at) } }
+
+        override fun follow(routes: List<Int>) = parse(once("follow/" + routes.distinct().take(FOLLOW_MAX).sorted().joinToString(",")))
+        override fun area(box: DoubleArray) = parseArea(once("area/" + box.joinToString(",") { String.format(java.util.Locale.US, "%.2f", it) }))
+        override fun line(number: String, codes: List<Int>) = parseArea(once("line/" + URLEncoder.encode(number, "UTF-8").replace("+", "%20")))
         override fun stops(codes: Collection<Int>) =
-            parseBoard(get("stops/" + codes.filter { it > 0 }.distinct().sorted().take(STOPS_MAX).joinToString(",")))
+            parseBoard(once("stops/" + codes.filter { it > 0 }.distinct().sorted().take(STOPS_MAX).joinToString(",")))
 
         override fun shape(route: Int): List<Pair<Double, Double>> {
-            val cacheKey = server to route
-            synchronized(shapes) { shapes[cacheKey] }?.let { return it }
-            val answer = JSONObject(get("shape/$route"))
-            val path = decodePolyline(answer.optString("shape"))
-            val profile = shapeProfile(answer)
-            if (path.size >= 2) synchronized(shapes) {
-                shapes[cacheKey] = path
-                if (profile != null) profiles[cacheKey] = profile else profiles.remove(cacheKey)
+            val at = server
+            synchronized(shapes) { shapes[at to route] }?.takeUnless { roads?.old(at, route) == true }?.let { return it }
+            val kept = roads?.read(at, route)
+            val road = kept?.let { runCatching { keep(at, route, JSONObject(it.body)) }.getOrNull() }
+            if (road == null || road.size < 2) return asked(at, route)
+            if (kept.old) later.execute { runCatching { asked(at, route) } }
+            return road
+        }
+
+        // again: how many more times the route's pace is asked for, when the server has its road but is still working that out.
+        private fun asked(at: String, route: Int, again: Int = 2): List<Pair<Double, Double>> = asking.ask(at to route) {
+            val answer = try {
+                JSONObject(Twice.ask(again = { it is java.net.SocketTimeoutException || it is java.io.IOException && cutOff(it) }) {
+                    get("shape/$route", quick = true, at = at)
+                })
+            } catch (e: java.io.IOException) {
+                recheck.trySend(Unit)
+                throw e
+            }
+            val soon = answer.optBoolean("soon")
+            keep(at, route, answer).also { road ->
+                if (road.size < 2) return@also
+                // Without its pace it counts as old the next time it's read, so that is asked for again then.
+                roads?.write(at, route, answer.apply { remove("soon") }.toString(), old = soon)
+                if (soon && again > 0) later.schedule({ runCatching { asked(at, route, again - 1) } }, paceMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
+
+        // A pace known already stays, in the answer too, when the answer comes without one.
+        private fun keep(at: String, route: Int, answer: JSONObject): List<Pair<Double, Double>> {
+            val road = decodePolyline(answer.optString("shape"))
+            if (road.size < 2) return road
+            val path = softRoad(road)
+            if (answer.optJSONObject("profile") == null) roads?.read(at, route)?.let { kept ->
+                runCatching { JSONObject(kept.body).optJSONObject("profile") }.getOrNull()?.let { answer.put("profile", it) }
+            }
+            // Its pace is by the metres of the server's road, a few in a thousand more.
+            val profile = shapeProfile(answer)?.let { it.copy(first = it.first * share(path, road)) }
+            synchronized(shapes) {
+                shapes[at to route] = path
+                if (profile != null) profiles[at to route] = profile
                 profiles.keys.retainAll(shapes.keys)
             }
             return path
         }
 
+        private fun share(path: List<Pair<Double, Double>>, road: List<Pair<Double, Double>>) =
+            uk.noammm.kav.ui.pathLength(road).let { if (it > 0) uk.noammm.kav.ui.pathLength(path) / it else 1.0 }
+
         override fun shapeNow(route: Int) = synchronized(shapes) { shapes[server to route] }.orEmpty()
+
+        override fun shapeToday(route: Int) = server.let { at -> if (roads?.old(at, route) == true) asked(at, route) else shapeNow(route) }
 
         override fun profileNow(route: Int) = synchronized(shapes) { profiles[server to route] }
     }
@@ -564,7 +667,8 @@ object KavLive {
     // Each bus's latest report from any of the server's answers, and since when it has reported speed 0 from within
     // STAND_M of its report before, report after report: the time of the first report from there. Speed 0 by itself is a
     // stop or a light, over before the report comes. The last buses seen.
-    private class Seen(val spot: Spot, val since: Long)
+    // said: the report's own time, which may be ahead of the clock (latest).
+    private class Seen(val spot: Spot, val since: Long, val said: Long)
 
     private val seen = object : LinkedHashMap<String, Seen>(64, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Seen>) = size > 4000
@@ -574,21 +678,30 @@ object KavLive {
 
     // A report as it comes: itself, or the later one another answer already gave. The answers are of different ages (a
     // followed bus's own is ahead of the map's), and a bus would go back to where it was. A place without a speed is a
-    // train's by its times, and a report from well ahead of the clock would hide every one after it: both stay as they are.
+    // train's by its times: it stays as it is. A few buses' clocks run ahead, by minutes: such a report was made when it came,
+    // or the bus is said to have been seen just now for as long as that, with nothing coming in at all.
     internal fun latest(key: String, s: Spot, now: Long = System.currentTimeMillis() / 1000): Spot {
-        if (s.speed < 0 || s.at > now + 60) return s
+        if (s.speed < 0) return s
         synchronized(seen) {
             val last = seen[key]
-            if (last != null && s.at <= last.spot.at) return last.spot
+            // One from well ahead says nothing of the order of those after it: it would hide every one.
+            if (last != null && (s.at <= last.spot.at || s.at == last.said || s.at < last.said && last.said <= now + 60)) return last.spot
+            val spot = if (s.at > now) Spot(s.lat, s.lon, now, s.bearing, s.speed) else s
             val there = last != null && s.speed == 0 && uk.noammm.kav.ui.metres(last.spot.lat, last.spot.lon, s.lat, s.lon) < STAND_M
-            seen[key] = Seen(s, if (there) last!!.since else s.at)
-            return s
+            seen[key] = Seen(spot, if (there) last!!.since else spot.at, s.at)
+            return spot
         }
     }
 
     // How long a bus had stood at one spot at its report of that time, in seconds; 0 when it hadn't, or isn't known to have.
     internal fun stoodAt(vehicleId: String, at: Long): Long =
         synchronized(seen) { seen[vehicleId] }?.let { (at - it.since).coerceAtLeast(0) } ?: 0
+
+    // The routes by the ministry's name, as any answer had them: a line opened from a stop's board has its road, how late and how busy
+    // it is asked for at once, not after the answer that finds it. Each with its number, as lines between the same two places have
+    // one name: Yavne's 1, 2, 3, 4, 6, 7 and 8 do. number: none for a train, which the timetable gives none.
+    private val named = java.util.concurrent.ConcurrentHashMap<String, Map<Int, String>>()
+    fun routesNamed(name: String, number: String = ""): Set<Int> = named[name].orEmpty().filterValues { number.isEmpty() || it == number }.keys
 
     private fun parseLines(o: JSONObject?): Map<Int, Line> {
         val out = HashMap<Int, Line>()
@@ -599,7 +712,7 @@ object KavLive {
             out[route] = Line(
                 a.optString(0), a.optString(1), a.optString(2), a.optString(3), a.optString(4),
                 a.optInt(5, -1), a.optInt(6, 3), a.optString(7),
-            )
+            ).also { if (it.name.isNotBlank() && route !in routesNamed(it.name)) named.merge(it.name, mapOf(route to it.number.trim())) { was, new -> was + new } }
         }
         return out
     }
@@ -633,7 +746,7 @@ object KavLive {
         val past = (0 until gone.length()).mapNotNull { gone.optJSONArray(it) }.map { r ->
             Due(r.optInt(0), r.optInt(1), "", lines[r.optInt(1)]?.number.orEmpty(), r.optLong(2), r.optLong(3), 0, null, -1)
         }
-        return Board(due, lines, o.optLong("next"), past)
+        return Board(due, lines, o.optLong("next"), past, o.optInt("waiting") > 0)
     }
 
     // What the server says, in the shape the screens take (Transit.Arrival). Ids made up here are negative, so they never
@@ -808,8 +921,12 @@ object KavLive {
     // A live time on a stop's board: the timetable trip it is, and when that was due at the stop and now is, in
     // seconds from the board's midnight, as its rows count them: a trip from yesterday still running counts past it.
     // to is where a train really goes when that isn't where the timetable has it go, else null. One the timetable has no
-    // trip for has trip -1, its live time for both, and to where the server has its line go.
-    class BoardTime(val due: Due, val trip: Int, val static: Int, val rt: Int, val to: String? = null)
+    // trip for has trip -1, its live time for both, and to where the server has its line go. waits: a bus that hasn't set
+    // out, whose time is Kav's and not a live one.
+    class BoardTime(val due: Due, val trip: Int, val static: Int, val rt: Int, val to: String? = null, val waits: Boolean = false) {
+        // Whether it's the trip's row at the timetable's time dep. A loop calls there twice: only a live time can be off its row.
+        fun on(trip: Int, dep: Int) = this.trip == trip && abs(static - dep) <= if (waits) 60 else 2 * MOVED_S
+    }
 
     // The buses and trains due at the stop that are under way, each on the board's row it is. now is an epoch second.
     // One the timetable hasn't (a trip it doesn't run that day, works, a change made after it was built) is on a row of
@@ -818,7 +935,8 @@ object KavLive {
     // there one of a line the platform's timetable has. Not one of a line that only lets riders off at the stop: it
     // takes no one from there, as a bus at its last stop doesn't.
     // After them the buses that have gone by (Board.past), each at a time GONE_S ago on its trip's row, so the row isn't
-    // one still to come; first those due, so a bus due there after all wins.
+    // one still to come; first those due, so a bus due there after all wins. Last those that haven't set out, on their
+    // trips' rows, where the server times them (Board.waiting).
     fun boardTimes(net: Net, stop: Int, board: Board, now: Long): List<BoardTime> {
         val midnight = now - secondOfDay(now)
         val code = net.code.getOrElse(stop) { 0 }
@@ -827,6 +945,15 @@ object KavLive {
             if (d.stop != code || platform && !net.serves(stop, d.number) || net.onlyLetsOff(stop, d.number)) return null
             val rt = (d.expected - midnight).toInt()
             return BoardTime(d, -1, rt, rt, board.lines[d.route]?.to?.ifEmpty { null })
+        }
+        // The trip a bus is on and when the timetable has it there. A loop calls there twice: the call the server means, by
+        // its place on the trip, else the one at about that time.
+        fun call(d: Due): Pair<Int, Int>? {
+            val t = net.tripOf(stopTimeAt(net, stop, d.number, d.first, board.lines[d.route]?.name.orEmpty()) ?: return null)
+            fun off(st: Int) = Math.floorMod(net.stDep[st] - secondOfDay(d.aimed) + 43_200, 86_400) - 43_200
+            val calls = (net.tripStart[t] until net.tripStart[t + 1]).filter { net.stStop[it] == stop }
+            val st = calls.firstOrNull { it == net.tripStart[t] + d.order - 1 } ?: calls.minBy { abs(off(it)) }
+            return t to (d.aimed + off(st) - midnight).toInt()
         }
         // Only this stop's: the saved stops are asked for at once, and a bus due at one isn't due at another then.
         return board.due.filter { it.stop == code && it.underWay && it.expected > 0 }.mapNotNull { d ->
@@ -851,12 +978,11 @@ object KavLive {
             val to = net.cutShort(st, ends) ?: dest.takeIf { it.isNotEmpty() && !ends(net.name[net.tripLast(t)]) }
             BoardTime(d, t, static, rt, to)
         } + board.past.filter { it.stop == code }.mapNotNull { p ->
-            val t = net.tripOf(stopTimeAt(net, stop, p.number, p.first, board.lines[p.route]?.name.orEmpty()) ?: return@mapNotNull null)
-            // A loop calls there twice: the call at about that time.
-            fun off(st: Int) = Math.floorMod(net.stDep[st] - secondOfDay(p.aimed) + 43_200, 86_400) - 43_200
-            val st = (net.tripStart[t] until net.tripStart[t + 1]).filter { net.stStop[it] == stop }.minBy { abs(off(it)) }
-            BoardTime(Due(p.stop, p.route, p.key, p.number, p.first, p.aimed, now - GONE_S, null, -1), t,
-                (p.aimed + off(st) - midnight).toInt(), (now - GONE_S - midnight).toInt())
+            val (t, static) = call(p) ?: return@mapNotNull null
+            BoardTime(Due(p.stop, p.route, p.key, p.number, p.first, p.aimed, now - GONE_S, null, -1), t, static, (now - GONE_S - midnight).toInt())
+        } + board.due.filter { board.waiting && it.stop == code && !it.underWay && it.expected > 0 && board.lines[it.route]?.type != 2 }.mapNotNull { d ->
+            val (t, static) = call(d) ?: return@mapNotNull null
+            BoardTime(d, t, static, (maxOf(d.expected, now) - midnight).toInt(), waits = true)
         }
     }
 
@@ -1083,8 +1209,8 @@ object KavLive {
     private const val ON_TRIP_M = 1_500.0
 
     // The timetable's trip of this line that left its first stop at first, among those that pass the bus: of the route the
-    // ministry names when the timetable has that name, then of the line's kind (type, -1 when not known), the one nearest
-    // the bus. -1 if it hasn't the trip, rather than another line's of that number.
+    // ministry names when the timetable has that name, then of the line's kind (type, -1 when not known), one that runs that
+    // day first (Friday's trip at two can have other stops than Sunday's), then the one nearest the bus. -1 if it hasn't the trip, rather than another line's of that number.
     private fun tripFor(net: Net, number: String, name: String, first: Long, lat: Double, lon: Double, type: Int, exactName: Boolean): Int {
         fun away(t: Int) = (net.tripStart[t] until net.tripStart[t + 1]).minOf { k ->
             val s = net.stStop[k]
@@ -1096,10 +1222,11 @@ object KavLive {
         }
         val named = near.filter { name.isNotEmpty() && net.rLong[net.tripRoute[it]] == name }.ifEmpty { if (exactName) emptyList() else near }
         fun kind(t: Int) = type < 0 || net.rType[net.tripRoute[t]] == type
-        return named.filter(::kind).ifEmpty { named }.minByOrNull(::away)
+        val best = compareBy<Int>({ !runsThen(net, it, first) }, ::away)
+        return named.filter(::kind).ifEmpty { named }.minWithOrNull(best)
             // A trip the timetable hasn't then (the ministry runs some Saturday nights it has none of): any trip of the
             // bus's own line by its full name, which stops where it does, the one passing nearest.
-            ?: trips.filter { t -> name.isNotEmpty() && net.rLong[net.tripRoute[t]] == name && kind(t) }.filter { away(it) <= ON_TRIP_M }.minByOrNull(::away)
+            ?: trips.filter { t -> name.isNotEmpty() && net.rLong[net.tripRoute[t]] == name && kind(t) }.filter { away(it) <= ON_TRIP_M }.minWithOrNull(best)
             ?: -1
     }
 
@@ -1239,14 +1366,18 @@ object KavLive {
             val pattern = -2 - Math.floorMod(ride.fromStop.toLong() * 1_000_003 + ride.lineId, 1_000_000_000L).toInt()
             patterns[pattern] = ((patterns[pattern] ?: listOf(ride.fromStop)) + ride.toStop).distinct()
             // The next ones the rider could take instead.
-            for (other in same.filter { it.route in routes && !sameTrip(it, ridden) }) {
+            for (other in same.filter { it.route in routes && !sameTrip(it, ridden) }.sortedByDescending(::passes)) {
                 out[Transit.ArrivalKey(ride.fromStop, tripIdOf(other.key))] =
                     dueArrival(other, ride.fromStop, ride.lineId, pattern = pattern)
             }
             for ((trip, d) in runs) out[Transit.ArrivalKey(ride.fromStop, trip)] = dueArrival(d, ride.fromStop, ride.lineId, trip, pattern = pattern)
             if (ending) for (id in ride.stops.drop(1)) {
                 val at = codeOf(id).takeIf { it > 0 } ?: continue
-                for (d in due.filter { it.stop == at && it.route in routes && (it.route > 0 || it.number == number) }) {
+                // A bus that comes by the stop again on its way back is listed for both, and the last one here is kept: the first
+                // after the rider gets on. The other had the arrival 47 minutes late.
+                val on = { d: Due -> if (sameTrip(d, ridden)) bus?.let(::passes) else same.filter { sameTrip(it, d) }.minOfOrNull(::passes) }
+                for (d in due.filter { it.stop == at && it.route in routes && (it.route > 0 || it.number == number) }
+                    .sortedWith(compareBy({ passes(it) >= (on(it) ?: 0) }, { -passes(it) }))) {
                     val mine = sameTrip(d, ridden)
                     val trip = if (mine) ride.tripId else tripIdOf(d.key)
                     // Its timetable time there: the plan's own time, less the delay the plan already counts.
@@ -1276,6 +1407,9 @@ object KavLive {
     private val platformsSeen = java.util.concurrent.ConcurrentHashMap<Transit.ArrivalKey, Pair<Long, String>>()
     fun platformSeen(ride: Transit.Leg): String? = platformsSeen[Transit.ArrivalKey(ride.fromStop, ride.tripId)]
         ?.takeIf { (dep, _) -> abs(dep - ride.dep) < 43_200 }?.second
+
+    // When a bus comes by a stop, for the soonest of two times to be the one kept.
+    private fun passes(d: Due) = if (d.expected > 0) d.expected else Long.MAX_VALUE
 
     // How far from now a ride can be and still be the buses due now.
     private const val FAR = 7_200L
@@ -1323,6 +1457,16 @@ object KavLive {
             val bus = chosen ?: same.firstOrNull { sameTrip(it, known) }
             if (bus != null) taken[id] = bus to maxOf(ride.dep, ride.arr) + 7_200
             return bus to bus
+        }
+    }
+
+    // The same buses for a trip read back from its file, by the live times kept with it, which name their runs: started again by
+    // Android in the middle of a ride, Kav had no live time for the rest of it, as the bus had left the stop it's found at.
+    internal fun riddenBefore(trip: Transit.Itinerary, live: Collection<Transit.Arrival>) = synchronized(taken) {
+        for (ride in trip.rides.flatMap { it.options }) {
+            val bus = live.firstOrNull { it.tripId == ride.tripId && it.stopId in ride.stops && it.firstUtc > 0 } ?: continue
+            val route = routeOf(bus.vehicleId) ?: continue
+            taken.putIfAbsent(ride.fromStop to ride.tripId, Due(bus.stopId, route, bus.vehicleId, "", bus.firstUtc, 0, 0, null, -1) to maxOf(ride.dep, ride.arr) + 7_200)
         }
     }
 

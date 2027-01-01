@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,9 +46,14 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.SubcomposeLayoutState
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
@@ -64,11 +70,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,6 +98,7 @@ import uk.noammm.kav.data.Source
 import uk.noammm.kav.data.Sources
 import uk.noammm.kav.data.StopNames
 import uk.noammm.kav.data.nearestStops
+import uk.noammm.kav.data.renamed
 import uk.noammm.kav.data.stopOfKey
 import uk.noammm.kav.data.Updates
 import uk.noammm.kav.data.AutoUpdate
@@ -164,9 +174,14 @@ object LinkAsked {
 
 internal object PendingSavedTrip {
     var id by mutableStateOf<Long?>(null)
+    // The departure its reminder told of, in seconds.
+    var departure = 0L
     fun offer(intent: Intent?): Boolean {
         if (intent?.action != SavedTripReminders.ACTION_OPEN) return false
-        intent.getLongExtra(SavedTripReminders.EXTRA_SAVED_TRIP, 0L).takeIf { it > 0 }?.let { id = it }
+        intent.getLongExtra(SavedTripReminders.EXTRA_SAVED_TRIP, 0L).takeIf { it > 0 }?.let {
+            departure = intent.getLongExtra(SavedTripReminders.EXTRA_DEPARTURE, 0L)
+            id = it
+        }
         return true
     }
 }
@@ -280,13 +295,12 @@ class MainActivity : ComponentActivity() {
                 // In case the launch screen never hands over, 1.5 s from Kav's first frame, not from here: a slow
                 // phone can take longer than that just to draw it.
                 window.decorView.doOnPreDraw { it.postDelayed({ Openings.launched = true }, 1500) }
-                // Kav's first frame waits until the launch screen's arrow has come in (splash_icon; it only
-                // flies on from there): a quicker first frame hands over an arrow still coming, and Home showed for two
-                // frames before the flight took over.
+                // Kav's first frame waits until the launch screen's arrow is nearly up (splash_icon), or Kav opened from
+                // memory took off with an arrow that had only just come. Setup's logo starts from the arrow as it's in.
                 // It started about when the process did, or, with Kav still in memory, about now.
                 val now = android.os.SystemClock.uptimeMillis()
                 LaunchArrow.start = android.os.Process.getStartUptimeMillis().takeIf { now - it < 2000 } ?: now
-                val playedBy = LaunchArrow.start + LaunchArrow.IN
+                val playedBy = LaunchArrow.start + if (Prefs.onboarded(this)) LaunchArrow.UP else LaunchArrow.IN
                 if (now < playedBy && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     val content = findViewById<android.view.View>(android.R.id.content)
                     content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -381,9 +395,9 @@ class MainActivity : ComponentActivity() {
                             splash.setBackgroundColor(color)
                             return@setTimeListener
                         }
-                        // Off on the third even frame, half a second at most: with Kav still busy it stopped halfway off,
-                        // while under the icon it flies on.
-                        if (flight.t == 0f && even < 3 && late < 500) {
+                        // Off on the second even frame, half a second at most: with Kav still busy it stopped halfway off,
+                        // while under the icon it flies on. Not before the still is gone: Home would show late, all at once.
+                        if (flight.t == 0f && (even < 2 || splashStill != null) && late < 500) {
                             even = if (sinceLast <= 34) even + 1 else 0
                             late += sinceLast
                             splash.setBackgroundColor(color)
@@ -391,7 +405,7 @@ class MainActivity : ComponentActivity() {
                         }
                         // At most two frames' time per frame: when Kav's first frames hold the main thread up, the
                         // flight waits for them instead of jumping to its end unseen.
-                        flight.t = minOf(SplashFlight.TOTAL, flight.t + minOf(sinceLast, 33L))
+                        flight.t = minOf(SplashFlight.TOTAL, flight.t + minOf(sinceLast, 33L) * SplashFlight.SPEED)
                         splashStillArrow?.t = flight.t
                         // Android's icon (always over the views) goes on the frame that draws the flight's arrow under it
                         // (Android puts the two through together).
@@ -457,7 +471,8 @@ class MainActivity : ComponentActivity() {
         // Set here too: a window swiped away as the small one never says it left it, and a trip keeps the process (and
         // this with it), so the next window would open covered by the small one's card.
         Pip.active = isInPictureInPictureMode
-        addOnPictureInPictureModeChangedListener { Pip.active = it.isInPictureInPictureMode }
+        val over = uk.noammm.kav.ui.OverKav(this)
+        addOnPictureInPictureModeChangedListener { Pip.active = it.isInPictureInPictureMode; over.hide(Pip.active) }
         T.lang = Prefs.lang(this)
         // Restored, or reopened from Recents: the link or backup was already handled.
         val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
@@ -484,7 +499,9 @@ class MainActivity : ComponentActivity() {
             val lightTop = if (uk.noammm.kav.ui.ExtUi.darkTop) false else if (uk.noammm.kav.ui.MapTop.clear) uk.noammm.kav.ui.MapInk.light else K.skin?.get("topBar")?.ink?.let { it.luminance() < .5f } ?: light
             val lightBottom = K.skin?.get("tabBar")?.ink?.let { it.luminance() < .5f } ?: light
             val view = androidx.compose.ui.platform.LocalView.current
+            val covered = K.covered
             androidx.compose.runtime.SideEffect {
+                if (covered) return@SideEffect
                 val bars = androidx.core.view.WindowCompat.getInsetsController(window, view)
                 bars.isAppearanceLightStatusBars = lightTop
                 bars.isAppearanceLightNavigationBars = lightBottom
@@ -566,6 +583,15 @@ class MainActivity : ComponentActivity() {
         uk.noammm.kav.ui.SpareMap.back()
     }
 
+    // The next map is made ready to be taken as the finger comes down (MapWarmUp).
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> uk.noammm.kav.ui.MapAhead.touched(true)
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> uk.noammm.kav.ui.MapAhead.touched(false)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     // The phone short of memory with Kav in the background: the map kept drawn for the next screen goes, until Kav is
     // back. A Kav that takes less room there is one Android is slower to close.
     override fun onTrimMemory(level: Int) {
@@ -585,7 +611,8 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         val look = Prefs.look(this)
-        if (K.followsSystem && look != K.look) K.restyle { K.applyTheme(look) }
+        // Back again before Kav has turned (K.look is still the last one's): this one has to come after it.
+        if (K.followsSystem && (look != K.look || K.restyles.isNotEmpty())) K.restyle { K.applyTheme(look) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -691,11 +718,17 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         }
     // A trip started away from Directions (Get off here, on a line's page), for Directions to open under way.
     var openJourney by mutableStateOf(false)
+    // That one with its page open over navigation.
+    internal var openTripPage = false
+    // That one was open on the screen Android has just made anew: Directions begins with it, not with Home.
+    internal var tripWasOpen by mutableStateOf(false)
     // When Start was last tapped, by the phone's own clock: navigation opening then flies in from the whole route.
     internal var startedAt = 0L
     var returnHome by mutableStateOf(false)
 
     var navigating by mutableStateOf(false)
+    // The trip's page open over its navigation.
+    internal var tripPageOver by mutableStateOf(false)
     // Navigation on screen, without the tab bar and with its own Back: not while another tab is open over it, as a line
     // alert tapped on the way opens its stop.
     val navigationShown get() = navigating && tab == Tab.Directions
@@ -703,7 +736,7 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     // has its own Back (Noam, 25 Dec 2026).
     private val pages = androidx.compose.runtime.mutableStateMapOf<Any, Tab>()
     internal fun page(key: Any, on: Tab?) { if (pages[key] != on) { if (on == null) pages.remove(key) else pages[key] = on } }
-    val pageShown get() = pages.containsValue(tab)
+    val pageShown get() = pages.containsValue(tab) || tripWasOpen && tab == Tab.Directions
     var liveShow by mutableStateOf(LiveShow.ALL)
 
     var journeyStep by mutableIntStateOf(0)
@@ -718,8 +751,16 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     var pendingLink by mutableStateOf<TripLink.Plan?>(null)
     fun openLinkOwn(plan: TripLink.Plan) {
         pendingLink = plan
-        settingsOpen = false
+        uncover()
         tab = Tab.Directions
+    }
+    // Something asked for from outside Kav (a link, a widget, a notification): what lies over the tabs goes, or it opened
+    // under that, unseen. A report being written stays.
+    internal fun uncover() {
+        uk.noammm.kav.ui.ExtPageNav.close(this)
+        uk.noammm.kav.ui.PayHistory.open = false
+        uk.noammm.kav.ui.StreetViewer.open = null
+        TicketStore.opened = null
     }
     var settingFavourite by mutableStateOf<uk.noammm.kav.ui.Favourite?>(null)
 
@@ -852,6 +893,8 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     // A stop's board opened by a tap: an extension holding "stop.open" goes first (ext/Actions.kt).
     fun openStation(stop: Int) { if (!uk.noammm.kav.ui.stopTaken(this, stop)) openStationOwn(stop) }
     fun openStationOwn(stop: Int) {
+        // It's there already, as when a notice on its own page names it: opened over itself, Back slid it off an empty screen.
+        if (tab == Tab.Stations && stationStop == stop) return
         rememberReturn(Tab.Stations)
         stationStop = stop; tab = Tab.Stations
     }
@@ -962,8 +1005,10 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
     fun track(lat: Double, lon: Double, speed: Float, at: Long, accuracy: Float) {
         here = lat to lon
         hereAt = at
-        fix = Fix(lat, lon, at, speed, accuracy)
-        stepFix = fix
+        val now = Fix(lat, lon, at, speed, accuracy)
+        fix = now
+        stepFix = now
+        activeJourney?.let { ownWay.add(it.steps().getOrNull(journeyStep), now) }
     }
 
     // A one-off or rough position can guide the camera. Only a rough one that was tracked moves the trip's steps on (stepFix).
@@ -976,6 +1021,9 @@ class KavModel(net: Net? = null, ctx: Context? = null) : ViewModel() {
         roughFix = Fix(lat, lon, at, speed, accuracy)
         stepFix = roughFix
     }
+
+    // Where the rider went since they left the planned walk (Replan).
+    internal val ownWay = uk.noammm.kav.ui.OwnWay()
 
     // What moves the trip's steps on: the latest tracked fix, a rough one too, as the steps allow for how rough it is.
     var stepFix: Fix? = null
@@ -1106,12 +1154,32 @@ suspend fun loadNet(ctx: Context): Net = withContext(Dispatchers.Default) {
         Loaded.net ?: run {
             // The seven days from today as last downloaded. Kav doesn't come with a week: there's none before the first
             // download (Timetable.fetch).
+            // The names in an added language with it, read beside it, so no name is first shown in another language.
+            val names = async { uk.noammm.kav.data.NameFiles.open(ctx) }
             val n = uk.noammm.kav.data.Timetable.load(ctx) ?: throw java.io.IOException("No timetable on the phone yet")
-            // With it, so no name is first shown in another language.
-            uk.noammm.kav.data.NameFiles.open(ctx)
+            names.await()
             Loaded.store(n)
             n
         }
+    }
+}
+
+// The screen made anew, as Android does when the phone's text size or language changes: navigation open then opens again, with
+// the trip's page over it where it was.
+@Composable
+internal fun TripKept(model: KavModel) {
+    var navigation by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(false) }
+    remember(model) {
+        if ((navigation || page) && model.restored && model.activeJourney != null) { model.tripWasOpen = true; model.openTripPage = page }
+    }
+    LaunchedEffect(model) {
+        // Closed by Android in the meantime, the trip is read back first.
+        if ((navigation || page) && !model.restored) {
+            snapshotFlow { model.restored }.first { it }
+            if (model.activeJourney != null) { model.openJourney = true; model.openTripPage = page }
+        }
+        snapshotFlow { model.navigating to model.tripPageOver }.collect { navigation = it.first; page = it.second }
     }
 }
 
@@ -1215,7 +1283,7 @@ private fun Root() {
         ).show()
     }
     Box(Modifier.fillMaxSize()) {
-        Shell(model)
+        Box(Modifier.whole()) { Shell(model) }
         // Popups as Kav opens go through StartPopups only, one at a time: none of their own here.
         if (!Pip.active) StartPopups(model)
         uk.noammm.kav.ui.PaySetupHost()
@@ -1233,7 +1301,20 @@ private fun Root() {
         uk.noammm.kav.ui.SetupLeavingLayer()
         // The small window shows the trip, over whatever was open (a ticket showed instead of it on 15 Dec 2026), which
         // stays as it was for when Kav is opened again.
-        if (Pip.active) PipOverlay(model)
+        // The window's size is the system's, whatever the phone's text size: larger than this its lines push each other out.
+        if (Pip.active) uk.noammm.kav.ui.TextUpTo(1.3f) { PipOverlay(model) }
+    }
+}
+
+// Laid out at its whole size in the small window too, where the trip's card covers it: laid out in that little room, it was there
+// in it as Kav was opened again, the cards growing from a strip and the map out over the whole country.
+@Composable
+private fun Modifier.whole(): Modifier {
+    val whole = remember { arrayOfNulls<androidx.compose.ui.unit.Constraints>(1) }
+    return layout { content, room ->
+        val at = whole[0]?.takeIf { Pip.active } ?: room.also { whole[0] = it }
+        val placed = content.measure(at)
+        layout(room.maxWidth, room.maxHeight) { placed.place(0, 0) }
     }
 }
 
@@ -1295,15 +1376,43 @@ private fun Shell(model: KavModel) {
     }
     // Once the timetable is read, what the first search and the Stops and Lines lists need is worked out meanwhile, so
     // each opens whole and the first letters typed find at once. Side by side, each on a core of its own.
+    // Then those two tabs themselves, before the first tap on them (TabStack), Settings first: with nothing known of where
+    // the rider is after a while, without what's nearby.
+    var settingsMade by remember { mutableStateOf(false) }
+    var tabsAhead by remember { mutableStateOf(emptyList<Tab>()) }
     LaunchedEffect(model) {
         val net = snapshotFlow { Loaded.net }.first { it != null }!!
         launch(Dispatchers.Default) { net.stopType.size; net.metronitStops() }
-        launch(Dispatchers.Default) { net.stopWords.size }
+        // The rest once the launch screen has gone: it stays until Home's map has drawn, and these held that up.
+        snapshotFlow { uk.noammm.kav.ui.Openings.launched }.first { it }
+        // Live's tab first: made at its tap, it took the longest. Its map is read and drawn on threads of its own.
+        if (liveAhead(ctx)) launch {
+            withTimeoutOrNull(1_000) { snapshotFlow { model.net != null && model.here != null }.first { it } }
+            tabsAhead += Tab.Live
+            // Home asks within its first second when it shows the buses around.
+            kotlinx.coroutines.delay(1_500)
+            model.here?.let { uk.noammm.kav.ui.LiveMemory.askAhead(it) }
+        }
+        launch(Dispatchers.Default) { net.stopWords.size; net.hay.size; net.hayEn.size; net.routeWords.size; net.routeEnds.size; net.routeSame.size }
         launch(Dispatchers.Default) { snapshotFlow { StopNames.added }.collect { it?.sought(net) } }
-        launch { uk.noammm.kav.ui.warmStops(net, snapshotFlow { model.here }.first { it != null }) }
-        launch {
-            uk.noammm.kav.ui.warmLines(ctx, net, model.here)
-            uk.noammm.kav.ui.warmLines(ctx, net, snapshotFlow { model.here }.first { it != null })
+        val lists = launch {
+            launch { uk.noammm.kav.ui.warmStops(net, snapshotFlow { model.here }.first { it != null }) }
+            launch {
+                uk.noammm.kav.ui.warmLines(ctx, net, model.here)
+                uk.noammm.kav.ui.warmLines(ctx, net, snapshotFlow { model.here }.first { it != null })
+            }
+        }
+        withTimeoutOrNull(4_000) { lists.join() }
+        snapshotFlow { settingsMade && model.net != null }.first { it }
+        tabsAhead += AHEAD
+    }
+
+    LaunchedEffect(model) {
+        snapshotFlow { Triple(Loaded.net, StopNames.said, model.lineAlerts) }.collect { (net, _, alerts) ->
+            // Not by the names there are until the picked language's are read.
+            if (net == null || StopNames.wanted != StopNames.added?.language) return@collect
+            val named = withContext(Dispatchers.Default) { alerts.renamed(net) }
+            if (named != alerts && model.lineAlerts === alerts) model.saveAlertsOwn(ctx, named)
         }
     }
 
@@ -1386,7 +1495,7 @@ private fun Shell(model: KavModel) {
 
     LaunchedEffect(model) {
         snapshotFlow { PendingSavedTrip.id }.collect { id ->
-            if (id != null) model.tab = Tab.Directions
+            if (id != null) { model.uncover(); model.tab = Tab.Directions }
         }
     }
     LaunchedEffect(model) {
@@ -1396,7 +1505,7 @@ private fun Shell(model: KavModel) {
             // Tapped before any screen has loaded the timetable.
             val net = model.net ?: runCatching { withContext(Dispatchers.Default) { loadNet(ctx) } }.getOrNull() ?: return@collect
             val stop = net.stopOfKey(key).takeIf { it >= 0 } ?: return@collect
-            model.settingsOpen = false
+            model.uncover()
             // As any stop opened: an extension holding stop.open goes first.
             if (!uk.noammm.kav.ui.stopTaken(model, stop)) { model.stationStop = stop; model.tab = Tab.Stations }
         }
@@ -1408,12 +1517,14 @@ private fun Shell(model: KavModel) {
             if (!due) return@collect
             PendingTrip.asked = false
             if (model.activeJourney == null) return@collect
-            model.settingsOpen = false
+            model.uncover()
             model.tab = Tab.Directions
             // Navigation already open under another tab is there as it was left.
             if (!model.navigating) model.openJourney = true
         }
     }
+
+    TripKept(model)
 
     // The tab an alert's stop or line was opened from, till the rider is back on it (or goes elsewhere).
     var alertFrom by remember { mutableStateOf<Tab?>(null) }
@@ -1510,16 +1621,18 @@ private fun Shell(model: KavModel) {
     LaunchedEffect(model.activeJourney?.trip) {
         val journey = model.activeJourney ?: return@LaunchedEffect
         var arrivedAt = 0L
+        val since = System.currentTimeMillis() / 1000
         while (true) {
             val current = model.activeJourney?.takeIf { it.trip === journey.trip } ?: break
             // Read with the journey each pass: a destination changed on the way (ActiveJourney.cut) shortens these.
             val steps = current.steps()
             val now = System.currentTimeMillis() / 1000
             val fixNow = model.stepFix
+            val chosen = boardedLine(steps, model.journeyStep, current.resolved, current.chosen, now, fixNow)
             val next = journeyProgress(
-                steps, model.journeyStep, current.resolved, current.chosen,
+                steps, model.journeyStep, current.resolved, chosen,
                 now, fixNow, canLocate(ctx), Prefs.beginTripsImmediately(ctx),
-                current.fromHere,
+                current.fromHere, now - since, TripService.goneNow,
             )
             // There: the trip shows it's arrived, and ends a little later, as its End trip would.
             if (tripOver(current, steps, next, now, fixNow, TripService.goneNow)) {
@@ -1530,7 +1643,7 @@ private fun Shell(model: KavModel) {
                 arrivedAt = 0L
                 if (next != model.journeyStep) model.journeyStep = next
             }
-            val noted = current.noted(model.journeyStep, arrivedAt != 0L && atItsEnd(steps, current.resolved, current.chosen, now, fixNow), now)
+            val noted = (if (chosen == current.chosen) current else current.copy(chosen = chosen)).noted(model.journeyStep, arrivedAt != 0L && atItsEnd(steps, current.resolved, chosen, now, fixNow), now)
             if (noted !== current && model.activeJourney === current) model.activeJourney = noted
             // The trip service tells extensions the arrival (TripEvents.arrival); with notifications off it doesn't run.
             if (!TripService.showing) model.activeJourney?.let { j -> val step = model.journeyStep; val fix = model.fix
@@ -1661,6 +1774,8 @@ private fun Shell(model: KavModel) {
             else -> exitAsk = true
         }
     }
+    // Left without an answer, it's gone: it stood over a trip opened from a link later, and over Kav opened again.
+    androidx.lifecycle.compose.LifecycleEventEffect(Lifecycle.Event.ON_STOP) { exitAsk = false }
     if (exitAsk) ExitPrompt(tripKept = model.activeJourney != null, onStay = { exitAsk = false }) {
         exitAsk = false
         (ctx as? ComponentActivity)?.finish()
@@ -1682,9 +1797,9 @@ private fun Shell(model: KavModel) {
             // A sheet dims the page, which ends under the status bar unless it's a map page (overTop); the strip dims with it.
             val sheet = uk.noammm.kav.ui.Sheets.open > 0
             val dim by androidx.compose.animation.core.animateFloatAsState(if (sheet) uk.noammm.kav.ui.Sheets.DIM else 0f, tween(if (sheet) 160 else 200), label = "topDim")
-            Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).drawBehind {
+            Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(uk.noammm.kav.ui.screenEdges).drawBehind {
                 drawRect(stripColor, alpha = strip)
-                if (dim > 0f && !uk.noammm.kav.ui.Sheets.overTop) drawRect(Color.Black, alpha = dim)
+                if (dim > 0f && !(uk.noammm.kav.ui.Sheets.overTop && uk.noammm.kav.ui.MapTop.clear)) drawRect(Color.Black, alpha = dim)
             })
         },
         bottomBar = {
@@ -1702,7 +1817,7 @@ private fun Shell(model: KavModel) {
             // taps, so a sheet's button over it (Done in the time sheet) opened a tab instead. Settings covers it as it
             // comes up, so there it stays until then.
             androidx.compose.ui.layout.Layout({
-                if (!shown) Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.safeDrawing))
+                if (!shown) Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(uk.noammm.kav.ui.screenEdges))
                 // The page doesn't show below a sheet, which stands a little over the screen's edge, once the bar has gone.
                 else BarGround(K.gap4, Modifier.layoutId("ground"), androidx.compose.ui.graphics.lerp(K.bg, Color.Black, uk.noammm.kav.ui.Sheets.DIM))
                 androidx.compose.animation.AnimatedVisibility(
@@ -1740,13 +1855,15 @@ private fun Shell(model: KavModel) {
             // Only the tabs feed the bar's glass.
             Box(Modifier.fillMaxSize()
                 .then(if (K.liquid && liquid != null && StreetViewer.open == null) Modifier.liquidSource(liquid) else Modifier)) {
-                TabStack(model.tab) { tab ->
-                    when (tab) {
-                        Tab.Directions -> DirectionsOnline(model)
-                        Tab.Stations -> StationsScreen(model)
-                        Tab.Lines -> LinesScreen(model)
-                        Tab.Live -> LiveScreen(model)
-                        Tab.Ext -> ExtTabScreen(model)
+                TabStack(model.tab, tabsAhead) { tab ->
+                    CompositionLocalProvider(uk.noammm.kav.ui.LocalTabLeft provides remember(tab) { { model.tab != tab } }) {
+                        when (tab) {
+                            Tab.Directions -> DirectionsOnline(model)
+                            Tab.Stations -> StationsScreen(model)
+                            Tab.Lines -> LinesScreen(model)
+                            Tab.Live -> LiveScreen(model)
+                            Tab.Ext -> ExtTabScreen(model)
+                        }
                     }
                 }
             }
@@ -1754,30 +1871,39 @@ private fun Shell(model: KavModel) {
         }
         }
     }
-    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    val safe = uk.noammm.kav.ui.screenEdges.asPaddingValues()
     val direction = LocalLayoutDirection.current
-    CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalBottomBarInset provides safe.calculateBottomPadding()) {
+    CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+    uk.noammm.kav.ui.OverRoom(model.settingsOpen || model.report != null || uk.noammm.kav.ui.ExtPageNav.overlay.isNotEmpty()) {
         Box(Modifier.padding(
             start = safe.calculateStartPadding(direction), top = safe.calculateTopPadding(),
             end = safe.calculateEndPadding(direction),
         // A source's banner goes on up behind the status bar.
         ).fillMaxSize().then(if (uk.noammm.kav.ui.ExtUi.banners > 0) Modifier else Modifier.clipUnderTopBar())) {
-            // Prepare Settings after the first screen is drawn, before its first slide.
-            var settingsReady by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) { delay(500); settingsReady = true }
+            // Settings is made after the launch screen has gone, before its first slide.
+            val settings = remember { SubcomposeLayoutState() }
+            val settingsRoom = remember { arrayOfNulls<Constraints>(1) }
+            val settingsPage: @Composable () -> Unit = remember(model) { {
+                TabLifecycle(model.settingsOpen) {
+                    SettingsScreen(model, active = model.settingsOpen || settingsSlide.isRunning) { model.settingsOpen = false }
+                }
+            } }
+            LaunchedEffect(settings) {
+                snapshotFlow { uk.noammm.kav.ui.Openings.launched }.first { it }
+                settings.makeAhead(Unit, { settingsRoom[0] }, page = settingsPage)
+                settingsMade = true
+            }
             LaunchedEffect(model.settingsOpen) {
                 underSettings = false
                 settingsSlide.animateTo(if (model.settingsOpen) 0f else 1f, tween(300))
                 underSettings = model.settingsOpen
             }
-            if (settingsReady || model.settingsOpen) {
-                TabLifecycle(model.settingsOpen) {
-                    Box(Modifier.fillMaxSize().graphicsLayer {
-                        translationY = size.height * settingsSlide.value
-                    }) {
-                        SettingsScreen(model, active = model.settingsOpen || settingsSlide.isRunning) { model.settingsOpen = false }
-                    }
-                }
+            SubcomposeLayout(settings, Modifier.fillMaxSize().graphicsLayer {
+                translationY = size.height * settingsSlide.value
+            }) { constraints ->
+                settingsRoom[0] = constraints
+                val page = if (settingsMade || model.settingsOpen) subcompose(Unit, settingsPage).map { it.measure(constraints) } else emptyList()
+                layout(constraints.maxWidth, constraints.maxHeight) { page.forEach { it.place(0, 0) } }
             }
             var lastReport by remember { mutableStateOf(model.report) }
             model.report?.let { lastReport = it }
@@ -1793,6 +1919,7 @@ private fun Shell(model: KavModel) {
             StreetViewHost()
         }
     }
+    }
     // A map drawn out of sight once, so the first screen with a map shows it whole at once.
     uk.noammm.kav.ui.MapWarmUp(model.here)
     }
@@ -1804,20 +1931,45 @@ private fun Shell(model: KavModel) {
 // back handlers pause until it's back.
 // A change fades through: the tab left fades out first and only then the next one fades in, so two tabs never show
 // through each other.
+// ahead: the tabs made while nothing else is done, before they are first opened (makeAhead).
 @Composable
-private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
+internal fun TabStack(current: Tab, ahead: List<Tab>, content: @Composable (Tab) -> Unit) {
     val seen = remember { ArrayList<Tab>() }
-    val opened = remember(current) { seen.apply { if (current !in this) add(current) }.toList() }
     var visible by remember { mutableStateOf(current) }
+    // Opened for the first time, a tab is made in pieces as the one left fades out (makeAhead), and laid out once it's there.
+    val made = remember { HashSet<Tab>() }
+    val making = remember(current) { mutableStateOf(current != visible && current !in seen && current !in made) }
+    val opened = remember(current) { seen.apply { if (current !in this) add(current) }.toList() }
     val fade = remember { mutableFloatStateOf(1f) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     // A page of the tab in front follows the back gesture off the tab it was opened from, which is seen under it (BackFollow).
     val follow = uk.noammm.kav.ui.BackFollow.tabs
     val beneath = follow?.under?.takeIf { it.from == visible }?.tab?.takeIf { it in opened }
+    val stack = remember { SubcomposeLayoutState() }
+    val room = remember { arrayOfNulls<Constraints>(1) }
+    val screen by rememberUpdatedState(content)
+    val pages = remember { HashMap<Pair<Tab, Constraints?>, @Composable () -> Unit>() }
+    // Another function for another size, so a tab is composed for that size before it is laid out in it (LocalPageRoom).
+    fun page(tab: Tab) = room[0].let { at ->
+        pages.getOrPut(tab to at) { {
+            CompositionLocalProvider(uk.noammm.kav.ui.LocalPageRoom provides at?.run { IntSize(maxWidth, maxHeight) }) {
+                TabLifecycle(tab == visible) { Box(Modifier.fillMaxSize()) { screen(tab) } }
+            }
+        } }
+    }
+    val wanted by rememberUpdatedState(ahead)
+    LaunchedEffect(Unit) {
+        while (true) {
+            val tab = snapshotFlow { wanted }.map { w -> w.firstOrNull { it !in seen && it !in made } }.filterNotNull().first()
+            // Live works from its height: made a strip at a time, its map would be framed for each.
+            stack.makeAhead(tab, { room[0] }, strips = if (tab == Tab.Live) 1 else STRIPS, page = page(tab))
+            made += tab
+        }
+    }
     LaunchedEffect(current) {
         focus.clearFocus()
         // With animations off, the tab left stays until the next one is ready to take its place.
-        if (animationsOff()) { visible = current; fade.floatValue = 1f; return@LaunchedEffect }
+        if (animationsOff()) { making.value = false; visible = current; fade.floatValue = 1f; return@LaunchedEffect }
         if (follow != null && current != visible && current == follow.under?.tab) {
             // Already there: it's in front once the page has gone from over it. A page that came back fades as ever.
             if (snapshotFlow { if (follow.under == null) false else follow.left }.first { it != null } == true) visible = current
@@ -1825,7 +1977,17 @@ private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
         if (current != visible) {
             // A page is made in one long frame, which would take the whole of a fade timed by the clock.
             val left = fade.floatValue
-            steadily(90f * left) { fade.floatValue = left * (1f - androidx.compose.animation.core.FastOutLinearInEasing.transform(it)) }
+            suspend fun leave(from: Float, to: Float) = steadily(90f * left * (to - from)) {
+                fade.floatValue = left * (1f - androidx.compose.animation.core.FastOutLinearInEasing.transform(from + (to - from) * it))
+            }
+            // The tab left goes no further than half its way until the one coming is made: nothing else would be on the screen.
+            if (making.value) {
+                val maker = launch { stack.makeAhead(current, { room[0] }, strips = 1, soon = true, page = page(current)) }
+                leave(0f, .5f)
+                withTimeoutOrNull(400) { maker.join() }
+                making.value = false
+                leave(.5f, 1f)
+            } else leave(0f, 1f)
             visible = current
         }
         val from = fade.floatValue
@@ -1839,24 +2001,38 @@ private fun TabStack(current: Tab, content: @Composable (Tab) -> Unit) {
     }
     // Fade over the real surface. Fading the tab's layer requires a still, which can show old stops or a former camera.
     Box(Modifier.fillMaxSize().noTaps { visible != current || fade.floatValue < 1f || follow?.under?.from == visible }) {
-        androidx.compose.ui.layout.Layout(content = {
-            opened.forEach { tab ->
-                key(tab) { TabLifecycle(tab == visible) { Box(Modifier.fillMaxSize()) { content(tab) } } }
-            }
-        }) { measurables, constraints ->
-            val under = beneath?.let { measurables[opened.indexOf(it)].measure(constraints) }
+        SubcomposeLayout(stack) { constraints ->
+            if (room[0] != constraints) { room[0] = constraints; pages.clear() }
+            val shown = tabsLaidOut(opened, current, visible, beneath, making.value)
+            val measurables = shown.map { subcompose(it, page(it)).single() }
+            // Not the one in front: it may have come there since beneath was worked out, and measuring it twice ends Kav.
+            val under = beneath?.takeIf { it != visible }?.let { measurables[shown.indexOf(it)].measure(constraints) }
             // The one coming is laid out while the one left still shows: done between the two, it left the screen empty.
-            if (current != visible && current != beneath) measurables[opened.indexOf(current)].measure(constraints)
-            val page = measurables[opened.indexOf(visible)].measure(constraints)
+            if (current != visible && current != beneath && !making.value) measurables[shown.indexOf(current)].measure(constraints)
+            val page = measurables[shown.indexOf(visible)].measure(constraints)
             layout(constraints.maxWidth, constraints.maxHeight) { under?.place(0, 0); page.place(0, 0) }
         }
         // Up behind the status bar too, where a page's map is.
-        val up = WindowInsets.safeDrawing.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
+        val up = uk.noammm.kav.ui.screenEdges.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
         Spacer(Modifier.fillMaxSize().drawBehind {
             if (fade.value < 1f) drawRect(K.bg, Offset(0f, -up), size.copy(height = size.height + up), alpha = 1f - fade.value)
         })
     }
 }
+
+// The tab coming isn't laid out while it's made in pieces, unless it's seen already: under a page swiped away after Android
+// made Kav's screen anew (the text size, the language), its tab is opened for the first time.
+internal fun tabsLaidOut(opened: List<Tab>, current: Tab, visible: Tab, beneath: Tab?, making: Boolean): List<Tab> =
+    if (making && current != visible && current != beneath) opened - current else opened
+
+// The tabs that are lists the phone has already. An extension's page is made when it's opened.
+private val AHEAD = listOf(Tab.Stations, Tab.Lines)
+
+// Live too, before them, its map with the streets and stops it opens on (RustMap.ahead): it took seconds to make at its first
+// tap. Not with MapLibre, whose start holds the main thread and which gets nothing ready out of sight, nor a map that would ask
+// its server for the place the rider is at; nor on a phone with little memory.
+private fun liveAhead(ctx: android.content.Context) = uk.noammm.kav.ui.MapEngine.draws(ctx, uk.noammm.kav.data.MapFile.type) &&
+    uk.noammm.kav.ui.HomeMap.draws(uk.noammm.kav.data.MapFile.provider()) && !ctx.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice
 
 // A tab's own lifecycle: the screen's while the tab is in front, held at CREATED behind another one.
 private class TabLife : androidx.lifecycle.LifecycleOwner {
@@ -1865,7 +2041,7 @@ private class TabLife : androidx.lifecycle.LifecycleOwner {
 }
 
 @Composable
-private fun TabLifecycle(shown: Boolean, content: @Composable () -> Unit) {
+internal fun TabLifecycle(shown: Boolean, content: @Composable () -> Unit) {
     val screen = LocalLifecycleOwner.current.lifecycle
     val life = remember { TabLife() }
     DisposableEffect(screen, shown) {
@@ -2025,11 +2201,12 @@ private fun TabBar(model: KavModel) {
     ) {
         val thumb = if (chosen != null) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(maxOf(K.rCard - 4.dp, 0.dp))
         val each = maxWidth / tabs.size
-        val at by androidx.compose.animation.core.animateDpAsState(
+        // Read as the bar is drawn: made again in each frame of a change of tab, the whole bar took the time the tab's page needs.
+        val at = androidx.compose.animation.core.animateDpAsState(
             each * tabs.indexOf(model.tab).coerceAtLeast(0),
             androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), label = "tabThumb",
         )
-        Box(Modifier.offset(x = at).width(each).fillMaxHeight().clip(thumb)
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(at.value.roundToPx(), 0) }.width(each).fillMaxHeight().clip(thumb)
             .then(if (chosen != null) Modifier.skin(chosen) else Modifier.background(K.accent)))
         Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
             tabs.forEach { t ->
@@ -2038,7 +2215,7 @@ private fun TabBar(model: KavModel) {
                 val ink = key(chosen?.ink, K.onAccent, bar?.ink, K.textSecondary) {
                     animateColorAsState(
                         if (on) chosen?.ink ?: K.onAccent else bar?.ink ?: K.textSecondary, androidx.compose.animation.core.tween(150), label = "tabInk",
-                    ).value
+                    )
                 }
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(thumb).selectable(
@@ -2058,25 +2235,32 @@ private fun TabBar(model: KavModel) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    val own = pinned?.icon?.takeIf { t == Tab.Ext }
-                    if (own == null) TabGlyph(t, ink, 22.dp)
-                    // The extension's own icon, its shape in the same color as the other tabs'. Drawn much smaller than it is.
-                    else Image(
-                        own, contentDescription = null, modifier = Modifier.size(22.dp),
-                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(ink),
-                        filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        t.label, style = K.type.caption, color = ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.fitWidth(),
-                    )
+                    TabFace(t, pinned?.icon?.takeIf { t == Tab.Ext }, ink)
                 }
             }
         }
     }
     }
 }
+}
+
+// A tab's icon, over its name. own: an extension's icon.
+@Composable
+private fun TabFace(tab: Tab, own: androidx.compose.ui.graphics.ImageBitmap?, color: State<Color>) {
+    val ink by color
+    if (own == null) TabGlyph(tab, ink, 22.dp)
+    // The extension's own icon, its shape in the same color as the other tabs'. Drawn much smaller than it is.
+    else Image(
+        own, contentDescription = null, modifier = Modifier.size(22.dp),
+        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(ink),
+        filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+    )
+    Spacer(Modifier.height(2.dp))
+    Text(
+        tab.label, style = K.type.caption, color = ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        // Clear of the tab's round corners, which cut the first letter of a label as wide as the tab.
+        modifier = Modifier.padding(horizontal = K.gap2).fitWidth(),
+    )
 }
 
 @Composable
@@ -2487,7 +2671,7 @@ object Prefs {
     private const val MAX_TRIPS = 100
 
     private fun place(o: org.json.JSONObject) = Transit.Place(
-        o.optString("n"), o.optString("d"), o.optDouble("lat"), o.optDouble("lon"),
+        uk.noammm.kav.ui.nameOf(o.optString("n"), o.optDouble("lat"), o.optDouble("lon")), o.optString("d"), o.optDouble("lat"), o.optDouble("lon"),
         o.optInt("t", 5), o.optInt("m", -1), stayMin = o.optInt("s"),
     )
 
@@ -2496,10 +2680,13 @@ object Prefs {
         .put("t", p.type).put("m", p.mode).apply { if (p.stayMin > 0) put("s", p.stayMin) }
 
     // What a kept text was last read as: screens ask on every redraw, and it's read again only once the text is another
-    // one, whoever wrote it.
+    // one, whoever wrote it, or the timetable has come in, which names the points without a name (nameOf).
     private class Parsed<A>(private val parse: (String?) -> A) {
-        @Volatile private var last: Pair<String?, A>? = null
-        fun of(raw: String?): A = (last?.takeIf { it.first == raw } ?: (raw to parse(raw)).also { last = it }).second
+        @Volatile private var last: Pair<Any?, A>? = null
+        fun of(raw: String?): A {
+            val key = raw to (Loaded.net != null)
+            return (last?.takeIf { it.first == key } ?: (key to parse(raw)).also { last = it }).second
+        }
     }
 
     fun trips(ctx: Context): List<RecentTrip> = parsedTrips.of(store(ctx).getString(TRIPS, "[]"))
@@ -2519,8 +2706,10 @@ object Prefs {
         }
     } catch (e: Exception) { emptyList() }
 
-    internal fun tripKey(t: RecentTrip) =
-        "%.4f,%.4f>%.4f,%.4f".format(java.util.Locale.US, t.from?.lat ?: 0.0, t.from?.lon ?: 0.0, t.to.lat, t.to.lon) +
+    // A trip from where the rider was is planned again from where they are (recentStart), so wherever that was it's one trip:
+    // each search from a few steps away had a row of its own, all of them reading the same.
+    internal fun tripKey(t: RecentTrip) = (uk.noammm.kav.ui.recentStart(t).let { from ->
+        "%.4f,%.4f>%.4f,%.4f".format(java.util.Locale.US, from?.lat ?: 0.0, from?.lon ?: 0.0, t.to.lat, t.to.lon) }) +
             t.stopovers.joinToString("") { "+%.4f,%.4f".format(java.util.Locale.US, it.lat, it.lon) } +
             t.planner.takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
 
@@ -2538,12 +2727,14 @@ object Prefs {
         store(ctx).edit().putString(TRIPS, arr.toString()).apply()
     }
 
+    internal fun withTrip(earlier: List<RecentTrip>, trip: RecentTrip): List<RecentTrip> {
+        val times = earlier.filter { tripKey(it) == tripKey(trip) }.sumOf { it.times } + 1
+        return (listOf(trip.copy(times = times)) + earlier).distinctBy(::tripKey)
+    }
+
     // Every search that found routes, newest first. Opening one plans again from its places.
     fun rememberTrip(ctx: Context, trip: RecentTrip) {
-        val earlier = trips(ctx)
-        val times = (earlier.firstOrNull { tripKey(it) == tripKey(trip) }?.times ?: 0) + 1
-        val kept = (listOf(trip.copy(times = times)) + earlier).distinctBy(::tripKey).take(MAX_TRIPS)
-        saveTrips(ctx, kept)
+        saveTrips(ctx, withTrip(trips(ctx), trip).take(MAX_TRIPS))
     }
 
     // One of them removed; its searches (SearchLog) and its kept route (RecentRoutes) go too, so Home doesn't suggest the

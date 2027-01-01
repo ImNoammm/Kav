@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,6 +55,7 @@ object MapFile {
 
     fun init(ctx: Context) {
         MapPacks.init(ctx.applicationContext.filesDir)
+        if (MapPacks.STANDARD.state is MapPack.State.Ready) java.io.File(ctx.cacheDir, "map-pieces").delete()
         watch(ctx.applicationContext)
         if (keep == false) MapPacks.STANDARD.remove(ctx.applicationContext.filesDir)
         fetch(ctx)
@@ -67,6 +70,12 @@ object MapFile {
     // The network Kav is on now is metered (mobile data), as the phone said last.
     @Volatile private var metered = true
     private var watching = false
+
+    // How often the network came back in this run of Kav: a map that waits for its pieces asks for them then (TileMap).
+    val returns = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    // A wait between two tries, over as soon as the network is back.
+    suspend fun pause(ms: Long) { kotlinx.coroutines.withTimeoutOrNull(ms) { returns.drop(1).first() } }
 
     // The map picked comes to the phone by itself when its pack does (MapTileProvider.fetchesPack) and the rider keeps it,
     // on a network that isn't metered: as Kav opens, when the map is picked, and when the network changes, which also
@@ -100,6 +109,7 @@ object MapFile {
                 val now = !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 if (now == metered && !back) return
                 metered = now
+                if (back) returns.value++
                 back = false
                 fetch(app)
                 Timetable.tryNow()
@@ -121,7 +131,7 @@ object MapFile {
         val key = "$t|$look|$labels|${p.pack.state is MapPack.State.Ready}|$buildings3d|${ctx.resources.displayMetrics.density}|$toned"
         synchronized(made) { made[key] }?.let { return it }
         val json = withContext(Dispatchers.Default) {
-            p.style(ctx, look, labels).let { if (toned != null) toned(it, toned) else it }.toString()
+            pastTheFile(p.style(ctx, look, labels).let { if (toned != null) toned(it, toned) else it }).toString()
         }
         synchronized(made) { made[key] = json }
         return json
@@ -186,6 +196,20 @@ object MapFile {
             }
         }
         return style
+    }
+
+    // Where the map file ends, Kav's own map goes on with the land and the sea of its coarse tiles, which reach much farther:
+    // at the farthest zoom out the sea ended in a straight line west of the coast. For MapLibre, which draws nothing where
+    // the file has no tile; Kav's own engine does it by itself and leaves the "far" layers out.
+    internal fun pastTheFile(style: JSONObject): JSONObject {
+        val layers = style.getJSONArray("layers")
+        val all = (0 until layers.length()).map { layers.getJSONObject(it) }
+        val ground = all.filter { it.optString("id") == "earth" || it.optString("id") == "water" }
+        if (ground.size < 2) return style
+        val sources = style.getJSONObject("sources")
+        sources.put("far", JSONObject(sources.getJSONObject(ground[0].getString("source")).toString()).put("maxzoom", 4))
+        val far = ground.map { JSONObject(it.toString()).put("id", "far_" + it.getString("id")).put("source", "far") }
+        return style.put("layers", JSONArray(all.take(1) + far + all.drop(1)))
     }
 
     private val HEX = Regex("#[0-9a-fA-F]{6}")

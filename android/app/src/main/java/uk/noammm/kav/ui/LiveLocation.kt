@@ -28,12 +28,16 @@ private val hm get() = clockFormat()
 fun whenLabel(t: Long, now: Long = System.currentTimeMillis() / 1000): String {
     val m = ((t - now) / 60).toInt()
     return when {
-        m < 0 -> hm.format(Date(t * 1000))
-        m == 0 -> T("now", "עכשיו")
-        m < 60 -> T("in $m min", "בעוד $m דק׳")
-        else -> hm.format(Date(t * 1000))
+        t < now - 60 -> hm.format(Date(t * 1000))
+        m <= 0 -> T("now", "עכשיו")
+        m < 60 -> T("in $m min", "בעוד ${T.heMin(m)}")
+        else -> clockLabel(t, daysAhead(t, now))
     }
 }
+
+// A train past its time that may still stand at the station (Resolved.stillDue): its clock time alone, before the next one's
+// "now", read as the one to wait for.
+internal fun wasDue(t: Long): String = hm.format(Date(t * 1000)).let { T("was due $it", "הייתה אמורה לצאת ב-$it") }
 
 @Composable
 fun LiveLocationButton(live: Boolean, tint: Color = K.realtime, onClick: () -> Unit) {
@@ -88,7 +92,7 @@ fun LiveLocationScreen(
                     LinePlateBadge(number, Mode.BUS, plate,
                         glyph = { ink, size -> AgencyMark(rt, agency, ink, size) }, look = LineBadgeAppearance.STRIP)
                 } else Row(
-                    Modifier.clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.surface1)
+                    Modifier.clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.fill)
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -114,16 +118,17 @@ fun LiveLocationScreen(
         }
 
         val grey = rememberGreyRoad(leg, arrival, r)
+        val others = remember(spots, arrival?.vehicleId) { lineRoute?.let { otherBuses(spots, it, arrival?.vehicleId) }.orEmpty() }
         VehicleMap(
             leg, arrival, modeOf(if (info != null) r.routeType(info.agencyId) else 3),
             approach = grey.road, approachStops = grey.stops, routeName = info?.routeName.orEmpty(),
             line = rememberKavShape(lineRoute ?: -1),
-            others = remember(spots, arrival?.vehicleId) { lineRoute?.let { otherBuses(spots, it, arrival?.vehicleId) }.orEmpty() },
+            others = others,
             modifier = Modifier.padding(horizontal = K.gap4),
         )
 
         Spacer(Modifier.height(K.gap3))
-        StatusBlock(leg, boardStopId, arrival, r, now)
+        StatusBlock(leg, boardStopId, arrival, r, now, others.isNotEmpty())
     }
 }
 
@@ -177,6 +182,19 @@ private fun VehicleMap(
     )
 }
 
+// Whether the page's own bus says nothing, neither a place nor a time, while others of its line do: it's this bus that isn't heard of,
+// not the line. others: some of them are on the road now.
+internal fun silentAlone(leg: Transit.Leg, a: Transit.Arrival?, r: Transit.Resolved, others: Boolean): Boolean =
+    (a == null || !a.hasLocation && a.rtUtc <= 0) &&
+        (others || r.liveFor(leg).any { it.tripId != leg.tripId && (it.hasLocation || it.rtUtc > 0) })
+
+internal fun silentWords(m: Mode): String = when (m) {
+    Mode.BUS -> T("This bus isn't sending its location", "האוטובוס הזה לא משדר את המיקום שלו")
+    Mode.TRAIN -> T("This train isn't sending its location", "הרכבת הזאת לא משדרת את המיקום שלה")
+    Mode.TRAM, Mode.SUBWAY -> T("This light rail isn't sending its location", "הרכבת הקלה הזאת לא משדרת את המיקום שלה")
+    else -> T("This ride isn't sending its location", "הנסיעה הזאת לא משדרת את המיקום שלה")
+}
+
 @Composable
 private fun StatusBlock(
     leg: Transit.Leg,
@@ -184,17 +202,18 @@ private fun StatusBlock(
     a: Transit.Arrival?,
     r: Transit.Resolved,
     now: Long,
+    others: Boolean,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = K.gap4)
             .panel(K.rCard).padding(K.gap4),
     ) {
-        val lineLive = r.liveFor(leg).any { it.hasLocation }
+        val silent = silentAlone(leg, a, r, others)
         val (headline, tint) = when {
             a?.status == 3 -> T("Canceled for this station", if (feminine(legMode(leg, r))) "מבוטלת לתחנה זו" else "מבוטל לתחנה זו") to K.critical
             a?.vehicleStatus == 3 -> T("Line not departed yet", "הקו טרם יצא") to K.dim
             a != null && !a.hasLocation && a.rtUtc > 0 -> T("There's a live time, but no position right now", "יש זמן בזמן אמת, אבל אין מיקום כרגע") to K.dim
-            (a == null || !a.hasLocation) && lineLive -> T("Your bus hasn't set out yet", "האוטובוס שלכם עוד לא יצא לדרך") to K.dim
+            silent -> silentWords(legMode(leg, r)) to K.dim
             a == null || !a.hasLocation -> T("This line doesn’t have a live location", "לקו הזה אין מיקום בזמן אמת") to K.dim
             else -> locationHeadline(a.sampleUtc, now)
         }
@@ -217,6 +236,11 @@ private fun StatusBlock(
         }
         a?.let { KavLive.plateOf(it.vehicleId) }?.let { Fact(T("Number plate", "מספר רישוי"), it) }
         a?.let { rememberBusKind(it.vehicleId) }?.let { Fact(T("Bus", "אוטובוס"), it) }
+        // The line's own page has the ones that are heard of.
+        if (silent) lineOpener(leg)?.let { open ->
+            Spacer(Modifier.height(K.gap2))
+            CardButton(T("Show the line", "הצגת הקו")) { open(leg, r) }
+        }
     }
 }
 

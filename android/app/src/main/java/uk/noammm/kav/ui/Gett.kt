@@ -88,7 +88,7 @@ fun GettPill(leg: Transit.Leg) {
     val context = LocalContext.current
     val link = gettLink(leg)
     Row(
-        Modifier.height(28.dp).clip(K.capsule).background(Ink.fill)
+        Modifier.heightIn(min = 28.dp).clip(K.capsule).background(Ink.fill)
             .then(if (link != null) Modifier.clickable(role = Role.Button, onClickLabel = T("Order with Gett", "הזמנה בGett")) { openGett(context, link) } else Modifier)
             .padding(horizontal = K.gap2),
         verticalAlignment = Alignment.CenterVertically,

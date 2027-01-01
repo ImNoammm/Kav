@@ -62,7 +62,6 @@ import uk.noammm.kav.Tab
 import uk.noammm.kav.hasLocationPermission
 import uk.noammm.kav.requestLocationOnce
 import uk.noammm.kav.data.KavLive
-import uk.noammm.kav.data.MOVED_S
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.data.Net
 import uk.noammm.kav.data.RecentRoutes
@@ -127,11 +126,12 @@ private data class NearPage(val near: Near, val found: Found?, val net: Net?, va
 private class Found(val station: Station?, val lines: List<StationLine>? = null)
 
 // The nearest station's lines as last worked out, live where they were, so the page opens on them at once; their times
-// are read against the clock as they show.
-private object NearLines {
-    var stops: List<Int> = emptyList()
-    var lines: List<StationLine>? = null
-    fun of(stops: List<Int>) = lines.takeIf { stops == this.stops }
+// are read against the clock as they show. Live for as long as a stop's board keeps them so (StopSaid.aged), then the
+// timetable's until they're asked again.
+internal object NearLines {
+    private var last: Triple<List<Int>, List<StationLine>, Long>? = null
+    fun of(stops: List<Int>, now: Long = upSec()) = last?.takeIf { (s, _, at) -> s == stops && now - at <= Transit.STALE_LIVE_S }?.second
+    fun keep(stops: List<Int>, lines: List<StationLine>, now: Long = upSec()) { last = Triple(stops, lines, now) }
 
     // The live times last given for these stops' codes and when (upSec), so one question that got no answer doesn't
     // throw the card back to the timetable's times: live for as long as a stop's board keeps them so (StopSaid.aged).
@@ -244,7 +244,7 @@ private fun SuggestionsCard(model: KavModel, latest: ActiveJourney?, onLatest: (
                                 // The station is found on the phone; its live times are Kav's server's, asked by its stops.
                                 Text(T("To show the station nearest you, with its live times.",
                                     "כדי להראות את התחנה הקרובה אליכם, עם הזמנים שלה בזמן אמת."), style = K.type.subhead, color = K.textSecondary)
-                                KavButton(T("Use my location", "השתמשו במיקום שלי"), {
+                                KavButton(T("Use my location", "שימוש במיקום שלי"), {
                                     if (hasLocationPermission(ctx)) locate() else permission()
                                 }, Modifier.fillMaxWidth(), busy = locating)
                             }
@@ -402,8 +402,8 @@ private fun routeSteps(trip: Transit.Itinerary): List<RouteStep> {
         when (l.kind) {
             Transit.LegKind.WALK -> {
                 val last = out.lastOrNull()
-                if (last != null && last.kind == Transit.LegKind.WALK) out[out.lastIndex] = RouteStep(Transit.LegKind.WALK, last.minutes + l.minutes)
-                else out.add(RouteStep(Transit.LegKind.WALK, l.minutes))
+                if (last != null && last.kind == Transit.LegKind.WALK) out[out.lastIndex] = RouteStep(Transit.LegKind.WALK, last.minutes + l.wholeMinutes)
+                else out.add(RouteStep(Transit.LegKind.WALK, l.wholeMinutes))
             }
             Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.CAR -> out.add(RouteStep(l.kind, l.minutes, l))
             else -> {}
@@ -536,7 +536,7 @@ internal fun nearestStation(net: Net, lat: Double, lon: Double): Station? {
 // A line leaving the station: the stop it leaves from, its plate, where it goes and when it next leaves (a second of
 // the day, live or not). key: the same line from one look to the next.
 // live: the time from Kav's server, as the stop's board has it, which marks and colours it as there.
-private class StationLine(
+internal class StationLine(
     val key: String, val stop: Int, val number: String, val route: Int, val type: Int, val agency: Int, val to: String,
     val at: Int, val live: Transit.Departure?,
 )
@@ -570,14 +570,13 @@ private fun stationLines(net: Net, stops: List<Int>, live: Boolean = true): List
         val live = board?.let { b -> runCatching { KavLive.boardTimes(net, stop, b, now) }.getOrNull() }.orEmpty()
         val said = StopsSaid.of(net, stop).live
         val used = HashSet<KavLive.BoardTime>()
-        // From half an hour back: a late bus is still to come after its timetabled time.
-        val planned = net.departuresAt(stop, second - 1800, day, limit = 120).map { (c, dep) ->
+        val planned = departuresFrom(net, stop, second, day, 120, live.filter { it.trip >= 0 && it.rt >= second }.map { it.static }).map { (c, dep) ->
             val trip = net.tripOf(c)
             val route = net.tripRoute[trip]
-            val bus = live.firstOrNull { it !in used && it.trip == trip && abs(it.static - dep) <= 2 * MOVED_S }?.also { used.add(it) }
+            val bus = live.firstOrNull { it !in used && it.on(trip, dep) }?.also { used.add(it) }
             StationDeparture(stop, net.rShort[route], route, net.rType[route], -1, bus?.to ?: net.name[net.tripLast(trip)],
                 // One that has left before its time, as the stop's board has it (leftSince).
-                bus?.rt ?: said.at(net, trip, dep)?.rt?.takeIf { it < second } ?: dep, bus?.let(::departureOf))
+                bus?.rt ?: said.at(net, trip, dep)?.rt?.takeIf { it < second } ?: dep, bus?.takeIf { !it.waits }?.let(::departureOf))
         }
         val own = live.filter { it !in used && it.trip < 0 }.map { b ->
             val line = board?.lines?.get(b.due.route)
@@ -612,7 +611,7 @@ private fun NearestStation(net: Net, station: Station, planned: List<StationLine
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 val got = withContext(Dispatchers.IO) { stationLines(net, station.stops) }
-                NearLines.stops = station.stops; NearLines.lines = got
+                NearLines.keep(station.stops, got)
                 lines = got
                 delay(if (onPage) 30_000 else 60_000)
             }
@@ -651,7 +650,7 @@ private fun NearestStation(net: Net, station: Station, planned: List<StationLine
             name, T("Departures from $name", "יציאות מ$name"), { onOpen(station.stop) },
             leading = { StopGlyphOrPhoto(net, station.stop, null, kind = stopMode(net, station.stop)) },
         ) {
-            LiveText(distanceLabel(station.metres) + " · " + T("$walk min walk", "$walk דק׳ הליכה"), style = K.type.subhead, maxLines = 1)
+            LiveText(distanceLabel(station.metres) + " · " + minWalk(walk), style = K.type.subhead, maxLines = 1)
         }
         AnimatedContent(shown, contentKey = { list -> list?.map { it.key }?.toSet() }, transitionSpec = { swap() }, label = "stationLines") { list ->
             Column(Modifier.fillMaxWidth()) {
@@ -688,7 +687,7 @@ private fun LineRow(net: Net, line: StationLine, plate: Dp, tall: Dp, timeColumn
     ) {
         LineBadge(net, line.route, Modifier.widthIn(min = plate).height(tall), label = line.number, type = line.type,
             agency = line.agency, dense = true)
-        Text(T("to ${line.to}", "אל ${line.to}"), style = K.type.body)
+        Text(T("to ${line.to}", "אל ${line.to}").slashBreaks, style = K.type.body.even)
         // Every time has a mark before its column, at one place in every row: the board's live mark when it's live, the
         // signal struck through, grey, when it isn't; the one wakes into the other as a line turns live. The time
         // starts just after its mark, "now" as "12 min" does, in the board's colour; the column ends level with the
@@ -707,7 +706,8 @@ private fun LineRow(net: Net, line: StationLine, plate: Dp, tall: Dp, timeColumn
 
 // A line row's plate, words and time on the plate's baseline, the row as tall as the plate: words in a script set
 // taller (Hebrew's are) reach into the row's padding rather than grow the row. The words take the room the plate and
-// the time leave, and a destination too long for it wraps, the row growing by the lines it adds.
+// the time leave, and a destination too long for it wraps, the row growing by the lines it adds. Where they leave it less
+// than a word's width (a Sababus's plate in large text), it goes under them.
 @Composable
 private fun OnPlate(gap: Dp, modifier: Modifier, content: @Composable () -> Unit) {
     Layout(content, modifier) { measurables, constraints ->
@@ -715,8 +715,10 @@ private fun OnPlate(gap: Dp, modifier: Modifier, content: @Composable () -> Unit
         val plate = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
         val time = measurables[2].measure(constraints.copy(minWidth = 0, minHeight = 0))
         val room = (constraints.maxWidth - plate.width - time.width - 2 * space).coerceAtLeast(0)
-        val words = measurables[1].measure(constraints.copy(minWidth = room, maxWidth = room, minHeight = 0))
-        val added = (words.height - measurables[1].minIntrinsicHeight(Constraints.Infinity)).coerceAtLeast(0)
+        val under = room < 60.dp.toPx() * fontScale
+        val width = if (under) constraints.maxWidth else room
+        val words = measurables[1].measure(constraints.copy(minWidth = width, maxWidth = width, minHeight = 0))
+        val added = if (under) words.height else (words.height - measurables[1].minIntrinsicHeight(Constraints.Infinity)).coerceAtLeast(0)
         val base = plate[FirstBaseline]
         fun top(p: Placeable): Int {
             val b = p[FirstBaseline]
@@ -724,7 +726,7 @@ private fun OnPlate(gap: Dp, modifier: Modifier, content: @Composable () -> Unit
         }
         layout(constraints.maxWidth, plate.height + added) {
             plate.placeRelative(0, 0)
-            words.placeRelative(plate.width + space, top(words))
+            if (under) words.placeRelative(0, plate.height) else words.placeRelative(plate.width + space, top(words))
             time.placeRelative(constraints.maxWidth - time.width, top(time))
         }
     }

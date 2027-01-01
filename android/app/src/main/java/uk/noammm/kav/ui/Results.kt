@@ -33,6 +33,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,18 +110,14 @@ internal fun Chevron(tint: Color = Ink.surface4, size: androidx.compose.ui.unit.
 }
 
 @Composable
-internal fun ClockGlyph(tint: Color = K.muted, size: androidx.compose.ui.unit.Dp = 11.dp) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        drawCircle(tint, w * .44f, Offset(w * .5f, w * .5f), style = Stroke(w * .10f))
-        drawLine(tint, Offset(w * .5f, w * .5f), Offset(w * .5f, w * .24f), w * .10f, StrokeCap.Round)
-        drawLine(tint, Offset(w * .5f, w * .5f), Offset(w * .70f, w * .58f), w * .10f, StrokeCap.Round)
-    }
-}
-
-@Composable
 fun LiveGlyph(tint: Color = K.realtime, size: androidx.compose.ui.unit.Dp = 11.dp) {
     Canvas(Modifier.size(size)) { drawSignal(1f, tint, tint) }
+}
+
+// In a color on its way to another, read as it's drawn.
+@Composable
+internal fun LiveGlyph(tint: State<Color>, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) { drawSignal(1f, tint.value, tint.value) }
 }
 
 @Composable
@@ -382,7 +379,7 @@ private val STAYS = listOf(0, 15, 30, 60)
 @Composable
 private fun StayPicker(stayMin: Int, onStay: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    fun named(m: Int) = if (m > 0) T("Stay ${durMinutes(m)}", "שהייה של ${durMinutes(m)}") else T("Pass by", "מעבר בלבד")
+    fun named(m: Int) = if (m > 0) T("Stay ${durMinutes(m)}", "שהייה של ${heDur(m)}") else T("Pass by", "מעבר בלבד")
     val said = T("Time at this stop", "זמן שהייה בעצירה") + ": " + named(stayMin)
     Box {
         Box(
@@ -495,12 +492,14 @@ internal fun departLabels(deps: List<Transit.Departure>, now: Long, own: Long = 
     val coming = deps.sortedBy { it.timeUtc }.filter { it.timeUtc >= now - 60 || waited != 0L && it.tripId == waited }
     val mine = if (own == 0L) null else coming.firstOrNull { it.tripId == own }
     val next = coming.take(3).let { first -> if (mine == null || mine in first) first else first.take(2) + mine }
-    val mins = next.map { d -> ((d.timeUtc - now) / 60).toInt().takeIf { it in 0..60 } }
+    // "Now" to the last second it's listed for: on the 60th one its clock time stood there for a moment.
+    val mins = next.map { d -> ((d.timeUtc - now) / 60).toInt().let { if (d.timeUtc == now - 60) 0 else it }.takeIf { it in 0..60 } }
     val allMinutes = mins.all { it != null } && mins.any { it != null && it > 0 }
     var dayShown = 0L
     val out = next.mapIndexed { i, d ->
         val m = mins[i]
         when {
+            d.timeUtc < now - 60 -> DepLabel(wasDue(d.timeUtc), d, isClock = true)
             m == null -> {
                 val days = daysAhead(d.timeUtc, now).coerceAtLeast(0)
                 DepLabel(clockLabel(d.timeUtc, if (days == dayShown) 0L else days), d, isClock = true).also { dayShown = days }
@@ -543,6 +542,13 @@ internal fun clockLabel(t: Long, days: Long): String {
         1L -> T("tomorrow $time", "מחר $time")
         else -> T.dates("EEEE").apply { timeZone = ISRAEL }.format(Date(t * 1000)) + " " + time
     }
+}
+
+// When to leave, with its day when that isn't today: a trip for Sunday said "Leave at 4:51 PM" on Friday at 4:43.
+internal fun leaveLabel(at: Long, now: Long): String {
+    val days = daysAhead(at, now)
+    val clock = clockLabel(at, days)
+    return if (days == 0L) T("Leave at $clock", "יציאה בשעה $clock") else T("Leave $clock", "יציאה $clock")
 }
 
 // waited: a trip's own train, listed past its time while it may still stand at the station (Resolved.stillDue).
@@ -606,12 +612,19 @@ internal fun LateTag(late: Int, rtUtc: Long, staticUtc: Long) {
     }
 }
 
-// One badge per ride: every line that can take it, "90 / 29 / 27".
-@Composable
-private fun RouteChoices(ride: Transit.Leg, r: Transit.Resolved) {
-    val labels = ride.lineChoices.mapNotNull { id ->
+// A ride's lines by name; underWay: on the trip being taken, a later train than the plan's by its own (trainOf).
+internal fun choiceNames(ride: Transit.Leg, r: Transit.Resolved, underWay: Boolean): List<String> {
+    val trip = if (underWay) uk.noammm.kav.trainOf(ride) else ride.tripId
+    if (trip != ride.tripId && r.isTrain(ride)) return listOf(badgeName(ride, trip, r))
+    return ride.lineChoices.mapNotNull { id ->
         ride.options.firstOrNull { it.lineId == id }?.shortName?.ifBlank { null } ?: r.line(id)?.number?.ifBlank { null }
     }.distinct()
+}
+
+// One badge per ride: every line that can take it, "90 / 29 / 27".
+@Composable
+private fun RouteChoices(ride: Transit.Leg, r: Transit.Resolved, underWay: Boolean) {
+    val labels = choiceNames(ride, r, underWay)
     // Each number is isolated in the reading direction, or a Hebrew letter in one ("33א / 29 / 501") pulls the
     // numbers after it to its side ("33501 / 29 / א"). A long list wraps after a slash, never between a number and
     // its slash.
@@ -628,14 +641,14 @@ fun depColour(d: Transit.Departure): Color = when (d.state) {
     Transit.TimeState.STATIC, Transit.TimeState.STATISTICAL -> K.scheduled
 }
 
-enum class DepMark { LIVE, LIVE_STILL, LIVE_OFF, CLOCK, NONE }
+enum class DepMark { LIVE, LIVE_STILL, LIVE_OFF, NONE }
 
 fun depMark(d: Transit.Departure): DepMark = when (d.state) {
     Transit.TimeState.CANCELED -> DepMark.NONE
     Transit.TimeState.REAL_TIME, Transit.TimeState.REAL_TIME_HIGH,
     Transit.TimeState.REAL_TIME_MEDIUM -> DepMark.LIVE
     Transit.TimeState.REAL_TIME_LOW -> DepMark.LIVE_STILL
-    Transit.TimeState.STATIC, Transit.TimeState.STATISTICAL -> DepMark.CLOCK
+    Transit.TimeState.STATIC, Transit.TimeState.STATISTICAL -> DepMark.LIVE_OFF
 }
 
 // footer: something of the card's own under it, as the taxi card's Gett button. asked: the time a search leaving at a time
@@ -662,9 +675,12 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
             Text(pinned, style = K.type.headline, color = K.accentInk, modifier = Modifier.weight(1f))
         }
         val times = tripTimes(it, r, now, asked)
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // At a large text size, what doesn't fit beside the minutes goes under them whole: the price with the times.
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             // Numbers large and units small, the same for minutes and hours.
-            Row(Modifier.weight(1f)) {
+            Row {
                 durParts(times.minutes).forEachIndexed { i, (n, unit) ->
                     Text(if (i > 0) " $n" else "$n", style = K.type.title.tabular, maxLines = 1, modifier = Modifier.alignByBaseline())
                     Text(" $unit", style = K.type.subhead, maxLines = 1, modifier = Modifier.alignByBaseline())
@@ -675,20 +691,23 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
             val leaving = times.leave?.now ?: leavesNow(it, now)
             val dep = if (leaving) T("Now", "עכשיו") else hm.format(Date(times.start * 1000))
             val arr = hm.format(Date(times.end * 1000))
-            Row(
-                Modifier.clearAndSetSemantics {
-                    contentDescription = if (leaving) T("Leaves now, arrives $arr", "יציאה עכשיו, הגעה ב-$arr")
-                    else T("Leaves $dep, arrives $arr", "יציאה ב-$dep, הגעה ב-$arr")
-                },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // A route's times as live ones move them: they roll.
-                LiveText(dep, style = K.type.subhead.tabular, color = K.textTertiary)
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = K.textTertiary,
-                    modifier = Modifier.padding(horizontal = K.gap1).size(14.dp),
-                )
-                LiveText(arr, style = K.type.subhead.tabular, color = K.text)
+            Row(horizontalArrangement = Arrangement.spacedBy(K.gap3), verticalAlignment = Alignment.CenterVertically) {
+                cardFare(it)?.let { fare -> Text(fare, style = K.type.subhead.tabular, color = K.dim, maxLines = 1) }
+                Row(
+                    Modifier.clearAndSetSemantics {
+                        contentDescription = if (leaving) T("Leaves now, arrives $arr", "יציאה עכשיו, הגעה ב-$arr")
+                        else T("Leaves $dep, arrives $arr", "יציאה ב-$dep, הגעה ב-$arr")
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // A route's times as live ones move them: they roll.
+                    LiveText(dep, style = K.type.subhead.tabular, color = K.textTertiary)
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = K.textTertiary,
+                        modifier = Modifier.padding(horizontal = K.gap1).size(14.dp),
+                    )
+                    LiveText(arr, style = K.type.subhead.tabular, color = K.text)
+                }
             }
         }
         Column {
@@ -696,9 +715,17 @@ fun ItineraryCard(it: Transit.Itinerary, r: Transit.Resolved, asked: Long = 0, f
             DepartureLine(it, r, now, asked, Modifier.padding(top = K.gap3))
             RouteFacts(it, r)
         }
-        RouteTags(it, few = fewLeftTags(it, r), hoursLater = times.hoursLater)
+        RouteTags(it, few = fewLeftTags(it, r), end = times.end, hoursLater = times.hoursLater)
         footer?.invoke()
     }
+}
+
+// What the rider pays for a route's rides, on its card before its times; none on one with a taxi, whose price is the ride
+// service's to say, or without a ride.
+private fun cardFare(it: Transit.Itinerary): String? {
+    if (it.legs.none { l -> l.kind == Transit.LegKind.RIDE } || it.legs.any { l -> l.kind == Transit.LegKind.TAXI }) return null
+    val amount = Shown.fareProfile.price(it)
+    return if (amount >= 0) T.price("%s%.2f".format(Locale.US, it.currency, amount / 100.0)) else null
 }
 
 // What a route's card and page say of a wheelchair: every line is marked accessible in the timetable, which says nothing
@@ -735,8 +762,8 @@ private fun stripItems(it: Transit.Itinerary): List<StripItem> {
             Transit.LegKind.WALK -> {
                 val last = out.lastOrNull()
                 if (last != null && last.kind == Transit.LegKind.WALK) {
-                    out[out.size - 1] = StripItem(Transit.LegKind.WALK, last.minutes + l.minutes, meters = last.meters + l.meters)
-                } else out.add(StripItem(Transit.LegKind.WALK, l.minutes, meters = l.meters))
+                    out[out.size - 1] = StripItem(Transit.LegKind.WALK, last.minutes + l.wholeMinutes, meters = last.meters + l.wholeMeters)
+                } else out.add(StripItem(Transit.LegKind.WALK, l.wholeMinutes, meters = l.wholeMeters))
             }
             Transit.LegKind.RIDE, Transit.LegKind.TAXI, Transit.LegKind.BIKE, Transit.LegKind.CAR -> {
                 val alert = it.legs.getOrNull(it.legs.indexOf(l) - 1)
@@ -787,7 +814,7 @@ private fun aloneDistance(shown: List<StripItem>): String? =
 private val PIP_OVERHANG = 5.dp
 
 @Composable
-internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
+internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved, underWay: Boolean = false) {
     val shown = stripItems(it)
     val distance = aloneDistance(shown)
     StepFlow(centred = true) {
@@ -796,14 +823,14 @@ internal fun RouteStrip(it: Transit.Itinerary, r: Transit.Resolved) {
             when (leg.kind) {
                 // The mark on its corner reaches into the room beside the badge, over the arrow, and takes none of its own.
                 Transit.LegKind.RIDE -> Box(Modifier.padding(vertical = PIP_OVERHANG)) {
-                    leg.ride?.let { RouteChoices(it, r) }
+                    leg.ride?.let { RouteChoices(it, r, underWay) }
                     val alert = maxOf(leg.alert, leg.ride?.let { RideAlerts.of(r.line(it.lineId), it, r)?.category } ?: 0)
                     // An alert that comes in once the line's alerts are read grows out of the badge's corner.
                     var raised by remember { mutableStateOf(alert) }
                     if (alert >= 3) raised = alert
-                    androidx.compose.animation.AnimatedVisibility(
+                    Sometimes(
                         alert >= 3,
-                        Modifier.align(Alignment.TopEnd).offset(x = PIP_OVERHANG, y = -PIP_OVERHANG),
+                        modifier = Modifier.align(Alignment.TopEnd).offset(x = PIP_OVERHANG, y = -PIP_OVERHANG),
                         enter = androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = .7f, stiffness = 500f)) +
                             androidx.compose.animation.fadeIn(tween(150)),
                         exit = androidx.compose.animation.scaleOut(tween(150)) + androidx.compose.animation.fadeOut(tween(150)),
@@ -890,11 +917,11 @@ private fun LineBadgeOnline(lineId: Int, shortName: String, r: Transit.Resolved,
     // The strip look for buses, when chosen in Settings.
     BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && modeOf(rt) == Mode.BUS) { strip ->
         if (strip) Box(Modifier.clearAndSetSemantics { contentDescription = said }) {
-            LinePlateBadge(label, Mode.BUS, plate, look = LineBadgeAppearance.STRIP)
+            LinePlateBadge(label, Mode.BUS, plate, look = LineBadgeAppearance.STRIP, lines = 3)
         } else Column(
             Modifier.clearAndSetSemantics { contentDescription = said }
-                .clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: Ink.badgePlate)
-                .border(1.dp, plate?.edge ?: Ink.borderStrong, RoundedCornerShape(K.rBadge)),
+                .clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: Ink.fill)
+                .border(1.dp, plate?.edge ?: Color.Transparent, RoundedCornerShape(K.rBadge)),
         ) {
             Row(
                 Modifier.padding(start = 5.dp, end = if (label == null) 5.dp else 6.dp, top = 2.dp, bottom = 2.dp),
@@ -982,7 +1009,7 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
         LiveText(
             T(
                 "Pickup in $mins min",
-                "איסוף בעוד $mins דק׳",
+                "איסוף בעוד ${T.heMin(mins)}",
             ),
             modifier, style = K.type.subhead,
         )
@@ -1003,15 +1030,12 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
     val reach = it.legs.getOrNull(rideIndex - (if (wait != null) 2 else 1))?.takeIf { leg -> leg.kind == Transit.LegKind.WALK }?.arr ?: 0L
     val deps = ride?.let { leg -> r.cardDepartures(leg, wait, asked = asked, reach = reach) }.orEmpty()
     val (labels, allMinutes) = departLabels(deps, now, own = ride?.tripId ?: 0L)
-    val amount = Shown.fareProfile.price(it)
-    val fare = if (amount >= 0) T.price("%s%.2f".format(Locale.US, it.currency.ifBlank { "" }, amount / 100.0)) else null
-
     val platform = cardPlatform(ride, wait, r, labels)
     val lead = labels.firstOrNull()?.dep
     // The line opens once its departures or stop come in, and a new live time rolls in where the old one was, the rest
     // of the line staying put or sliding over to make room.
     androidx.compose.animation.AnimatedVisibility(
-        labels.isNotEmpty() || stop != null || fare != null || platform.isNotBlank(), modifier,
+        labels.isNotEmpty() || stop != null || platform.isNotBlank(), modifier,
         enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), expandFrom = androidx.compose.ui.Alignment.Top) +
         androidx.compose.animation.fadeIn(tween(200, delayMillis = 60)),
         exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = androidx.compose.ui.Alignment.Top) +
@@ -1025,29 +1049,30 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
                 withStyle(SpanStyle(color = K.dim)) { append(prefix) }
                 if (lead != null && depMark(lead) != DepMark.NONE) appendInlineContent(MARK, "·")
             }
+            // One minute alone is said in words, as in any sentence of Hebrew.
+            val aMinute = allMinutes && T.hebrew && T.words == null && labels.singleOrNull()?.text == "1"
             labels.forEachIndexed { i, l ->
                 if (i > 0) withStyle(SpanStyle(color = K.dim)) { append(T.comma) }
                 // The route's own bus underlined, when another listed leaves before it.
                 withStyle(SpanStyle(color = depColour(l.dep), fontWeight = FontWeight.Medium,
                     textDecoration = if (l.own) androidx.compose.ui.text.style.TextDecoration.Underline else null)) {
-                    append(l.text)
+                    append(if (aMinute) T.heMin(1) else l.text)
                 }
             }
-            if (labels.isNotEmpty() && allMinutes) {
+            if (labels.isNotEmpty() && allMinutes && !aMinute) {
                 withStyle(SpanStyle(color = K.dim)) { append(T(" min", " דק׳")) }
             }
             if (stop != null) {
                 // On a line of its own under the times: where to go is what's read next, and in their line it was lost.
                 if (labels.isNotEmpty()) append("\n")
                 withStyle(SpanStyle(color = K.dim)) { append(T("From ", "מ" + heMark(stop, "־"))) }
-                // Isolated, so a Hebrew name in an English line doesn't pull the fare's bullet to its other side.
+                // Isolated, so a Hebrew name in an English line doesn't pull the platform after it to its other side.
                 withStyle(SpanStyle(color = K.text, fontWeight = FontWeight.SemiBold)) { append("\u2068$stop\u2069") }
             }
             // The platform belongs to the stop, so it follows its name, and never parts from its number at a line's end.
             if (platform.isNotBlank()) withStyle(SpanStyle(color = K.dim)) {
                 append(if (stop != null) T(", platform\u00A0$platform", ", רציף\u00A0$platform") else T(" • Platform\u00A0$platform", " • רציף\u00A0$platform"))
             }
-            if (fare != null) withStyle(SpanStyle(color = K.dim)) { append(" •\u00A0$fare") }
         },
         inlineContent = mapOf(
             // The mark keeps a little room of its own, so the first time never touches it.
@@ -1062,8 +1087,8 @@ private fun DepartureLine(it: Transit.Itinerary, r: Transit.Resolved, now: Long,
         ),
         modifier = labels.firstOrNull { l -> l.own }?.let { o -> Modifier.semantics { stateDescription = ownSaid(o) } } ?: Modifier,
         style = K.type.subhead,
-        // The times' line, the stop's, and one more for whichever is long, so it never costs the line its fare; more with a
-        // platform, and at a large text size.
+        // The times' line, the stop's, and one more for whichever is long, more with a platform, and at a large text
+        // size.
         maxLines = (if (platform.isNotBlank()) 4 else 3) + androidx.compose.ui.platform.LocalDensity.current.fontScale.let { if (it > 1.6f) 3 else if (it > 1.2f) 1 else 0 },
         overflow = TextOverflow.Ellipsis,
     )
@@ -1094,7 +1119,7 @@ private fun RouteFacts(it: Transit.Itinerary, r: Transit.Resolved) {
         LiveText(
             buildAnnotatedString {
                 shown.forEachIndexed { i, (mark, said) ->
-                    // The fare's dot parts them, as on the line above.
+                    // A dot parts them.
                     if (i > 0) append(" • ")
                     appendInlineContent(mark, "·")
                     // Never parted from its mark at a line's end.

@@ -30,6 +30,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -96,11 +97,12 @@ internal fun ReadyPrompt(notice: AutoUpdate.Notice, onLater: () -> Unit) {
         KavButton(T("Install now", "להתקין עכשיו"), {
             if (busy) return@KavButton
             if (!Updates.canInstall(ctx)) { Updates.askInstallPermission(ctx); return@KavButton }
+            val again = UpdateRun.failed
             UpdateRun.installing = true
             UpdateRun.failed = false
             val app = ctx.applicationContext
             scope.launch {
-                val handed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { AutoUpdate.installNow(app) }.getOrDefault(false) }
+                val handed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { AutoUpdate.installNow(app, plain = again) }.getOrDefault(false) }
                 if (!handed) { UpdateRun.installing = false; UpdateRun.failed = true }
             }
         }, Modifier.weight(1f), busy = busy)
@@ -329,7 +331,8 @@ fun UpdateSection(model: KavModel) {
     }
     Column(Modifier.padding(horizontal = K.gap3).fillMaxWidth().panel(K.rCard).padding(K.gap4)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-            AppIcon(40.dp)
+            // In large text its room goes to the words, which broke inside one: "Couldn'", "t check".
+            if (LocalDensity.current.fontScale <= 1.3f) AppIcon(40.dp)
             // A new status fades in over the old, and the card eases to any new height, as the button beside it changes width.
             Column(Modifier.weight(1f).animateContentSize(spring(dampingRatio = 1f, stiffness = 500f))) {
                 Text(T.ltr("Kav ${Updates.installedVersion(ctx)}"), style = K.type.headline)

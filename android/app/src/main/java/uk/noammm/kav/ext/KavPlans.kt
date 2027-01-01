@@ -281,7 +281,7 @@ object KavPlans {
     internal fun carFirst(identity: String, o: JSONObject, from: Pair<Double, Double>?, nowS: Long): Transit.Leg? {
         val road = o.optString("shape").takeIf { it.length <= ROAD_MOST } ?: return null
         val shape = runCatching { uk.noammm.kav.data.KavLive.decodePolyline(road) }.getOrNull()
-            ?.filter { it.first in -90.0..90.0 && it.second in -180.0..180.0 } ?: return null
+            ?.filter { it.first in -90.0..90.0 && it.second in -180.0..180.0 }?.let { uk.noammm.kav.data.softRoad(it) } ?: return null
         val dep = o.optLong("dep"); val arr = o.optLong("arr")
         if (shape.size < 2 || dep < nowS - 60 || arr <= dep || arr - dep > DAY_S) return null
         if (from != null && uk.noammm.kav.ui.metres(from.first, from.second, shape[0].first, shape[0].second) > SAME_PLACE_M) return null

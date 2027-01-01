@@ -45,7 +45,8 @@ internal object WhatsNew {
         Ran(parts[0].toLong(), parts.getOrElse(1) { "" })
     }.getOrNull()
 
-    private fun record(ctx: Context, r: Ran) = file(ctx).writeText("${r.code} ${r.name}")
+    // On a phone with no room left it isn't kept, and the notice comes again at the next opening.
+    internal fun record(ctx: Context, r: Ran) { runCatching { file(ctx).writeText("${r.code} ${r.name}") } }
 
     // This Kav, and whether Android installed it over an earlier one.
     private fun current(ctx: Context): Pair<Ran, Boolean> {

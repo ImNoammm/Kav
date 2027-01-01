@@ -671,13 +671,13 @@ internal fun PayingSettings() {
         if (TicketView.supported()) row {
             ListRow(T("Ride history", "היסטוריית נסיעות"),
                 subtitle = TicketStore.history.size.takeIf { it > 0 }?.let { T.count(it, "1 ride", "נסיעה אחת", "rides", "נסיעות") },
-                leading = { Icon(Icons.Rounded.History, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(22.dp)) },
+                leading = { Icon(Icons.Rounded.History, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(24.dp)) },
                 onClick = { PayHistory.request("settings") })
         }
         if (TicketView.supported() && live.isNotEmpty()) row { LiveTicketsRow() }
         if (TicketStore.history.isNotEmpty()) row {
             ListRow(T("Clear history", "מחיקת ההיסטוריה"), titleColor = K.critical,
-                leading = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = K.critical, modifier = Modifier.size(22.dp)) },
+                leading = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = K.critical, modifier = Modifier.size(24.dp)) },
                 onClick = {
                     if (!uk.noammm.kav.ext.Actions.take(ctx, "pay.history.clear") { org.json.JSONObject().put("rides", TicketStore.history.size) }) clearing = true
                 }, chevron = false)
@@ -705,7 +705,7 @@ private fun PayAppRow() {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     ListRow(T("Payment app", "אפליקציית התשלום"), subtitle = PayApp.current.label(),
-        leading = { Icon(Icons.Rounded.Wallet, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(22.dp)) },
+        leading = { Icon(Icons.Rounded.Wallet, contentDescription = null, tint = K.textSecondary, modifier = Modifier.size(24.dp)) },
         onClick = { open = true })
     if (open) PageSheet({ open = false }) { close ->
         SheetHeader(T("Payment app", "אפליקציית התשלום"), { close { open = false } })

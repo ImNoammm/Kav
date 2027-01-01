@@ -15,7 +15,8 @@ import uk.noammm.kav.ui.metres
 object GoogleMaps {
     private val sequence = AtomicInteger(1)
 
-    class Suggestions(val places: List<Transit.Place>, val queries: List<String>)
+    // houses: those of the places that are a street and a number, not a place whose name has a number ("Bar 51").
+    class Suggestions(val places: List<Transit.Place>, val queries: List<String>, val houses: Set<Transit.Place> = emptySet())
 
     private val NONE = Suggestions(emptyList(), emptyList())
 
@@ -30,12 +31,17 @@ object GoogleMaps {
             .replace("{W}", "1920").replace("{H}", "945")
         val body = get(recipe, recipe.suggestUrl(language(query)) +
             "&pb=$pb&q=${enc(query)}&tch=1&ech=${sequence.getAndIncrement()}")
+        return suggestions(body, recipe)
+    }
+
+    internal fun suggestions(body: String?, recipe: GoogleRecipe): Suggestions {
         // {"c":0,"d":")]}'\n[[query, [rows...]]]"} and a comment after it.
         // Anything else, a refusal or a page, isn't an answer that found nothing.
         val d = (body?.let { JSONTokener(it).nextValue() } as? JSONObject)?.optString("d") ?: throw java.io.IOException("Google Maps didn't answer")
         val rows = at(JSONArray(d.substringAfter('\n')), recipe.suggest("rows")) as? JSONArray ?: return NONE
         val places = ArrayList<Transit.Place>()
         val queries = ArrayList<String>()
+        val houses = HashSet<Transit.Place>()
         for (i in 0 until rows.length()) {
             val row = rows.optJSONArray(i) ?: continue
             // A row is nulls around one block, the first array whose first child is an array starting with text.
@@ -45,15 +51,21 @@ object GoogleMaps {
             val la = number(block, recipe.suggest("lat")) ?: number(block, recipe.suggest("lat2"))
             val lo = number(block, recipe.suggest("lng")) ?: number(block, recipe.suggest("lng2"))
             if (la == null || lo == null) { queries.add(title); continue }
+            // Google finds a "Terminal 3" in Delhi too. No trip of Kav's goes there.
+            if (la !in 29.4..33.4 || lo !in 34.2..35.95) continue
+            val kinds = at(block, recipe.suggest("kinds"))
+            // "station-service near HaShalom Interchange": a kind of place around one, which Google offers for "Savidor Station".
+            if (isA(NEAR, kinds)) continue
             places.add(Transit.Place(
                 name = (at(block, recipe.suggest("primary")) as? String)?.ifBlank { null } ?: title,
                 detail = (at(block, recipe.suggest("secondary")) as? String).orEmpty(),
                 lat = la, lon = lo,
-                type = if (isTown(at(block, recipe.suggest("kinds")))) Transit.PLACE_TOWN else 5,
+                type = if (isTown(kinds)) Transit.PLACE_TOWN else 5,
                 googleId = placeId(at(block, recipe.suggest("id"))),
             ))
+            if (isA(HOUSE, kinds)) houses += places.last()
         }
-        return Suggestions(places, queries)
+        return Suggestions(places, queries, houses)
     }
 
     // The house a typed address names, as Google's map search places it, or null when it only knows the street.
@@ -188,9 +200,12 @@ object GoogleMaps {
     internal fun placeId(token: Any?): String? = (token as? String)?.let { PLACE_ID.find(it)?.value }
 
     // A suggestion's kinds hold 444 for a town (and a regional council); 429 is a neighbourhood, 446 a district, 426 a
-    // business, 463 a station, 427 a street.
+    // business, 463 a station, 427 a street, 428 a house on one.
     private const val TOWN = 444
-    internal fun isTown(kinds: Any?): Boolean = (kinds as? JSONArray)?.let { k -> (0 until k.length()).any { k.optInt(it) == TOWN } } == true
+    private const val HOUSE = 428
+    private const val NEAR = 430
+    internal fun isTown(kinds: Any?): Boolean = isA(TOWN, kinds)
+    private fun isA(kind: Int, kinds: Any?): Boolean = (kinds as? JSONArray)?.let { k -> (0 until k.length()).any { k.optInt(it) == kind } } == true
 
     // Whether search is told where the rider is (private search off); while it's on, it's told the stand-in instead: a
     // town's centre or a chosen place (Seen), else a neutral point.

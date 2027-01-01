@@ -227,7 +227,7 @@ private const val GLIDE_STOPS = 3f
 // How far off the line's road a bus is still on it; with no road to go by, off the straight way from stop to stop.
 private const val ROAD_REACH_M = 100.0
 private const val NO_ROAD_REACH_M = 300.0
-private const val NEXT_PASS_M = 100.0
+internal const val NEXT_PASS_M = 100.0
 private const val AT_STOP_M = 30.0
 // In shares of the way between two stops: how near a dot a bus stands, and two buses to each other.
 private const val DOT_CLEAR = .3f

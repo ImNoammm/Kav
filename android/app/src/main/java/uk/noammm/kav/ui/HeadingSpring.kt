@@ -9,7 +9,8 @@ internal class HeadingSpring(initial: Float) {
         private set
     private var speed = 0.0
 
-    fun step(goal: Float, seconds: Double): Boolean {
+    // most: as fast as it may turn, in degrees a second.
+    fun step(goal: Float, seconds: Double, most: Double = Double.MAX_VALUE): Boolean {
         val delta = ((goal - value + 540f) % 360f - 180f).toDouble()
         if (abs(delta) < .02 && abs(speed) < .1) {
             value = goal
@@ -21,8 +22,10 @@ internal class HeadingSpring(initial: Float) {
         val error = -delta
         val c = speed + w * error
         val decay = exp(-w * dt)
-        value = (((value + delta + (error + c * dt) * decay) % 360 + 360) % 360).toFloat()
-        speed = (speed - w * c * dt) * decay
+        val turn = delta + (error + c * dt) * decay
+        val held = turn.coerceIn(-most * dt, most * dt)
+        value = (((value + held) % 360 + 360) % 360).toFloat()
+        speed = if (held == turn) (speed - w * c * dt) * decay else held / dt
         return true
     }
 }

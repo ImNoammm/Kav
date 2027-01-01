@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import uk.noammm.kav.ActiveJourney
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -42,6 +43,7 @@ import uk.noammm.kav.data.shownName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Date
 import java.util.Locale
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -80,8 +82,8 @@ internal suspend fun shareText(
 // Like the page they come on, in Kav's own two languages only.
 internal fun sharedNames(trip: Transit.Itinerary, fromLabel: String, toLabel: String, favourites: List<Favourite>): Pair<String, String> {
     fun shared(label: String, at: Pair<Double, Double>?) =
-        favourites.realName(label, at).let { if (it in HERE) T.own("Pinned location", "מיקום מסומן") else it }
-    return shared(fromLabel, trip.legs.firstNotNullOfOrNull { it.shape.firstOrNull() }) to
+        favourites.realName(label, at).let { if (it in HERE || it in SAVED_STARTS) T.own("Pinned location", "מיקום מסומן") else it }
+    return shared(fromLabel, trip.start) to
         shared(toLabel, trip.legs.lastOrNull { it.shape.isNotEmpty() }?.shape?.lastOrNull())
 }
 
@@ -120,6 +122,8 @@ internal fun TripDetailScreen(
     follow: BackFollow,
     before: () -> BackFollow.Under,
     startInNavigation: Boolean = false,
+    // With this page open over it.
+    startOnPage: Boolean = false,
     onStart: () -> Unit = {},
     onEnd: () -> Unit = {},
     onNavigating: (Boolean) -> Unit = {},
@@ -132,11 +136,13 @@ internal fun TripDetailScreen(
     val r = rememberFresher(trip, resolved)
     PlannedPlatforms(trip, r)
     var tracking by remember { mutableStateOf<Pair<Transit.Leg, Int>?>(null) }
-    var navigating by remember(trip) { mutableStateOf(startInNavigation) }
-    var planFromNavigation by remember(trip) { mutableStateOf(false) }
-    var sharingOpen by remember(trip) { mutableStateOf(false) }
+    var navigating by remember(trip) { mutableStateOf(startInNavigation && !startOnPage) }
+    var planFromNavigation by remember(trip) { mutableStateOf(startOnPage) }
+    // Open on as the walk is followed anew (NavigateScreen's detour): the same trip to whoever shares it.
+    var sharingOpen by remember { mutableStateOf(false) }
     LaunchedEffect(navigating) { onNavigating(navigating) }
-    DisposableEffect(Unit) { onDispose { onNavigating(false) } }
+    LaunchedEffect(planFromNavigation) { model.tripPageOver = planFromNavigation }
+    DisposableEffect(Unit) { onDispose { onNavigating(false); model.tripPageOver = false } }
     fun leavePlan() {
         if (planFromNavigation) { planFromNavigation = false; navigating = true } else onBack()
     }
@@ -173,11 +179,17 @@ internal fun TripDetailScreen(
         }
     }
     val askStart = askBeforeStart(model)
+    var starting by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun start() = askStart(trip) {
-        if (model.activeJourney?.trip !== trip) model.startedAt = android.os.SystemClock.uptimeMillis()
-        navigating = true; planFromNavigation = false; onStart()
+        if (starting?.isActive != true) starting = scope.launch {
+            // The trip begins on the picture of this page's map (MapStills.start): one of now, its road whole.
+            withTimeoutOrNull(80) { MapStills.shown.toList().forEach { it.again() } }
+            if (model.activeJourney?.trip !== trip) model.startedAt = android.os.SystemClock.uptimeMillis()
+            navigating = true; planFromNavigation = false; onStart()
+        }
     }
     fun end() { onEnd() }
+    fun endTapped() { if (!Actions.take(ctx, "trip.end") { JSONObject().put("trip", Slots.trip(trip, r)) }) end() }
     // Kav's own, for Kav.kavAction: on the trip on this page.
     DisposableEffect(trip) {
         Actions.own("trip.start") { _, _ -> start() }
@@ -197,17 +209,25 @@ internal fun TripDetailScreen(
     val savedEntry = model.savedTrip(trip, fromLabel, toLabel)
     // Where the page's sheet and scroll are, and that its route has drawn itself, kept while Live location is open over
     // it; the page shown over navigation has its own.
-    val sheet = rememberMapSheet(trip)
-    val sheetOver = rememberMapSheet(trip)
+    val sheet = rememberMapSheet(trip, "trip ${trip.guid}")
+    val sheetOver = rememberMapSheet(trip, "trip under way ${trip.guid}")
     val draw = rememberRouteDraw(trip)
     // Under way, the trip as it's followed, a destination changed on the way too, and its steps, by which it gets there when
     // its own screen says (liveArrival).
     val journey = model.activeJourney?.takeIf { it.trip === trip }
+    // Ended elsewhere (arrived, or the notification's End trip), its screen leaves as its own End trip does, also from the bus's
+    // page over it: Back from there came to the ended trip, which looked under way and told nothing more.
+    val wasActive = remember(trip) { booleanArrayOf(false) }
+    if (journey != null) wasActive[0] = true
+    LaunchedEffect(journey == null) { if (journey == null && wasActive[0] && (navigating || planFromNavigation)) endTapped() }
     val going = journey?.cutTrip() ?: trip
     val steps = remember(going, journey?.fromLabel, journey?.endLabel()) { journey?.steps() }
     val step = model.journeyStep.coerceIn(0, maxOf(steps.orEmpty().lastIndex, 0))
+    val out = steps != null && steps.getOrNull(step) !is Step.Start
     fun gone(now: Long) = if (journey == null || steps == null) 0L
         else rideGone(uk.noammm.kav.TripService.goneNow, steps, step, r, journey.chosen, model.fix, now)
+    fun goes(now: Long) = if (journey == null || steps == null) emptyMap()
+        else uk.noammm.kav.goesBy(steps, step, r, journey.chosen, now, gone(now))
     CompositionLocalProvider(LocalLineOpener provides openLine) {
     Box(Modifier.fillMaxSize()) {
     // underWay: shown over the trip's navigation, which Back returns to, so with no Start.
@@ -232,11 +252,18 @@ internal fun TripDetailScreen(
             },
             onShare = ::shareTapped, asked = asked,
             chosen = journey?.chosen.orEmpty(),
-            left = journey != null && model.journeyStep > 0,
+            // Once the rider has set out, every row by the bus the arrival goes by.
+            later = { now, arrive ->
+                if (out && steps != null) laterOnTheWay(going, steps, step, r, goes(now), model.fix, now, gone(now), arrive)
+                else laterThanPlanned(going, r, goes(now), now, asked, journey != null && steps != null && byItsOwnBus(steps, step, r, journey.chosen, now, gone(now)))
+            },
+            out = out, setOut = journey?.setOut ?: 0L,
+            left = { now -> journey != null && steps != null && byItsOwnBus(steps, step, r, journey.chosen, now, gone(now)) },
             arrival = if (journey == null || steps == null) null else ({ now ->
                 liveArrival(going, steps, step, r, journey.chosen, model.fix, now, gone(now))
             }),
-            live = { now -> arrivalLive(going, steps?.getOrNull(step), r, journey?.chosen.orEmpty(), model.fix, now, gone(now)) })
+            live = { now -> arrivalLive(going, steps.orEmpty(), step, r, goes(now), model.fix, now, gone(now)) },
+            on = if (journey == null) null else OnTrip(steps?.getOrNull(step), model.fix))
     }
     val pages = androidx.compose.animation.core.updateTransition(Triple(tracking != null, navigating || planFromNavigation, tracking), "trip")
     pages.AnimatedContent(
@@ -259,11 +286,11 @@ internal fun TripDetailScreen(
             underWay -> Box(Modifier.fillMaxSize()) {
                 // The plan has come in whole and isn't leaving yet: navigation under it isn't seen.
                 var covered by remember { mutableStateOf(false) }
-                CompositionLocalProvider(LocalBottomBarInset provides WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                CompositionLocalProvider(LocalBottomBarInset provides screenEdges.asPaddingValues().calculateBottomPadding(),
                     LocalMapCovered provides covered) {
                 Box(up) { NavigateScreen(
                     model, trip, r, fromLabel, toLabel,
-                    onStop = { if (!Actions.take(ctx, "trip.end") { JSONObject().put("trip", Slots.trip(trip, r)) }) end() },
+                    onStop = ::endTapped,
                     onExit = exitNavigation,
                     onPlan = { if (!Actions.take(ctx, "nav.plan", ::navArgs)) planShown() },
                     onShare = ::shareTapped,
@@ -286,16 +313,24 @@ internal fun TripDetailScreen(
     }
     // The trip's sharing is made ready while its page shows, so the sheet opens on it done; the Link customization is
     // read again as the sheet opens.
-    val share = rememberSharePrep(trip, r, fromLabel, toLabel, active = (!navigating || sharingOpen) && tracking == null, fresh = sharingOpen)
+    val shared = remember(going, steps, sharingOpen) {
+        // As it stands when Share is tapped; it doesn't change under an open sheet, whose link is made by then.
+        Snapshot.withoutReadObservation {
+            val now = System.currentTimeMillis() / 1000
+            if (journey == null || steps == null) asItStands(going, r, emptyMap(), now,
+                arrivalAhead(going, r, emptyMap(), laterThanPlanned(going, r, emptyMap(), now, asked)), asked)
+            else gone(now).let { gone ->
+                asItStands(going, r, journey.chosen, now, liveArrival(going, steps, step, r, journey.chosen, model.fix, now, gone), 0, steps, step, model.fix, gone, journey.setOut)
+            }
+        }
+    }
+    val share = rememberSharePrep(shared, r, fromLabel, journey?.endLabel() ?: toLabel, active = (!navigating || sharingOpen) && tracking == null, open = sharingOpen)
     SharePicture(share, r)
     // The trip under way (this one, or one it was planned again from) can be shared live too (LiveShare), where the server
     // its links are made on follows trips. A bus followed with no trip goes nowhere to follow it to.
     val underWay = model.activeJourney?.takeIf { (it.trip === trip || it.before.any { b -> b === trip }) && !it.trip.followsBus }
     if (underWay != null) LaunchedEffect(uk.noammm.kav.data.TripShare.server) { withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.look() } }
-    val startLive: (suspend () -> String)? = if (underWay == null || !uk.noammm.kav.LiveShare.offered) null else ({
-        withContext(Dispatchers.IO) { uk.noammm.kav.LiveShare.start(ctx, model.journeyStep, model.fix) { model.activeJourney } }
-    })
-    if (sharingOpen) ShareSheet(share, r, startLive, liveFirst = navigating) { sharingOpen = false }
+    if (sharingOpen) ShareSheet(share, r, model.takeIf { underWay != null && uk.noammm.kav.LiveShare.offered }, liveFirst = navigating) { sharingOpen = false }
     }
     }
 }
@@ -326,28 +361,36 @@ private fun TripDetailBody(
     asked: Long = 0,
     // The line the rider picked for a ride of the trip under way (ActiveJourney), which its time to leave goes by.
     chosen: Map<Int, Int> = emptyMap(),
-    // The trip is under way and the rider has set out: its times go by the bus they left for.
-    left: Boolean = false,
+    // How much later than planned its rows' times are, by the time given and when it arrives then.
+    later: (Long, Long) -> Later?,
+    // Whether the rider has set out (laterOnTheWay), and when (ActiveJourney.setOut).
+    out: Boolean = false,
+    setOut: Long = 0,
+    // Whether the trip under way goes by its own bus (byItsOwnBus), and its times with it.
+    left: (Long) -> Boolean = { false },
     // When the trip under way gets there now, by the time given; null before it starts.
     arrival: ((Long) -> Long)? = null,
     // Whether that goes by a live time (arrivalLive).
     live: (Long) -> Boolean = { false },
+    on: OnTrip? = null,
     extra: @Composable () -> Unit = {},
 ) {
     // What the trip's parts are told (ExtParts.kt): the trip, as route rules get it.
     val about = { JSONObject().put("trip", Slots.trip(trip, r)) }
     val now = rememberNow(10_000) / 1000
-    val later = laterThanPlanned(trip, r, chosen, now, asked, left)
-    val arrive = arrival?.invoke(now) ?: arrivalAhead(trip, r, chosen, later)
-    // On a later bus than the plan's, the last ride's own live time isn't the one it gets there by.
-    val arriveLive = (later == null || left) && live(now)
+    val left = left(now)
+    val arriving = arrival?.invoke(now)
+    val later = later(now, arriving ?: 0L)
+    val arrive = arriving ?: arrivalAhead(trip, r, chosen, later)
+    // On a later bus than the plan's, the last ride's own live time isn't the one it gets there by. The plan's own running late still is.
+    val arriveLive = (later == null || left || later.own) && live(now)
     val mapPart = rememberPart("trip.map", trip, about)
     val mapped = onMap(trip) && mapPart?.replaced == null
     val taxiOnly = trip.legs.any { it.kind == Transit.LegKind.TAXI } && trip.legs.none { it.kind == Transit.LegKind.RIDE }
     MapPage(
         sheet,
         // Where you are and which way you face before a trip starts, as while it's under way.
-        map = if (!mapped) null else ({ modifier, room -> RouteMap(trip, r, modifier, room, draw, me, heading, onMapShown) }),
+        map = if (!mapped) null else ({ modifier, room -> RouteMap(trip, r, modifier, room, draw, me, heading, onMapShown, on) }),
         header = {
             KavPart("trip.header", trip, about) {
                 MapPageHeader(if (mapped) null else T("Trip", "נסיעה"), onBack) {
@@ -359,7 +402,7 @@ private fun TripDetailBody(
         },
     ) {
         Column(with(sheet) { Modifier.peek().lead() }) {
-            KavPart("trip.summary", trip, about) { Summary(trip, r, later, leaveAtShown(trip, now, r, asked, chosen, left), arrive, arriveLive) }
+            KavPart("trip.summary", trip, about) { Summary(trip, r, later, leaveAtShown(trip, now, r, asked, chosen, left, setOut), arrive, arriveLive, left) }
             Spacer(Modifier.height(K.gap3))
         }
         // What extensions put round the map, or in its place.
@@ -367,7 +410,7 @@ private fun TripDetailBody(
             KavPart(mapPart) {}
             Spacer(Modifier.height(K.gap3))
         }
-        KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, arrive, asked, chosen, later, left, arriveLive) }
+        KavPart("trip.timeline", trip, about) { Timeline(trip, r, fromLabel, toLabel, onTrack, onReport, arrive, asked, chosen, later, left, arriveLive, out, setOut) }
         Spacer(Modifier.height(K.gap4))
         extra()
         Spacer(Modifier.height(K.gap4 + LocalBottomBarInset.current))
@@ -375,7 +418,7 @@ private fun TripDetailBody(
 }
 
 @Composable
-private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?, start: Long, end: Long, live: Boolean) {
+private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?, start: Long, end: Long, live: Boolean, underWay: Boolean) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = K.gap4)
             .glassSurface(K.rCard).padding(K.gap4),
@@ -394,19 +437,21 @@ private fun Summary(trip: Transit.Itinerary, r: Transit.Resolved, later: Later?,
             facts.forEach { append(" · $it") }
         }, style = K.type.subhead.tabular)
         Spacer(Modifier.height(K.gap3))
-        RouteStrip(trip, r)
-        RouteTags(trip, Modifier.padding(top = K.gap3), few = fewLeftTags(trip, r), hoursLater = later != null && later.end >= 3_600)
+        RouteStrip(trip, r, underWay)
+        RouteTags(trip, Modifier.padding(top = K.gap3), few = fewLeftTags(trip, r), end = end, hoursLater = later != null && later.end >= 3_600)
     }
 }
 
 // What a route is best at, as small ovals on its card and its page: a late train's in red, and a route likely missed.
-// hoursLater: it goes by a much later bus than the plan's (TripTimes), and isn't the first to arrive any more.
+// end: when it arrives (stillFirst). hoursLater: it goes by a much later bus than the plan's (TripTimes), and isn't the first
+// to arrive any more.
 @Composable
 internal fun RouteTags(trip: Transit.Itinerary, modifier: Modifier = Modifier, few: List<String> = emptyList(),
-    hoursLater: Boolean = false) {
+    end: Long = trip.arr, hoursLater: Boolean = false) {
+    val first = "early_arrival" in trip.tags && !hoursLater && stillFirst(end, LocalSoonest.current(rememberNow(10_000) / 1000))
     // The lines with few departures left come after the rest: they're read from the timetable a moment after the
     // card shows, and a tag at the end moves no other.
-    val tags = trip.tags.filterNot { hoursLater && it == "early_arrival" }.mapNotNull { tag -> KavPlan.tagWord(tag)?.let { it to (KavPlan.isLate(tag) || tag == KavPlan.LIKELY_MISSED) } } +
+    val tags = trip.tags.filterNot { !first && it == "early_arrival" }.mapNotNull { tag -> KavPlan.tagWord(tag)?.let { it to (KavPlan.isLate(tag) || tag == KavPlan.LIKELY_MISSED) } } +
         few.map { it to false }
     // Tags that come with a later answer open in place, and go the same way.
     var tagged by remember { mutableStateOf(tags) }
@@ -468,6 +513,8 @@ private fun Timeline(
     later: Later? = null,
     left: Boolean = false,
     live: Boolean = false,
+    out: Boolean = false,
+    setOut: Long = 0,
 ) {
     val shaped = trip.legs.filter { it.shape.size >= 2 && it.kind != Transit.LegKind.WALK }
     val fares = remember(trip) { rideFares(trip) }
@@ -475,12 +522,16 @@ private fun Timeline(
     val missed = remember(trip, r.lines, later, left) {
         if (left) emptyMap<Int, Long>() else longMissedChanges(trip, r, System.currentTimeMillis() / 1000, later)
     }
-    fun missedNote(ride: Int) = missed[ride]?.let { durMinutes(it.toInt()).replace(' ', '\u00A0') }
-        ?.let { T("Next one is $it later", "היציאה הבאה $it אחריה") }
+    fun missedNote(ride: Int) = missed[ride]?.toInt()?.let {
+        T("Next one is ${durMinutes(it).replace(' ', '\u00A0')} later", "היציאה הבאה ${heDur(it).replace(' ', '\u00A0')} אחריה")
+    }
     val tints = routeTints(shaped, r)
     fun tintOf(l: Transit.Leg) = tints.getOrNull(shaped.indexOf(l)) ?: K.route
     val walk = Seg(K.dim, walk = true)
     val lastRide = trip.legs.lastOrNull { it.kind == Transit.LegKind.RIDE }
+    // When a ride gets to the stop it's left at: on the way, by its bus; before, a train as the railway expects it in, a bus as planned.
+    fun offAt(l: Transit.Leg, i: Int): Long = (if (r.isTrain(l) && !out) r.alightAt(l) else l.arr) + (later?.arr(i) ?: 0)
+    fun ready(i: Int): Long = readyAt(trip, i) { offAt(trip.legs[it], it) }
     fun nextFromSameStop(i: Int): Int {
         var j = i + 1
         while (j < trip.legs.size) {
@@ -500,9 +551,9 @@ private fun Timeline(
         Modifier.fillMaxWidth().padding(horizontal = K.gap4)
             .panel(K.rCard).padding(vertical = K.gap2),
     ) {
-        val start = rememberTripEnd(fromLabel, trip.legs.firstOrNull()?.shape?.firstOrNull())
+        val start = rememberTripEnd(fromLabel, trip.legs.firstOrNull()?.way?.firstOrNull())
         Rail(Mark.START, null, walk, node = endNode(start)) {
-            val (time, label) = leaveEndpoint(trip, rememberNow(10_000) / 1000, r, asked, chosen, left)
+            val (time, label) = leaveEndpoint(trip, rememberNow(10_000) / 1000, r, asked, chosen, left, setOut)
             Endpoint(placeLabel(fromLabel), time, label, start)
         }
         var boarded = -1
@@ -524,8 +575,10 @@ private fun Timeline(
                     if (prev?.kind != Transit.LegKind.WALK || l.visit != null) {
                         var mins = 0; var metres = 0; var j = i
                         while (j < trip.legs.size && trip.legs[j].kind == Transit.LegKind.WALK && (j == i || trip.legs[j].visit == null)) {
-                            mins += trip.legs[j].minutes; metres += trip.legs[j].meters; j++
+                            mins += trip.legs[j].wholeMinutes; metres += trip.legs[j].wholeMeters; j++
                         }
+                        // All of the trip: as long as the summary says, which goes by when the walk under way gets there.
+                        if (left && i == 0 && j == trip.legs.size) mins = (arrive / 60 - (if (setOut > 0) setOut else trip.dep) / 60).toInt()
                         if (mins >= 1 || metres > 30) Rail(Mark.NONE, walk, walk) {
                             KavPart("trip.walk", l, { leg(trip, r, i).put("metres", metres).put("minutes", mins) }) { Step(walkLabel(metres, mins), null) }
                         }
@@ -567,7 +620,7 @@ private fun Timeline(
                                 note = missedNote(i),
                             )
                             Spacer(Modifier.height(K.gap2))
-                            KavPart("trip.ride", l, { leg(trip, r, i) }) { BoardCard(l, wait, r, onTrack, onReport, fares[i], asked, left) { leg(trip, r, i) } }
+                            KavPart("trip.ride", l, { leg(trip, r, i) }) { BoardCard(l, wait, r, onTrack, onReport, fares[i], asked, left, ready(i)) { leg(trip, r, i) } }
                         }
                     }
                     val alight = r.stop(l.toStop)
@@ -575,8 +628,7 @@ private fun Timeline(
                     if (n >= 0) {
                         val next = trip.legs[n]
                         val nextWait = trip.legs.getOrNull(n - 1)?.takeIf { w -> w.kind == Transit.LegKind.WAIT }
-                        // A train as the railway expects it in, a bus as planned.
-                        val arrive = hm.format(Date(((if (r.isTrain(l)) r.alightAt(l) else l.arr) + (later?.arr(i) ?: 0)) * 1000))
+                        val arrive = hm.format(Date(offAt(l, i) * 1000))
                         // From train to train: where the next one leaves from, against where this one comes in.
                         val change = trainChange(l, next, nextWait, r)
                         Rail(Mark.STOP, ride, Seg(tintOf(next)), tintOf(next)) {
@@ -592,7 +644,7 @@ private fun Timeline(
                                 ChangeBlock(it)
                             }
                             Spacer(Modifier.height(K.gap2))
-                            KavPart("trip.ride", next, { leg(trip, r, n) }) { BoardCard(next, nextWait, r, onTrack, onReport, fares[n], asked, left) { leg(trip, r, n) } }
+                            KavPart("trip.ride", next, { leg(trip, r, n) }) { BoardCard(next, nextWait, r, onTrack, onReport, fares[n], asked, left, ready(n)) { leg(trip, r, n) } }
                         }
                         boarded = n
                     } else {
@@ -600,8 +652,7 @@ private fun Timeline(
                         Rail(Mark.STOP, ride, walk, tint) {
                             StopRowDetail(
                                 stopRowName(r, l.toStop, T("Get off here", "ירידה כאן")), alight?.code,
-                                hm.format(Date((if (l === lastRide) lastOffAt(l, r, later?.arr(i) ?: 0, arrive)
-                                    else (if (r.isTrain(l)) r.alightAt(l) else l.arr) + (later?.arr(i) ?: 0)) * 1000)), mode,
+                                hm.format(Date((if (l === lastRide && !out) lastOffAt(l, r, later?.arr(i) ?: 0, arrive) else offAt(l, i)) * 1000)), mode,
                                 platform = if (r.isTrain(l)) r.alightPlatform(l) else "",
                                 streetView = alight?.point?.let { lookAt(it, l, r, alight) },
                             )
@@ -790,18 +841,20 @@ internal fun summaryTimes(
     return durMinutes((end / 60 - start / 60).toInt()) to T("Arrives ${hm.format(Date(end * 1000))}", "הגעה ב-${hm.format(Date(end * 1000))}")
 }
 
-// The time to leave the trip's first row says: once the rider has set out (left), the time they had to leave at.
-internal fun leaveAtShown(trip: Transit.Itinerary, now: Long, r: Transit.Resolved, asked: Long, chosen: Map<Int, Int>, left: Boolean): Long =
-    (if (left) leavePlan(trip)?.let { leaveAtFor(boardsAt(it, r, chosen), it.walkS, it.marginS) } else leaveTime(trip, r, chosen, now, asked)?.at) ?: trip.dep
+// The time to leave the trip's first row says: once the rider has set out, when they did (setOut); told to hurry (left), the time
+// they had to leave at.
+internal fun leaveAtShown(trip: Transit.Itinerary, now: Long, r: Transit.Resolved, asked: Long, chosen: Map<Int, Int>, left: Boolean, setOut: Long = 0): Long =
+    (if (setOut > 0) setOut else if (left) leavePlan(trip)?.let { leaveAtFor(boardsAt(it, r, chosen), it.walkS, it.marginS) } else leaveTime(trip, r, chosen, now, asked)?.at) ?: trip.dep
 
 // end: the place's tile, as a stop has its photo: a favourite's icon, a place's photo from Google Maps; none for where
 // you are or a pinned spot.
 // The trip's leave time and what it is, as its card says it: "Now" while leaving now still makes the first ride
-// (leavesNow()), else the time to leave at. left: the rider has set out, so it's the time they had to leave at.
+// (leavesNow()), else the time to leave at. left, setOut: as leaveAtShown has them.
 internal fun leaveEndpoint(
     trip: Transit.Itinerary, now: Long, r: Transit.Resolved? = null, asked: Long = 0, chosen: Map<Int, Int> = emptyMap(),
-    left: Boolean = false,
+    left: Boolean = false, setOut: Long = 0,
 ): Pair<String, String> {
+    if (setOut > 0) return hm.format(Date(setOut * 1000)) to T("Left at", "יצאתם בשעה")
     if (left && r != null) {
         return hm.format(Date(leaveAtShown(trip, now, r, asked, chosen, true) * 1000)) to T("Leave at", "יציאה בשעה")
     }
@@ -823,23 +876,27 @@ private fun Endpoint(label: String, time: String, when_: String, end: TripEnd? =
         {
             if (end != null) TripEndTile(end)
             Text(label, style = K.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            TimeColumn(time, when_, live)
+            TimeColumn(time, live)
+            Text(when_, style = K.type.caption, color = K.textTertiary)
         },
         Modifier.fillMaxWidth(),
     ) { parts, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val tile = if (end != null) parts[0].measure(loose) else null
-        val times = parts[parts.size - 1].measure(loose)
+        val times = parts[parts.size - 2].measure(loose)
+        val what = parts[parts.size - 1].measure(loose)
         val start = if (tile != null) tile.width + K.gap3.roundToPx() else 0
-        val room = (constraints.maxWidth - start - K.gap2.roundToPx() - times.width).coerceAtLeast(0)
+        val room = (constraints.maxWidth - start - K.gap2.roundToPx() - maxOf(times.width, what.width)).coerceAtLeast(0)
         val under = room < NAME_ROOM.toPx() * fontScale
-        val name = parts[parts.size - 2].measure(loose.copy(maxWidth = if (under) (constraints.maxWidth - start).coerceAtLeast(0) else room))
+        val name = parts[parts.size - 3].measure(loose.copy(maxWidth = if (under) (constraints.maxWidth - start).coerceAtLeast(0) else room))
         val top = ((tile?.height ?: 0) - name.height).coerceAtLeast(0) / 2
         val timesTop = if (under) top + name.height else top
-        layout(constraints.maxWidth, maxOf(tile?.height ?: 0, top + name.height, timesTop + times.height)) {
+        layout(constraints.maxWidth, maxOf(tile?.height ?: 0, top + name.height, timesTop + times.height + what.height)) {
             tile?.placeRelative(0, 0)
             name.placeRelative(start, top)
+            // With what it means under it, each from the name's side under the name, and from the row's end beside it.
             times.placeRelative(if (under) start else constraints.maxWidth - times.width, timesTop)
+            what.placeRelative(if (under) start else constraints.maxWidth - what.width, timesTop + times.height)
         }
     }
 }
@@ -925,6 +982,8 @@ private fun BoardCard(
     fare: Int?,
     asked: Long = 0,
     left: Boolean = false,
+    // When the rider is there, changing to it (readyAt).
+    ready: Long = 0,
     // What its paying's part (ride.pay) is told.
     about: () -> JSONObject,
 ) {
@@ -932,18 +991,27 @@ private fun BoardCard(
     val all = Transit.boardingOptions(ride, wait)
     // Each line's next departures, which its row shows, and by which the lines are ordered (boardingOrder).
     val depsOf = all.map { (option, boarding) ->
-        androidx.compose.runtime.key(option.lineId) { boardingShown(rememberLineDepartures(option, boarding, r, now), ride, now, asked) {
+        androidx.compose.runtime.key(option.lineId) { boardingShown(rememberLineDepartures(option, boarding, r, now, ready = ready), ride, now, asked) {
             left && r.stillDue(option, it, now)
         } }
     }
-    val options = boardingOrder(depsOf).map { all[it] to depsOf[it] }
+    val order = boardingOrder(depsOf)
+    val options = order.map { all[it] to depsOf[it] }
+    // Only then do the rows slide: pushed down by one that opens its stops, they go with it.
+    var placed by remember { mutableStateOf(order) }
+    LaunchedEffect(order) { placed = order }
     val payPart = if (Shown.payments) rememberPart("ride.pay", ride, about) else null
     androidx.compose.runtime.CompositionLocalProvider(LocalOnFill provides true) { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rTile)).background(K.fill).padding(horizontal = K.gap3, vertical = K.gap1)) {
         if (options.size > 1) Text(T("Take one of these lines", "בחרו אחד מהקווים האלה"), fontSize = 14.sp, color = K.dim)
         options.forEachIndexed { index, (pair, deps) ->
             val (option, boarding) = pair
             if (index > 0) Box(Modifier.fillMaxWidth().padding(vertical = K.gap2).height(1.dp).background(K.border))
-            BoardOption(option, boarding, r, deps, onTrack, onReport, pay = Shown.payments && payPart?.replaced == null, showPlatform = options.size > 1)
+            // Each row the line's own: as the first one left, the rows after it faded from the departure of the line before theirs.
+            // They slide past each other, as on navigation's card.
+            androidx.compose.runtime.key(option.lineId) { Box(Modifier.glide(enabled = placed != order, passing = .7f)) {
+                BoardOption(option, boarding, r, deps, onTrack, onReport, pay = Shown.payments && payPart?.replaced == null, showPlatform = options.size > 1,
+                    trip = if (left) uk.noammm.kav.trainOf(option) else option.tripId)
+            } }
         }
         RideSummary(ride, r, fare)
         // Paying is a button beside the line, as on the trip's cards; what extensions add to it is here.
@@ -976,31 +1044,33 @@ private fun BoardOption(
     onReport: (ReportFor) -> Unit,
     pay: Boolean,
     showPlatform: Boolean = false,
+    // The one it goes by on the way, which can be a later train than the plan's.
+    trip: Long = ride.tripId,
 ) {
     val info = r.line(ride.lineId)
     val agency = info?.agencyId ?: -1
     val rt = if (info != null) r.routeType(agency) else 3
-    val number = ride.shortName.ifBlank { null } ?: info?.number?.ifBlank { null }
+    val number = badgeName(ride, trip, r)
     val plate = linePlate(rt, agency) { sababusColor(number) ?: Operators.of(r, agency) }
     val now = System.currentTimeMillis() / 1000
     Column(Modifier.fillMaxWidth().padding(vertical = K.gap2)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val said = lineDescription(rt, ride.shortName.ifBlank { null } ?: info?.number)
+            val said = lineDescription(rt, uk.noammm.kav.numberOf(ride, trip, r).ifBlank { null })
             // The strip look for buses, when chosen in Settings.
             BadgeLookSwitch(K.lineBadgeAppearance == LineBadgeAppearance.STRIP && modeOf(rt) == Mode.BUS) { strip ->
                 if (strip) Box(Modifier.clearAndSetSemantics { contentDescription = said }) {
-                    LinePlateBadge(number ?: "…", Mode.BUS, plate,
+                    LinePlateBadge(number, Mode.BUS, plate,
                         look = LineBadgeAppearance.STRIP)
                 } else Row(
                     Modifier.clearAndSetSemantics { contentDescription = said }
-                        .clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.surface2)
+                        .clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.fill)
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AgencyMark(rt, agency, plate?.ink ?: K.muted, 15.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        number?.let { sababusLabel(it) ?: it } ?: "…",
+                        sababusLabel(number) ?: number,
                         style = K.type.bodyStrong, color = plate?.ink ?: K.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
                     )
@@ -1094,22 +1164,24 @@ private fun BoardOption(
             LiveLocationButton(bus != null, bus?.let { freshColour(freshnessOf(it.sampleUtc, now)) } ?: K.realtime) {
                 onTrack((bus ?: timed)?.let { a ->
                     // Another train is another number: each run is a route of its own.
-                    val number = a.vehicleId.substringAfterLast('_', "")
-                        .takeIf { r.isTrain(ride) && KavLive.routeOf(a.vehicleId) != null && it.isNotEmpty() && it.all(Char::isDigit) }
-                    ride.copy(tripId = a.tripId, shortName = number ?: ride.shortName)
+                    ride.copy(tripId = a.tripId, shortName = uk.noammm.kav.numberOf(ride, a.tripId, r).ifBlank { ride.shortName })
                 } ?: ride, ride.fromStop)
             }
-            // The ministry timetable's line: not for an extension's ride, whose line isn't in it.
-            LocalLineOpener.current?.takeIf { !uk.noammm.kav.data.RailTrip.owns(ride.lineId) && !uk.noammm.kav.ext.RefTable.isHandle(ride.lineId) }?.let { open ->
+            lineOpener(ride)?.let { open ->
                 CardButton(T("All departures", "כל היציאות")) { open(ride, r) }
             }
         }
     }
 }
 
+// The ministry timetable's line: not for an extension's ride, whose line isn't in it.
+@Composable
+internal fun lineOpener(ride: Transit.Leg): ((Transit.Leg, Transit.Resolved) -> Unit)? =
+    LocalLineOpener.current?.takeIf { !uk.noammm.kav.data.RailTrip.owns(ride.lineId) && !uk.noammm.kav.ext.RefTable.isHandle(ride.lineId) }
+
 // A small button inside a card: the secondary look at the size of the card's own lines, 40 high (48 to the touch).
 @Composable
-private fun CardButton(label: String, onClick: () -> Unit) {
+internal fun CardButton(label: String, onClick: () -> Unit) {
     Box(
         Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp).clip(K.capsule).background(controlFill)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = K.gap4),
@@ -1119,11 +1191,10 @@ private fun CardButton(label: String, onClick: () -> Unit) {
     }
 }
 
-// Every time down the timeline in one column: centred, the same width, with what it means (Leave at, Arrive) under it.
+// Every time down the timeline ends on one edge.
 @Composable
-private fun TimeColumn(time: String, label: String? = null, live: Boolean = false) {
-    Column(Modifier.widthIn(min = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun TimeColumn(time: String, live: Boolean = false) {
+    Column(Modifier.widthIn(min = 56.dp), horizontalAlignment = Alignment.End) {
         LiveText(time, style = K.type.subhead.tabular, color = if (live) K.realtime else K.text)
-        label?.let { Text(it, style = K.type.caption, color = K.textTertiary) }
     }
 }

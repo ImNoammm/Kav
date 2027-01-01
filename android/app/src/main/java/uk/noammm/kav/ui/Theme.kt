@@ -12,12 +12,14 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -32,11 +34,16 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import uk.noammm.kav.data.MapFile
 import kotlin.math.hypot
 
@@ -123,7 +130,8 @@ object K {
     // The accent as text and links. In the light look a pale accent is deepened until it reads at 4.5:1 on the page,
     // which is a little darker than the cards.
     val accentInk: Color get() = if (light) readable(accent, bg) else accent
-    val route get() = accent
+    // A line with no color of its own down a page, as on the map above it (MapInk.route).
+    val route get() = accentInk
     val live get() = accent
     var routeIdle by mutableStateOf(Color(0xFF7E7E87))
     var problem by mutableStateOf(Color(0xFFE7C17A))
@@ -144,10 +152,13 @@ object K {
         get() = themeBadges ?: ownBadges
         set(v) { ownBadges = v }
 
-    // A change of look for KavTheme to fade to (ThemeFade): Settings' look, glass and colour presets are made through it.
-    // from: where the rider tapped for it, in root coordinates, for one that spreads from there instead of fading.
-    var restyling by mutableStateOf<Restyle?>(null)
-    fun restyle(from: Offset? = null, change: () -> Unit) { restyling = Restyle(from, change) }
+    // Changes of look for KavTheme to fade to (ThemeFade), in the order they're made: Settings' look, glass and colour presets are
+    // made through it. from: where the rider tapped for it, in root coordinates, for one that spreads from there instead of fading.
+    val restyles = androidx.compose.runtime.mutableStateListOf<Restyle>()
+    fun restyle(from: Offset? = null, change: () -> Unit) { restyles += Restyle(from, change) }
+    fun makeRestyles() { while (restyles.isNotEmpty()) restyles.removeAt(0).change() }
+    // The last look still covers all of the new one: Android's own bars keep theirs with it.
+    var covered by mutableStateOf(false)
 
     // Every colour has to be set for every look, or a switch leaves strays from the last one (Palette has them all).
     // A theme the rider chose gives the colours, the accent, the line badges, the corners, the font, the outlines and the
@@ -351,6 +362,21 @@ object KType {
 // Figures of one width, for times and counts that change in place without the line jumping.
 val TextStyle.tabular get() = copy(fontFeatureSettings = "tnum")
 
+// Words that may take two lines: broken into even ones, with no word alone on the last.
+val TextStyle.even get() = copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading)
+
+// Words in a room that doesn't grow with the phone's text size: theirs stops at the largest that fits.
+@Composable
+fun TextUpTo(scale: Float, content: @Composable () -> Unit) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+        androidx.compose.ui.unit.Density(density.density, density.fontScale.coerceAtMost(scale)), content = content)
+}
+
+// A stop's name that may break after its slash. Android doesn't break there before a Hebrew letter, and where there was little
+// room it cut the word after it in two ("הנחו" and "שת").
+val String.slashBreaks get() = replace("/", "/\u200B")
+
 object Shown {
     var co2 by mutableStateOf(false)
     var accessibility by mutableStateOf(true)
@@ -390,7 +416,11 @@ private fun scheme() = (if (K.light) lightColorScheme() else darkColorScheme()).
     errorContainer = K.surface3, onErrorContainer = K.critical,
 )
 
-class Restyle(val from: Offset?, val change: () -> Unit) { var done = false }
+// The longest the picture of the last look stands, for the maps on the screen to come in the new one: without them the panes turned
+// first and the map after them.
+private const val MAPS_TURN_MS = 2_000L
+
+class Restyle(val from: Offset?, val change: () -> Unit)
 
 // How far a circle around from has to reach to cover all of size: to its farthest corner.
 internal fun reach(from: Offset, size: Size): Float =
@@ -399,7 +429,7 @@ internal fun reach(from: Offset, size: Size): Float =
 // A new look comes in over the last: the screen as it stands is drawn once into a picture, the change is made under it,
 // and the picture fades out, or, for a look the rider tapped, opens in a circle that grows from the tap. Nothing more is
 // drawn on any other frame. Only looks picked where no live map shows open in a circle: a map takes a moment to come in
-// the new colours, which the fade covers and a circle would show.
+// the new colours, which the picture waits for (MapStill.turning) and a circle would show.
 @Composable
 private fun ThemeFade(content: @Composable () -> Unit) {
     val layer = rememberGraphicsLayer()
@@ -409,11 +439,11 @@ private fun ThemeFade(content: @Composable () -> Unit) {
     val fade = remember { Animatable(0f) }
     // Where the circle grows from; null for a fade.
     var from by remember { mutableStateOf<Offset?>(null) }
-    val restyle = K.restyling
-    LaunchedEffect(restyle) {
-        if (restyle == null || restyle.done) return@LaunchedEffect
-        restyle.done = true
-        var made = false
+    val density = LocalDensity.current
+    // One at a time: a change asked for while the picture stands is made under it as well, and one asked for while it goes begins
+    // once it has gone, from the whole screen.
+    suspend fun turn() {
+        val until = android.os.SystemClock.uptimeMillis() + MAPS_TURN_MS
         try {
             // The next frame draws the screen into the layer as it goes.
             recording = true
@@ -421,31 +451,57 @@ private fun ThemeFade(content: @Composable () -> Unit) {
             withFrameNanos {}
             held = runCatching { layer.toImageBitmap() }.getOrNull()
             recording = false
-            from = restyle.from
+            // A map on its own surface left a hole in the picture: its still goes in it, and the two go as one. One of now: the last
+            // may be of the look before.
+            if (MAP_ON_SURFACE && MapStills.shown.isNotEmpty()) held = held?.let { picture ->
+                withTimeoutOrNull(400) { MapStills.shown.toList().forEach { it.again() } }
+                frozen.record(density, LayoutDirection.Ltr, IntSize(picture.width, picture.height)) {
+                    drawImage(picture)
+                    with(MapStills) { drawUnder(Offset.Zero, bare = false) }
+                }
+                runCatching { frozen.toImageBitmap() }.getOrNull()
+            }
+            from = K.restyles.singleOrNull()?.from
             fade.snapTo(1f)
-            restyle.change()
-            made = true
+            K.covered = held != null && from == null
+            // A map draws its own glass in the new look sooner than the window shows the picture over it: that first.
+            if (held != null && MapStills.shown.isNotEmpty()) repeat(2) { withFrameNanos {} }
+            K.makeRestyles()
+            // The maps in front take a moment to come in the new look: all of the screen turns with them.
+            if (K.covered && MapStills.shown.isNotEmpty()) withTimeoutOrNull(until - android.os.SystemClock.uptimeMillis()) {
+                do {
+                    K.makeRestyles()
+                    repeat(2) { withFrameNanos {} }
+                    snapshotFlow { K.restyles.isNotEmpty() || MapStills.shown.none { it.turning() } }.first { it }
+                } while (K.restyles.isNotEmpty())
+            }
+            MapStills.shown.forEach { it.late = it.turning() }
+            K.covered = false
             if (held != null) fade.animateTo(0f, if (from == null) tween(300, easing = LinearOutSlowInEasing)
                 else tween(380, easing = FastOutSlowInEasing))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            K.makeRestyles()
+            throw e
         } finally {
             recording = false
-            // Called off by another change: this one is still made, and what's left of its picture stays for the next one's.
-            if (!made) restyle.change()
-            if (K.restyling === restyle) held = null
+            K.covered = false
+            held = null
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            snapshotFlow { K.restyles.isNotEmpty() }.first { it }
+            turn()
         }
     }
     // What's left of the last look, over the new one.
     fun DrawScope.last() {
         val picture = held ?: return
         val tap = from
-        // A map on its own surface left a hole in the picture: its still goes in it, and the two go as one.
-        val maps = MAP_ON_SURFACE && MapStills.shown.isNotEmpty()
-        if (tap == null && !maps) { drawImage(picture, alpha = fade.value); return }
-        frozen.alpha = if (tap == null) fade.value else 1f
+        if (tap == null) { drawImage(picture, alpha = fade.value); return }
         frozen.record {
             drawImage(picture)
-            if (maps) with(MapStills) { drawUnder(Offset.Zero) }
-            if (tap != null) drawCircle(Color.Black, reach(tap, size) * (1f - fade.value), tap, blendMode = BlendMode.Clear)
+            drawCircle(Color.Black, reach(tap, size) * (1f - fade.value), tap, blendMode = BlendMode.Clear)
         }
         drawLayer(frozen)
     }

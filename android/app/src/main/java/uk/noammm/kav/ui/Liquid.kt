@@ -65,14 +65,14 @@ class LiquidBackdrop internal constructor(internal val layer: GraphicsLayer, int
 
 // A map's copy at half size, blurred once for all the panes over it and kept so: a pane that moves only bends its own
 // piece of it. Blurred for each pane by itself, navigation's step cards had nine of them blurred at every frame of a swipe.
-// It's made again when the map draws, and not at all while no pane asks for it.
+// It's made again when the map draws, and not at all while no pane asks for it. flies: MapStills.drawUnder's.
 internal class MapBlur(private val blur: GraphicsLayer, private val kept: GraphicsLayer) {
     private var made: Any? = null
 
     @RequiresApi(33)
-    fun DrawScope.of(backdrop: LiquidBackdrop): GraphicsLayer {
+    fun DrawScope.of(backdrop: LiquidBackdrop, flies: Boolean): GraphicsLayer {
         val page = backdrop.layer.size
-        val now = listOf(page, backdrop.origin, K.bg, K.light, density, MapStills.shown.map { Triple(it.image, it.at, it.size) })
+        val now = listOf(page, backdrop.origin, K.bg, K.light, density, MapStills.shown.map { listOf(it.image, it.bare(flies), it.at, it.size, it.shows()) })
         if (now == made) return kept
         made = now
         val half = IntSize((page.width * SCALE).roundToInt().coerceAtLeast(1), (page.height * SCALE).roundToInt().coerceAtLeast(1))
@@ -80,7 +80,7 @@ internal class MapBlur(private val blur: GraphicsLayer, private val kept: Graphi
         blur.record(size = half) {
             scale(SCALE, SCALE, pivot = Offset.Zero) {
                 drawLayer(backdrop.layer)
-                with(MapStills) { drawUnder(backdrop.origin) }
+                with(MapStills) { drawUnder(backdrop.origin, flies = flies) }
             }
             drawRect(K.bg, blendMode = BlendMode.DstOver)
         }
@@ -212,7 +212,7 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
                 // A map on its own surface is copied from its still: with none yet, the shade.
                 val copied = !MAP_ON_SURFACE || MapStills.ready
                 onMap?.copied = copied
-                if (onMap?.under != null && (!copied || onMap.lifted)) {
+                if (onMap?.under != null && (!copied || onMap.lifted && onMap.here)) {
                     drawRect(K.surface, alpha = onMap.shade(a))
                     return@onDrawBehind
                 }
@@ -221,7 +221,9 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
                 // Off the page to its side (navigation's cards beside the one shown): nobody sees it.
                 val page = backdrop.layer.size
                 if (page.width > 0 && (away.x >= page.width || away.x + size.width <= 0f)) { drawRect(K.surface); return@onDrawBehind }
-                val shared = if (bent != null) backdrop.blurred?.run { of(backdrop) } else null
+                val passes = onMap?.passes == true
+                if (passes) MapStills.stoodIn = android.os.SystemClock.uptimeMillis()
+                val shared = if (bent != null) backdrop.blurred?.run { of(backdrop, MapStills.standsIn) } else null
                 val out = if (shared != null && bent != null) bent else pane
                 out.record(size = padded) {
                     scale(s, s, pivot = Offset.Zero) {
@@ -230,7 +232,7 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
                             else {
                                 drawLayer(backdrop.layer)
                                 // A map on its own surface is a hole in the layer: its still goes in it.
-                                with(MapStills) { drawUnder(backdrop.origin) }
+                                with(MapStills) { drawUnder(backdrop.origin, flies = passes) }
                             }
                         }
                     }

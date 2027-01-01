@@ -72,6 +72,8 @@ object Transit {
         val code: String,
         val lat: Double = Double.NaN,
         val lon: Double = Double.NaN,
+        // As it was last shown, where that's another name: what a trip's file says before the timetable with the names is read.
+        private val said: String = "",
     ) {
         val point: Pair<Double, Double>? get() = validPoint(lat, lon)
 
@@ -85,7 +87,7 @@ object Transit {
         fun shown(): String {
             val shown = shownName(name)
             if (shown != name) return shown
-            val net = uk.noammm.kav.Loaded.net ?: return shown
+            val net = uk.noammm.kav.Loaded.net ?: return said.ifBlank { shown }
             return ministryCode()?.let { KavLive.stopOfCode(net, it) }?.takeIf { it >= 0 }?.let(net::stopName) ?: shown
         }
     }
@@ -156,6 +158,9 @@ object Transit {
             state == TimeState.REAL_TIME_MEDIUM || state == TimeState.REAL_TIME_LOW
     }
 
+    // A stretch walked: the planned way, or the rider's own (own), by the phone's positions.
+    data class Walked(val way: List<Pair<Double, Double>>, val own: Boolean = false)
+
     data class Leg(
         val kind: LegKind,
         val lineId: Int = -1,
@@ -198,7 +203,18 @@ object Transit {
         val toPlatform: String = "",
         // On a ride in a car (LegKind.CAR).
         val car: Car? = null,
+        // On a walk walked anew from where the rider strayed (Replan's walkedOn): the way from where the walk began to there, and when
+        // it began. shape, meters, dep and arr are the way ahead, and all that is worked out of a walk goes by them.
+        val behind: List<Walked> = emptyList(),
+        val began: Long = 0,
     ) {
+        // The whole of it, from where and when it began: for what tells the trip and not what's left of it.
+        val way get() = if (behind.isEmpty()) shape else behind.flatMap { it.way } + shape
+        val wholeMeters get() = if (behind.isEmpty()) meters else meters + uk.noammm.kav.ui.pathLength(behind.flatMap { it.way }).toInt()
+        val wholeMinutes get() = if (began == 0L) minutes else ((arr - began) / 60).toInt().coerceAtLeast(0)
+        // The same as one plain walk, without the rider's own way: for what's kept or sent on from the trip.
+        fun whole() = if (behind.isEmpty()) this else copy(dep = if (began > 0) began else dep, meters = wholeMeters,
+            shape = behind.filterNot { it.own }.flatMap { it.way } + shape, behind = emptyList(), began = 0)
         val options get() = alternatives.ifEmpty { listOf(this) }
         // Every line that can take the ride by when it leaves, as a route card lists them: the card's own first of those
         // leaving with it, and after one leaving a little before it.
@@ -233,6 +249,8 @@ object Transit {
         val durationMin get() = ((arr - dep) / 60).toInt()
         val rides get() = legs.filter { it.kind == LegKind.RIDE }
         val transfers get() = (rides.size - 1).coerceAtLeast(0)
+        // Where it began, wherever the rider has got to on its first walk.
+        val start get() = legs.firstNotNullOfOrNull { it.way.firstOrNull() }
     }
 
     fun boardingOptions(ride: Leg, wait: Leg?): List<Pair<Leg, Leg?>> = ride.options.map { option ->
@@ -306,6 +324,8 @@ object Transit {
         private val lost: Set<ArrivalKey> = emptySet(),
         // The buses that have left their stop by its live times (gone).
         internal val left: Set<ArrivalKey> = emptySet(),
+        // Read back from a file with no live times still good (JourneyFile), and none asked for since (KavPlan.live).
+        internal val unasked: Boolean = false,
     ) {
         private val origin = KavLive.origin
         private val boardingLocations = boarding
@@ -321,6 +341,10 @@ object Transit {
 
         fun withLive(live: Map<ArrivalKey, Arrival>, boarding: Map<ArrivalKey, Arrival> = emptyMap(), lost: Set<ArrivalKey> = this.lost) =
             Resolved(lines, stops, routeTypes, live, pollSecs, patterns, delays, boarding, lost, left)
+
+        // The same routes asked for again, or with an extension's beside them, with the live times they had.
+        fun liveOf(was: Resolved) =
+            Resolved(lines, stops, routeTypes, was.live + live, pollSecs, patterns + was.patterns, was.delays + delays, was.boarding, was.lost, was.left)
 
         // The buses that have left, once a stop's newer live times came: those off them now that were there and due by now
         // or within LEFT_AHEAD_S. Without it a bus running early was given by its timetable again once it had gone by.
@@ -362,8 +386,14 @@ object Transit {
         // The live time for the ride at the rider's stop. A line's last stop may have none.
         fun alightLiveAt(ride: Leg): Long? = live[ArrivalKey(ride.toStop, ride.tripId)]?.rtUtc?.takeIf { it > 0 }
 
-        // When the ride gets to the rider's stop: the live time, or the plan moved by how far the ride runs from it.
-        fun alightAt(ride: Leg): Long = alightLiveAt(ride) ?: (ride.arr + (delays[ride.tripId] ?: 0L))
+        // When the ride gets to the rider's stop: the live time, or the plan moved by how far the ride runs from it. On a later
+        // train than the plan's it's that one's: the missed one's had the rider there while still on the way.
+        fun alightAt(ride: Leg): Long {
+            val later = uk.noammm.kav.laterTrain(ride)
+            return (if (later == null) alightLiveAt(ride) else live[ArrivalKey(ride.toStop, later.trip)]?.rtUtc?.takeIf { it > 0 }) ?: (ride.arr + lateBy(ride))
+        }
+
+        fun lateBy(ride: Leg): Long = uk.noammm.kav.laterTrain(ride)?.late ?: delays[ride.tripId] ?: 0L
 
         // Each bus once, the ride's own first: two rides of a line from the stop can both be found to take one bus.
         fun liveFor(ride: Leg): List<Arrival> = live.values.filter { a ->
@@ -444,10 +474,16 @@ object Transit {
         fun cardDepartures(ride: Leg, wait: Leg?, now: Long = System.currentTimeMillis() / 1000, asked: Long = 0, reach: Long = 0): List<Departure> {
             val since = maxOf(if (ride.dep - now <= 3600) now - 60 else ride.dep - 10 * 60, asked - 60, reach - 30)
             return boardingOptions(ride, wait).flatMap { (option, boarding) -> departures(option, boarding, now, since) }
-                .filter { it.tripId == ride.tripId || it.timeUtc >= asked - 60 }
+                .filter { it.tripId == ride.tripId || it.timeUtc >= maxOf(asked - 60, reach - 30) }
         }
 
-        fun departures(ride: Leg, wait: Leg?, now: Long = System.currentTimeMillis() / 1000, since: Long? = null): List<Departure> {
+        // On a trip a line's departures count from now by when the rider is at the stop: one whose own bus is over an hour off had
+        // its live one, five minutes away, on no card.
+        fun tripDepartures(ride: Leg, wait: Leg?, now: Long = System.currentTimeMillis() / 1000): List<Departure> = listed(ride, wait, now, null, true)
+
+        fun departures(ride: Leg, wait: Leg?, now: Long = System.currentTimeMillis() / 1000, since: Long? = null): List<Departure> = listed(ride, wait, now, since, false)
+
+        private fun listed(ride: Leg, wait: Leg?, now: Long, since: Long?, onTrip: Boolean): List<Departure> {
             // A bus its own fresh report puts well past the stop, on the ride's road and going its way, has left it,
             // whatever time the stop still has for it: it isn't listed, nor its trip's planned time. Its report can come
             // after a silence, the bus having gone by unseen or by another street (a 32א on 15 Dec 2026 showed "now" at
@@ -479,7 +515,7 @@ object Transit {
             // not; one planned later keeps the buses from shortly before its own, and past
             // what they cover its own times. A card's other lines start where its ride's own do (since).
             val mine = { d: Departure -> selected.tripId != 0L && d.tripId == selected.tripId }
-            val from = since ?: if (selected.timeUtc - now <= 3600) now - 60 else selected.timeUtc - 10 * 60
+            val from = since ?: if (selected.timeUtc - now <= 3600 || onTrip && boarding != null && boarding.dep - now <= 3600) now - 60 else selected.timeUtc - 10 * 60
             val arrivals = liveFor(ride).filter { a -> a.departure(alert).let { mine(it) || it.timeUtc >= from } }
             val current = arrivals.map { it.departure(alert) }
             // Each train run is a route of its own in the ministry's timetable, so the live times are the train's own
@@ -506,15 +542,16 @@ object Transit {
                 }).sortedBy { it.timeUtc })
             }
             // A line's departures before its ride's stay off for a ride over an hour away: a later route's list starts
-            // from its own.
-            return out(planned.filter { mine(it) || it.timeUtc >= from }.sortedBy { it.timeUtc })
+            // from its own. The live ones there are all leave before it: they come beside the plan's.
+            return out((current + planned.filter { p -> (mine(p) || p.timeUtc >= from) && current.none { it.tripId == p.tripId || kotlin.math.abs(it.timeUtc - p.timeUtc) <= 60 } })
+                .sortedBy { it.timeUtc })
         }
 
         // Whether the ride's own bus is off its stop's board while later ones of its line are on it: it has left, before the
         // plan's time too, and the wait card lists only the others. Nothing is known without a board, and a bus the board
         // doesn't reach yet is listed from the plan.
         fun offBoard(ride: Leg, wait: Leg?, now: Long): Boolean =
-            ride.tripId != 0L && departures(ride, wait, now).let { all -> all.isNotEmpty() && all.none { it.tripId == ride.tripId } }
+            ride.tripId != 0L && tripDepartures(ride, wait, now).let { all -> all.isNotEmpty() && all.none { it.tripId == ride.tripId } }
 
         fun line(id: Int): LineInfo? = lines[id]
         fun stop(id: Int): StopInfo? = stops[id]

@@ -144,7 +144,7 @@ fun KavButton(
         horizontalArrangement = Arrangement.Center,
     ) {
         // The spinner opens beside the label and closes again (in the icon's place), so the label slides over.
-        androidx.compose.animation.AnimatedVisibility(
+        Sometimes(
             busy,
             enter = fadeIn(tween(150)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
             exit = fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
@@ -348,9 +348,12 @@ fun KavSegmented(
             }
         }
         val start = widths.take(selected.coerceIn(0, widths.size)).fold(0.dp) { a, b -> a + b }
-        val at by animateDpAsState(start, spring(dampingRatio = 1f, stiffness = 500f), label = "thumb")
-        val wide by animateDpAsState(widths.getOrElse(selected) { 0.dp }, spring(dampingRatio = 1f, stiffness = 500f), label = "thumbWidth")
-        Box(Modifier.offset(x = at).width(wide).fillMaxHeight().clip(K.capsule)
+        val at = animateDpAsState(start, spring(dampingRatio = 1f, stiffness = 500f), label = "thumb")
+        val wide = animateDpAsState(widths.getOrElse(selected) { 0.dp }, spring(dampingRatio = 1f, stiffness = 500f), label = "thumbWidth")
+        Box(Modifier.layout { thumbBox, room ->
+            val p = thumbBox.measure(room.copy(minWidth = wide.value.roundToPx(), maxWidth = wide.value.roundToPx()))
+            layout(p.width, p.height) { p.placeRelative(at.value.roundToPx(), 0) }
+        }.fillMaxHeight().clip(K.capsule)
             .then(if (thumb != null) Modifier.skin(thumb) else Modifier.background(K.accent)))
         Row(Modifier.fillMaxSize()) {
             options.forEachIndexed { i, option ->
@@ -373,13 +376,13 @@ fun KavSegmented(
                     // the medium label are drawn over each other. The medium one is the one fitted, so the size holds.
                     val bold by animateFloatAsState(if (i == selected) 1f else 0f, tween(150), label = "segmentWeight")
                     // Read once, as one label: the two drawn over each other aren't, as one of them is always clear.
-                    Box(Modifier.clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(option) }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.padding(horizontal = 4.dp).clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(option) }, contentAlignment = Alignment.Center) {
                         Text(
-                            option, style = K.type.subhead.copy(fontSize = size), maxLines = 1, color = ink,
+                            option, style = K.type.subhead.copy(fontSize = size), maxLines = 1, softWrap = false, color = ink,
                             modifier = Modifier.graphicsLayer { alpha = 1f - bold },
                         )
                         Text(
-                            option, style = K.type.subhead.copy(fontSize = size), maxLines = 1, color = ink,
+                            option, style = K.type.subhead.copy(fontSize = size), maxLines = 1, softWrap = false, color = ink,
                             fontWeight = FontWeight.Medium, modifier = Modifier.graphicsLayer { alpha = bold },
                             onTextLayout = { if (it.hasVisualOverflow && with(density) { size.toDp() } > 9.dp) size *= .92f },
                         )
@@ -538,7 +541,7 @@ fun ListRow(
         // A value that comes later (a distance once you're found) fades in, and a new one rolls over the old.
         var kept by remember { mutableStateOf(value) }
         if (value != null) kept = value
-        androidx.compose.animation.AnimatedVisibility(
+        Sometimes(
             value != null,
             enter = fadeIn(tween(220, delayMillis = 60)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
             exit = fadeOut(tween(150)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
@@ -590,7 +593,7 @@ fun ScreenHeader(
     ) {
         if (back != null) BackButton(back)
         Text(
-            title, style = if (large) K.type.largeTitle else K.type.title, color = topBarInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            title, style = if (large) K.type.largeTitle else K.type.title, color = topBarInk, maxLines = if (large) 1 else 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         actions()
@@ -629,7 +632,7 @@ fun SheetHeader(
         if (onBack != null) KavIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, T("Back", "חזרה"), onBack, size = 36.dp)
         Column(Modifier.weight(1f)) {
             Text(title, style = K.type.title)
-            subtitle?.let { Text(it, style = K.type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            subtitle?.let { Text(it, style = K.type.subhead) }
         }
         action?.invoke()
         KavIconButton(Icons.Rounded.Close, T("Close", "סגירה"), onClose, size = 36.dp)
@@ -650,7 +653,8 @@ fun KavSwitch(on: Boolean, modifier: Modifier = Modifier) {
 // Kav's quiet fill. 44 dp wide at least, so plates in a column line up; dense: the smaller one, in a line of text;
 // look: the badges' look, Settings' own unless a preview shows one going. The strip look, for buses: a grey plate over a
 // strip of the operator's colour. A change of look morphs one into the other where the plate stands: the grey comes
-// over the colour, the strip rises under it, and the number moves up into the grey.
+// over the colour, the strip rises under it, and the number moves up into the grey. lines: how many lines of text it may
+// take, for a ride any of several lines makes.
 @Composable
 fun LinePlateBadge(
     number: String?,
@@ -660,14 +664,13 @@ fun LinePlateBadge(
     dense: Boolean = false,
     glyph: (@Composable (ink: Color, size: Dp) -> Unit)? = null,
     look: LineBadgeAppearance = K.lineBadgeAppearance,
+    lines: Int = 1,
 ) {
     val color = if (mode == Mode.BUS) sababusColor(number) else null
     val shown = color?.let { operatorPlate(it) } ?: plate
     val shape = RoundedCornerShape(K.rBadge)
     val mark = if (dense) 12.dp else 14.dp
-    val strip by animateFloatAsState(
-        if (look == LineBadgeAppearance.STRIP && mode == Mode.BUS) 1f else 0f, tween(300), label = "badgeLook",
-    )
+    val strip = seldomMoving(if (look == LineBadgeAppearance.STRIP && mode == Mode.BUS) 1f else 0f, tween(300))
     val text = Ink.text
     val ink = lerp(shown?.ink ?: text, text, strip)
     val glyphInk = lerp(shown?.ink ?: Ink.textSecondary, Ink.textSecondary, strip)
@@ -679,13 +682,13 @@ fun LinePlateBadge(
         modifier
             .widthIn(min = 44.dp)
             .width(IntrinsicSize.Max)
-            .height(maxOf(if (dense) 24.dp else 28.dp, tall))
             .clip(shape)
             .background(shown?.fill ?: Ink.fill)
             .border(1.dp, lerp(shown?.edge ?: Color.Transparent, Ink.borderStrong, strip), shape),
     ) {
         Row(
-            Modifier.fillMaxWidth().weight(1f).background(badgePlate.copy(alpha = badgePlate.alpha * strip))
+            Modifier.fillMaxWidth().heightIn(min = maxOf(if (dense) 24.dp else 28.dp, tall) - 4.dp * strip)
+                .background(badgePlate.copy(alpha = badgePlate.alpha * strip))
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -695,7 +698,7 @@ fun LinePlateBadge(
                 Text(
                     sababusLabel(number) ?: number,
                     style = style, color = ink,
-                    fontWeight = FontWeight.Medium, maxLines = 1,
+                    fontWeight = FontWeight.Medium, maxLines = lines, overflow = if (lines > 1) TextOverflow.Ellipsis else TextOverflow.Clip,
                 )
             }
         }

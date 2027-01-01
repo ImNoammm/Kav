@@ -1,5 +1,11 @@
 package uk.noammm.kav.ui
 
+import android.app.Activity
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +35,32 @@ import uk.noammm.kav.plateIcon
 import uk.noammm.kav.trackerIcon
 import uk.noammm.kav.tripNotice
 import kotlin.math.roundToInt
+
+// What lies over Kav's own screen, unseen while the small window shows the trip, and back as it was when Kav is opened
+// again: a page an extension put on Kav's window itself, which showed there instead of the trip, and the windows of their
+// own that sheets and dialogs are (which Android 10 and later can list).
+internal class OverKav(private val activity: Activity) {
+    private val hidden = mutableListOf<View>()
+
+    fun hide(on: Boolean) {
+        // One put away by its owner meanwhile stays away.
+        hidden.forEach { if (it.visibility == View.INVISIBLE) it.visibility = View.VISIBLE }
+        hidden.clear()
+        if (!on) return
+        var v: View = activity.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) ?: return
+        while (true) {
+            val p = v.parent as? ViewGroup ?: break
+            for (i in p.indexOfChild(v) + 1 until p.childCount) hidden += p.getChildAt(i)
+            v = p
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WindowInspector.getGlobalWindowViews().filterTo(hidden) {
+            (it.layoutParams as? WindowManager.LayoutParams)?.type in WindowManager.LayoutParams.TYPE_APPLICATION..WindowManager.LayoutParams.LAST_SUB_WINDOW
+        }
+        // The bars' backgrounds are the window's own to show and hide.
+        hidden.removeAll { it.visibility != View.VISIBLE || it.id == android.R.id.statusBarBackground || it.id == android.R.id.navigationBarBackground }
+        hidden.forEach { it.visibility = View.INVISIBLE }
+    }
+}
 
 // The same card the trip notification shows: what to do now, and the trip as one bar.
 @Composable
@@ -97,7 +129,7 @@ fun PipOverlay(model: KavModel) {
 private fun PipLine(ride: Transit.Leg, r: Transit.Resolved) {
     val info = r.line(ride.lineId)
     val agency = info?.agencyId ?: -1
-    LinePlateBadge(ride.shortName.ifBlank { info?.number.orEmpty() }, legMode(ride, r),
+    LinePlateBadge(badgeName(ride, uk.noammm.kav.trainOf(ride), r), legMode(ride, r),
         linePlate(r.routeType(agency), agency) { Operators.of(r, agency) }, dense = true)
 }
 

@@ -40,10 +40,11 @@ object PlacePhotos {
         Thread { listOf("place-photos", "place-photos-2").forEach { File(ctx.cacheDir, it).deleteRecursively() } }.start()
     }
 
-    // A pinned spot or typed coordinates name no place Google could show.
+    // A spot on the map, by its own words or by the stop near it (pointName), names no place Google could show.
     fun worthAsking(p: Transit.Place): Boolean {
         val name = p.name.trim()
-        return name.isNotEmpty() && !COORDINATES.matches(name) && name !in UNNAMED && name != uk.noammm.kav.ui.T("Pinned location", "מיקום מסומן")
+        return name.isNotEmpty() && !COORDINATES.matches(name) && name !in UNNAMED && name != uk.noammm.kav.ui.T("Pinned location", "מיקום מסומן") &&
+            NEAR.none { name.startsWith(it) }
     }
 
     // One file per place: Google's id for it where known, else its name and where it is to about 10 m.
@@ -78,7 +79,7 @@ object PlacePhotos {
         val k = key(p)
         val url = File(folder, "$k.url").takeIf { it.exists() }?.readText() ?: return@withContext null
         val file = File(folder, "${k}_full.jpg")
-        if (!file.exists()) file.writeBytes(get(sized(url, FULL_W, FULL_H)))
+        if (!file.exists()) uk.noammm.kav.ext.Files.replace(file, get(sized(url, FULL_W, FULL_H)))
         BitmapFactory.decodeFile(file.path)
     }
 
@@ -96,7 +97,7 @@ object PlacePhotos {
                 none.writeText("")
                 return@withPermit null
             }
-            file.writeBytes(get(sized(url, THUMB_PX, THUMB_PX)))
+            uk.noammm.kav.ext.Files.replace(file, get(sized(url, THUMB_PX, THUMB_PX)))
             File(folder, "$k.url").writeText(url)
             File(folder, "${k}_full.jpg").delete()
             none.delete()
@@ -110,6 +111,7 @@ object PlacePhotos {
 
     private val SUFFIX = Regex("=w\\d+-h\\d+[^/?]*$")
     private val COORDINATES = Regex("-?\\d{1,3}\\.\\d+,\\s*-?\\d{1,3}\\.\\d+")
+    private val NEAR = listOf("Point near ", "נקודה ליד ", "نقطة بالقرب من ", "Точка на карте (")
     private val UNNAMED = setOf("Pinned location", "מיקום מסומן", "Current location", "המיקום הנוכחי", "My location", "המיקום שלי")
 
     private fun get(url: String): ByteArray {

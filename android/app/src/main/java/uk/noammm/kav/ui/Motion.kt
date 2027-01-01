@@ -6,8 +6,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.pager.PagerState
@@ -16,6 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInParent
@@ -23,7 +28,9 @@ import androidx.compose.ui.composed
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -39,7 +46,7 @@ private const val MED = 360
 
 // From one page to the next, as between the tabs (TabStack): the one left is gone first (AWAY), and only then the new one
 // comes in (IN), so their words never show through each other.
-private const val AWAY = 90
+internal const val AWAY = 90
 private const val IN = 210
 
 // side: where the page comes from or goes to, 1 for the right and -1 for the left.
@@ -56,6 +63,15 @@ fun forward(): ContentTransform = pageIn(ahead) togetherWith fadeOut(tween(AWAY,
 
 fun backward(): ContentTransform = fadeIn(tween(IN, AWAY, LinearOutSlowInEasing)) togetherWith pageOut(ahead)
 
+// The same, for a page that isn't AnimatedContent's own (StayingPage).
+internal fun pageSpec(comes: Boolean): FiniteAnimationSpec<Float> =
+    if (comes) tween(IN, AWAY, LinearOutSlowInEasing) else tween(AWAY, easing = FastOutLinearInEasing)
+
+internal fun pageShift(width: Float): Float = ahead * width / 6
+
+// Home into the trip its handle was pulled to: it's seen until the trip is over it, never an empty screen between the two.
+internal fun fading(): ContentTransform = fadeIn(tween(IN, AWAY, LinearOutSlowInEasing)) togetherWith fadeOut(tween(AWAY + IN))
+
 // A page that comes over one that stays under it (the trip's plan over navigation): nothing has to leave first.
 fun forwardOver(): EnterTransition = pageIn(ahead, wait = 0)
 
@@ -71,6 +87,70 @@ internal fun inPlace(): ContentTransform = ContentTransform(
     fadeIn(tween(220, delayMillis = 60)), fadeOut(tween(150)),
     sizeTransform = SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) },
 )
+
+// What few rows of a list ever show (a live time, a distance): AnimatedVisibility, made only once there is something to
+// show, as making one for each row that has nothing cost more than the row's words. What comes later comes with its motion.
+@Composable
+internal fun Sometimes(shown: Boolean, enter: EnterTransition, exit: ExitTransition, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val state = remember { MutableTransitionState(shown) }
+    state.targetState = shown
+    if (shown || state.currentState || !state.isIdle) AnimatedVisibility(state, modifier, enter = enter, exit = exit) { content() }
+}
+
+// The same for what a row seldom changes to: drawn as it is until it first changes, then one in the other's place, or, with
+// fade, one fading over the other.
+@OptIn(ExperimentalAnimationApi::class)
+@Composable
+internal fun <T> SeldomChanging(now: T, fade: FiniteAnimationSpec<Float>? = null, content: @Composable (T) -> Unit) {
+    val state = remember { MutableTransitionState(now) }
+    state.targetState = now
+    var changed by remember { mutableStateOf(false) }
+    if (state.currentState != now) changed = true
+    if (!changed) return content(now)
+    val change = rememberTransition(state, "seldom")
+    if (fade != null) change.Crossfade(animationSpec = fade) { content(it) } else change.AnimatedContent(transitionSpec = { inPlace() }) { content(it) }
+}
+
+// Sometimes, for what comes in beside words in a row: they get the room it leaves them once, instead of being laid out
+// again in each frame as it widens. It's uncovered from its end, as expandHorizontally shows it.
+@Composable
+internal fun SometimesBeside(shown: Boolean, content: @Composable () -> Unit) {
+    val state = remember { MutableTransitionState(shown) }
+    state.targetState = shown
+    if (!shown && !state.currentState && state.isIdle) return
+    val change = rememberTransition(state, "beside")
+    val seen = change.animateFloat({ tween(if (targetState) 200 else 120) }, "besideSeen") { if (it) 1f else 0f }
+    val open = change.animateFloat({ spring(dampingRatio = 1f, stiffness = 500f) }, "besideOpen") { if (it) 1f else 0f }
+    Box(Modifier.graphicsLayer { alpha = seen.value }.drawWithContent {
+        val hidden = size.width * (1f - open.value).coerceIn(0f, 1f)
+        if (hidden == 0f) drawContent()
+        else if (layoutDirection == LayoutDirection.Ltr) clipRect(left = hidden) { this@drawWithContent.drawContent() }
+        else clipRect(right = size.width - hidden) { this@drawWithContent.drawContent() }
+    }) { content() }
+}
+
+// animateFloatAsState for a value that seldom changes, on something there are many of: no coroutine waits on it at rest.
+@Composable
+internal fun seldomMoving(to: Float, spec: AnimationSpec<Float>): Float {
+    val value = remember { Animatable(to) }
+    if (value.targetValue != to || value.isRunning) LaunchedEffect(to) { value.animateTo(to, spec) }
+    return value.value
+}
+
+@Composable
+internal fun seldomTint(to: Color, spec: AnimationSpec<Color>): State<Color> {
+    val value = remember { Animatable(to) }
+    if (value.targetValue != to || value.isRunning) LaunchedEffect(to) { value.animateTo(to, spec) }
+    return value.asState()
+}
+
+// A size, as seldomTint.
+@Composable
+internal fun seldomSize(to: Dp, spec: AnimationSpec<Dp>): State<Dp> {
+    val value = remember { Animatable(to, Dp.VectorConverter) }
+    if (value.targetValue != to || value.isRunning) LaunchedEffect(to) { value.animateTo(to, spec) }
+    return value.asState()
+}
 
 // Android's setting to remove animations is on: every animation is over in its first frame, so what waits by the clock
 // (a delay) mustn't wait either.

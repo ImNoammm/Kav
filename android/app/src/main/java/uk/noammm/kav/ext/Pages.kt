@@ -178,7 +178,7 @@ object ExtSettings {
     }
 
     // Saves several values at once (Kav.setSettings), all or none: the settings that changed, with their new values, or
-    // null when a key isn't declared or a value isn't valid; nothing is written then.
+    // null when a key isn't declared, a value isn't valid or the phone has no room; nothing is written then.
     @Synchronized fun writeAll(stateDir: File, decl: PageSpecs.Decl, values: JSONObject): List<Pair<PageSpecs.Setting, Any>>? {
         val now = read(stateDir, decl)
         val changed = mutableListOf<Pair<PageSpecs.Setting, Any>>()
@@ -189,8 +189,7 @@ object ExtSettings {
         }
         if (changed.isEmpty()) return changed
         changed.forEach { (s, v) -> now.put(s.key, v) }
-        Files.replace(File(stateDir, FILE), now.toString().toByteArray())
-        return changed
+        return changed.takeIf { Files.replace(File(stateDir, FILE), now.toString().toByteArray()) }
     }
 
     // A change for the extension's log: the setting's name, with its value only for a number, a switch or a choice. What the
@@ -202,22 +201,24 @@ object ExtSettings {
         else -> s.label.en
     }
 
-    // Saves one value. False when it isn't valid; nothing is written then.
+    // Saves one value. False when it isn't valid or the phone has no room; nothing is written then.
     @Synchronized fun write(stateDir: File, decl: PageSpecs.Decl, key: String, value: Any): Boolean {
         val s = decl.settings.firstOrNull { it.key == key } ?: return false
         val v = valid(s, value) ?: return false
         val all = read(stateDir, decl).put(key, v)
-        Files.replace(File(stateDir, FILE), all.toString().toByteArray())
-        return true
+        return Files.replace(File(stateDir, FILE), all.toString().toByteArray())
     }
 }
 
 internal object Files {
-    fun replace(f: File, bytes: ByteArray) {
-        f.parentFile?.mkdirs()
+    // Whole or not at all. False when it couldn't be (a phone with no room left): what was there before stays.
+    fun replace(f: File, bytes: ByteArray): Boolean {
         val tmp = File(f.path + ".tmp")
-        FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
-        if (!tmp.renameTo(f)) throw java.io.IOException("couldn't save ${f.name}")
+        return runCatching {
+            f.parentFile?.mkdirs()
+            FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
+            tmp.renameTo(f)
+        }.getOrDefault(false).also { if (!it) tmp.delete() }
     }
 }
 

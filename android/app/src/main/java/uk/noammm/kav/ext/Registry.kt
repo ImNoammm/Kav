@@ -164,7 +164,8 @@ class Registry(val dir: File) {
     // while its source's release is the same. The crash guard's switch-off stays.
     @Synchronized fun rejudge(problem: (Manifest) -> String) {
         val next = list.map { it.copy(problem = problem(it.manifest).ifEmpty { it.problem.takeIf { p -> p == NativeGuard.CRASHED }.orEmpty() }) }
-        if (next != list) commit(next)
+        // With no room left on the phone it holds for this run, and is kept the next time.
+        if (next != list) runCatching { commit(next) }.onFailure { list = next }
     }
 
     // A source removed: every extension of it, with its data.

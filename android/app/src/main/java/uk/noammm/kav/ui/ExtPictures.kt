@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.pager.HorizontalPager
@@ -91,7 +89,7 @@ private fun Picture(p: ExtPicture, px: Int, modifier: Modifier, said: String?, f
 // page's top. It comes and goes with the page, and the one going stays where it was while the page moves on.
 @Composable
 internal fun PageBanner(scroll: ScrollState, end: Int, active: Boolean) {
-    val up = WindowInsets.safeDrawing.getTop(LocalDensity.current)
+    val up = screenEdges.getTop(LocalDensity.current)
     val fade = with(LocalDensity.current) { BANNER_FADE.roundToPx() }
     val covers by remember(end) { derivedStateOf { ExtUi.banner != null && scroll.value < end - fade } }
     val dark = active && covers

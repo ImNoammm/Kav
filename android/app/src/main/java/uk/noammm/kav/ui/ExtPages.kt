@@ -253,7 +253,7 @@ private fun BlockView(b: Blocks.Block, model: KavModel, links: ExtTripLinks, act
         // The rider's own trips, from Kav's own data: the extension asked for the list and never sees it.
         is Blocks.Trips -> when (b.source) {
             Blocks.TripSource.RECENT -> {
-                val trips = remember { Prefs.trips(ctx) }.take(b.limit)
+                val trips = remember { Prefs.trips(ctx).distinctBy(Prefs::tripKey) }.take(b.limit)
                 if (trips.isEmpty()) NoteCard(T("No recent trips yet.", "עוד אין נסיעות אחרונות."))
                 else ListGroup { for (t in trips) row { RecentTripRow(t, { links.onTrip(t) }) } }
             }

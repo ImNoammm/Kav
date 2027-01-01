@@ -5,27 +5,37 @@ private val STATION_WORDS = setOf("תחנת", "תחנה")
 private fun forms(word: String): List<String> = if (word in STATION_WORDS) listOf(word, "ת") else listOf(word)
 
 fun Net.searchStops(q: String, limit: Int = 60): IntArray {
-    val raw = q.trim().lowercase()
+    val raw = searched(q)
     if (raw.isEmpty()) return IntArray(0)
-    val all = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val all = raw.split(' ')
     val words = all.filter { !it.all { c -> c.isDigit() } }
     val need = words.ifEmpty { all }
     // As the added language's names are kept for this.
     val added = StopNames.added?.sought(this)?.hay
-    val folded = need.map(AddedNames::folded)
+    val typed = sought(need)
+    val whole = "$raw\n"
 
     val idx = ArrayList<Int>(limit * 4)
     val score = ArrayList<Double>(limit * 4)
     val types = stopType
     // A typed code finds its own stop first, before the stops whose codes only start with it (4156 before 41560-41569).
     val number = need.singleOrNull()?.takeIf { it.all { c -> c.isDigit() } }?.toIntOrNull()
+    // Codes are digits alone, so only a word of digits can start one.
+    val digits = need.size == 1 && need[0].all { it in '0'..'9' }
     for (i in name.indices) {
         if (types[i] < 0) continue
-        if (code[i] == number) { idx.add(i); score.add(-1.0); continue }
+        if (code[i] == number) { idx.add(i); score.add(-2.0); continue }
         // In Hebrew, else by its English name, else by its name in the added language.
-        val sc = matched(hay[i], need) ?: hayEn.getOrNull(i)?.let { matched(it, need) } ?: added?.let { matched(it[i], folded) }
-        if (sc != null) { idx.add(i); score.add(sc); continue }
-        if (need.size == 1 && code[i].toString().startsWith(need[0])) { idx.add(i); score.add(0.5) }
+        val sc = matched(hay[i], typed) ?: hayEn.getOrNull(i)?.let { matched(it, typed) } ?: added?.let { matched(it[i], typed) }
+        if (sc != null) {
+            val hays = listOfNotNull(hay[i], hayEn.getOrNull(i), added?.get(i))
+            // The stop of that very name before all that only have it in theirs, or in their town's, and a train station
+            // before the stops and streets called by its name.
+            val same = hays.any { it.startsWith(whole) }
+            val station = types[i] == 2 && hays.any { h -> typed.all { word -> word.any { h.hasWord(it) } } }
+            idx.add(i); score.add(if (station) (if (same) -1.5 else -1.0 + sc / 100) else if (same) -0.5 else sc); continue
+        }
+        if (digits && code[i].toString().startsWith(need[0])) { idx.add(i); score.add(0.5) }
     }
     val ranked = idx.indices.sortedBy { score[it] }.take(limit).map { idx[it] }
     // A bus station's platforms share its code: together, where the first of them ranks, in platform order.
@@ -37,11 +47,49 @@ fun Net.searchStops(q: String, limit: Int = 60): IntArray {
     )).toIntArray()
 }
 
+// What the Stops tab searches a stop by: its name, then its town.
+internal fun nameAndTown(name: String, town: String): String = searched(name) + "\n" + searched(town)
+
+// A name as the Stops tab compares it with what's typed: without its quotes and dashes, and with the ways one sound is written
+// in English alike. The ministry's "Yerushalayim/Yits'hak Navon" is Yitzhak to most, its "Kiriyat Gat" Kiryat.
+internal fun searched(s: String): String {
+    val out = StringBuilder(s.length)
+    for (c in AddedNames.folded(s.lowercase())) {
+        val last = if (out.isEmpty()) ' ' else out[out.length - 1]
+        when (c) {
+            '\'', '"', '`', '\u2018', '\u2019', '\u201C', '\u201D', '\u05F3', '\u05F4' -> continue
+            '-', '\u05BE', in '\u2010'..'\u2015', ' ', '\u00A0', '\n', '\t' -> { if (last != ' ') out.append(' '); continue }
+        }
+        // tz and ts are z, ch and kh h, c k, y i, ei e, and a letter twice is once.
+        val l = if (c == 'c') 'k' else if (c == 'y') 'i' else c
+        when {
+            last == 't' && (l == 's' || l == 'z') -> out[out.length - 1] = 'z'
+            last == 'k' && l == 'h' -> out[out.length - 1] = 'h'
+            l in 'a'..'z' && l == last || last == 'e' && l == 'i' -> {}
+            else -> out.append(l)
+        }
+    }
+    return out.trimEnd().toString()
+}
+
+// What's looked for in a name for each word: the word, and for one that stands for the station's short form that too.
+private fun sought(words: List<String>): Array<Array<String>> =
+    Array(words.size) { i -> forms(words[i]).map { if (it == "ת") "ת." else it }.toTypedArray() }
+
+// Whether a word of the name begins with it.
+private fun String.hasWord(w: String): Boolean {
+    var i = indexOf(w)
+    while (i > 0 && this[i - 1].isLetterOrDigit()) i = indexOf(w, i + 1)
+    return i >= 0
+}
+
 // How well every word is found in a stop's name and town, the earlier the better; null when one isn't.
-private fun matched(h: String, need: List<String>): Double? {
+private fun matched(h: String, need: Array<Array<String>>): Double? {
     var sc = 0.0
-    for (t in need) {
-        val at = forms(t).map { h.indexOf(if (it == "ת") "ת." else it) }.filter { it >= 0 }.minOrNull() ?: return null
+    for (word in need) {
+        var at = -1
+        for (w in word) { val i = h.indexOf(w); if (i >= 0 && (at < 0 || i < at)) at = i }
+        if (at < 0) return null
         sc += if (at == 0) 0.0 else minOf(at, 40) / 100.0
     }
     return sc
@@ -56,7 +104,34 @@ internal fun searchWords(s: String): List<String> {
     return sb.split(' ').filter { it.isNotEmpty() }
 }
 
-internal fun spacedWords(s: String) = searchWords(s).joinToString(" ", " ", " ")
+private val END_DASHES = Regex("[\u2010-\u2015\u05BE]")
+private val END_SPACED_DASH = Regex("\\s*-\\s*")
+private val END_SPACES = Regex("\\s+")
+
+// An end's name for Net.endKey. Most have no dash and one space between words, and are only cut and trimmed.
+internal fun endName(name: String): String {
+    val s = name.substringBefore('/')
+    val plain = s.indices.none { val c = s[it]; c == '-' || c in '\u2010'..'\u2015' || c == '\u05BE' || (c.isWhitespace() && (c != ' ' || (it > 0 && s[it - 1] == ' '))) }
+    return if (plain) s.trim() else s.replace(END_DASHES, "-").replace(END_SPACED_DASH, "-").replace(END_SPACES, " ").trim()
+}
+
+// The words with a space before and after each. Plain Hebrew and English, as nearly every name is, have no marks to take
+// off, and are written in one go: a start does this for every stop.
+internal fun spacedWords(s: String): String {
+    if (!s.all { it < '\u0080' || it in 'א'..'ת' }) return searchWords(s).joinToString(" ", " ", " ")
+    val out = StringBuilder(s.length + 2).append(' ')
+    for (c in s) when {
+        c in 'א'..'ת' || c in 'a'..'z' || c in '0'..'9' -> out.append(c)
+        c in 'A'..'Z' -> out.append(c + 32)
+        out[out.length - 1] != ' ' -> out.append(' ')
+    }
+    if (out.length == 1 || out[out.length - 1] != ' ') out.append(' ')
+    return out.toString()
+}
+
+// A name and, when it has quotes, it again without them: רש"י is typed רשי by most, as Yits'hak is Yitshak.
+internal fun quoteless(s: String): String = if (s.none { it in QUOTES }) s else s + " " + s.filterNot { it in QUOTES }
+private const val QUOTES = "'\"`\u2018\u2019\u201C\u201D\u05F3\u05F4"
 
 // Every typed word has to start a word of the name, code or mode.
 fun Net.stopsMatching(q: String, at: Pair<Double, Double>?, modeName: (Int) -> String): List<Int> {
@@ -76,8 +151,17 @@ fun Net.stopsMatching(q: String, at: Pair<Double, Double>?, modeName: (Int) -> S
     if (at == null) return hits.sortedBy { name[it] }.take(4)
     val (la, lo) = at
     fun sq(i: Int) = (la - lat[i]) * (la - lat[i]) + (lo - lon[i]) * (lo - lon[i])
-    return hits.sortedWith(compareBy({ sq(it) }, { name[it] })).take(4)
-        .sortedWith(compareBy({ Math.round(uk.noammm.kav.ui.metres(la, lo, lat[it], lon[it])) }, { name[it] }))
+    // The nearest four, by name where two are as near, kept as they go by: one letter matches ten thousand.
+    val near = ArrayList<Int>(5)
+    for (i in hits) {
+        val d = sq(i)
+        if (near.size == 4 && d > sq(near[3])) continue
+        var k = near.size
+        while (k > 0 && (d < sq(near[k - 1]) || (d == sq(near[k - 1]) && name[i] < name[near[k - 1]]))) k--
+        near.add(k, i)
+        if (near.size > 4) near.removeAt(4)
+    }
+    return near.sortedWith(compareBy({ Math.round(uk.noammm.kav.ui.metres(la, lo, lat[it], lon[it])) }, { name[it] }))
 }
 
 // Tel Aviv's weekend lines' operator as the timetable names it (tools/export_web_bundle.py), and what riders type for
@@ -89,24 +173,36 @@ internal val sababusColors = mapOf(
     "סבבוס לבן" to "White", "סבבוס כחול" to "Blue", "סבבוס אדום" to "Red", "סבבוס ירוק" to "Green",
 )
 
+// What Kav calls a line by, before its number.
+private val LINE_WORDS = listOf("קו", "line", "خط", "линия").map(::searched)
+
+// Every typed word is in the line's number or name, or in one of its two ends or their towns, in Hebrew, English and the
+// added language, written as the Stops tab compares them (searched).
 fun Net.searchRoutes(q: String, types: IntArray = intArrayOf()): IntArray {
-    val need = q.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    // "Line 5", as Kav itself calls it, is line 5.
+    val words = searched(q).split(' ').filter { it.isNotEmpty() }
+    val need = words.filterIndexed { i, w -> w !in LINE_WORDS || words.getOrNull(i + 1)?.first()?.isDigit() != true }
+    val digits = BooleanArray(need.size) { need[it].all(Char::isDigit) }
+    val added = StopNames.added?.sought(this)?.hay
+    val hays = arrayOf(hay, hayEn, added ?: emptyArray())
     val out = ArrayList<Int>(256)
-    val seen = HashSet<String>(1024)
+    val seen = java.util.BitSet(nRoutes)
     for (r in rShort.indices) {
         if (types.isNotEmpty() && rType[r] !in types) continue
         if (need.isNotEmpty()) {
-            // A number is a line number: the long names carry codes like "-10" that would match half the country.
-            val aliases = when (agencyOf(r)) {
-                NAIM_NAME -> NAIM_WORDS
-                "סבבוס" -> "sababus " + sababusColors[rShort[r]].orEmpty()
-                else -> ""
-            }
-            val h = (rShort[r] + " " + rLong[r] + " " + aliases).lowercase()
-            val number = rShort[r].lowercase()
-            if (!need.all { if (it.all(Char::isDigit)) number.startsWith(it) else h.contains(it) }) continue
+            // A number is a line number: the long names carry codes like "-10" that would match half the country. Or one in an
+            // end's name, typed with the word before or after it ("Floor 6", "117 Street").
+            val h = routeWords[r]
+            val number = routeNumber[r]
+            fun inEnds(w: String) = routeEnds[2 * r] >= 0 && hays.any { it.isNotEmpty() && (w in it[routeEnds[2 * r]] || w in it[routeEnds[2 * r + 1]]) }
+            if (!need.indices.all {
+                if (digits[it]) number.startsWith(need[it]) || it > 0 && inEnds(need[it - 1] + " " + need[it]) ||
+                    it < need.lastIndex && inEnds(need[it] + " " + need[it + 1])
+                else h.contains(need[it]) || inEnds(need[it])
+            }) continue
         }
-        if (!seen.add(rShort[r] + "\u0000" + rLong[r])) continue
+        if (seen[routeSame[r]]) continue
+        seen.set(routeSame[r])
         out.add(r)
     }
     return out.toIntArray()

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ import uk.noammm.kav.KavModel
 import uk.noammm.kav.Tab
 import uk.noammm.kav.LOCATION_PERMISSIONS
 import uk.noammm.kav.data.KavLive
+import uk.noammm.kav.data.MapFile
 import uk.noammm.kav.data.Transit
 import uk.noammm.kav.data.departuresAt
 import uk.noammm.kav.data.nearestStops
@@ -68,13 +70,13 @@ import uk.noammm.kav.locationAskedThisRun
 import uk.noammm.kav.loadNet
 import uk.noammm.kav.requestLocationOnce
 import uk.noammm.kav.trackLocation
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OutlinedFlag
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -84,12 +86,15 @@ import androidx.compose.animation.core.VisibilityThreshold
 import uk.noammm.kav.data.Net
 import androidx.compose.animation.animateContentSize
 
-// Stops (and vehicles) are on while the map reaches at most this far from its middle to a corner, and off past it: one
+// Stops are on while the map reaches at most this far from its middle to a corner, and off past it: one
 // state that what's looked up and what's shown both follow (zoomedOut). Off, the stops on the map all fade out at once;
 // back on under LOOK_BACK_KM (so it doesn't flicker at the edge), they all fade in and are looked up wherever the map is.
 // On a phone's screen, over the list at its lowest, that is the zoom it was with the map in a square card (2.5 and 2.1).
 internal const val LOOK_REACH_KM = 3.2
 internal const val LOOK_BACK_KM = 2.7
+// Both as many times further on a tablet or an open foldable as it is wider than a phone, 2.5 at most: the zoom Live opens
+// at shows more than 3.2 km there, so a small pan turned every stop off. 1 on a phone, on its side too.
+internal fun lookWider(widthDp: Int, narrowestDp: Int): Double = if (narrowestDp < 600) 1.0 else (widthDp / 411.0).coerceIn(1.0, 2.5)
 // Vehicles are looked up this far around the rider before the map is moved: as far as it shows then.
 private const val START_REACH_KM = 2.0
 // Stops are looked up this many metres further than the map reaches: a pan short of a new look-up (150 m) still finds them.
@@ -98,12 +103,24 @@ private const val LOOK_MARGIN_M = 200.0
 // as it was (wasOff) or not: the one state what's looked up and what's shown both follow.
 internal fun stopsOff(reach: Double?, wasOff: Boolean): Boolean = reach != null && reach > if (wasOff) LOOK_BACK_KM else LOOK_REACH_KM
 
+// Vehicles are on from further out than stops: there are fewer of them, and those close together are one mark. At 5 km a weekday
+// morning in Tel Aviv has about 970 of them in an answer, 700 at the stops' 3.2.
+internal const val BUSES_REACH_KM = 5.0
+internal const val BUSES_BACK_KM = 4.3
+internal fun vehiclesOff(reach: Double?, wasOff: Boolean): Boolean = reach != null && reach > if (wasOff) BUSES_BACK_KM else BUSES_REACH_KM
+
+// A map leaning back shows places further off at its top than the reach it is told by, which is the flat map's: what's looked up
+// reaches as much further.
+internal fun leantReach(seen: MapSeen?): Double = if (seen?.leant == true) 1.3 else 1.0
+
 // The stops around are on (shown and looked up) unless the map is zoomed out past where they're looked up, or a line is
 // picked, when only its own road and stops show: off, the ones on the map all fade out at once, and back on, in.
 internal fun liveStopsOn(zoomedOut: Boolean, linePicked: Boolean): Boolean = !zoomedOut && !linePicked
 
 // Of those, the nearest this many have their live times asked for, and frame the map around the rider.
 private const val BOARD_STOPS = 120
+// How long the map rests after a move before what's there is asked for.
+private const val LOOK_DELAY_MS = 250L
 // What the sheet shows at its lowest, under its handle: about two of the vehicles' rows.
 @Composable
 private fun twoRows(): Dp = 134.dp * LocalDensity.current.fontScale
@@ -132,6 +149,19 @@ internal fun liveAreaCurrent(fetched: Long, next: Long, now: Long) =
 // Older than that they'd slide across the map from where they were, so the map starts again from nothing.
 internal fun liveAreaStays(fetched: Long, now: Long) = fetched > 0 && now - fetched in 0L..120L
 
+// An answer's vehicles and those of the ones before it that it says nothing of, for as long after their last report as a bus is
+// estimated (GHOST_S, till the next one would have come): one missing from a single answer, or outside the box asked for now,
+// else went off the map and came back with the next. A vehicle it has on another trip is that one.
+internal fun withKept(said: Collection<KavLive.Bus>, before: Collection<KavLive.Bus>, now: Long): List<KavLive.Bus> {
+    fun KavLive.Bus.vehicle() = key.substringAfterLast('_').ifEmpty { key }
+    val here = said.mapTo(HashSet()) { it.vehicle() }
+    return said + before.filter { now - it.spot.at < GHOST_S && it.vehicle() !in here }
+}
+
+// Whether a map that reaches reach km about a place is somewhere new to look up, for one looked up at was: 150 m away, closer in,
+// or out past what was asked for (LOOK_MARGIN_M more than it reached then). A nudge isn't.
+internal fun looksElsewhere(movedM: Double, reach: Double, was: Double): Boolean = movedM > 150 || reach > was * 1.05 || reach < was * .75
+
 // What the Live tab showed last, so opening it again shows the buses at once while they refresh.
 internal object LiveMemory {
     // Every bus around, as last asked.
@@ -141,13 +171,22 @@ internal object LiveMemory {
     var source = ""
 
     fun recentArea(here: Pair<Double, Double>) = area?.takeIf {
-        source == KavLive.origin && liveSnapshotFresh(areaAt, System.currentTimeMillis() / 1000) && metres(here.first, here.second, areaCentre.first, areaCentre.second) < 500
+        source == KavLive.origin && liveAreaStays(areaAt, System.currentTimeMillis() / 1000) && metres(here.first, here.second, areaCentre.first, areaCentre.second) < 500
+    }
+
+    // Once after Kav's start, for Live's first opening, when Home hasn't asked: with a trip on it Home shows no buses, and Live
+    // stood with its stops and "Connecting…" until its own answer came.
+    suspend fun askAhead(here: Pair<Double, Double>) {
+        if (recentArea(here) != null) return
+        val answer = runCatching { withContext(Dispatchers.IO) { KavLive.area(KavLive.box(here.first, here.second, START_REACH_KM)) } }.getOrNull() ?: return
+        if (recentArea(here) != null) return
+        area = answer; areaCentre = here; areaAt = System.currentTimeMillis() / 1000; source = KavLive.origin
     }
 }
 
-// Every stop of a map that reaches reach km from a place, nearest first, as Live's map draws them.
-private fun stopsInView(net: Net, at: Pair<Double, Double>, reach: Double): List<Transit.Stop> =
-    net.nearestStops(at.first, at.second, k = 5000, radius = reach.coerceIn(0.6, LOOK_REACH_KM) * 1000 + LOOK_MARGIN_M).map { (g, _) -> Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g]) }
+// Every stop of a map that reaches reach km from a place, most at most, nearest first, as Live's map draws them.
+private fun stopsInView(net: Net, at: Pair<Double, Double>, reach: Double, most: Double): List<Transit.Stop> =
+    net.nearestStops(at.first, at.second, k = 5000, radius = reach.coerceIn(0.6, most) * 1000 + LOOK_MARGIN_M).map { (g, _) -> Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g]) }
 
 private fun busCount(n: Int) =
     if (n == 0) T("No tracked vehicles right now", "אין כרגע כלי רכב במעקב")
@@ -210,7 +249,11 @@ fun LiveScreen(model: KavModel) {
 @android.annotation.SuppressLint("ProduceStateDoesNotAssignValue")
 private fun LiveScreenForSource(model: KavModel) {
     val ctx = LocalContext.current
-    val riderAt = model.here
+    val active = model.tab == Tab.Live
+    // Made ahead of its first tap (TabStack), it holds still and asks for nothing until then, and begins with what is known by
+    // that time: where the rider is, the stops there and the vehicles Home had.
+    val opened = remember { booleanArrayOf(active) }.also { if (active) it[0] = true }[0]
+    val riderAt = if (opened) model.here else remember { Snapshot.withoutReadObservation { model.here } }
     val here = riderAt ?: (32.0759 to 34.7745)
     val located = riderAt != null
     var locGranted by remember { mutableStateOf(hasLocationPermission(ctx)) }
@@ -222,7 +265,9 @@ private fun LiveScreenForSource(model: KavModel) {
     }
     val tap = rememberLocationTap({ locGranted = true; requestLocationOnce(ctx) { model.locate(it.first, it.second) } })
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(Unit) {
+    LaunchedEffect(opened) {
+        if (!opened) return@LaunchedEffect
+        locGranted = hasLocationPermission(ctx)
         if (!locGranted && model.here == null && !locationAskedThisRun) ask.launch(LOCATION_PERMISSIONS)
     }
     // Where you are at once, from what the phone already knows, then every fix while the map is on screen: one fix
@@ -242,11 +287,17 @@ private fun LiveScreenForSource(model: KavModel) {
     }
     var look by remember { mutableStateOf<Pair<Pair<Double, Double>, Double>?>(null) }
     var zoomedOut by remember { mutableStateOf(false) }
+    // The same for the vehicles (vehiclesOff), and what the map shows: those out of it aren't listed or counted.
+    var busesAway by remember { mutableStateOf(false) }
+    // Whether the server has answered for where the map looks now. Until then it isn't said that there are no vehicles there.
+    var asked by remember { mutableStateOf(true) }
+    fun lookAt(to: Pair<Pair<Double, Double>, Double>?) { if (to != look) { asked = false; look = to } }
+    var seen by remember { mutableStateOf<MapSeen?>(null) }
     var moved by remember { mutableStateOf(false) }
     // Recentred on the rider: the map goes with them as they move, until it's moved by hand.
     var withMe by remember { mutableStateOf(false) }
-    var area by remember { mutableStateOf(LiveMemory.recentArea(here)) }
-    var areaAt by remember { mutableLongStateOf(if (area != null) LiveMemory.areaAt else 0L) }
+    var area by remember(opened) { mutableStateOf(LiveMemory.recentArea(here)) }
+    var areaAt by remember(opened) { mutableLongStateOf(if (area != null) LiveMemory.areaAt else 0L) }
     var areaNext by remember { mutableLongStateOf(0L) }
     var stopBuses by remember { mutableStateOf<Map<String, KavLive.Bus>>(emptyMap()) }
     var stopLines by remember { mutableStateOf<Map<Int, KavLive.Line>>(emptyMap()) }
@@ -255,16 +306,22 @@ private fun LiveScreenForSource(model: KavModel) {
     var boardAt by remember { mutableStateOf(0L) }
     var boardMissed by remember { mutableStateOf(false) }
     // Made into words where it's shown, so it follows the language Kav shows then.
-    var status by remember {
+    var status by remember(opened) {
         val n = area?.buses?.size
         mutableStateOf<() -> String>(if (n != null) ({ busCount(n) }) else ({ T("Connecting…", "מתחברים…") }))
     }
-    var loading by remember { mutableStateOf(area == null) }
+    var loading by remember(opened) { mutableStateOf(area == null) }
     // The last round couldn't reach the server: no vehicles then means none known, not none there.
     var unreached by remember { mutableStateOf(false) }
     // The stops around you from the first frame when the timetable is loaded (a quick pass over it): looked up a moment
     // later, the map first framed you alone, closer in, and jumped out to them as the tab opened.
-    var near by remember { mutableStateOf(model.net?.let { net -> stopsInView(net, here, LOOK_REACH_KM) }.orEmpty()) }
+    val madeAt = remember { here }
+    val far = remember(opened) { metres(here.first, here.second, madeAt.first, madeAt.second) > 300 }
+    val wider = androidx.compose.ui.platform.LocalConfiguration.current.let { lookWider(it.screenWidthDp, it.smallestScreenWidthDp) }
+    val most = LOOK_REACH_KM * wider
+    // No further than 8 km on any screen, as the stops' widest.
+    val busesWider = wider.coerceAtMost(1.6)
+    var near by remember(far) { mutableStateOf(model.net?.let { net -> stopsInView(net, here, most, most) }.orEmpty()) }
     var focus by remember { mutableStateOf<LiveFocus?>(null) }
     // Whether the stops around show and are looked up: one state for both (liveStopsOn).
     val stopsOn = liveStopsOn(zoomedOut, linePicked = focus is LiveFocus.Vehicle)
@@ -272,16 +329,16 @@ private fun LiveScreenForSource(model: KavModel) {
     var gathered by remember { mutableStateOf<Set<Long>?>(null) }
     var picked by remember { mutableStateOf<Tracked?>(null) }
     var farStop by remember { mutableStateOf<Transit.Stop?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
-    LaunchedEffect(lifecycle) {
+    var now by remember(opened) { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+    LaunchedEffect(lifecycle, opened) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { delay(1000); now = System.currentTimeMillis() / 1000 }
+            while (true) { now = System.currentTimeMillis() / 1000; delay(1000) }
         }
     }
 
     // Where the stops around were last looked up. A trip's tracking moves `here` every second; they're looked up again
     // once you're 300 m away.
-    var stopsAt by remember { mutableStateOf(here) }
+    var stopsAt by remember(opened) { mutableStateOf(here) }
     LaunchedEffect(here) { if (metres(here.first, here.second, stopsAt.first, stopsAt.second) > 300) stopsAt = here }
 
     // The stops around come from the timetable, by their place in it: nothing to look up anywhere. A week arriving
@@ -292,28 +349,34 @@ private fun LiveScreenForSource(model: KavModel) {
             ?: return@LaunchedEffect
         // Every stop the map shows, around you too: the nearest hundred and twenty filled its middle and left the rest of
         // it with none until it was moved.
-        val (at, reach) = look ?: (stopsAt to LOOK_REACH_KM)
-        near = withContext(Dispatchers.Default) { stopsInView(net, at, reach) }
+        val (at, reach) = look ?: (stopsAt to most)
+        near = withContext(Dispatchers.Default) { stopsInView(net, at, reach * leantReach(seen), most * leantReach(seen)) }
     }
 
     // Every bus in the box around where the map looks, asked again when the server has a newer snapshot.
     val dataLifecycle = (ctx as? androidx.lifecycle.LifecycleOwner)?.lifecycle ?: lifecycle
-    val active = model.tab == Tab.Live
+    // Whether the map has been out of sight since it was last asked about, not only moved.
+    val away = remember { arrayOf(true) }
     LaunchedEffect(dataLifecycle, active, look?.first ?: stopsAt, look?.second) {
-        if (!active) return@LaunchedEffect
+        if (!active) { away[0] = true; return@LaunchedEffect }
         val (at, reach) = look ?: (stopsAt to START_REACH_KM)
-        val box = KavLive.box(at.first, at.second, reach.coerceIn(0.6, LOOK_REACH_KM))
+        val km = reach.coerceIn(0.6, BUSES_REACH_KM * busesWider) + LOOK_MARGIN_M / 1000
         dataLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val back = System.currentTimeMillis() / 1000
-            if (!liveAreaCurrent(areaAt, areaNext, back) && !liveAreaStays(areaAt, back)) {
+            val returned = away[0]
+            away[0] = false
+            if (returned && !liveAreaCurrent(areaAt, areaNext, back) && !liveAreaStays(areaAt, back)) {
                 area = null; stopBuses = emptyMap(); stopLines = emptyMap(); picked = null
                 loading = true
                 status = { T("Connecting…", "מתחברים…") }
             }
-            while (true) {
+            try { while (true) {
                 val wait = try {
-                    val answer = withContext(Dispatchers.IO) { KavLive.area(box) }
-                    area = answer; loading = false; unreached = false; KavLive.feedDown = false
+                    val answer = withContext(Dispatchers.IO) { KavLive.area(KavLive.box(at.first, at.second, km * leantReach(seen))) }.let { said ->
+                        val near = area?.buses.orEmpty().filter { metres(at.first, at.second, it.spot.lat, it.spot.lon) < 2000 * km }
+                        KavLive.Area(withKept(said.buses, near, System.currentTimeMillis() / 1000), area?.lines.orEmpty() + said.lines, said.next)
+                    }
+                    area = answer; asked = true; loading = false; unreached = false; KavLive.feedDown = false
                     areaAt = System.currentTimeMillis() / 1000; areaNext = answer.next
                     if (look == null) {
                         LiveMemory.area = answer; LiveMemory.areaCentre = stopsAt
@@ -325,16 +388,16 @@ private fun LiveScreenForSource(model: KavModel) {
                     throw e
                 } catch (e: KavLive.Refused) {
                     // Kav's server answered: it's the ministry's feed that's down or stale, not the connection.
-                    loading = false; unreached = true; KavLive.feedDown = true
+                    asked = true; loading = false; unreached = true; KavLive.feedDown = true
                     status = { T("The ministry's live feed isn't working · trying again", "המידע בזמן אמת של משרד התחבורה לא פועל · מנסים שוב") }
                     15L
                 } catch (e: Exception) {
-                    loading = false; unreached = true
+                    asked = true; loading = false; unreached = true
                     status = { T("Could not refresh · retrying shortly", "לא ניתן היה לרענן · ננסה שוב בקרוב") }
                     15L
                 }
-                delay(wait.coerceIn(5, 30) * 1000L)
-            }
+                MapFile.pause(wait.coerceIn(5, 30) * 1000L)
+            } } finally { if (!dataLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) away[0] = true }
         }
     }
     // The stops in view are asked about every round. The ministry answers for them live, a minute
@@ -351,9 +414,10 @@ private fun LiveScreenForSource(model: KavModel) {
                         .awaitAll().filterNotNull()
                 }
                 if (boards.isNotEmpty()) {
-                    stopBuses = boards.flatMap { it.due }.mapNotNull { d -> d.spot?.let { KavLive.Bus(d.key, d.route, it) } }
-                        .groupBy { it.key }.mapValues { (_, same) -> same.maxBy { it.spot.at } }
-                    stopLines = boards.fold(emptyMap()) { all, b -> all + b.lines }
+                    val said = boards.flatMap { it.due }.mapNotNull { d -> d.spot?.let { KavLive.Bus(d.key, d.route, it) } }
+                        .groupBy { it.key }.values.map { same -> same.maxBy { it.spot.at } }
+                    stopBuses = withKept(said, stopBuses.values, System.currentTimeMillis() / 1000).associateBy { it.key }
+                    stopLines = boards.fold(stopLines) { all, b -> all + b.lines }
                 }
                 delay(15_000)
             }
@@ -366,6 +430,9 @@ private fun LiveScreenForSource(model: KavModel) {
         val code = net.code.getOrElse(-boardStop - 1) { 0 }
         boardMissed = false
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // It was asked about a moment ago with the stops in view, or by its own page the rider is back from: that shows
+            // while it's asked about again.
+            if (board?.first != boardStop) KavLive.stopSaid(code)?.let { board = boardStop to it; boardAt = upSec() }
             while (true) {
                 runCatching { withContext(Dispatchers.IO) { KavLive.stops(listOf(code)) } }
                     .onSuccess { board = boardStop to it; boardAt = upSec(); boardMissed = false }
@@ -408,6 +475,13 @@ private fun LiveScreenForSource(model: KavModel) {
                 all.map { it to metres(from.first, from.second, it.arrival.lat, it.arrival.lon) }.sortedBy { it.second }.map { it.first }
             }
     }
+    val inView = remember(vehicles, seen, busesAway) {
+        val box = seen
+        if (busesAway) emptyList() else if (box == null) vehicles else vehicles.filter { box.has(it.arrival.lat, it.arrival.lon) }
+    }
+    // None known there yet, and not that there are none: the list and the line over the map stay as they were.
+    val waits = !asked && !busesAway && inView.isEmpty()
+    val chip = remember { arrayOfNulls<Pair<Int, String>>(1) }
     // Kav's own opening of a vehicle or stop of those around, for an extension's Kav.kavAction.
     SideEffect {
         uk.noammm.kav.ext.Actions.own("live.vehicle.open") { _, a ->
@@ -417,25 +491,13 @@ private fun LiveScreenForSource(model: KavModel) {
             near.firstOrNull { liveStopArgs(model.net, it, it.id).optString("stop") == a.optString("stop") }?.let { farStop = it; focus = LiveFocus.Stop(it.id) }
         }
     }
-    // The roads of the nearest vehicles asked ahead from Kav's server, two at a time, so one tapped opens at once with
-    // its road; each is kept for the session.
+    // The roads of the nearest vehicles asked ahead from Kav's server, so one tapped opens at once with its road; each is
+    // kept.
     val nearRoutes = remember(vehicles) { vehicles.mapNotNull { KavLive.routeOf(it.arrival.vehicleId)?.takeIf { r -> r > 0 } }.distinct().take(24) }
-    LaunchedEffect(nearRoutes) {
-        if (nearRoutes.isEmpty()) return@LaunchedEffect
-        delay(1_000)
-        val todo = nearRoutes.filter { KavLive.shapeNow(it).isEmpty() }
-        val next = java.util.concurrent.atomic.AtomicInteger()
-        kotlinx.coroutines.coroutineScope {
-            repeat(2) {
-                launch(Dispatchers.IO) {
-                    while (true) { val r = todo.getOrNull(next.getAndIncrement()) ?: break; runCatching { KavLive.shape(r) } }
-                }
-            }
-        }
-    }
+    if (opened) LaunchedEffect(nearRoutes) { withContext(Dispatchers.Default) { KavLive.shapesAhead(nearRoutes) } }
     // The count again too once the server answers after a round it didn't, the same number of vehicles or not.
-    LaunchedEffect(vehicles.size, area != null || stopBuses.isNotEmpty(), unreached) {
-        if (!unreached && (area != null || stopBuses.isNotEmpty())) { val n = vehicles.size; status = { busCount(n) } }
+    LaunchedEffect(inView.size, area != null || stopBuses.isNotEmpty(), unreached) {
+        if (!unreached && (area != null || stopBuses.isNotEmpty())) { val n = inView.size; status = { busCount(n) } }
     }
 
     androidx.activity.compose.BackHandler(focus != null) {
@@ -450,7 +512,7 @@ private fun LiveScreenForSource(model: KavModel) {
     val before = remember { arrayOf(false, false) }
     LaunchedEffect(focus == null) {
         if (focus != null) { before[0] = moved; before[1] = withMe }
-        else if (moved && !before[0]) { moved = false; withMe = before[1]; look = null; zoomedOut = false }
+        else if (moved && !before[0]) { moved = false; withMe = before[1]; lookAt(null); zoomedOut = false; busesAway = false }
     }
     // Once nothing lists the vehicle that is open anymore (its reports stopped, it ended its run), it stays as last seen:
     // its card goes on showing it with how old its position is, so its road, its stops and the map's frame stay too.
@@ -466,7 +528,8 @@ private fun LiveScreenForSource(model: KavModel) {
         focusVehicle?.kav ?: area?.lines?.get(route) ?: stopLines[route] ?: board?.second?.lines?.get(route)
     }
     // The road comes from the ministry's timetable, by the bus's route.
-    val route = rememberKavShape(focusVehicle?.arrival?.vehicleId?.let(KavLive::routeOf) ?: -1)
+    val kavRoad = rememberKavRoad(focusVehicle?.arrival?.vehicleId?.let(KavLive::routeOf) ?: -1)
+    val route = kavRoad.road
     val tripNet = model.net ?: uk.noammm.kav.Loaded.net
     val boarding = (focus as? LiveFocus.Vehicle)?.from?.let { stopsById[it] ?: picked?.stop?.takeIf { stop -> stop.id == it } }
     val focusBus = focusVehicle?.arrival?.takeIf { it.hasLocation }
@@ -482,10 +545,12 @@ private fun LiveScreenForSource(model: KavModel) {
                 val trip = KavLive.mapTrip(net, line, first, boarding?.let { it.lat to it.lon },
                     focusBus?.takeUnless { offRoute }?.let { it.lat to it.lon }, route.firstOrNull())
                 if (trip < 0) TripHere.NONE
-                else TripHere(net.tripRoute[trip], (net.tripStart[trip] until net.tripStart[trip + 1]).map { k ->
-                    val g = net.stStop[k]
-                    Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g])
-                })
+                else (net.tripStart[trip] until net.tripStart[trip + 1]).let { ks ->
+                    TripHere(net.tripRoute[trip], ks.map { k ->
+                        val g = net.stStop[k]
+                        Transit.Stop(-(g + 1), net.lat[g], net.lon[g], net.name[g])
+                    }, LongArray(ks.count()) { first + net.stDep[ks.first + it] - net.stDep[ks.first] })
+                }
             }
         }.value
     }
@@ -504,7 +569,7 @@ private fun LiveScreenForSource(model: KavModel) {
     // Where its stops are along its road, worked out once and off the main thread: on a long road, for each stop again
     // at each of the bus's moves, it would take the frames its card opens with.
     val placing by produceState<StopsOnRoute?>(null, route, lineStops) {
-        value = if (route.size < 2 || lineStops.isEmpty()) null else withContext(Dispatchers.Default) { StopsOnRoute(route, lineStops) }
+        value = if (route.size < 2 || lineStops.isEmpty()) null else withContext(Dispatchers.Default) { StopsOnRoute(route, lineStops, tripHere.due) }
     }
     val onRoad = placing?.of(route, lineStops)
     val progress = remember(lineStops, route, onRoad, focusBus?.lat, focusBus?.lon) {
@@ -572,7 +637,7 @@ private fun LiveScreenForSource(model: KavModel) {
     val openVehicle = if (open is LiveFocus.Vehicle) focusVehicle else null
     // The sheet over the map comes up to half the page for a card, from wherever the list was, and goes back there with
     // the list. Both change at once, and the map is framed over where the sheet ends, so the camera makes one move.
-    val sheet = rememberMapSheet(Unit, SheetAt.LOW)
+    val sheet = rememberMapSheet(Unit, "live", SheetAt.LOW)
     val listAt = remember { arrayOf(SheetAt.LOW) }
     // The vehicles' glides wait until the camera is there.
     var settling by remember { mutableStateOf(false) }
@@ -580,7 +645,8 @@ private fun LiveScreenForSource(model: KavModel) {
     SideEffect {
         if (!opens) return@SideEffect
         if (open == null) listAt[0] = sheet.at
-        if ((open == null) != (focus == null)) settling = true
+        // One closed where no vehicle shows goes with its line, not once the camera is back: it stayed there alone.
+        if ((open == null) != (focus == null)) settling = open !is LiveFocus.Vehicle || model.liveShow != LiveShow.STOPS && !busesAway
         open = focus
         val to = if (focus != null) SheetAt.REST else listAt[0]
         if (sheet.at != to) sheet.to(to)
@@ -608,12 +674,17 @@ private fun LiveScreenForSource(model: KavModel) {
         }
     }
     val two = twoRows()
-    Box(Modifier.behindStatusBar().fillMaxSize()) { MapPage(
+    val heading = heldWhileHidden { model.heading }
+    val up = screenEdges.getTop(LocalDensity.current)
+    Box(Modifier.behindStatusBar().fillMaxSize()) { CompositionLocalProvider(LocalPageRoom provides LocalPageRoom.current?.let { IntSize(it.width, it.height + up) }) { MapPage(
         sheet,
         map = { modifier, room ->
             LiveMap(
-                here, riderAt, model.heading, near, vehicles, open, openStop, openVehicle, lineStops, route, onRoad, offRoute, model.liveShow,
+                here, riderAt, heading, near, vehicles, open, openStop, openVehicle, lineStops, route, kavRoad.missed, onRoad, offRoute, model.liveShow,
                 stopsAway = !stopsOn,
+                busesAway = busesAway,
+                onSeen = { if (focus !is LiveFocus.Vehicle) seen = it },
+                asks = opened,
                 keep = (focus as? LiveFocus.Vehicle)?.tripId,
                 onKept = { mapKept = it },
                 following = !moved,
@@ -624,18 +695,18 @@ private fun LiveScreenForSource(model: KavModel) {
                     if (centre != null) gathered = null
                     moved = centre != null
                     // Out past LOOK_REACH_KM, and back in only under LOOK_BACK_KM, so it doesn't flicker at the edge.
-                    val wasOut = zoomedOut
-                    zoomedOut = stopsOff(centre?.let { reach }, zoomedOut)
+                    val busesOut = busesAway
+                    busesAway = vehiclesOff(centre?.let { reach / busesWider }, busesAway)
+                    zoomedOut = stopsOff(centre?.let { reach / wider }, zoomedOut)
                     // Recentred (no centre), the map goes with the rider; moved by hand, it stays.
                     withMe = centre == null
                     val was = look
                     when {
-                        centre == null -> look = null
-                        zoomedOut -> Unit
-                        // A nudge isn't somewhere new: the stops are looked up again past 150 m or a real zoom.
+                        centre == null -> lookAt(null)
+                        busesAway -> Unit
                         // Back on, the stops are looked up where the map is now, wherever it was moved meanwhile.
-                        wasOut || was == null || metres(was.first.first, was.first.second, centre.first, centre.second) > 150 ||
-                            abs(reach - was.second) > was.second * .25 -> look = centre to reach
+                        busesOut || was == null || looksElsewhere(metres(was.first.first, was.first.second, centre.first, centre.second), reach, was.second) ->
+                            lookAt(centre to reach)
                     }
                 },
                 contentPadding = room,
@@ -659,7 +730,7 @@ private fun LiveScreenForSource(model: KavModel) {
                     Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
                     // Not while the list on the sheet says the same: that nothing live can be reached.
                     androidx.compose.animation.AnimatedVisibility(
-                        zoomedOut || !unreached || vehicles.isNotEmpty() || open != null,
+                        busesAway || zoomedOut && model.liveShow != LiveShow.TRAFFIC || !unreached || inView.isNotEmpty() || open != null,
                         enter = fadeIn(tween(200, delayMillis = 60)), exit = fadeOut(tween(120)),
                     ) {
                     // A capsule while it's one line; a wrapped one keeps the tile's corners.
@@ -670,11 +741,12 @@ private fun LiveScreenForSource(model: KavModel) {
                     ) {
                         // One message fades into the next as the chip eases to its size; a count in the same one rolls.
                         val said = when {
-                            zoomedOut && model.liveShow == LiveShow.TRAFFIC ->
+                            zoomedOut && (model.liveShow == LiveShow.STOPS || model.liveShow == LiveShow.ALL && !busesAway) -> 4 to T("Zoom in to load stops here", "התקרבו כדי לטעון כאן תחנות")
+                            busesAway && model.liveShow == LiveShow.TRAFFIC ->
                                 1 to T("Zoom in to see the vehicles here", "התקרבו כדי לראות את כלי הרכב כאן")
-                            zoomedOut -> 2 to T("Zoom in to load stops and vehicles here", "התקרבו כדי לטעון כאן תחנות וכלי רכב")
-                            else -> 3 to status()
-                        }
+                            busesAway -> 2 to T("Zoom in to load stops and vehicles here", "התקרבו כדי לטעון כאן תחנות וכלי רכב")
+                            else -> chip[0]?.takeIf { waits } ?: (3 to status())
+                        }.also { chip[0] = it }
                         androidx.compose.animation.AnimatedContent(
                             said, contentKey = { it.first },
                             transitionSpec = {
@@ -694,7 +766,7 @@ private fun LiveScreenForSource(model: KavModel) {
                         exit = fadeOut(tween(120)) + androidx.compose.animation.shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f), shrinkTowards = Alignment.Top),
                     ) {
                         ListRow(
-                            T("Use my location", "השתמשו במיקום שלי"), Modifier.glassSurface(K.rCard),
+                            T("Use my location", "שימוש במיקום שלי"), Modifier.glassSurface(K.rCard),
                             subtitle = T("Showing central Tel Aviv", "מוצג מרכז תל אביב"),
                             leading = { Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = K.text, modifier = Modifier.size(24.dp)) },
                             onClick = {
@@ -731,22 +803,29 @@ private fun LiveScreenForSource(model: KavModel) {
         },
         least = 250.dp * density.fontScale,
         low = GRABBER + two,
+        // The list or the card says so below, whichever is open.
+        known = false,
     ) { room ->
+        var kept by remember { mutableIntStateOf(3) }
         val below = when {
             open != null -> 0
+            // Made ahead, the list is what's made: with Home's vehicles by the time it opens, nothing has to fade.
+            !opened -> 3
             loading -> 1
-            vehicles.isEmpty() -> 2
+            waits -> kept
+            inView.isEmpty() -> 2
             else -> 3
         }
         // Each side of the fade keeps its own: the empty note fades out as the list fades in, and back.
-        var listed by remember { mutableStateOf(vehicles) }
-        if (vehicles.isNotEmpty()) listed = gathered?.let { g -> vehicles.filter { it.tripId in g } }?.takeIf { it.isNotEmpty() } ?: vehicles
+        var listed by remember { mutableStateOf(inView) }
+        if (inView.isNotEmpty()) listed = gathered?.let { g -> vehicles.filter { it.tripId in g } }?.takeIf { it.isNotEmpty() } ?: inView
         // While a card is open the list stays made, faded out under it, not touched or read out: made again as the card
         // closes, its rows would take the close's first frames (50 to 70 ms on a phone).
-        var kept by remember { mutableIntStateOf(if (below == 0) 3 else below) }
         if (below != 0) kept = below
         val folded = below == 0
         val shown = animateFloatAsState(if (folded) 0f else 1f, if (folded) tween(120) else tween(200, delayMillis = 60), label = "live-list-fade")
+        // The note has the sheet as tall as it ever rests, and the vehicles that come have it glide to their own height.
+        if (below == 2) SideEffect { sheet.holds(0f, rows = true) }
         Box(Modifier.fillMaxWidth().height(room)) {
             AnimatedContent(
                 targetState = kept,
@@ -760,12 +839,17 @@ private fun LiveScreenForSource(model: KavModel) {
                 transitionSpec = { fadeIn(tween(200, delayMillis = 60)) togetherWith fadeOut(tween(120)) },
                 label = "live-list",
             ) { state ->
-                Box(Modifier.fillMaxSize()) {
+                // The note goes with the words it had: others came up in it as it faded.
+                val said = remember { arrayOf(unreached, busesAway) }
+                if (state == kept && !waits) { said[0] = unreached; said[1] = busesAway }
+                Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top)
+                    .then(if (state == below && state == 3) with(sheet) { Modifier.holding(rows = true) } else Modifier)
+                    .padding(bottom = if (state == 2) LocalBottomBarInset.current else 0.dp)) {
                     if (state == 1) Box(Modifier.fillMaxWidth().height(two), contentAlignment = Alignment.Center) { LoadingPulse(T("Finding vehicles", "מאתרים כלי רכב")) }
                     else KavPart("live.list", state, { org.json.JSONObject().put("vehicles", if (state == 2) 0 else listed.size) }, inset = K.gap4) {
                         BoxWithConstraints {
-                            LiveList(model, sheet, if (state == 2) emptyList() else listed, now, stopsAt.takeIf { model.here != null }, unreached, narrowRow(maxWidth - K.gap4 * 2),
-                                if (state == 2) Modifier else Modifier.fillMaxSize().padding(horizontal = K.gap4)) { openVehicle(it) }
+                            LiveList(model, sheet, if (state == 2) emptyList() else listed, now, stopsAt.takeIf { model.here != null }, said[0], said[1], narrowRow(maxWidth - K.gap4 * 2),
+                                if (state == 2) Modifier else Modifier.fillMaxWidth().padding(horizontal = K.gap4)) { openVehicle(it) }
                         }
                     }
                 }
@@ -785,8 +869,15 @@ private fun LiveScreenForSource(model: KavModel) {
                 },
                 label = "liveCard",
             ) { f ->
-                if (f != null) Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = inset + K.gap4)) {
-                    Box(Modifier.padding(horizontal = K.gap4).panel(K.rCard).animateContentSize(spring(dampingRatio = 1f, stiffness = 500f))) {
+                // Its stops, for a vehicle: how far they go on under what shows.
+                val rail = rememberScrollState()
+                if (f != null) Box(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).wrapContentHeight(Alignment.Top)
+                        .then(if (f == open) with(sheet) { Modifier.holding { rail.maxValue.takeIf { it != Int.MAX_VALUE } ?: 0 } } else Modifier)
+                        .padding(bottom = inset + K.gap4),
+                ) {
+                    Box(Modifier.padding(horizontal = K.gap4).panel(K.rCard)
+                        .then(if (f is LiveFocus.Stop) Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = 500f)) else Modifier)) {
                         when (f) {
                             is LiveFocus.Stop -> {
                                 // The ministry's arrivals at the stop, in the shape the card takes.
@@ -816,8 +907,9 @@ private fun LiveScreenForSource(model: KavModel) {
                                 KavPart("live.vehicle", f.tripId, { v?.let(::liveVehicleArgs) ?: org.json.JSONObject() }) {
                                     LiveVehicleCard(
                                         v, now, lineStops, progress, reportStops, crowd, offRoute, onLine = openLine, onReport = { model.openReport(it) },
-                                        // Just the bus and what's next at half the page, all that fits with the sheet pulled up.
-                                        rail = if (sheet.at == SheetAt.FULL) (room - inset - 290.dp * density.fontScale).coerceAtLeast(RAIL_HEIGHT) else RAIL_HEIGHT,
+                                        rail, full = sheet.at == SheetAt.FULL,
+                                        // Down to the tab bar, however far the sheet is up.
+                                        most = { sheet.shows - with(density) { (GRABBER + inset + K.gap4).toPx() } },
                                     ) {
                                         focus = f.from?.let { LiveFocus.Stop(it) }
                                     }
@@ -828,7 +920,7 @@ private fun LiveScreenForSource(model: KavModel) {
                 }
             }
         }
-    } }
+    } } }
 }
 
 // Where the live locations come from and what their colors say, opened by the (i) over the map, in the place of the map's
@@ -879,14 +971,59 @@ private fun liveStopArgs(net: uk.noammm.kav.data.Net?, s: Transit.Stop?, id: Int
     .put("stop", net?.code?.getOrNull(-id - 1)?.takeIf { it > 0 }?.let { "il.mot/gtfs/stop/$it" } ?: org.json.JSONObject.NULL)
     .put("name", s?.name ?: org.json.JSONObject.NULL)
 
-// The open bus's trip in the timetable: its route there (-1 when it isn't found) and its stops.
-private class TripHere(val route: Int, val stops: List<Transit.Stop>) {
-    companion object { val NONE = TripHere(-1, emptyList()) }
+// A fade that is seen however slow a frame is: coming in, a frame moves it on by two frames at most, as the stops' (TileMap).
+// A city's vehicles come back as a card closes, which has frames of its own to make: by the clock, one slow one among them was
+// the whole fade, and they were all there at once.
+@Composable
+private fun fadeByFrames(on: Boolean, ms: Int): androidx.compose.runtime.State<Float> {
+    val to = if (on) 1f else 0f
+    val shown = remember { androidx.compose.runtime.mutableFloatStateOf(to) }
+    val within by rememberUpdatedState(ms)
+    LaunchedEffect(to) {
+        val scale = coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor ?: 1f
+        var last = 0L
+        while (shown.floatValue != to) {
+            val at = androidx.compose.runtime.withFrameMillis { it }
+            val gone = if (last == 0L) 0L else at - last
+            last = at
+            shown.floatValue = fadeStep(shown.floatValue, to, gone, within * scale)
+        }
+    }
+    return shown
 }
 
-// Where each stop of a line is along its road, and the road's place by it, worked out once for the road and stops.
-private class StopsOnRoute(val route: List<Pair<Double, Double>>, val stops: List<Transit.Stop>) {
-    val along = DoubleArray(stops.size) { alongRoute(stops[it].lat to stops[it].lon, route) }
+internal fun fadeStep(from: Float, to: Float, goneMs: Long, ms: Float): Float = when {
+    ms <= 0f -> to
+    to > from -> (from + goneMs.coerceAtMost(32L) / ms).coerceAtMost(to)
+    else -> (from - goneMs / ms).coerceAtLeast(to)
+}
+
+// The open bus's trip in the timetable: its route there (-1 when it isn't found), its stops, and when it's due at each, in
+// seconds since 1970.
+private class TripHere(val route: Int, val stops: List<Transit.Stop>, val due: LongArray) {
+    companion object { val NONE = TripHere(-1, emptyList(), LongArray(0)) }
+}
+
+// Where each stop of a line is along its road, and the road's place by it, worked out once for the road and stops. In their
+// order: on a street the road passes twice, each is on its own pass.
+internal class StopsOnRoute(val route: List<Pair<Double, Double>>, val stops: List<Transit.Stop>, private val due: LongArray) {
+    val along = callsAlong(stops.map { it.lat to it.lon }, route)
+
+    // How far along the road the bus is: where the road passes it more than once, on the pass the timetable has nearest to it by
+    // then. On the nearest one, a bus starting out on a round line was often shown near its end.
+    fun busAlong(bus: Transit.Arrival): Double {
+        val at = bus.lat to bus.lon
+        val passes = arrayListOf(alongNext(at, route))
+        while (true) { val from = passes.last() + NEXT_PASS_M; passes += alongNext(at, route, from).takeIf { it >= from - 5 } ?: break }
+        if (passes.size < 2) return alongRoute(at, route)
+        // Not another street beside it that the line takes as well.
+        val off = passes.map { a -> pointOnRoute(route, a).let { metres(at.first, at.second, it.first, it.second) } }
+        val next = due.indexOfFirst { it > bus.sampleUtc }
+        val then = if (next == 0) along.first() else if (next < 0) along.last()
+            else along[next - 1] + (along[next] - along[next - 1]) * (bus.sampleUtc - due[next - 1]) / (due[next] - due[next - 1])
+        return passes.filterIndexed { i, _ -> off[i] <= off.min() + 15 }.minBy { kotlin.math.abs(it - then) }
+    }
+
     val points = List(stops.size) { pointOnRoute(route, along[it]) }
     fun of(route: List<Pair<Double, Double>>, stops: List<Transit.Stop>) = takeIf { it.route === route && it.stops === stops }
 }
@@ -896,6 +1033,8 @@ private class LineLook(
     val tint: Color,
     val ahead: List<Pair<Double, Double>>,
     val driven: List<Pair<Double, Double>>,
+    // Its whole road; empty while that hasn't come.
+    val road: List<Pair<Double, Double>>,
     val stops: List<Pair<Pair<Double, Double>, Boolean>>,
     val from: Pair<Double, Double>?,
 )
@@ -906,14 +1045,14 @@ private fun lineLook(
 ): LineLook {
     val shaped = route.size >= 2
     // The road measured once (alongRoute), the bus placed on it once, and the stops as placed already (onRoad).
-    val busAlong = if (bus != null && shaped) alongRoute(bus.lat to bus.lon, route) else -1.0
+    val busAlong = if (bus != null && shaped) onRoad?.busAlong(bus) ?: alongRoute(bus.lat to bus.lon, route) else -1.0
     val (driven, ahead) = if (bus != null && shaped) splitRoute(route, busAlong)
         else emptyList<Pair<Double, Double>>() to route
     val placed = stops.mapIndexed { i, st ->
         if (onRoad == null) (st.lat to st.lon) to false
         else onRoad.points[i] to (busAlong >= 0 && onRoad.along[i] < busAlong)
     }
-    return LineLook(tripId, tint, ahead, driven, placed, from?.let { onRoute(it.lat to it.lon, route) })
+    return LineLook(tripId, tint, ahead, driven, if (shaped) route else emptyList(), placed, from?.let { onRoute(it.lat to it.lon, route) })
 }
 
 @Composable
@@ -928,11 +1067,18 @@ private fun LiveMap(
     focusVehicle: Tracked?,
     lineStops: List<Transit.Stop>,
     route: List<Pair<Double, Double>>,
+    // Asked for, the road didn't come.
+    roadMissed: Boolean,
     onRoad: StopsOnRoute?,
     offRoute: Boolean,
     show: LiveShow,
     // The stops around are off (liveStopsOn): zoomed out too far, or a line picked. Those on the map go too.
     stopsAway: Boolean,
+    // Too far out for the vehicles: all but one picked fade out, as with Stops.
+    busesAway: Boolean,
+    onSeen: (MapSeen) -> Unit,
+    // Whether it may ask Kav's server for anything yet.
+    asks: Boolean,
     // The vehicle tapped, kept in from the tap on while the rest wait to fade, and told once the map has it so.
     keep: Long?,
     onKept: (Long?) -> Unit,
@@ -999,7 +1145,8 @@ private fun LiveMap(
     }
     val chosen = focusVehicle?.tripId
     // Stops only still draws a vehicle picked from the list.
-    val shown = if (show == LiveShow.STOPS) vehicles.filter { it.tripId == chosen } else vehicles
+    val none = show == LiveShow.STOPS || busesAway
+    val shown = if (none) vehicles.filter { it.tripId == chosen } else vehicles
     // What All, Vehicles and Stops leave out fades (TileMap's outStops and outVehicles); only what's shown is tapped.
     // The stops stay sent while hidden (a circle layer at no opacity isn't drawn), so they fade in from the first frame
     // instead of a few frames late; the vehicles are drawn until they're gone and back from where they were.
@@ -1009,8 +1156,11 @@ private fun LiveMap(
         plateFor(v.routeType, v.line?.agencyId ?: -1)?.fill ?: v.operator()?.takeIf(::hued)?.let { onScreen(it, MapInk.light) } ?: MapInk.route
     }
     val bus = focusVehicle?.arrival?.takeIf { it.hasLocation && !offRoute }
-    val current = remember(chosen, route, lineStops, onRoad, tint, bus, from) {
-        if (chosen == null || tint == null) null else lineLook(chosen, route, lineStops, tint, bus, from, onRoad?.of(route, lineStops))
+    // Its stops wait for its road, and come in as the line gets to them: alone, they read as loose circles (Noam, 31 Dec 2026).
+    val waits = route.size < 2 && !roadMissed
+    val current = remember(chosen, route, lineStops, onRoad, tint, bus, from, waits) {
+        if (chosen == null || tint == null) null
+        else lineLook(chosen, route, lineStops.takeUnless { waits }.orEmpty(), tint, bus, from.takeUnless { waits }, onRoad?.of(route, lineStops))
     }
     var last by remember { mutableStateOf<LineLook?>(null) }
     SideEffect { if (current != null) last = current }
@@ -1020,6 +1170,11 @@ private fun LiveMap(
     // changes where it starts and ends: the picked vehicle's road and stops while it's coming or there. What goes
     // stays sent, its layers not drawn while hidden, so it's there at once when it comes back.
     val coming by remember { derivedStateOf { lineShown.value > 0f } }
+    // A road that wasn't here when its vehicle's line came into view draws itself along its way, as on a trip's page.
+    val roadless = remember { arrayOfNulls<Long>(1) }
+    if (look != null && look.road.isEmpty() && coming) roadless[0] = look.tripId
+    val routeDraw = rememberRouteDraw(look?.tripId to (look?.road?.isEmpty() != false))
+        .takeIf { look != null && look.road.isNotEmpty() && roadless[0] == look.tripId }
     // A vehicle picked is drawn alone, as Stops draws one picked from the list. Once the map has it drawn as itself
     // (solid: out of its group and of the rest's fade) the rest fade quickly and are sent no more, and its card opens
     // and the camera leaves for its line only when the map has it alone (onKept); they're sent again once the camera is
@@ -1028,17 +1183,25 @@ private fun LiveMap(
     // for a moment grouped for the zoom it had left.
     val pick = keep ?: chosen
     var solid by remember { mutableStateOf<Long?>(null) }
-    val wanted = restWanted(show == LiveShow.STOPS, pick, solid, coming)
-    // Whether the map has the rest (onLiveTaken): they fade in from then, not from when they were sent.
+    // Kav's own engine lays nothing out at a zoom: they're sent as the card begins to close and come back in with the camera's
+    // move, where the map had no vehicle on it until the move was over.
+    val own = MapEngine.draws(LocalContext.current, uk.noammm.kav.data.MapFile.type)
+    val wanted = restWanted(none, pick, solid, coming && !own)
+    // Whether the map has the rest (onLiveTaken): they fade in from then, not from when they were sent. On a phone too slow
+    // to have the picked one alone by the time its card opens (opensNow's waited), they fade all the same: they lay in one
+    // heap over the line's road.
     var othersTaken by remember { mutableStateOf(true) }
-    val othersShown = animateFloatAsState(if (wanted && (pick != null || othersTaken)) 1f else 0f,
-        tween(if (pick != null) OTHERS_OUT_MS else 240), label = "liveVehicles")
+    // Out for one picked, they stay unseen as another is picked in its place, though the map has them again until that one is
+    // drawn as itself: all of them flashed up between the two.
+    val restOut = remember { booleanArrayOf(false) }
+    if (pick == null) restOut[0] = false else if (!wanted) restOut[0] = true
+    val othersShown = fadeByFrames(wanted && (if (pick != null) pick != chosen && !restOut[0] else othersTaken), if (pick != null) OTHERS_OUT_MS else 240)
     val othersBack by remember { derivedStateOf { othersShown.value >= 1f } }
     val othersGone by remember { derivedStateOf { othersShown.value <= 0f } }
     // The one that was open, held on its own while the rest come back (kept), as Stops is picked before any of them
     // shows: handed to the rest, drawn at no opacity yet, it went in one frame. It fades out where it is instead, drawn
     // alone at an alpha of almost none, which the map steps it down to, and is let go once that's done.
-    val held = keptLiveVehicle(keep, chosen, look?.tripId, coming || (pick == null && wanted && !othersBack))
+    val held = keptLiveVehicle(keep, chosen, look?.tripId, !none && (coming || (pick == null && wanted && !othersBack)))
     val heldBefore = remember { arrayOfNulls<Long>(1) }
     var leaving by remember { mutableStateOf<Long?>(null) }
     if (wanted || pick != null) { if (leaving != null) leaving = null }
@@ -1053,8 +1216,7 @@ private fun LiveMap(
     val zoomAtPick = remember { arrayOfNulls<Float>(1) }
     LaunchedEffect(chosen != null) { if (chosen != null) zoomAtPick[0] = mapZoom else zoomAtPick[0]?.let { mapZoom = it } }
     val extLook = uk.noammm.kav.ext.NativeMap.version.collectAsState().value
-    // Every stop is drawn, none thinned out as the map zooms: Noam wants them all to stay and go together, at the zoom
-    // where they're no longer looked up (stopsAway).
+    // Every stop is drawn, none thinned out as the map zooms: they all stay and go together (stopsAway).
     val density = LocalDensity.current
     val geometry = remember(stops, center, MapInk.bg, MapInk.muted, MapInk.routeIdle, MapInk.accent, MapInk.icons, look, coming, extLook, density) {
         val lines = ArrayList<MapLine>()
@@ -1082,21 +1244,21 @@ private fun LiveMap(
             dots += MapDot(st.lat, st.lon, Color.Transparent, 4.2f, x?.let { Color(it.ring) } ?: MapInk.muted, 1.6f, fade = FOCUS_OUT)
         }
         if (look != null && coming) {
-            look.ahead.takeIf { it.size >= 2 }?.let { lines += MapLine(it, look.tint, 5f, casing = 9f) }
-            look.driven.takeIf { it.size >= 2 }?.let { lines += MapLine(it, MapInk.routeIdle, 5f, casing = 9f) }
+            look.ahead.takeIf { it.size >= 2 }?.let { lines += MapLine(it, look.tint, 5f, casing = 9f, leg = 0) }
+            look.driven.takeIf { it.size >= 2 }?.let { lines += MapLine(it, MapInk.routeIdle, 5f, casing = 9f, leg = 0) }
             look.stops.forEach { (at, passed) ->
                 dots += MapDot(at.first, at.second, MapInk.bg, 6f, fade = FOCUS_IN)
                 dots += MapDot(at.first, at.second, Color.Transparent, 3.5f, if (passed) MapInk.routeIdle else look.tint, 2f, fade = FOCUS_IN)
             }
             look.from?.let { f -> dots += boardingDots(f, look.tint).map { it.copy(fade = FOCUS_IN) } }
         }
-        MapGeometry(lines = lines, dots = dots, markers = marks, images = images)
+        MapGeometry(lines = lines, dots = dots, markers = marks, images = images, route = if (look != null && coming) listOf(look.road) else emptyList())
     }
     // Rebuild when positions, selection or displayed colours change; ticking ages alone need no source upload.
     // The one that was picked stays as it is until the rest are back around it, or it would fade in again with them.
     val kept = held ?: leaving
     val drawnVehicles = if (alone) vehicles.filter { it.tripId == kept } else vehicles
-    val second = rememberAging(drawnVehicles)
+    val second = rememberAging(drawnVehicles to asks)
     val freshness = remember(drawnVehicles, second) {
         drawnVehicles.map { freshnessOf(it.arrival.sampleUtc, second) }
     }
@@ -1104,7 +1266,8 @@ private fun LiveMap(
     val distances = remember { HashMap<Long, Double>() }
     // Keyed on the vehicles drawn, not on the switch: sent again as the fade began, the map placed their marks anew and
     // most of them blinked out instead of fading.
-    val moving = remember(drawnVehicles, kept, leaving, density, freshness, MapInk.icons, mapZoom) {
+    // The vehicles on their own first: grouped again for another zoom, only what the groups are is worked out again.
+    val lots = remember(drawnVehicles, kept, leaving, density, freshness, MapInk.icons) {
         val ordered = drawnVehicles.sortedWith(compareByDescending<Tracked> { v ->
             distances.getOrPut(v.tripId) { metres(center.first, center.second, v.arrival.lat, v.arrival.lon) }
         }.thenBy { it.tripId })
@@ -1121,10 +1284,44 @@ private fun LiveMap(
             images[name] = g.images.getValue(m.icon)
             m.copy(icon = name)
         }
-        // Where marks would lie on one another, one mark for them all: never the vehicle followed or opened.
         val points = ordered.associate { vehicleMarkId(it.arrival) to GroupPoint(vehicleMarkId(it.arrival), it.arrival.lat, it.arrival.lon) }
-        val keep = drawnVehicles.filter { it.tripId == kept || it.tripId == chosen }.mapTo(HashSet()) { vehicleMarkId(it.arrival) }
-        val groups = mapZoom?.let { z -> groupVehicles(points.values.toList(), z.toDouble(), mergeAt, splitAt, keep, grouping.membership, coverPx = coverAt, groupPx = groupAt, cores = grouping.cores) }.orEmpty()
+        LiveLot(g.copy(markers = markers, images = images), points, ordered.associate { vehicleMarkId(it.arrival) to it.arrival.sampleUtc }, second)
+    }
+    // Where marks would lie on one another, one mark for them all: never the vehicle followed or opened.
+    val keepOut = remember(drawnVehicles, kept, chosen) {
+        drawnVehicles.filter { it.tripId == kept || it.tripId == chosen }.mapTo(HashSet()) { vehicleMarkId(it.arrival) }
+    }
+    val groupsAt = { lot: LiveLot, z: Float, keep: Set<String>, membership: Map<String, String>, cores: Map<String, String> ->
+        groupVehicles(lot.points.values.toList(), z.toDouble(), mergeAt, splitAt, keep, membership, coverPx = coverAt, groupPx = groupAt, cores = cores)
+    }
+    // Grouped off the main thread for each zoom the fingers pass, the newest first: a city's vehicles take several ms. What
+    // has changed by the time it's done is worked out where it's drawn, as with new places.
+    val lotNow by rememberUpdatedState(lots)
+    val keepNow by rememberUpdatedState(keepOut)
+    val groupsNow by rememberUpdatedState(groupsAt)
+    val zooms = remember { kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.CONFLATED) }
+    LaunchedEffect(Unit) {
+        for (z in zooms) {
+            val was = mapZoom
+            if (z == was) continue
+            val lot = lotNow; val keep = keepNow; val from = grouping.membership; val cores = grouping.cores; val group = groupsNow
+            val made = System.nanoTime()
+            val groups = withContext(Dispatchers.Default) { group(lot, z, keep, from, cores) }
+            if (android.util.Log.isLoggable("KavMap", android.util.Log.DEBUG)) android.util.Log.d("KavMap", String.format(java.util.Locale.US,
+                "grouped %d vehicles for zoom %.2f off the main thread in %.1f ms", lot.points.size, z, (System.nanoTime() - made) / 1e6))
+            // Meanwhile a group was tapped, or a card closed: grouped for where that goes.
+            if (mapZoom != was) continue
+            grouping.ahead = GroupsAhead(lot, z, keep, from, groups)
+            mapZoom = z
+            // Its new marks are whole before they're grouped again (crossing): the zoom the fingers have got to by then.
+            delay(COME_MS.toLong() + 20)
+        }
+    }
+    val moving = remember(lots, mapZoom) {
+        val points = lots.points
+        val groups = grouping.ahead?.takeIf { it.lot === lots && it.zoom == mapZoom && it.keep == keepOut && it.from === grouping.membership }?.groups
+            ?: mapZoom?.let { z -> groupsAt(lots, z, keepOut, grouping.membership, grouping.cores) }.orEmpty()
+        grouping.ahead = null
         grouping.groups = groups; grouping.places = points; grouping.membership = groups.membership(); grouping.cores = groups.cores()
         if (android.util.Log.isLoggable("KavMap", android.util.Log.DEBUG)) mapZoom?.let { z ->
             val k = Geo.SIZE * Math.pow(2.0, z.toDouble())
@@ -1133,14 +1330,24 @@ private fun LiveMap(
                 kotlin.math.hypot(Geo.x(groups[a].lon) - Geo.x(groups[b].lon), Geo.y(groups[a].lat) - Geo.y(groups[b].lat)) * k)
             android.util.Log.d("KavMap", String.format(java.util.Locale.US, "groups: %d at zoom %.2f, closest two marks %.0f px (%.0f apart at least)", groups.size, z, closest, groupAt))
         }
-        val samples = ordered.associate { vehicleMarkId(it.arrival) to it.arrival.sampleUtc }
-        g.copy(markers = markers, images = images).merged(groups) { group ->
-            val tint = mapFreshColour(freshnessOf(group.ids.maxOf { samples[it] ?: 0L }, second))
+        val images = HashMap(lots.g.images)
+        lots.g.merged(groups) { group ->
+            val tint = mapFreshColour(freshnessOf(group.ids.maxOf { lots.samples[it] ?: 0L }, lots.second))
             val (name, image) = groupMark(group.ids.size, tint, density)
             images[name] = image
             name to tint.copy(alpha = .2f)
         }.let { it.copy(images = images) }
     }
+    // The roads of the vehicles alone on the map asked ahead before the others', from the middle of where it looks: those are
+    // the ones a tap opens.
+    var looksAt by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    val lone = remember(moving, looksAt) {
+        val grouped = grouping.groups.flatMapTo(HashSet()) { it.ids }
+        val (lat, lon) = looksAt ?: center
+        drawnVehicles.filter { vehicleMarkId(it.arrival) !in grouped }.sortedBy { metres(lat, lon, it.arrival.lat, it.arrival.lon) }
+            .mapNotNull { KavLive.routeOf(it.arrival.vehicleId)?.takeIf { r -> r > 0 } }.distinct().take(48)
+    }
+    if (asks) LaunchedEffect(lone) { if (chosen == null) withContext(Dispatchers.Default) { KavLive.shapesAhead(onMap = lone) } }
     // The rider as navigation draws them, an arrow the way the phone faces, gliding from fix to fix as the vehicles do.
     val me = remember(riderAt, heading != null, density, K.look, MapInk.icons) {
         riderArrowGeometry(riderAt, heading?.let { 0f }, density)
@@ -1178,7 +1385,7 @@ private fun LiveMap(
         } else onGroup(drawnVehicles.filter { vehicleMarkId(it.arrival) in group.ids })
     }
     // Not drawn while one vehicle is picked or only the stops show, so a tap there is for what is.
-    val noGroups = chosen != null || show == LiveShow.STOPS
+    val noGroups = chosen != null || none
     TileMap(
         points, modifier, focusKey = focus ?: where,
         recenterOn = center,
@@ -1187,11 +1394,15 @@ private fun LiveMap(
         settling = settling,
         moveMs = LIVE_MOTION_MS,
         geometry = geometry,
+        draw = routeDraw,
         focus = { lineShown.value },
         outStops = { stopsShown.value },
         outVehicles = { othersShown.value },
-        onLook = onLook,
-        onZoom = { mapZoom = it },
+        onLook = { centre, reach -> looksAt = centre; onLook(centre, reach) },
+        lookDelayMs = LOOK_DELAY_MS,
+        onSeen = onSeen,
+        // The first at once, or they come in ungrouped.
+        onZoom = { if (mapZoom == null) mapZoom = it else zooms.trySend(it) },
         zoomTo = zoomTo,
         away = focus,
         moved = !following,
@@ -1241,7 +1452,7 @@ private fun LiveMap(
             val vehicle = tappable.map { it to (proj.point(it.arrival.lat, it.arrival.lon) - at).getDistance() }
                 .filter { it.second <= reach }.minByOrNull { it.second }?.first
             if (vehicle != null) onVehicle(vehicle)
-            else (if (chosen != null) lineStops else if (show == LiveShow.TRAFFIC || stopsAway) emptyList() else stops)
+            else (if (chosen != null) lineStops.takeUnless { waits }.orEmpty() else if (show == LiveShow.TRAFFIC || stopsAway) emptyList() else stops)
                 .map { it to (proj.point(it.lat, it.lon) - at).getDistance() }
                 .filter { it.second <= stopReach }.minByOrNull { it.second }?.first
                 ?.let(onStop)
@@ -1294,9 +1505,16 @@ internal fun pickedStopMark(x: kav.kavapp.api.KavMap.Look?, density: androidx.co
     return name to out.asImageBitmap()
 }
 
+// Live's vehicles as marks of their own, before any are grouped: their picture, places, reports' times and when it was made.
+private class LiveLot(val g: MapGeometry, val points: Map<String, GroupPoint>, val samples: Map<String, Long>, val second: Long)
+
+// The groups of a lot at a zoom, worked out before it's drawn, and what they were worked out from.
+private class GroupsAhead(val lot: LiveLot, val zoom: Float, val keep: Set<String>, val from: Map<String, String>, val groups: List<VehicleGroup>)
+
 // The Live map's merged marks as last drawn, their vehicles' places (for taps) and who was with whom (so a group holds at
 // its edge, LiveGroups).
 private class GroupsDrawn {
+    var ahead: GroupsAhead? = null
     var groups = emptyList<VehicleGroup>()
     var places = emptyMap<String, GroupPoint>()
     var membership = emptyMap<String, String>()
@@ -1318,7 +1536,7 @@ private fun LinePlate(v: Tracked, min: Dp = 0.dp) {
                 look = LineBadgeAppearance.STRIP)
         } else Row(
             Modifier.widthIn(min = min).clip(RoundedCornerShape(K.rBadge)).background(plate?.fill ?: K.plate)
-                .border(1.dp, plate?.edge ?: K.borderStrong, RoundedCornerShape(K.rBadge))
+                .border(1.dp, plate?.edge ?: Color.Transparent, RoundedCornerShape(K.rBadge))
                 .padding(start = 6.dp, end = 8.dp, top = 3.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
         ) {
@@ -1336,7 +1554,7 @@ private fun stopName(name: String?) = name?.ifBlank { null }?.let(::shownName) ?
 
 @Composable
 private fun LiveList(
-    model: KavModel, sheet: MapSheet, vehicles: List<Tracked>, now: Long, from: Pair<Double, Double>?, unreached: Boolean, narrow: Boolean, modifier: Modifier, onSelect: (Tracked) -> Unit,
+    model: KavModel, sheet: MapSheet, vehicles: List<Tracked>, now: Long, from: Pair<Double, Double>?, unreached: Boolean, away: Boolean, narrow: Boolean, modifier: Modifier, onSelect: (Tracked) -> Unit,
 ) {
     if (vehicles.isEmpty()) {
         // Nothing near: a quiet line in the middle of the space, the why behind the (i) at the top.
@@ -1351,6 +1569,7 @@ private fun LiveList(
                     "המידע בזמן אמת של משרד התחבורה לא פועל. הזמנים הם לפי לוח הזמנים.",
                 )
                 else if (unreached) T("Live locations can't be reached right now", "אין כרגע גישה למיקומים בזמן אמת")
+                else if (away) T("Zoom in to see the vehicles here", "התקרבו כדי לראות את כלי הרכב כאן")
                 else T("No vehicles nearby right now", "אין כרגע כלי רכב בסביבה"),
             ) { Text(it, style = K.type.body, color = K.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
         }
@@ -1397,7 +1616,7 @@ private fun LiveList(
         itemsIndexed(sorted, key = { _, it -> it.tripId }) { i, v ->
             val a = v.arrival
             val ageS = (now - a.sampleUtc).coerceAtLeast(0)
-            val tint by androidx.compose.animation.animateColorAsState(
+            val tint = androidx.compose.animation.animateColorAsState(
                 freshColour(freshnessOf(a.sampleUtc, now)), tween(300), label = "fresh",
             )
             // A vehicle that comes into the list fades in, one that leaves fades out, and the rest glide to their places.
@@ -1419,7 +1638,7 @@ private fun LiveList(
                 val words: @Composable ColumnScope.() -> Unit = {
                     Text(
                         v.line?.destination?.ifBlank { null }?.let { T("to ${shownName(it)}", "אל ${shownName(it)}") }
-                            ?: if (v.pending) T("Looking up the line…", "מאתרים את הקו…") else T("Line ${v.number}", "קו ${v.number}"),
+                            ?: if (v.pending) T("Looking up the line…", "מאתרים את הקו…") else T("Line ${numberSaid(v.number)}", "קו ${numberSaid(v.number)}"),
                         style = K.type.body,
                     )
                     // Where it is rolls to the new distance or time at each refresh. How far from the rider, only when Kav knows
@@ -1428,7 +1647,7 @@ private fun LiveList(
                     if (atStop || from != null) LiveText(
                         if (!atStop && from != null) {
                             val far = distanceLabel(metres(from.first, from.second, a.lat, a.lon))
-                            T("$far from you", "$far ממך")
+                            T("$far from you", "$far מכם")
                         } else "${stopName(v.stop?.name)} · ${whenLabel(v.eta, now)}",
                         style = K.type.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
@@ -1492,14 +1711,16 @@ private fun LiveVehicleCard(
     // Its line's page, once its trip is found in the timetable.
     onLine: (() -> Unit)?,
     onReport: (ReportFor) -> Unit,
-    // How much of its stops shows at a time.
-    rail: Dp,
+    // Its stops' scroll, whether the sheet is all the way up, and how tall the card is at most, in px.
+    rail: androidx.compose.foundation.ScrollState,
+    full: Boolean,
+    most: () -> Float,
     onClose: () -> Unit,
 ) {
     var last by remember { mutableStateOf(v) }
     if (v != null) last = v
     val shown = v ?: last
-    Column(Modifier.fillMaxWidth().padding(K.gap4)) {
+    HeadAndRail(most, { Column(Modifier.fillMaxWidth().animateContentSize(spring(dampingRatio = 1f, stiffness = 500f))) {
         if (shown == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Note(T("This vehicle is no longer reporting.", "כלי הרכב הזה כבר לא משדר מיקום."), Modifier.weight(1f))
@@ -1574,7 +1795,7 @@ private fun LiveVehicleCard(
             else -> locationHeadline(a.sampleUtc, now)
         }
         // A new state eases to its colour.
-        val tint by androidx.compose.animation.animateColorAsState(shade, tween(300), label = "headline")
+        val tint = androidx.compose.animation.animateColorAsState(shade, tween(300), label = "headline")
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (a.hasLocation) { LiveGlyph(tint, 13.dp); Spacer(Modifier.width(6.dp)) }
             // Its seconds roll as they tick; the words stay still (LiveText).
@@ -1596,6 +1817,7 @@ private fun LiveVehicleCard(
         KavLive.plateOf(a.vehicleId)?.let { LiveFact(T("Number plate", "מספר רישוי"), it) }
         rememberBusKind(a.vehicleId)?.let { LiveFact(T("Bus", "אוטובוס"), it) }
         if (a.platform.isNotBlank()) LiveFact(T("Platform", "רציף"), a.platform)
+    } }) {
         // Only once it's known where the bus is, so the rail opens on it. The card closing keeps it: its stops are gone at once.
         val on = remember { arrayOf(stops to progress) }
         val known = stops.size > 1 && progress >= 0f
@@ -1604,34 +1826,46 @@ private fun LiveVehicleCard(
             known || v == null && on[0].first.size > 1,
             enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(androidx.compose.animation.core.tween(200, delayMillis = 60)),
             exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(androidx.compose.animation.core.tween(120)),
-        ) { BusRail(on[0].first, on[0].second, rail) }
+        ) { BusRail(on[0].first, on[0].second, rail, full) }
     }
 }
 
-// The least of it that shows at a time.
-private val RAIL_HEIGHT = 120.dp
+// The least of it that shows at a time, under the line over it.
+private val RAIL_HEIGHT = 132.dp
+
+// A vehicle's card: its facts, and its stops in what's left down to the tab bar, so the sheet has no empty strip under the card.
+@Composable
+private fun HeadAndRail(most: () -> Float, head: @Composable () -> Unit, rail: @Composable () -> Unit) =
+    androidx.compose.ui.layout.Layout({ Box { head() }; Box { rail() } }, Modifier.fillMaxWidth().padding(K.gap4)) { (top, under), c ->
+        val facts = top.measure(c.copy(minHeight = 0))
+        val left = (most() - (K.gap4 * 2).toPx()).toInt() - facts.height
+        val stops = under.measure(c.copy(minHeight = 0, maxHeight = maxOf(left, RAIL_HEIGHT.roundToPx())))
+        layout(c.maxWidth, facts.height + stops.height) {
+            facts.placeRelative(0, 0)
+            stops.placeRelative(0, facts.height)
+        }
+    }
 
 // The bus's stops on a rail, as the card for the bus you're on draws them, from the last one it passed. At each refresh
 // the bus glides along the rail to where it is now, and as it passes a stop the rail scrolls on to it rather than
 // dropping the stop behind.
 @Composable
-private fun BusRail(stops: List<Transit.Stop>, progress: Float, tall: Dp) {
+private fun BusRail(stops: List<Transit.Stop>, progress: Float, scroll: androidx.compose.foundation.ScrollState, full: Boolean) {
     val ids = remember(stops) { stops.map { it.id } }
     val names = remember(stops) { stops.associate { it.id to Transit.StopInfo(it.id, it.name, "") } }
     val eased by animateFloatAsState(progress, tween(900, easing = FastOutSlowInEasing), label = "busRail")
-    val scroll = rememberScrollState()
     // Opened on the bus at once; from then on the rail glides with it.
     var placed by remember { mutableStateOf(false) }
-    // A lower rail is on the bus again.
+    // Back from all the way up it is on the bus again.
     var busAt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tall) { if (placed) scroll.animateScrollTo(busAt, tween(400, easing = FastOutSlowInEasing)) }
+    LaunchedEffect(full) { if (placed) scroll.animateScrollTo(busAt, tween(400, easing = FastOutSlowInEasing)) }
     Column {
         Spacer(Modifier.height(K.gap2))
         Box(Modifier.height(1.dp).fillMaxWidth().background(K.border))
         Spacer(Modifier.height(K.gap2 - 5.dp))
         // Unseen until it's on the bus, some frames after it's laid out: it showed the line's first stops, then jumped.
         val seen = animateFloatAsState(if (placed || progress < 1f) 1f else 0f, tween(120), label = "railSeen")
-        Box(Modifier.fillMaxWidth().heightIn(max = tall).graphicsLayer { alpha = seen.value }.verticalScroll(scroll)) {
+        Box(Modifier.weight(1f, fill = false).fillMaxWidth().graphicsLayer { alpha = seen.value }.verticalScroll(scroll)) {
             StopRail(ids, names, eased, 0, follow = { top, _, _ ->
                 busAt = top
                 if (placed) scroll.animateScrollTo(top, tween(600, easing = FastOutSlowInEasing)) else { scroll.scrollTo(top); placed = true }
@@ -1711,14 +1945,13 @@ private fun RollingDigit(d: Char, style: androidx.compose.ui.text.TextStyle, col
 
 // How far along its stops the bus is, as the rail counts it: the stops it passed and the part of the way to the next,
 // measured along its road. -1 without one.
-private fun busProgress(stops: List<Transit.Stop>, route: List<Pair<Double, Double>>, bus: Transit.Arrival?, onRoad: StopsOnRoute?): Float {
-    if (bus == null || route.size < 2 || stops.isEmpty()) return -1f
-    val along = alongRoute(bus.lat to bus.lon, route)
+internal fun busProgress(stops: List<Transit.Stop>, route: List<Pair<Double, Double>>, bus: Transit.Arrival?, onRoad: StopsOnRoute?): Float {
+    if (bus == null || route.size < 2 || stops.isEmpty() || onRoad == null) return -1f
+    val along = onRoad.busAlong(bus)
     var passed = 0
     var prev = 0.0
     var next = Double.NaN
-    for ((i, s) in stops.withIndex()) {
-        val a = onRoad?.along?.get(i) ?: alongRoute(s.lat to s.lon, route)
+    for (a in onRoad.along) {
         if (a <= along) { passed++; prev = a } else { next = a; break }
     }
     val frac = if (!next.isNaN() && next > prev) ((along - prev) / (next - prev)).toFloat().coerceIn(0f, 1f) else 0f
@@ -1757,7 +1990,7 @@ private fun LiveStopCard(
             Tracked(a, stop, line, a.lineId in lines, modes[line?.agencyId ?: -1] ?: 3, served[-a.lineId])
         }
     }
-    val moving = remember(due) { due.count { it.hasLocation } }
+    val liveCount = remember(due) { due.count { it.departure().live } }
     val ctx = LocalContext.current
     // The board lists nothing at a stop where every line ends, which is not the same as nothing due.
     val endsHere by produceState(false, stop?.id, rows.isEmpty(), uk.noammm.kav.data.Timetable.state == uk.noammm.kav.data.Timetable.State.Ready) {
@@ -1810,8 +2043,8 @@ private fun LiveStopCard(
                     // Held blank until the first answer, never "Nothing due" for a stop that wasn't answered about.
                     else if (rows.isEmpty() && !answered) if (missed) T("Live locations can't be reached right now", "אין כרגע גישה למיקומים בזמן אמת") else ""
                     else if (rows.isEmpty()) T("Nothing due right now", "אין יציאות כרגע")
-                    else T.count(rows.size, "1 due", "יציאה אחת", "due", "יציאות") + " · " +
-                        if (moving == 1) T("1 reporting a position", "אחת מדווחת מיקום") else T("$moving reporting a position", "$moving מדווחות מיקום"),
+                    else T.count(rows.size, "1 departure", "יציאה אחת", "departures", "יציאות") +
+                        if (liveCount == 0) "" else " · " + T.count(liveCount, "1 live", "אחת בזמן אמת", "live", "בזמן אמת"),
                     style = K.type.subhead.tabular,
                 )
             } }
@@ -1836,7 +2069,7 @@ private fun LiveStopCard(
                         .clickable(
                             role = Role.Button,
                             onClickLabel = if (live) T("Follow this vehicle", "מעקב אחר כלי הרכב")
-                            else T("See where line ${v.number} goes", "המסלול של קו ${v.number}"),
+                            else T("See where line ${numberSaid(v.number)} goes", "המסלול של קו ${numberSaid(v.number)}"),
                         ) { onVehicle(v) }
                         .padding(horizontal = K.gap3, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1845,23 +2078,18 @@ private fun LiveStopCard(
                     LinePlate(v, listPlateWidth() + 4.dp)
                     Column(Modifier.weight(1f)) {
                         Text(
-                            v.line?.destination?.ifBlank { null }?.let { T("to ${shownName(it)}", "אל ${shownName(it)}") }
-                                ?: if (v.pending) T("Looking up the line…", "מאתרים את הקו…") else T("Line ${v.number}", "קו ${v.number}"),
-                            fontSize = 14.sp, color = K.text, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            // Its last stop, as the stop's page has it, and not the town (lineInfo).
+                            dueEnd(v.kav, v.line)?.let(::shownName)?.slashBreaks
+                                ?: if (v.pending) T("Looking up the line…", "מאתרים את הקו…") else T("Line ${numberSaid(v.number)}", "קו ${numberSaid(v.number)}"),
+                            fontSize = 14.sp, color = K.text,
                         )
                         if (v.arrival.platform.isNotBlank()) {
                             Spacer(Modifier.height(K.gap1))
                             PlatformTag(v.arrival.platform)
                         }
+                        if (timeUnder()) DueTime(onBoard(v.arrival), v.eta, now)
                     }
-                    if (live) LiveGlyph(
-                        freshColour(freshnessOf(v.arrival.sampleUtc, now)), 11.dp,
-                    )
-                    LiveText(
-                        whenLabel(v.eta, now), style = K.type.subhead.tabular,
-                        color = if (live) K.text else K.scheduled,
-                    )
+                    if (!timeUnder()) DueTime(onBoard(v.arrival), v.eta, now)
                     Icon(
                         Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary,
                         modifier = Modifier.size(20.dp),
@@ -1869,6 +2097,30 @@ private fun LiveStopCard(
                 }
             }
         }
+    }
+}
+
+// Where a departure goes: its last stop, as the stop's page has it. The weekend's lines have only their town from Kav's server.
+internal fun dueEnd(kav: KavLive.Line?, line: Transit.LineInfo?): String? = (kav?.to?.ifBlank { null } ?: line?.destination)?.ifBlank { null }
+
+// A departure as the stop's page has it (liveAtStop): live is green, however old its bus's position is.
+internal fun onBoard(a: Transit.Arrival): Transit.Departure = a.departure().copy(certainty = 0)
+
+// In large text a departure's time goes under where it goes, as on Lines: beside "tomorrow 6:38 PM" that ran down the card a
+// letter a line.
+@Composable
+private fun timeUnder(): Boolean = LocalDensity.current.fontScale > 1.15f
+
+// A departure's time as the stop's page has it (BoardTime): after its mark, in the mark's color. dep null is the timetable's.
+@Composable
+private fun DueTime(dep: Transit.Departure?, at: Long, now: Long) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        DepMarkGlyph(dep)
+        val m = (at - now) / 60
+        LiveText(
+            if (m in 1..59) T("$m min", "$m דק׳") else whenLabel(at, now), style = K.type.subhead.tabular,
+            color = dep?.let(::depColour) ?: K.scheduled,
+        )
     }
 }
 
@@ -1897,11 +2149,11 @@ private fun PlannedRows(net: Net, rows: List<Planned>, now: Long, tall: Dp, onLi
                 horizontalArrangement = Arrangement.spacedBy(K.gap3),
             ) {
                 LineBadge(net, p.route, Modifier.widthIn(min = listPlateWidth()))
-                Text(
-                    shownName(p.to).let { T("to $it", "אל $it") }, fontSize = 14.sp, color = K.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                LiveText(whenLabel(p.at, now), style = K.type.subhead.tabular, color = K.scheduled)
+                Column(Modifier.weight(1f)) {
+                    Text(shownName(p.to).slashBreaks, fontSize = 14.sp, color = K.text)
+                    if (timeUnder()) DueTime(null, p.at, now)
+                }
+                if (!timeUnder()) DueTime(null, p.at, now)
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = K.textTertiary, modifier = Modifier.size(20.dp))
             }
         }

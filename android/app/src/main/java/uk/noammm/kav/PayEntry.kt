@@ -226,6 +226,9 @@ internal object PayEntry {
 class PayTile : TileService() {
     override fun onStartListening() { runCatching { show() } }
 
+    // Just added: it stayed gray and "Unavailable" until Kav was next opened and left (sync), though its tap worked.
+    override fun onTileAdded() { runCatching { TileService.requestListeningState(this, ComponentName(this, PayTile::class.java)) } }
+
     private fun live(): Ticket? {
         TicketStore.load(this)
         return if (PayEntry.on(this)) TicketTimes.latest(TicketStore.kept, System.currentTimeMillis()) else null

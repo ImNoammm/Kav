@@ -80,21 +80,21 @@ object LastRide {
         lastAts.firstOrNull { now <= it + graceSecs && quietUntil < it - warnMin * 60L }
 
     // One live arrival the server expects: its line's number, where the trip ends (how trains are told apart),
-    // and when.
-    class Live(val line: String, val endName: String, val expected: Long)
+    // when, and whether it's on its way: till it sets out its time isn't a live one.
+    class Live(val line: String, val endName: String, val expected: Long, val underWay: Boolean = true)
 
     // The live arrival that is the last scheduled bus: a chosen line (or, for trains, a chosen end), and close
     // enough to the timetable's time that it is that bus and not an earlier one running late or an extra the
     // timetable never had. Null means the server has no live time for the last bus and the warning says the
     // timetable's time, marked as such.
-    fun liveLast(live: List<Live>, lines: Set<String>, towardNames: Set<String>, lastAt: Long, toleranceSecs: Long): Long? {
-        var best: Long? = null
+    fun liveLast(live: List<Live>, lines: Set<String>, towardNames: Set<String>, lastAt: Long, toleranceSecs: Long): Live? {
+        var best: Live? = null
         for (l in live) {
             val wanted = if (towardNames.isNotEmpty()) l.endName in towardNames else l.line in lines
             if (!wanted) continue
             val gap = kotlin.math.abs(l.expected - lastAt)
             if (gap > toleranceSecs) continue
-            if (best == null || gap < kotlin.math.abs(best - lastAt)) best = l.expected
+            if (best == null || gap < kotlin.math.abs(best.expected - lastAt)) best = l
         }
         return best
     }

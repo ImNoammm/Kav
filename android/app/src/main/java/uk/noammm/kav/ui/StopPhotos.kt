@@ -57,6 +57,18 @@ internal object StopPhotos {
 
     fun thumbNow(look: StreetLook): Photo? = thumbs.get(key(look))
 
+    // The photos of these stops the phone has already, kept in memory for thumbNow, so their rows come with them. Never asks
+    // Google. Blocks.
+    fun fromDisk(looks: List<StreetLook>) {
+        val folder = dir ?: return
+        for (look in looks) {
+            val k = key(look)
+            if (thumbs.get(k) != null) continue
+            val file = File(folder, "$k.jpg")
+            if (file.exists() && System.currentTimeMillis() - file.lastModified() < KEEP_DAYS * 86_400_000L) read(file)?.let { thumbs.put(k, it) }
+        }
+    }
+
     // The stop's photo, small; null where Google has no panorama near it. Throws when Google couldn't be asked.
     suspend fun thumb(look: StreetLook): Photo? = withContext(Dispatchers.IO) {
         val k = key(look)
@@ -91,7 +103,7 @@ internal object StopPhotos {
             }
             val heading = facing(pano.lat to pano.lon, look) ?: 0
             val bytes = get(frameUrl(pano.id, heading, w, h))
-            file.writeBytes(bytes)
+            uk.noammm.kav.ext.Files.replace(file, bytes)
             File(folder, "$k.date").writeText("${pano.year} ${pano.month}")
             none.delete()
             read(file) ?: throw IOException("Street View sent no image")
@@ -128,6 +140,8 @@ internal object StopPhotos {
 
     private fun read(file: File): Photo? {
         val bmp = BitmapFactory.decodeFile(file.path) ?: return null
+        // Handed to the graphics chip now, not in the frame that first shows it.
+        bmp.prepareToDraw()
         val date = File(file.parentFile, file.nameWithoutExtension + ".date").takeIf { it.exists() }?.readText()
             ?.split(' ')?.mapNotNull { it.toIntOrNull() }.orEmpty()
         return Photo(bmp, date.getOrElse(0) { 0 }, date.getOrElse(1) { 0 })

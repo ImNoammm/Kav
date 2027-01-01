@@ -23,7 +23,9 @@ object KavPlan {
     private const val PREFS = "kav-plan"
 
     // marked: planned on lines marked wheelchair accessible only, as asked (PlanSettings.marked).
-    class Planned(val plan: Transit.Plan, val resolved: Transit.Resolved, val errors: List<String> = emptyList(), val marked: Boolean = false) {
+    class Planned(
+        val plan: Transit.Plan, val resolved: Transit.Resolved, val errors: List<String> = emptyList(), val marked: Boolean = false,
+    ) {
         fun onlyMarked() = Planned(Transit.Plan(plan.itineraries.filter { it.accessible || it.rides.isEmpty() }, plan.sections), resolved, errors, true)
     }
 
@@ -129,7 +131,7 @@ object KavPlan {
         // What a stop on the way goes by: the place itself, never what the rider calls it (sharedNames).
         placeName: (String) -> String = { it },
     ): JSONObject? {
-        val start = trip.legs.firstNotNullOfOrNull { leg -> leg.shape.firstOrNull() }
+        val start = trip.start
             ?: trip.legs.firstNotNullOfOrNull { resolved.stop(it.fromStop)?.point } ?: return null
         val end = trip.legs.lastOrNull { it.shape.isNotEmpty() }?.shape?.lastOrNull()
             ?: trip.legs.asReversed().firstNotNullOfOrNull { resolved.stop(it.toStop)?.point } ?: return null
@@ -185,10 +187,11 @@ object KavPlan {
     // The rider's planner settings (Settings, Trips), read from Prefs at start.
     var settings by mutableStateOf(PlanSettings.USUAL)
 
-    // at: the server that plans (planner, linkPlanner).
+    // at: the server that plans (planner, linkPlanner). withLive: the routes come with their live times; a
+    // search's come without and ask for them once they show, as the ministry mostly takes seconds to answer.
     fun plan(
         from: Pair<Double, Double>, to: Pair<Double, Double>, whenMs: Long, timeType: Int, routeTypes: List<Int>, taxi: Boolean,
-        stopovers: List<Transit.Place> = emptyList(), at: String, settings: PlanSettings = this.settings,
+        stopovers: List<Transit.Place> = emptyList(), at: String, settings: PlanSettings = this.settings, withLive: Boolean = true,
     ): Planned {
         val planned = plannerFor(at).plan(PlanRequest(from, to, whenMs, timeType, routeTypes, taxi, stopovers, settings))
         // The server's timetable runs two weeks ahead. Walking and cycling don't need it.
@@ -196,7 +199,7 @@ object KavPlan {
             throw NoTimetable()
         }
         saveOperators()
-        return Planned(planned.plan, live(planned.plan.itineraries, planned.resolved))
+        return Planned(planned.plan, if (withLive) live(planned.plan.itineraries, planned.resolved) else planned.resolved)
     }
 
     class NoTimetable : java.io.IOException("Kav's planner has no timetable for that day")
@@ -349,7 +352,8 @@ object KavPlan {
                 // The first leg on from a stop on the way says which stop, and the stay asked for there.
                 val via = l.optInt("via"); val staying = l.optLong("stay") > 0
                 val first = legs.size
-                val shape = KavLive.decodePolyline(l.optString("shape"), l.optInt("precision", 5))
+                // A walk stays as it is: it turns at its corners.
+                val shape = KavLive.decodePolyline(l.optString("shape"), l.optInt("precision", 5)).let { if (l.optString("k") == "w") it else softRoad(it) }
                 fun point(k: String) = l.optJSONArray(k)?.let { p -> p.optDouble(0) to p.optDouble(1) }
                 when (l.optString("k")) {
                     "w" -> legs += Transit.Leg(Transit.LegKind.WALK, dep = dep, arr = arr, meters = l.optInt("m"), shape = shape,
@@ -373,7 +377,7 @@ object KavPlan {
                         } else {
                             val options = listOf(wait to ride) + (0 until alts.length()).map { k ->
                                 val alt = alts.getJSONObject(k)
-                                ride(alt, KavLive.decodePolyline(alt.optString("shape")), waitFrom, lines, routeNames, stops, types, ids)
+                                ride(alt, softRoad(KavLive.decodePolyline(alt.optString("shape"))), waitFrom, lines, routeNames, stops, types, ids)
                             }
                             legs += wait.copy(alternatives = options.map { it.first })
                             legs += ride.copy(alternatives = options.map { it.second })
@@ -572,7 +576,7 @@ object KavPlan {
 
     // A tag's words as Kav is shown now; null for a tag it has no words for.
     fun tagWord(tag: String): String? = TAG_WORDS[tag]?.let { (en, he) -> T(en, he) }
-        ?: tag.takeIf { it.startsWith(LATE) }?.removePrefix(LATE)?.toIntOrNull()?.let { T("$it min late", "באיחור של $it דק׳") }
+        ?: tag.takeIf { it.startsWith(LATE) }?.removePrefix(LATE)?.toIntOrNull()?.let { T("$it min late", "באיחור של ${T.heMin(it)}") }
         ?: tag.takeIf { it.startsWith("x:") }?.let(uk.noammm.kav.ext.Tags::word)?.let { T.iso(it.said) }
 
     // A saved tag read back. An older Kav saved its words, in either language: those turn back into the tag.

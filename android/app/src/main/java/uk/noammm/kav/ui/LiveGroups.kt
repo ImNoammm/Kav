@@ -166,7 +166,26 @@ internal fun MapGeometry.merged(groups: List<VehicleGroup>, mark: (VehicleGroup)
         // gliding with the group to its new middle, instead of the number changing in one frame.
         groupMarks += MapMarker(g.lat, g.lon, icon, id = "$id:n${g.ids.size}", fade = FOCUS_OUT)
     }
-    return copy(markers = marks + groupMarks, halos = glows + groupHalos)
+    return copy(markers = marks + groupMarks, halos = glows + groupHalos, groups = groups.associate { GROUP_ID + it.key to it.ids })
+}
+
+// Where the groups that are gone from the map go: into the group most of their vehicles are in now; none for one whose vehicles
+// are each on their own. And where the new ones come from: the group most of theirs were in, where that's drawn. was: the
+// groups on the map before, by their marks' owner, as MapGeometry.groups.
+internal class Regrouped(val goes: Map<String, Pair<Double, Double>>, val comes: Map<String, Pair<Double, Double>>)
+
+internal fun regrouped(was: Map<String, List<String>>, now: MapGeometry, drawn: Map<String, Pair<Double, Double>>): Regrouped {
+    fun most(ids: List<String>, of: Map<String, String>) = ids.mapNotNull { of[it] }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    fun owners(groups: Map<String, List<String>>) = HashMap<String, String>().also { for ((g, ids) in groups) for (id in ids) it[id] = g }
+    val gone = was.keys - now.groups.keys
+    val new = now.groups.keys - was.keys
+    val places = if (gone.isEmpty()) emptyMap() else now.markers.mapNotNull { m -> m.id?.substringBefore(':')?.takeIf { it in now.groups }?.let { it to (m.lat to m.lon) } }.toMap()
+    val isIn = if (gone.isEmpty()) emptyMap() else owners(now.groups)
+    val wasIn = if (new.isEmpty()) emptyMap() else owners(was)
+    return Regrouped(
+        gone.mapNotNull { g -> most(was.getValue(g), isIn)?.let { places[it] }?.let { g to it } }.toMap(),
+        new.mapNotNull { g -> most(now.groups.getValue(g), wasIn)?.let { drawn[it] }?.let { g to it } }.toMap(),
+    )
 }
 
 // On screen, in dp: vehicles' marks (rings 11 dp round) lie on one another closer than GROUP_MERGE_DP and merge; merged,

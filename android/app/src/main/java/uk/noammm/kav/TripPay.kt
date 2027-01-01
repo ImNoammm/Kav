@@ -24,7 +24,8 @@ internal fun tripPay(journey: ActiveJourney, current: Int, kept: List<Ticket>, n
     val steps = journey.steps()
     if (steps.isEmpty()) return null
     val r = journey.resolved
-    fun pick(ride: Transit.Leg, wait: Transit.Leg?, leg: Int) = boardingChoice(ride, wait, journey.chosen[leg] ?: 0).first
+    val chosen = goesBy(steps, current.coerceIn(0, steps.lastIndex), r, journey.chosen, nowMs / 1000, TripService.goneNow)
+    fun pick(ride: Transit.Leg, wait: Transit.Leg?, leg: Int) = boardingChoice(ride, wait, chosen[leg] ?: 0).first
     fun gated(ride: Transit.Leg) = RavPass.section(ride, r).let { it == RavPass.Section.TRAIN || it == RavPass.Section.LIGHT_RAIL }
     val (ride, aboard) = when (val s = steps[current.coerceIn(0, steps.lastIndex)]) {
         is Step.Wait -> pick(s.ride, s.wait, s.legIndex) to false
@@ -85,7 +86,7 @@ internal fun transferAlert(journey: ActiveJourney, current: Int, kept: List<Tick
     if (!covered(chosen(next.ride, next.wait, next.legIndex))) return null
     val left = TicketTimes.minutesLeft(ends, nowMs)
     return TripAlert(
-        "transfer-$ends", T("Free transfer ends in $left min", "המעבר בחינם מסתיים בעוד $left דק׳"),
+        "transfer-$ends", T("Free transfer ends in $left min", "המעבר בחינם מסתיים בעוד ${T.heMin(left)}"),
         T("A ride you board after that may be paid again", "ייתכן שנסיעה שתעלו אליה אחרי זה תשולם מחדש"),
         if (left == 1L) T("Your free transfer ends in 1 minute", "המעבר בחינם מסתיים בעוד דקה אחת")
         else T("Your free transfer ends in $left minutes", "המעבר בחינם מסתיים בעוד $left דקות"),

@@ -142,11 +142,12 @@ internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modi
         onDispose { model.homeMapShown = false; HomeMap.pending = false }
     }
     LaunchedEffect(model.here) { model.here?.let { HomeMap.keep(ctx, it) } }
+    val kept = remember { uk.noammm.kav.data.JourneyFile.there(ctx) }
     var drawn by remember { mutableStateOf(false) }
     var slow by remember { mutableStateOf(false) }
     var failing by remember { mutableStateOf(false) }
     // Coming back to Home, its map stands on its last still until it has drawn (MapStills.homeAt): no pulse over it.
-    val pictured = remember { model.activeJourney == null && (model.here ?: HomeMap.place(ctx))?.let(MapStills::homeAt) != null }
+    val pictured = remember { homeStill(model, ctx) != null }
     val seen = drawn || pictured
     // How much of the drawn map shows through Home's ground.
     val reveal = remember { mutableFloatStateOf(if (pictured) 1f else 0f) }
@@ -182,8 +183,10 @@ internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modi
                     Unit
                 }
                 val stuck = { f: Boolean -> failing = f }
-                if (journey != null) HomeTripMap(model, journey, model.heading?.let { ((it / HOME_TURN).roundToInt() * HOME_TURN) % 360f }, padding, ready, stuck)
-                else (model.here ?: HomeMap.place(ctx))?.let { HomeBusesMap(model, it, model.heading, padding, !pictured, ready, stuck) }
+                if (journey != null) HomeTripMap(model, journey, model.heading?.let { ((it / HOME_TURN).roundToInt() * HOME_TURN) % 360f }, padding, !pictured, ready, stuck)
+                // Until a trip kept from before is read, which takes a frame or two: a map made for the vehicles would only
+                // be put away again, its first frame drawn for nothing.
+                else if (model.restored || !kept) (model.here ?: HomeMap.place(ctx))?.let { HomeBusesMap(model, it, model.heading, padding, !pictured, ready, stuck) }
             }
         }
         Box(Modifier.fillMaxSize().backdrop { drawRect(Brush.verticalGradient(0.55f to K.bg.copy(alpha = 0f), 1f to K.bg)) })
@@ -193,12 +196,15 @@ internal fun HomeLiveMap(model: KavModel, padding: PaddingValues, modifier: Modi
     }
 }
 
+private fun homeStill(model: KavModel, ctx: Context): ImageBitmap? =
+    (model.here ?: HomeMap.place(ctx))?.let { MapStills.homeAt(it, model.activeJourney?.cutTrip(), mapAs(ctx)) }
+
 // The map seen under a page that follows the back gesture: its last still, which it also starts from once Home is back,
 // or Home's own ground.
 @Composable
 private fun HomeMapPicture(model: KavModel, modifier: Modifier) {
     val ctx = LocalContext.current
-    val still = remember { if (model.activeJourney != null) null else (model.here ?: HomeMap.place(ctx))?.let(MapStills::homeAt) }
+    val still = remember { homeStill(model, ctx) }
     Box(modifier) {
         Box(Modifier.fillMaxSize().drawWithContent {
             still?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())) }
@@ -209,21 +215,22 @@ private fun HomeMapPicture(model: KavModel, modifier: Modifier) {
 
 // The trip's step on now, as the trip's map shows it, north up and centered on the rider throughout the trip.
 @Composable
-private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?, padding: PaddingValues, onDrawn: () -> Unit,
-    onFailing: (Boolean) -> Unit) {
+private fun HomeTripMap(model: KavModel, journey: ActiveJourney, heading: Float?, padding: PaddingValues, instant: Boolean,
+    onDrawn: () -> Unit, onFailing: (Boolean) -> Unit) {
     val steps = remember(journey.trip, journey.fromLabel, journey.toLabel, journey.cut) { journey.steps() }
     val current = model.journeyStep.coerceIn(0, steps.lastIndex)
     val step = steps.getOrNull(current)
     var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     LaunchedEffect(Unit) { while (true) { delay(15_000); now = System.currentTimeMillis() / 1000 } }
-    // As the trip's screen has them (NavigateScreen): the bus waited for, and the fix the map follows.
+    // As the trip's screen has them (NavigateScreen): the lines it goes by, the bus waited for, and the fix the map follows.
+    val goes = uk.noammm.kav.goesBy(steps, current, journey.resolved, journey.chosen, now, uk.noammm.kav.TripService.goneNow)
     val waitingFor = if (journey.trip.followsBus) null else steps.drop(current).takeWhile { it !is Step.Ride }.firstOrNull { it is Step.Wait }
-        ?.let { it as Step.Wait }?.let { boardingChoice(it.ride, it.wait, journey.chosen[it.legIndex] ?: 0) }
+        ?.let { it as Step.Wait }?.let { boardingChoice(it.ride, it.wait, goes[it.legIndex] ?: 0) }
     val fix = model.fix
     val seen = model.roughFix?.takeIf { rough -> fix == null || rough.at > fix.at + 10 } ?: fix
-    NavigateMap(journey.cutTrip(), journey.resolved, step, journey.chosen, waitingFor, model.here ?: HomeMap.place(LocalContext.current), seen, heading, now,
+    NavigateMap(journey.cutTrip(), journey.resolved, step, goes, waitingFor, model.here ?: HomeMap.place(LocalContext.current), seen, heading, now,
         on = step, modifier = Modifier.fillMaxSize(), contentPadding = padding, attribution = false,
-        still = true, onDrawn = onDrawn, onFailing = onFailing, firstFrame = true)
+        still = true, onDrawn = onDrawn, onFailing = onFailing, firstFrame = instant)
 }
 
 // The vehicles around the rider, merged where they'd lie on one another as on the Live tab, asked about while Home is
@@ -236,6 +243,7 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
     val density = LocalDensity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var area by remember { mutableStateOf(LiveMemory.recentArea(here)) }
+    var areaAt by remember { mutableLongStateOf(if (area != null) LiveMemory.areaAt else 0L) }
     // Asked about again once the rider is 300 m from where they were, as the Live tab's stops are.
     var at by remember { mutableStateOf(here) }
     LaunchedEffect(here) { if (metres(here.first, here.second, at.first, at.second) > 300) at = here }
@@ -268,11 +276,13 @@ private fun HomeBusesMap(model: KavModel, here: Pair<Double, Double>, heading: F
     LaunchedEffect(at, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
+                // With no answer for two minutes, or back on Home after them, they go off the map, as on the Live tab.
+                if (!liveAreaStays(areaAt, System.currentTimeMillis() / 1000)) area = null
                 val wait = try {
                     val answer = withContext(Dispatchers.IO) { KavLive.area(KavLive.box(at.first, at.second, 1.5)) }
-                    area = answer
+                    area = answer; areaAt = System.currentTimeMillis() / 1000
                     LiveMemory.area = answer; LiveMemory.areaCentre = at
-                    LiveMemory.areaAt = System.currentTimeMillis() / 1000; LiveMemory.source = KavLive.origin
+                    LiveMemory.areaAt = areaAt; LiveMemory.source = KavLive.origin
                     answer.next - System.currentTimeMillis() / 1000
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -363,12 +373,14 @@ internal object MapPreviews {
         shots[key]?.let { return it }
         val kept = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(file(ctx, key).path)?.asImageBitmap() }.getOrNull() }
         if (kept != null) return kept.also { shots[key] = it }
-        uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
         val map = MapFile.styleJson(ctx, type, look, MapFile.names)
         val camera = CameraPosition.Builder().target(LatLng(32.0756, 34.7752)).zoom(15.3).build()
-        val image = snapshot(ctx, { named -> RouteShots.labelled(map, rtl, named) }, camera, w, h, scale, wait = 20_000) ?: return null
+        val own = if (!MapEngine.draws(ctx, type)) null
+            else rustPicture(ctx, RouteShots.labelled(map, null, true), RustView.of(32.0756, 34.7752, 15.3, w, h, scale), scale, wait = 20_000)?.asImageBitmap()
+        if (own == null) uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
+        val image = own ?: snapshot(ctx, { named -> RouteShots.labelled(map, rtl, named) }, camera, w, h, scale, wait = 20_000) ?: return null
         withContext(Dispatchers.IO) {
-            runCatching { file(ctx, key).outputStream().use { image.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+            uk.noammm.kav.ext.Files.replace(file(ctx, key), java.io.ByteArrayOutputStream().also { image.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
         }
         return image.also { shots[key] = it }
     }
@@ -388,7 +400,7 @@ internal fun MapPreview(height: Dp, modifier: Modifier = Modifier) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().height(height).panel(K.rCard)) {
         val w = maxWidth.value.roundToInt()
         val h = height.value.roundToInt()
-        val key = "$type|$look|$labels|$rtl|${w}x$h|$density"
+        val key = "$type|$look|$labels|$rtl|${w}x$h|$density|${MapEngine.draws(ctx, type)}"
         var shown by remember { mutableStateOf(MapPreviews.ready(key)) }
         // A picture that couldn't be drawn (its map unreachable) is tried again by itself while the preview shows, and
         // says so in its place, as a live map does (MapNotLoading). Until the first picture, after a moment, Kav's

@@ -120,16 +120,21 @@ object TripEvents {
     ): JSONObject {
         val r = j.resolved
         val s = steps.getOrNull(step)
-        val leg = legOf(s, j.chosen)
+        val by = j.asItGoes(steps, step, now)
+        val leg = legOf(s, by.chosen)
         val stepJson = JSONObject().put("index", step).put("count", steps.size).put("kind", kind(s))
             .put("leg", leg?.let { Pipeline.legJson(it, r) } ?: JSONObject.NULL).put("legIndex", legIndex(s, j.trip))
-            .put("alightAt", alightAt(s, j, fix, now) ?: JSONObject.NULL).put("shown", shown)
+            .put("alightAt", alightAt(s, by, fix, now) ?: JSONObject.NULL).put("shown", shown)
             .put("reachAt", reachAt(s, fix, now) ?: JSONObject.NULL).put("boardAt", boardAt(s, j, now) ?: JSONObject.NULL)
         return JSONObject().put("event", event).put("trip", Slots.trip(j.cutTrip(), r)).put("from", j.fromLabel).put("to", j.endLabel())
-            .put("step", stepJson).put("steps", stepList(j, steps)).put("eta", journeyArrival(j, steps, step, fix, now))
+            .put("step", stepJson).put("steps", stepList(by, steps)).put("eta", journeyArrival(j, steps, step, fix, now))
             .put("stops", stopsOf(j))
             .apply { if (reason != null) put("reason", reason) }
     }
+
+    // The journey by the line it goes by now (goesBy), as "eta" does: the one the rider chose, or with none the marked one.
+    internal fun ActiveJourney.asItGoes(steps: List<Step>, step: Int, now: Long): ActiveJourney =
+        copy(chosen = uk.noammm.kav.goesBy(steps, step, resolved, chosen, now, uk.noammm.kav.TripService.goneNow))
 
     // When the ride of the step, the one the rider is on or waits for, gets to the stop they get off at, as Kav
     // estimates it now: as planFailure() counts it for its warning that a change won't work. Aboard, by the bus the
@@ -159,7 +164,7 @@ object TripEvents {
         val steps = j.steps()
         val now = System.currentTimeMillis() / 1000
         val eta = journeyArrival(j, steps, step, fix, now)
-        val alight = alightAt(steps.getOrNull(step), j, fix, now)
+        val alight = alightAt(steps.getOrNull(step), j.asItGoes(steps, step, now), fix, now)
         val reach = reachAt(steps.getOrNull(step), fix, now)
         val board = boardAt(steps.getOrNull(step), j, now)
         val was = synchronized(this) { told.also { told = Told(j.trip, step, eta, alight, reach, board) } }
@@ -191,7 +196,7 @@ object TripEvents {
     internal fun stepList(j: ActiveJourney, steps: List<Step>): JSONArray = JSONArray(steps.map { s ->
         val r = j.resolved
         val leg = legOf(s, j.chosen)
-        val line = if (s is Step.Wait || s is Step.Ride) leg?.let { it.shortName.ifBlank { r.line(it.lineId)?.number.orEmpty() }.ifBlank { null } } else null
+        val line = if (s is Step.Wait || s is Step.Ride) leg?.let { uk.noammm.kav.numberOf(it, uk.noammm.kav.trainOf(it), r).ifBlank { null } } else null
         val place = when (s) {
             is Step.Start -> s.label
             is Step.Walk -> r.stop(s.toStop)?.shown() ?: s.toName
@@ -243,15 +248,17 @@ object TripEvents {
     internal fun reachAt(s: Step?, fix: Fix?, now: Long): Long? =
         (s as? Step.Walk)?.let { uk.noammm.kav.ui.walkEnds(it.leg, fix?.takeIf { f -> f.isFresh(now) }, now) }
 
-    // When the bus the rider walks to, or waits for, leaves its stop, by its live time when Kav has one: the line the
-    // rider chose there. null for any other step, a walk with no ride after it, and a bus canceled at the stop.
+    // When the bus the rider walks to, or waits for, leaves its stop, by its live time when Kav has one: the one the
+    // notification counts to (nextWaited). null for any other step, a walk with no ride after it, and a bus canceled at the stop.
     internal fun boardAt(s: Step?, j: ActiveJourney, now: Long): Long? {
-        val (ride, wait) = when (s) {
-            is Step.Walk -> uk.noammm.kav.ui.boardingChoice(s.toRide ?: return null, s.toWait, j.chosen[s.toLeg] ?: 0)
-            is Step.Wait -> uk.noammm.kav.ui.boardingChoice(s.ride, s.wait, j.chosen[s.legIndex] ?: 0)
+        val (first, firstWait, leg) = when (s) {
+            is Step.Walk -> Triple(s.toRide ?: return null, s.toWait, s.toLeg)
+            is Step.Wait -> Triple(s.ride, s.wait, s.legIndex)
             else -> return null
         }
-        val d = j.resolved.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: return ride.dep
+        val (ride, wait) = uk.noammm.kav.ui.boardingChoice(first, firstWait, j.chosen[leg] ?: 0)
+        val d = uk.noammm.kav.nextWaited(ride, wait, j.resolved, now, uk.noammm.kav.TripService.goneNow,
+            Transit.boardingOptions(first, firstWait), leg in j.chosen, s is Step.Walk)
         return if (d.status == 3) null else d.timeUtc
     }
 

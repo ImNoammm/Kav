@@ -37,7 +37,7 @@ class AddedNames(val language: NameLanguage, private val names: Map<String, Stri
     fun sought(net: Net): Sought = sought?.takeIf { it.net === net } ?: synchronized(this) {
         sought?.takeIf { it.net === net } ?: Sought(
             net,
-            Array(net.nStops) { folded((of(net.name[it]).orEmpty() + " " + of(net.cityOf(it)).orEmpty()).trim()).lowercase() },
+            Array(net.nStops) { nameAndTown((of(net.name[it]) ?: of(net.name[it].substringBefore('/').trim())).orEmpty(), of(net.city.getOrElse(net.townFor[it]) { "" }).orEmpty()) },
             Array(net.nStops) { of(net.name[it])?.let(::spacedWords).orEmpty() },
         ).also { sought = it }
     }

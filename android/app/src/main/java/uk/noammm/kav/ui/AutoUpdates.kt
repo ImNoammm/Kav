@@ -53,6 +53,7 @@ internal fun AutomaticUpdates() {
                     T("Also on mobile data", "גם בנתונים סלולריים"), mobile,
                     { Icon(Icons.Rounded.SignalCellularAlt, null, tint = toggleInk(mobile), modifier = Modifier.size(22.dp)) },
                     subtitle = T("About 60 MB a version", "בערך ${megabytes(60)} לגרסה"),
+                    subtitleMaxLines = 2,
                 ) { on ->
                     mobile = on
                     Prefs.setUpdatesOnMobile(ctx, on)
@@ -62,6 +63,7 @@ internal fun AutomaticUpdates() {
                 ListRow(
                     T("Let Kav install updates", "הרשאה להתקין עדכונים"),
                     subtitle = T("Android asks this once", "Android שואלת את זה פעם אחת"),
+                    subtitleMaxLines = 2,
                     onClick = { Updates.askInstallPermission(ctx) },
                 )
             }

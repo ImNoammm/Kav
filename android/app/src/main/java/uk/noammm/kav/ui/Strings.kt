@@ -83,6 +83,10 @@ object T {
     fun count(n: Int, one: String, oneHe: String, many: String, manyHe: String): String =
         count(n.toLong(), one, oneHe, many, manyHe)
 
+    // Minutes inside a Hebrew sentence, one in words: "בעוד דקה", "בעוד 5 דק׳". after: a letter joined to them, "בדקה", "ב-5 דק׳".
+    fun heMin(m: Number, after: String = ""): String =
+        if (m.toInt() == 1) after + "דקה" else (if (after.isEmpty()) "" else "$after-") + "$m דק׳"
+
     val locale: java.util.Locale
         get() = added?.locale ?: java.util.Locale.forLanguageTag(if (hebrew) "he-IL" else "en-GB")
 

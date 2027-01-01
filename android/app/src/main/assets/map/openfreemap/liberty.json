@@ -5361,6 +5361,7 @@
       "source": "openmaptiles",
       "source-layer": "place",
       "minzoom": 9,
+      "maxzoom": 15,
       "filter": [
         "==",
         [
@@ -5436,7 +5437,20 @@
         "text-color": "#000",
         "text-halo-blur": 1,
         "text-halo-color": "#fff",
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          14.5,
+          1,
+          15,
+          0
+        ]
       }
     },
     {
@@ -5445,6 +5459,7 @@
       "source": "openmaptiles",
       "source-layer": "place",
       "minzoom": 6,
+      "maxzoom": 15,
       "filter": [
         "==",
         [
@@ -5520,7 +5535,20 @@
         "text-color": "#000",
         "text-halo-blur": 1,
         "text-halo-color": "#fff",
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          14.5,
+          1,
+          15,
+          0
+        ]
       }
     },
     {
@@ -5602,6 +5630,7 @@
       "source": "openmaptiles",
       "source-layer": "place",
       "minzoom": 3,
+      "maxzoom": 15,
       "filter": [
         "all",
         [
@@ -5694,7 +5723,20 @@
         "text-color": "#000",
         "text-halo-blur": 1,
         "text-halo-color": "#fff",
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          14.5,
+          1,
+          15,
+          0
+        ]
       }
     },
     {
@@ -5703,6 +5745,7 @@
       "source": "openmaptiles",
       "source-layer": "place",
       "minzoom": 3,
+      "maxzoom": 15,
       "filter": [
         "all",
         [
@@ -5795,7 +5838,20 @@
         "text-color": "#000",
         "text-halo-blur": 1,
         "text-halo-color": "#fff",
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          14.5,
+          1,
+          15,
+          0
+        ]
       }
     },
     {

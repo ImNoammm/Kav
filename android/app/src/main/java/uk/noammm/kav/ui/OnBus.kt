@@ -290,14 +290,14 @@ internal fun OnBusCard(model: KavModel, modifier: Modifier = Modifier) {
             )
             // A trip under way on other lines: which ones it takes.
             if (trip.isNotEmpty() && shown.size == 1) Text(
-                T("Your trip takes line ${trip.joinToString(T.comma)}", "הנסיעה שלכם בקו ${trip.joinToString(T.comma)}"),
+                T("Your trip takes line ${trip.joinToString(T.comma, transform = ::numberSaid)}", "הנסיעה שלכם בקו ${trip.joinToString(T.comma, transform = ::numberSaid)}"),
                 style = K.type.subhead, color = K.textSecondary,
                 modifier = Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap1),
             )
             for (pk in shown) {
                 val d = stops[pk.bus.key]
                 ListRow(
-                    T("Follow line ${T.ltr(pk.line.number)}", "מעקב אחרי קו ${T.ltr(pk.line.number)}"),
+                    T("Follow line ${T.ltr(numberSaid(pk.line.number))}", "מעקב אחרי קו ${T.ltr(numberSaid(pk.line.number))}"),
                     subtitle = T("To \u2068${towards(net, pk, d)}\u2069", "אל \u2068${towards(net, pk, d)}\u2069"),
                     leading = { net?.let { LineBadge(it, -1, label = pk.line.number, type = pk.line.type, agency = pk.line.agency) } },
                     onClick = { if (d != null) OnBus.following = pk to d },
@@ -334,7 +334,7 @@ private fun FollowSheet(model: KavModel, net: Net, pk: BusPick, d: OnBusStops, o
     BottomSheet(onDismiss, scrolls = true) { close ->
         SheetHeader(
             T("Where do you get off?", "איפה יורדים?"), { close(onDismiss) },
-            subtitle = T("Line ${T.ltr(pk.line.number)} to \u2068${towards(net, pk, d)}\u2069", "קו ${T.ltr(pk.line.number)} אל \u2068${towards(net, pk, d)}\u2069"),
+            subtitle = T("Line ${T.ltr(numberSaid(pk.line.number))} to \u2068${towards(net, pk, d)}\u2069", "קו ${T.ltr(numberSaid(pk.line.number))} אל \u2068${towards(net, pk, d)}\u2069"),
         )
         ListGroup(Modifier.padding(top = K.gap3)) {
             for (g in d.ahead) row {

@@ -662,8 +662,7 @@ object NativeGuard {
         val all = runCatching { JSONObject(f.readText()) }.getOrElse { JSONObject() }
         val mine = (all.optJSONArray(identity)?.let { a -> (0 until a.length()).map { a.optLong(it) } }.orEmpty() + now).filter { now - it < WINDOW_MS }
         all.put(identity, JSONArray(mine))
-        f.parentFile?.mkdirs()
-        f.writeText(all.toString())
+        Files.replace(f, all.toString().toByteArray())
         return now
     }
 
@@ -675,7 +674,7 @@ object NativeGuard {
         val i = mine.indexOf(at).takeIf { it >= 0 } ?: return
         val left = mine.filterIndexed { j, _ -> j != i }
         if (left.isEmpty()) all.remove(identity) else all.put(identity, JSONArray(left))
-        f.writeText(all.toString())
+        Files.replace(f, all.toString().toByteArray())
     }
 
     // At start, before any native extension loads: those with CRASHES crashes within WINDOW_MS. Their count starts
@@ -690,7 +689,7 @@ object NativeGuard {
             val a = all.optJSONArray(k) ?: return@filter false
             (0 until a.length()).count { now - a.optLong(it) < WINDOW_MS } >= CRASHES
         }
-        if (out.isNotEmpty()) { out.forEach { all.remove(it) }; f.writeText(all.toString()) }
+        if (out.isNotEmpty()) { out.forEach { all.remove(it) }; Files.replace(f, all.toString().toByteArray()) }
         return out
     }
 

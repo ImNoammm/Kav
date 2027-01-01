@@ -121,6 +121,13 @@ class LineAlert(
     }
 }
 
+// The alerts with their stops' names as they're shown now (StopNames). Their notifications go up with Kav closed, by the
+// name kept with each, which stayed in the language the alert was made in. One that has it already is the same object.
+fun List<LineAlert>.renamed(net: Net): List<LineAlert> = map { a ->
+    val name = net.stopOfKey(a.stop).takeIf { it >= 0 }?.let(net::stopName) ?: a.name
+    if (name == a.name) a else LineAlert.of(a.json().put("name", name)) ?: a
+}
+
 private val ISRAEL_TIME: TimeZone = TimeZone.getTimeZone("Asia/Jerusalem")
 
 // When the alerts next need the phone: about a minute on while one is showing, to keep its times fresh, else when the

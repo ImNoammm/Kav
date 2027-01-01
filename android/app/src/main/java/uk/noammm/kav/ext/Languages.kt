@@ -222,6 +222,9 @@ object Languages {
             return s
         }
 
+        // The same for a name, by its own words alone: a text with something filled in can fit one ("Superbus", "{1}s").
+        fun name(en: String, he: String): String? = whole[en]?.of(he)?.text
+
         private fun find(en: String, he: String): String? {
             var best: Triple<Pattern, Say, Map<Char, String>>? = null
             for (l in listOf(first[en.first()], last[en.last()], last[null])) for ((p, e) in l.orEmpty()) {

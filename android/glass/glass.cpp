@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -21,15 +23,21 @@
 namespace {
 
 // A pane as Kav last said it, in the map's own pixels from its top-left.
-struct Pane { float l, t, r, b, radius, tint[4], saturation, dp, alpha; };
-constexpr int VALUES = 12;
+struct Pane { float l, t, r, b, radius, tint[4], saturation, dp, alpha, id; };
+constexpr int VALUES = 13;
 
 // One map's panes, which Kav's thread writes and the map's draws. ready: the layer can draw them.
 struct Slot {
     std::mutex lock;
     std::vector<Pane> panes;
     bool ready = false;
+    // How many times Kav has asked for the map under the panes, without their glass, and the last answer (BARE).
+    jint asked = 0;
+    std::vector<jint> bare;
 };
+// An answer: which asking it's for, then for each pane its id, its box on the map (l, t, r, b), the picture's size and
+// the picture, RGBA from the top.
+constexpr int BARE = 7;
 std::mutex slotsLock;
 std::unordered_map<jlong, std::shared_ptr<Slot>> slots;
 jlong lastSlot = 0;
@@ -47,13 +55,15 @@ void main() {
 })";
 
 // One pass of a Gaussian blur along dir, in texels of the half-size copy, kept inside the copied box (as the blur's
-// CLAMP edge does). The second pass also saturates, as liquidPane's color filter does.
+// CLAMP edge does). The second pass also saturates, as liquidPane's color filter does. The middle texel, then the texels to
+// each side two at a time: read between the two, nearer the heavier one, the GPU adds them up itself. pair: how far from
+// the middle, and its weight (blurPairs).
 const char* BLUR = R"(#version 300 es
 precision highp float;
 uniform sampler2D src;
 uniform vec2 dir;
-uniform float sigma;
-uniform int reach;
+uniform int pairs;
+uniform vec2 pair[24];
 uniform vec2 lo;
 uniform vec2 hi;
 uniform float saturation;
@@ -61,20 +71,18 @@ out vec4 color;
 void main() {
     vec2 size = vec2(textureSize(src, 0));
     vec2 at = gl_FragCoord.xy;
-    vec4 sum = vec4(0.0);
-    float total = 0.0;
-    for (int i = -reach; i <= reach; i++) {
-        float w = exp(-float(i * i) / (2.0 * sigma * sigma));
-        sum += w * texture(src, clamp(at + dir * float(i), lo, hi) / size);
-        total += w;
+    vec3 c = pair[0].y * texture(src, at / size).rgb;
+    for (int i = 1; i < pairs; i++) {
+        vec2 off = dir * pair[i].x;
+        c += pair[i].y * (texture(src, clamp(at + off, lo, hi) / size).rgb + texture(src, clamp(at - off, lo, hi) / size).rgb);
     }
-    vec3 c = sum.rgb / total;
     float inv = 1.0 - saturation;
     vec3 k = vec3(0.213, 0.715, 0.072) * inv;
     float g = dot(k, c);
     c = clamp(vec3(g) + c * saturation, 0.0, 1.0);
     color = vec4(c, 1.0);
 })";
+constexpr int PAIRS = 24;
 
 // The pane: liquidPane's lens over the blurred copy, then liquidTint over it, inside the card's rounded box.
 // Layer space is liquidPane's: the padded box at half size, y down.
@@ -197,8 +205,8 @@ public:
         lens = program(PANE);
         glGenVertexArrays(1, &vao);
         if (blur && lens) {
-            sigmaAt = glGetUniformLocation(blur, "sigma");
-            reachAt = glGetUniformLocation(blur, "reach");
+            pairsAt = glGetUniformLocation(blur, "pairs");
+            pairAt = glGetUniformLocation(blur, "pair");
             blurLo = glGetUniformLocation(blur, "lo");
             blurHi = glGetUniformLocation(blur, "hi");
             dirAt = glGetUniformLocation(blur, "dir");
@@ -209,19 +217,30 @@ public:
 
     void render(const mln::style::CustomLayerRenderParameters&) override {
         if (!blur || !lens) return;
+        jint asked;
         {
             std::lock_guard<std::mutex> g(slot->lock);
             panes = slot->panes;
+            asked = slot->asked;
         }
-        if (panes.empty()) return;
-        GLint fb = 0, view[4];
+        if (fence) answer();
+        const bool read = !fence && asked != answered;
+        if (panes.empty() && !read) return;
+        GLint fb = 0, view[4], program = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
         glGetIntegerv(GL_VIEWPORT, view);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
         if (view[2] <= 0 || view[3] <= 0) return;
         if (!probed) probe();
         int w = 1, h = 1;
-        for (const Pane& p : panes) if (p.alpha > 0) {
+        size_t bytes = 0;
+        if (read) reads.clear();
+        for (const Pane& p : panes) if (p.alpha > 0 || read) {
             const Box b = boxOf(p, view[2], view[3]);
+            if (read && b.x1 - b.x0 >= 2 && b.y1 - b.y0 >= 2) {
+                reads.push_back({(jint)p.id, b, bytes});
+                bytes += (size_t)b.cw() * b.ch() * 4;
+            }
             w = std::max(w, multisampled ? b.x1 - b.x0 : b.cw());
             h = std::max(h, multisampled ? b.y1 - b.y0 : b.ch());
         }
@@ -233,11 +252,25 @@ public:
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glActiveTexture(GL_TEXTURE0);
         glBindVertexArray(vao);
-        for (const Pane& p : panes) if (p.alpha > 0) draw(p, fb, view);
+        if (read) {
+            if (!pbo) glGenBuffers(1, &pbo);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
+            glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)std::max<size_t>(bytes, 4), nullptr, GL_STREAM_READ);
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        }
+        for (const Pane& p : panes) if (p.alpha > 0 || read) draw(p, fb, view, read);
+        glBindFramebuffer(GL_FRAMEBUFFER, fb);
+        if (read) {
+            fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            answering = asked;
+        }
         glDisable(GL_BLEND);
         glDisable(GL_SCISSOR_TEST);
         glBindVertexArray(0);
-        glUseProgram(0);
+        // MapLibre takes the program it last used to be there still, though not the rest: with none, whatever it drew last
+        // before this and first in the next frame was gone (the rider's arrow outside the maps' area, the only thing there).
+        glUseProgram(program);
     }
 
     void contextLost() override { forget(); }
@@ -247,6 +280,8 @@ public:
         if (lens) glDeleteProgram(lens);
         if (vao) glDeleteVertexArrays(1, &vao);
         if (texW) { glDeleteTextures(3, tex); glDeleteFramebuffers(3, fbo); }
+        if (pbo) glDeleteBuffers(1, &pbo);
+        if (fence) glDeleteSync(fence);
         forget();
     }
 
@@ -254,10 +289,24 @@ private:
     std::shared_ptr<Slot> slot;
     std::vector<Pane> panes;
     GLuint blur = 0, lens = 0, vao = 0, tex[3] = {}, fbo[3] = {};
-    GLint sigmaAt = -1, reachAt = -1, blurLo = -1, blurHi = -1, dirAt = -1, saturationAt = -1;
+    GLint pairsAt = -1, pairAt = -1, blurLo = -1, blurHi = -1, dirAt = -1, saturationAt = -1;
     int texW = 0, texH = 0;
     bool probed = false, multisampled = false;
     GLenum copyFormat = GL_RGBA8;
+    // What's copied for a pane: its box and what the blur reads around it, kept on the map; y down here, y up in GL.
+    struct Box {
+        int x0, y0, x1, y1;
+        float s;
+        int cw() const { return std::max(1, (int)std::ceil((x1 - x0) * s)); }
+        int ch() const { return std::max(1, (int)std::ceil((y1 - y0) * s)); }
+    };
+    // The map under the panes, on its way out of the GPU into a buffer: read once the GPU is done with it, at a later
+    // frame, so that no frame waits for it.
+    struct Read { jint id; Box box; size_t at; };
+    std::vector<Read> reads;
+    GLuint pbo = 0;
+    GLsync fence = nullptr;
+    jint answering = 0, answered = 0;
 
     void ready(bool yes) {
         std::lock_guard<std::mutex> g(slot->lock);
@@ -268,16 +317,33 @@ private:
         blur = lens = vao = 0;
         texW = texH = 0;
         probed = false;
+        pbo = 0;
+        fence = nullptr;
         ready(false);
     }
 
-    // What's copied for a pane: its box and what the blur reads around it, kept on the map; y down here, y up in GL.
-    struct Box {
-        int x0, y0, x1, y1;
-        float s;
-        int cw() const { return std::max(1, (int)std::ceil((x1 - x0) * s)); }
-        int ch() const { return std::max(1, (int)std::ceil((y1 - y0) * s)); }
-    };
+    void answer() {
+        if (glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 0) == GL_TIMEOUT_EXPIRED) return;
+        glDeleteSync(fence);
+        fence = nullptr;
+        answered = answering;
+        std::vector<jint> out{answered};
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
+        for (const Read& r : reads) {
+            const int w = r.box.cw(), h = r.box.ch();
+            const size_t from = out.size() + BARE;
+            out.insert(out.end(), {r.id, r.box.x0, r.box.y0, r.box.x1, r.box.y1, w, h});
+            out.resize(from + (size_t)w * h);
+            const auto* p = static_cast<const jint*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, (GLintptr)r.at, (GLsizeiptr)w * h * 4, GL_MAP_READ_BIT));
+            if (!p) { out.resize(from - BARE); continue; }
+            for (int y = 0; y < h; y++) std::memcpy(&out[from + (size_t)y * w], p + (size_t)(h - 1 - y) * w, (size_t)w * 4);
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        std::lock_guard<std::mutex> g(slot->lock);
+        slot->bare.swap(out);
+    }
+
     static Box boxOf(const Pane& p, int fbW, int fbH) {
         const float pad = 4 * p.dp * 3 + 2 * p.dp;
         return { std::max(0, (int)std::floor(p.l - pad)), std::max(0, (int)std::floor(p.t - pad)),
@@ -285,7 +351,26 @@ private:
                  std::min(p.r - p.l, p.b - p.t) >= 120 * p.dp ? .5f : 1.f };
     }
 
-    void draw(const Pane& pane, GLint fb, const GLint* view) {
+    // A Gaussian of sigma to three of it as BLUR reads it, the weights adding up to 1; how many pairs that takes, the
+    // middle counted as one.
+    static int blurPairs(float sigma, float (&pair)[PAIRS * 2]) {
+        const int reach = (int)std::ceil(sigma * 3);
+        const auto weight = [&](int i) { return i > reach ? 0.f : std::exp(-float(i * i) / (2 * sigma * sigma)); };
+        std::fill(std::begin(pair), std::end(pair), 0.f);
+        pair[1] = 1;
+        float total = 1;
+        int n = 1;
+        for (int i = 1; i <= reach && n < PAIRS; i += 2, n++) {
+            const float w = weight(i) + weight(i + 1);
+            pair[n * 2] = i + weight(i + 1) / w;
+            pair[n * 2 + 1] = w;
+            total += 2 * w;
+        }
+        for (int i = 0; i < n; i++) pair[i * 2 + 1] /= total;
+        return n;
+    }
+
+    void draw(const Pane& pane, GLint fb, const GLint* view, bool read) {
         const int fbW = view[2], fbH = view[3];
         // liquidPane's numbers, in map pixels.
         const float w = pane.r - pane.l, h = pane.b - pane.t, minDim = std::min(w, h), dp = pane.dp;
@@ -316,11 +401,20 @@ private:
             glBlitFramebuffer(x0, gy0, x1, gy1, 0, 0, cw, ch, GL_COLOR_BUFFER_BIT, GL_LINEAR);
         }
 
+        if (read) for (const Read& r : reads) if (r.id == (jint)pane.id) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo[0]);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
+            glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, reinterpret_cast<void*>(r.at));
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        }
+        if (pane.alpha <= 0) return;
+
         // 2. Blurred across, then down and saturated: tex[0] -> tex[1] -> tex[0].
         const float sigma = .57735f * blurPx * s + .5f;
         glUseProgram(blur);
-        glUniform1f(sigmaAt, sigma);
-        glUniform1i(reachAt, (int)std::ceil(sigma * 3));
+        float pair[PAIRS * 2];
+        glUniform1i(pairsAt, blurPairs(sigma, pair));
+        glUniform2fv(pairAt, PAIRS, pair);
         glUniform2f(blurLo, .5f, .5f);
         glUniform2f(blurHi, cw - .5f, ch - .5f);
         glViewport(0, 0, cw, ch);
@@ -441,10 +535,33 @@ JNIEXPORT void JNICALL Java_uk_noammm_kav_ui_GlassLayer_panes(JNIEnv* env, jobje
     std::vector<Pane> panes;
     for (size_t i = 0; i + VALUES <= v.size(); i += VALUES) {
         const float* p = &v[i];
-        panes.push_back({p[0], p[1], p[2], p[3], p[4], {p[5], p[6], p[7], p[8]}, p[9], p[10], p[11]});
+        panes.push_back({p[0], p[1], p[2], p[3], p[4], {p[5], p[6], p[7], p[8]}, p[9], p[10], p[11], p[12]});
     }
     std::lock_guard<std::mutex> g(slot->lock);
     slot->panes.swap(panes);
+}
+
+// Asks for the map under the panes as they were last said; the answer (bare) starts with the number given here.
+JNIEXPORT jint JNICALL Java_uk_noammm_kav_ui_GlassLayer_ask(JNIEnv*, jobject, jlong id) {
+    auto slot = slotOf(id);
+    if (!slot) return 0;
+    std::lock_guard<std::mutex> g(slot->lock);
+    return ++slot->asked;
+}
+
+// The answer, once; null while there is none.
+JNIEXPORT jintArray JNICALL Java_uk_noammm_kav_ui_GlassLayer_bare(JNIEnv* env, jobject, jlong id) {
+    auto slot = slotOf(id);
+    if (!slot) return nullptr;
+    std::vector<jint> v;
+    {
+        std::lock_guard<std::mutex> g(slot->lock);
+        v.swap(slot->bare);
+    }
+    if (v.empty()) return nullptr;
+    jintArray out = env->NewIntArray((jsize)v.size());
+    if (out) env->SetIntArrayRegion(out, 0, (jsize)v.size(), v.data());
+    return out;
 }
 
 }

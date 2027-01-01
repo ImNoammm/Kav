@@ -159,7 +159,7 @@ internal fun ImageBlock(b: Blocks.Image) {
 internal fun planTo(model: KavModel, p: Blocks.Action.Plan) {
     ExtPageNav.close(model)
     model.pendingFrom = null
-    model.pendingTo = Transit.Place(p.name, "", p.lat, p.lon)
+    model.pendingTo = Transit.Place(nameOf(p.name, p.lat, p.lon), "", p.lat, p.lon)
     model.tab = Tab.Directions
 }
 

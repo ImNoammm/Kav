@@ -96,7 +96,7 @@ internal fun kavActions(model: KavModel) {
         val lat = place.optDouble("lat")
         val lon = place.optDouble("lon")
         if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return@own
-        planFromStopOwn(model, Transit.Place(place.optString("name"), place.optString("detail"), lat, lon,
+        planFromStopOwn(model, Transit.Place(nameOf(place.optString("name"), lat, lon), place.optString("detail"), lat, lon,
             place.optInt("type", 5), place.optInt("mode", -1)), a.optString("end"))
     }
     Actions.own("live.show") { _, a ->

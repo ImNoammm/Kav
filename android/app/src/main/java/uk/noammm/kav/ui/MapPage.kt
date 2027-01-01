@@ -2,7 +2,8 @@ package uk.noammm.kav.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -16,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,15 +52,31 @@ import kotlin.math.roundToInt
 
 // Whether such a page is on the screen, for the parts of the window it goes on up behind: the strip behind the status
 // bar is clear and its icons go by the map. covered: something Kav's own lies over the page (Settings, a report).
+// scrolled: Home's map has scrolled away from up there.
 internal object MapTop {
     var pages by mutableIntStateOf(0)
     var covered by mutableStateOf(false)
-    val clear get() = pages > 0 && !covered
+    var scrolled by mutableStateOf(false)
+    val clear get() = pages > 0 && !covered && !(scrolled && pages == 1)
+}
+
+// How much of its bottom a page's sheet takes from its map at this frame (MapSheet.over): the map goes along with it. null: no
+// sheet under it.
+internal val LocalMapSheet = androidx.compose.runtime.staticCompositionLocalOf<SheetOver?> { null }
+// later: the same at any frame to come (frame times, ns) of the glide going on, asked on any thread; null when none is.
+// shows: what shows of it, which a short list on it makes less (MapSheet.extra).
+internal class SheetOver(private val now: () -> Float, val shows: () -> Float = now, val later: () -> ((Long) -> Float)?) { operator fun invoke() = now() }
+
+// A sheet's glide: a spring that stops without swinging (glide). off, speed: how far from its place and how fast (px, px/s) s seconds before.
+private const val STIFF = 500f
+internal fun glideAt(off: Float, speed: Float, s: Float): Float {
+    val w = kotlin.math.sqrt(STIFF)
+    return (off + (speed + w * off) * s) * kotlin.math.exp(-w * s)
 }
 
 // Counted while its tab is in front.
 @Composable
-private fun OnMapTop() {
+internal fun OnMapTop() {
     val seen = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.STARTED)
     DisposableEffect(seen) {
         if (seen) MapTop.pages++
@@ -65,15 +84,27 @@ private fun OnMapTop() {
     }
 }
 
+// The clock and the battery read over the map's streets and names.
+@Composable
+internal fun MapShade() = Spacer(Modifier.fillMaxWidth().height(statusBarHeight() + K.gap3)
+    .background(Brush.verticalGradient(listOf(K.bg.copy(alpha = .75f), K.bg.copy(alpha = 0f)))))
+
+// Over a map that goes on up behind the status bar (its modifier has behindStatusBar) from a page that begins under it.
+@Composable
+internal fun MapBehindStatusBar() {
+    OnMapTop()
+    Box(Modifier.behindStatusBar().fillMaxSize()) { MapShade() }
+}
+
 // The status bar's height, which a page beside a map page keeps clear of (behindStatusBar).
 @Composable
-internal fun statusBarHeight(): Dp = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+internal fun statusBarHeight(): Dp = screenEdges.asPaddingValues().calculateTopPadding()
 
 // For what holds a map page among others: its box goes on up behind the status bar, so nothing cuts the map there while
 // the pages change. The others are padded by statusBarHeight().
 @Composable
 internal fun Modifier.behindStatusBar(): Modifier {
-    val up = WindowInsets.safeDrawing.getTop(LocalDensity.current)
+    val up = screenEdges.getTop(LocalDensity.current)
     return layout { measurable, constraints ->
         val page = measurable.measure(constraints.copy(minHeight = constraints.minHeight + up, maxHeight = constraints.maxHeight + up))
         layout(page.width, (page.height - up).coerceAtLeast(0)) { page.place(0, -up) }
@@ -87,6 +118,8 @@ internal enum class SheetAt { LOW, REST, FULL }
 // How much of the sheet shows at each, in px from the page's bottom.
 internal data class SheetStops(val low: Float, val rest: Float, val full: Float) {
     fun of(at: SheetAt): Float = when (at) { SheetAt.LOW -> low; SheetAt.REST -> rest; SheetAt.FULL -> full }
+    // One no lower or higher than REST isn't a place of its own.
+    fun place(at: SheetAt): SheetAt = if (of(at) == rest) SheetAt.REST else at
 }
 
 // What the sheet has room for: the page's size, what its buttons take at the top and the tab bar at the bottom, the
@@ -95,12 +128,15 @@ internal data class SheetStops(val low: Float, val rest: Float, val full: Float)
 internal data class SheetRoom(
     val width: Float, val page: Float, val top: Float, val bottom: Float, val least: Float, val near: Float, val scale: Float,
     val low: Float = 0f,
+    // It is a panel beside the map, which shows whole.
+    val whole: Boolean = false,
 )
 
 // peek: the height of what LOW shows; lead: of what REST does. Half the page, more where the facts need it, and never
-// so much that little of the map is left. A LOW near REST isn't a place of its own.
-internal fun sheetStops(room: SheetRoom, peek: Float, lead: Float): SheetStops {
-    val full = (room.page - room.top).coerceAtLeast(0f)
+// so much that little of the map is left. A LOW near REST isn't a place of its own. all: the height of all that's on it, over
+// which it never stands, or it ended in an empty strip over the tab bar; 0 where that isn't known.
+internal fun sheetStops(room: SheetRoom, peek: Float, lead: Float, all: Float = 0f): SheetStops {
+    val full = (room.page - room.top).coerceAtMost(if (all > 0f) all else Float.MAX_VALUE).coerceAtLeast(0f)
     val rest = maxOf(room.page * .5f, maxOf(lead, room.least) + room.bottom).coerceAtMost(room.page * MOST_AT_REST).coerceAtMost(full)
     val low = (peek + room.bottom).coerceAtMost(rest)
     return SheetStops(if (peek <= 0f || rest - low < room.near) rest else low, rest, full)
@@ -115,32 +151,70 @@ internal fun sheetGoal(stops: SheetStops, height: Float, speed: Float, fast: Flo
         speed < -fast -> if (height > stops.rest) SheetAt.REST else SheetAt.LOW
         else -> SheetAt.entries.minBy { abs(stops.of(it) - height) }
     }
-    return if (goal == SheetAt.LOW && stops.low == stops.rest) SheetAt.REST else goal
+    return stops.place(goal)
 }
 
 @Stable
-internal class MapSheet(private val scope: CoroutineScope, start: SheetAt) {
+internal class MapSheet(private val scope: CoroutineScope, start: SheetAt, framed: SheetAt = start, scrolled: Int = 0) {
     // Where it rests, or is on its way to.
     var at by mutableStateOf(start)
         private set
-    val scroll = ScrollState(0)
+    val scroll = ScrollState(scrolled)
     // How much of it shows while it moves; null at rest.
     private var moving by mutableStateOf<Float?>(null)
     private var room by mutableStateOf(SheetRoom(0f, 0f, 0f, 0f, 0f, 0f, 0f))
     // As first measured: what opens in them later (a live time, a tag) doesn't move the sheet or the map.
     private var peek by mutableIntStateOf(0)
     private var lead by mutableIntStateOf(0)
+    // What all that's on it takes. Only the sheet goes with it: the map stays as it was framed.
+    private var all by mutableFloatStateOf(0f)
+    // That is known only some time after the page opened: the sheet was there already, and glides.
+    var late = false
     private var held = false
     private var going: Job? = null
+    // How fast it glides, for a glide that bends to another place.
+    private var pace = 0f
     // The place the map is framed over: the last it had but FULL, which covers it.
-    private var framed by mutableStateOf(start)
+    private var framed by mutableStateOf(framed)
 
-    private val stops get() = sheetStops(room, if (room.low > 0f) room.low else peek.toFloat(), lead.toFloat())
+    // As rememberMapSheet keeps it.
+    fun kept() = arrayListOf<Any>(at.name, framed.name, scroll.value)
+
+    private fun stops(all: Float): SheetStops = sheetStops(room, if (room.low > 0f) room.low else peek.toFloat(), lead.toFloat(), all)
+    private val stops get() = stops(all)
     val height: Float get() = moving ?: stops.of(at)
-    val under: Float get() = stops.of(framed)
-    val lowest: Float get() = stops.low
+    val under: Float get() = stops(0f).of(framed)
+    val lowest: Float get() = stops(0f).low
+    // What can show of it from its top down to the page's bottom, for a card on it that takes all it's given: as at rest when it is
+    // lower, and as the finger raises it. A panel beside the map (whole) shows all of itself.
+    val shows: Float get() = if (room.whole) room.page else maxOf(height, stops(0f).rest)
+    // How much of it lies over the map at each frame, as it's pulled and as it glides: past REST it covers the map, which stays.
+    val over: Float get() = (height + extra).coerceIn(stops.low, stops(0f).rest)
+    // What shows of it there.
+    val seen: Float get() = height.coerceIn(stops.low, stops(0f).rest)
+    // How much more of the map counts as covered than the sheet shows. As the rows of a list on it come and go only the sheet goes
+    // with them: the map stays as if the list were long, or it would slide under the fingers that zoom it.
+    private var rows by mutableStateOf(false)
+    private val extra: Float get() = if (moving != null) lent else if (rows) stops(0f).of(at) - stops.of(at) else 0f
+    private var lent by mutableFloatStateOf(0f)
+    // What lies over the map in a glide where that isn't the sheet's own: where to, and how far off and how fast at its start.
+    private class Cover(val to: Float, val off: Float, val pace: Float)
+    private var cover: Cover? = null
+    private var begun = 0L
+    // The glide as its last frame had it: how far from its place, and when that was.
+    private var off = 0f
+    private var offAt = 0L
+    private var slow = 1f
+    fun later(): ((Long) -> Float)? {
+        if (going?.isActive != true || moving == null || offAt == 0L) return null
+        val (off, pace, offAt) = Triple(off, pace, offAt)
+        val (slow, to, room) = Triple(slow, stops.of(at), stops.low..stops(0f).rest)
+        val (cover, begun) = cover to begun
+        if (cover != null) return { t -> (cover.to + glideAt(cover.off, cover.pace, (t - begun) / 1e9f / slow)).coerceIn(room) }
+        return { t -> (to + glideAt(off, pace, (t - offAt) / 1e9f / slow)).coerceIn(room) }
+    }
     // Derived, or the page would be composed again at each frame of a pull down from FULL.
-    val covers by derivedStateOf { at == SheetAt.FULL && moving == null }
+    val covers by derivedStateOf { at == SheetAt.FULL && moving == null && stops.full >= room.page - room.top }
     // Below the map's own button, which sits under the page's.
     val clear: Boolean get() = room.page - height >= room.top + room.near * 1.5f
 
@@ -150,9 +224,31 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt) {
         room = to
     }
 
+    // All that's on it takes this much, from its own top to the page's bottom, in px. What opens there by itself has the sheet
+    // open with it; more at once (a list that came) and the sheet glides there. rows: a list's, which come and go whole, so it
+    // glides at each of them. 0 where the sheet needn't end at it.
+    fun holds(px: Float, rows: Boolean = false) {
+        if (px == all && rows == this.rows) return
+        val first = all == 0f && !late
+        val was = height
+        val lay = was + extra
+        val goal = stops.of(at)
+        all = px
+        this.rows = rows
+        if (first || held) return
+        val by = abs(stops.of(at) - goal)
+        if (if (rows) by > 1f || abs(stops(0f).of(at) - lay) > 1f else by > room.near * 2 || lay != was) glide(at, pace, was, lay, 0f)
+    }
+
     // On what LOW shows, and on all that REST does.
     fun Modifier.peek(): Modifier = sized { if (peek == 0) peek = it }
     fun Modifier.lead(): Modifier = sized { if (lead == 0) lead = it }
+
+    // On all that's on it, down to the page's bottom. hidden: what a list in it has beyond what it shows.
+    fun Modifier.holding(rows: Boolean = false, hidden: () -> Int = { 0 }): Modifier = sized { px ->
+        val whole = px + hidden()
+        Snapshot.withoutReadObservation { holds(whole.toFloat(), rows) }
+    }
 
     private fun Modifier.sized(told: (Int) -> Unit): Modifier = layout { measurable, constraints ->
         val p = measurable.measure(constraints)
@@ -160,7 +256,8 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt) {
         layout(p.width, p.height) { p.place(0, 0) }
     }
 
-    fun to(place: SheetAt) = glide(place, 0f)
+    // All the way up only where there is more to show.
+    fun to(place: SheetAt) = glide(if (place == SheetAt.FULL && room.page > 0f) stops.place(place) else place, 0f)
 
     // Back from FULL: to where it rested, its top in view again.
     fun lower() {
@@ -176,6 +273,7 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt) {
         if (to == from) return 0f
         going?.cancel()
         held = true
+        lent = extra
         moving = to
         return from - to
     }
@@ -186,21 +284,44 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt) {
         if (!held) return false
         held = false
         val from = moving ?: return false
-        if (from >= stops.full) { at = SheetAt.FULL; moving = null; return false }
+        if (from >= stops.full) { at = stops.place(SheetAt.FULL); moving = null; return false }
         glide(sheetGoal(stops, from, -speed, room.near * 6), -speed)
         return true
     }
 
-    private fun glide(place: SheetAt, speed: Float) {
+    private fun glide(place: SheetAt, speed: Float, from: Float = height, lay: Float = from + extra, push: Float = speed) {
         going?.cancel()
         held = false
-        val from = height
+        lent = lay - from
         moving = from
         at = place
         if (place != SheetAt.FULL) framed = place
+        offAt = 0L
+        begun = 0L
+        val to = if (rows) stops(0f).of(place) else stops.of(place)
+        val cover = if (lay != from || to != stops.of(place)) Cover(to, lay - to, push) else null
+        this.cover = cover
         going = scope.launch {
-            animate(from, stops.of(place), speed, spring(dampingRatio = 1f, stiffness = 500f)) { v, _ -> moving = v.coerceAtMost(stops.full) }
+            slow = kotlin.coroutines.coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor?.takeIf { it > 0f } ?: 1f
+            // As far as it still has to go, for a place that moves meanwhile.
+            AnimationState(from - stops.of(place), speed).animateTo(0f, spring(dampingRatio = 1f, stiffness = STIFF)) {
+                // Not over the top of what there is to show, but for what it has to come down from.
+                moving = (stops.of(place) + value).coerceAtMost(maxOf(stops.full, from))
+                begun = startTimeNanos
+                if (cover != null) lent = cover.to + glideAt(cover.off, cover.pace, (lastFrameTimeNanos - startTimeNanos) / 1e9f / slow) - height
+                pace = velocity
+                off = value
+                offAt = lastFrameTimeNanos
+            }
+            // The sheet can be there before the map is, or needn't go anywhere.
+            while (cover != null && abs(height + lent - cover.to) > .5f) androidx.compose.runtime.withFrameNanos { t ->
+                if (begun == 0L) begun = t
+                moving = stops.of(place)
+                lent = cover.to + glideAt(cover.off, cover.pace, (t - begun) / 1e9f / slow) - height
+                off = 0f; pace = 0f; offAt = t
+            }
             moving = null
+            pace = 0f
         }
     }
 
@@ -224,18 +345,43 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt) {
     }
 }
 
-// Kept by the page, so it is as it was left when the page comes back from what it opened (Live location).
+// What a page keeps when the screens are made anew, as the phone's text size or language changes. Found by its name:
+// rememberSaveable finds by the place among the screens, and a trip opened anew is another one there. Only for this run of
+// Kav: the pages aren't there in the next, and its timetable can number its lines anew.
 @Composable
-internal fun rememberMapSheet(key: Any?, start: SheetAt = SheetAt.REST): MapSheet {
+internal fun <T : Any> rememberKept(key: Any?, name: String, keep: (T) -> Any, make: (Any?) -> T): T {
+    val registry = LocalSaveableStateRegistry.current
+    val it = remember(key) {
+        val (run, kept) = registry?.consumeRestored(name) as? List<*> ?: listOf(null, null)
+        make(kept.takeIf { run == RUN })
+    }
+    DisposableEffect(registry, it) {
+        val entry = registry?.registerProvider(name) { arrayListOf(RUN, keep(it)) }
+        onDispose { entry?.unregister() }
+    }
+    return it
+}
+
+private val RUN = System.nanoTime().toString()
+
+// Kept by the page, so it is as it was left when the page comes back from what it opened (Live location), or is made anew.
+// of: the page.
+@Composable
+internal fun rememberMapSheet(key: Any?, of: String, start: SheetAt = SheetAt.REST): MapSheet {
     val scope = rememberCoroutineScope()
-    return remember(key) { MapSheet(scope, start) }
+    return rememberKept(key, "sheet $of", MapSheet::kept) {
+        (it as? List<*>)?.let { (at, framed, scrolled) ->
+            MapSheet(scope, SheetAt.valueOf(at as String), SheetAt.valueOf(framed as String), scrolled as Int)
+        } ?: MapSheet(scope, start)
+    }
 }
 
 internal val GRABBER = 24.dp
 
 // The page. map: drawn over the whole of it, given the room its buttons and the sheet take; null for one with nothing on
 // a map, which is a plain page. header: its buttons (MapPageHeader). least: the least the sheet shows at rest, over the
-// tab bar; low: what it shows at its lowest, where that isn't measured (peek). content: what's on the sheet, told how
+// tab bar; low: what it shows at its lowest, where that isn't measured (peek). known: what's on it is all there, which the sheet
+// then stands no taller than; false for a page that says so itself (MapSheet.holding). content: what's on the sheet, told how
 // high it is when it's full. On a phone on its side the sheet is a panel beside the map, as navigation's cards are.
 @Composable
 internal fun MapPage(
@@ -244,6 +390,7 @@ internal fun MapPage(
     header: @Composable () -> Unit,
     least: Dp = 0.dp,
     low: Dp = 0.dp,
+    known: Boolean = true,
     content: @Composable ColumnScope.(room: Dp) -> Unit,
 ) {
     val up = statusBarHeight()
@@ -263,13 +410,15 @@ internal fun MapPage(
     val liquid = rememberLiquidBackdrop(mapOnly = true)
     val area = remember(sheet) { MapGlassArea { sheet.clear } }
     var headerHeight by remember { mutableIntStateOf(with(density) { 72.dp.roundToPx() }) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(K.bg)) {
+    PageBox(Modifier.fillMaxSize().background(K.bg)) { maxWidth, maxHeight ->
         val top = up + with(density) { headerHeight.toDp() }
         val beside = maxHeight - bottom < 480.dp && maxWidth > maxHeight
         val panel = (maxWidth * .46f).coerceIn(240.dp, 340.dp).coerceAtMost(maxWidth * .60f)
         val scale = density.density * density.fontScale
-        with(density) { sheet.fit(SheetRoom(maxWidth.toPx(), maxHeight.toPx(), top.toPx(), bottom.toPx(), least.toPx(), 48.dp.toPx(), scale, low.toPx())) }
-        CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides area,
+        with(density) { sheet.fit(SheetRoom(maxWidth.toPx(), (if (beside) maxHeight - up else maxHeight).toPx(), top.toPx(), bottom.toPx(), least.toPx(), 48.dp.toPx(), scale, low.toPx(), beside)) }
+        if (!known) SideEffect { sheet.late = true }
+        val over = remember(sheet) { SheetOver({ sheet.over }, { sheet.seen }, sheet::later) }
+        CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides area, LocalMapSheet provides over.takeIf { !beside },
             LocalMapCovered provides (LocalMapCovered.current || !beside && sheet.covers)) {
             map(
                 Modifier.fillMaxSize().glassBackdrop(liquid),
@@ -277,25 +426,27 @@ internal fun MapPage(
                 else PaddingValues(top = top, bottom = with(density) { sheet.under.toDp() }),
             )
         }
-        // The clock and the battery read over the map's streets and names.
-        Spacer(Modifier.fillMaxWidth().height(up + K.gap3).background(Brush.verticalGradient(listOf(K.bg.copy(alpha = .75f), K.bg.copy(alpha = 0f)))))
+        MapShade()
         BackHandler(enabled = !beside && sheet.at == SheetAt.FULL) { sheet.lower() }
         val shape = if (beside) RoundedCornerShape(topStart = K.rSheet, bottomStart = K.rSheet) else RoundedCornerShape(topStart = K.rSheet, topEnd = K.rSheet)
         val room = if (beside) maxHeight - up else maxHeight - top
+        val tall = with(density) { maxHeight.toPx() }
         CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalMapGlass provides null) {
             Column(
                 Modifier.align(Alignment.TopEnd)
                     .then(if (beside) Modifier.width(panel).fillMaxHeight()
-                        else Modifier.offset { IntOffset(0, (constraints.maxHeight - sheet.height).roundToInt()) }.fillMaxWidth().height(room))
+                        else Modifier.offset { IntOffset(0, (tall - sheet.height).roundToInt()) }.fillMaxWidth().height(room))
                     // The tab bar's glass has the sheet behind it, not the map.
                     .coversMap()
-                    .clip(shape).background(K.bg).cardOutline(shape)
+                    .clip(shape).background(K.bg).edgeOutline(shape, beside)
                     // Its touches never go through to the map.
                     .pointerInput(Unit) {}
                     .then(if (beside) Modifier.padding(top = up) else Modifier.nestedScroll(sheet.scrolling)),
             ) {
                 if (beside) Spacer(Modifier.height(GRABBER)) else Grabber(sheet)
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sheet.scroll)) { content(room - GRABBER) }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sheet.scroll).then(if (known) with(sheet) { Modifier.wrapContentHeight(Alignment.Top).holding() } else Modifier)) {
+                    content(room - GRABBER)
+                }
             }
         }
         CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides area) {

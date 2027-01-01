@@ -58,7 +58,7 @@ internal object TicketStore {
         val merged = File(ctx.noBackupFilesDir, "ride-history-merged")
         if (!merged.exists()) {
             val once = uk.noammm.kav.ext.KavData.oneEach(history)
-            if (once.size == history.size || runCatching { history = once; saveHistory(ctx) }.isSuccess) runCatching { merged.createNewFile() }
+            if (once.size == history.size || run { history = once; saveHistory(ctx) }) runCatching { merged.createNewFile() }
         }
         // Tickets kept before there was a history: their rides begin it.
         if (!historyFile(ctx).exists() && kept.isNotEmpty()) { history = kept.fold(history, RideHistory::record); runCatching { saveHistory(ctx) } }

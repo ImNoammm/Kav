@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
@@ -58,6 +60,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -68,10 +71,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -79,9 +84,14 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.Style
 import org.maplibre.android.snapshotter.MapSnapshotter
+import uk.noammm.kav.ActiveJourney
+import uk.noammm.kav.KavModel
+import uk.noammm.kav.LiveShare
 import uk.noammm.kav.Loaded
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.R
+import uk.noammm.kav.endsFirst
+import uk.noammm.kav.revokeTime
 import uk.noammm.kav.data.MapFile
 import uk.noammm.kav.data.MapPack
 import uk.noammm.kav.data.MapPacks
@@ -131,23 +141,24 @@ internal class SharePrep(
 // again with them.
 internal object LinkEdits { var count by mutableIntStateOf(0) }
 
-// fresh: anything that changes when the link's choices may have, so they're read again (the sheet opening).
+// open: the sheet is, so the link's choices are read again, as they may have changed, and its card waits for nothing.
 @Composable
 internal fun rememberSharePrep(
-    trip: Transit.Itinerary, r: Transit.Resolved, fromLabel: String, toLabel: String, active: Boolean, fresh: Any,
+    trip: Transit.Itinerary, r: Transit.Resolved, fromLabel: String, toLabel: String, active: Boolean, open: Boolean,
 ): SharePrep {
     val ctx = LocalContext.current
-    val style = remember(fresh, LinkEdits.count) { Prefs.linkStyle(ctx) }
-    val prep = remember(trip, fromLabel, toLabel, style) {
+    val style = remember(open, LinkEdits.count) { Prefs.linkStyle(ctx) }
+    // Made again only for other times or ends, not for the same trip worked out once more.
+    val prep = remember(ShareLinks.key(trip, fromLabel, toLabel, style)) {
         SharePrep(trip, fromLabel, toLabel, style, CardLook.of(ctx, trip, fromLabel, toLabel, style),
             MapPacks.STANDARD.state is MapPack.State.Ready && trip.legs.any { it.shape.size >= 2 })
     }
     val resolved by rememberUpdatedState(r)
-    LaunchedEffect(prep, active, prep.wanted) {
+    LaunchedEffect(prep, active, prep.wanted, open) {
         if (prep.started) return@LaunchedEffect
         if (!prep.wanted) {
             if (!active) return@LaunchedEffect
-            delay(PREP_DELAY_MS)
+            if (!open) delay(PREP_DELAY_MS)
         }
         prep.started = true
     }
@@ -190,109 +201,240 @@ internal fun SharePicture(prep: SharePrep, r: Transit.Resolved) {
 // link that can't be made says so, with a way to try again. More is Android's own chooser. Options, under the card,
 // opens the link's choices in place; the card shows each as it's picked.
 //
-// startLive: for the trip under way, its live link instead (LiveShare), which makes it and gives its message. The sheet
-// opens on it while it's on, and where liveFirst (on the way, that's what a rider shares). It's made only once one of its
-// targets is tapped, so looking at it shares nothing; one that then wasn't sent (the sheet closed first) stops again.
+// live: for the trip under way, its live link instead (LiveShare). The sheet opens on it while it's on, and where liveFirst
+// (on the way, that's what a rider shares). It's made only once one of its targets is tapped, so looking at it shares
+// nothing; one that then wasn't sent (the sheet closed first) is revoked again. When it's revoked by itself is chosen
+// before or after that; the last choice is the one that holds.
 @Composable
-internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, startLive: (suspend () -> String)? = null, liveFirst: Boolean = false, onDismiss: () -> Unit) {
+internal fun ShareSheet(prep: SharePrep, r: Transit.Resolved, live: KavModel? = null, liveFirst: Boolean = false, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var options by remember { mutableStateOf(false) }
     // A link made by choice picked, only once the picking has paused, so going through them doesn't make one each. For
     // the trip under way, only once one of its targets is tapped: it may be shared live, and then the route isn't kept
     // on Kav's server at all.
-    LaunchedEffect(prep) { if (startLive != null) return@LaunchedEffect; if (options) delay(LINK_SETTLE_MS); prep.wanted = true }
+    LaunchedEffect(prep) { if (live != null) return@LaunchedEffect; if (options) delay(LINK_SETTLE_MS); prep.wanted = true }
     val made = prep.kav
     val failed = made?.isFailure == true
-    // Shared live already as the sheet opened: it says so and can be stopped here.
-    var liveWas by remember { mutableStateOf(uk.noammm.kav.LiveShare.on) }
-    var liveChosen by remember { mutableStateOf(liveWas || liveFirst) }
+    // Shared live already as the sheet opened, or since: it says so and can be revoked here.
+    val link = LiveShare.link
+    var liveWas by remember { mutableStateOf(LiveShare.on) }
+    var liveChosen by remember { mutableStateOf(link != null || liveFirst) }
     var liveWanted by remember { mutableStateOf(liveWas) }
-    val live = liveChosen && startLive != null
+    val onLive = liveChosen && live != null
+    var minutes by remember { mutableIntStateOf(link?.takeIf { !it.ending }?.minutes ?: 0) }
+    var about by remember { mutableStateOf(false) }
     var liveText by remember { mutableStateOf<Result<String>?>(null) }
     var liveAttempt by remember { mutableIntStateOf(0) }
     var liveMade by remember { mutableStateOf(false) }
     var liveSent by remember { mutableStateOf(false) }
-    LaunchedEffect(live, liveWanted, liveAttempt) {
-        if (!live || !liveWanted || startLive == null || liveText?.isSuccess == true) return@LaunchedEffect
-        val was = uk.noammm.kav.LiveShare.on
+    LaunchedEffect(onLive, liveWanted, liveAttempt) {
+        // The route picked instead, as it was being made or after it couldn't be: back on Live it's made with the next tap, as at first.
+        if (!onLive && liveText?.isSuccess != true) { liveText = null; liveWanted = liveWas }
+        if (!onLive || !liveWanted || live == null || liveText?.isSuccess == true) return@LaunchedEffect
+        val was = LiveShare.on
         liveText = try {
-            Result.success(startLive()).also { if (!was) liveMade = true }
+            val asked = minutes
+            val text = withContext(Dispatchers.IO) { LiveShare.start(ctx, asked, live.journeyStep, live.fix) { live.activeJourney } }
+            // Another time picked as it was being made.
+            if (!was && minutes != asked) LiveShare.revokeIn(ctx, minutes)
+            Result.success(text).also { if (!was) liveMade = true }
         } catch (e: CancellationException) {
             // The sheet closed, or the route was picked instead, as it was being made.
-            if (!was) uk.noammm.kav.LiveShare.stop(ctx)
+            if (!was) LiveShare.stop(ctx)
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
+    // Revoked, here or elsewhere (Home, the notification, its time): what's sent next is a new link, never the dead one.
+    fun forget() { liveText = null; liveWas = false; liveWanted = false; liveMade = false; liveSent = false }
+    LaunchedEffect(LiveShare.on) { if (!LiveShare.on && (liveWas || liveText?.isSuccess == true)) forget() }
+    // Sent with the sheet still open (copied): it's on, and the sheet says so. One sent to an app closes the sheet first.
+    LaunchedEffect(liveSent) { if (liveSent) { delay(SENT_SETTLE_MS); liveWas = true } }
     val liveFailed = liveText?.isFailure == true
-    DisposableEffect(Unit) { onDispose { if (liveMade && !liveSent) uk.noammm.kav.LiveShare.stop(ctx) } }
-    BottomSheet(onDismiss, scrolls = true) { close ->
+    DisposableEffect(Unit) { onDispose { if (liveMade && !liveSent) LiveShare.stop(ctx) } }
+    // The live link is stopped, with the server still to be told (offline): said for as long as that's so, tried again or not.
+    var left by remember { mutableStateOf(link?.stuck == true) }
+    if (link?.stuck == true) left = true else if (link?.ending != true) left = false
+    // A link that couldn't be made, being made once more.
+    val making = if (onLive) liveWanted && liveText == null else prep.wanted && made == null
+    var retrying by remember { mutableStateOf(false) }
+    LaunchedEffect(making) { if (!making) retrying = false }
+    fun retry() { retrying = true; if (onLive) { liveText = null; liveAttempt++ } else prep.again() }
+    // The button across the sheet's foot, for what there is to do there, and whether it's being done.
+    val foot = when {
+        onLive && left -> Foot.LEFT to (link?.stuck != true)
+        onLive && (liveWas && LiveShare.on || link?.ending == true) -> Foot.ON to (link?.ending == true)
+        (if (onLive) liveFailed else failed) -> Foot.FAILED to false
+        retrying && making -> Foot.FAILED to true
+        else -> null
+    }
+    // Each part eases to its own size: with the sheet's easing over theirs, the rows jumped up and then sank to their place.
+    BottomSheet(onDismiss, scrolls = true, animateSize = false) { close ->
         Column(
             Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(K.gap4),
         ) {
-            SheetHeader(T("Share trip", "שיתוף נסיעה"), { close(onDismiss) })
+            Column {
+                SheetHeader(T("Share trip", "שיתוף נסיעה"), { close(onDismiss) }) {
+                    // In its place and out of it with the kind of link it's about.
+                    androidx.compose.animation.AnimatedVisibility(onLive, enter = fadeIn(tween(200, delayMillis = 60)), exit = fadeOut(tween(120))) {
+                        InfoButton(about, T("live links", "קישורים חיים"), Modifier.overlapsHeight()) { about = !about }
+                    }
+                }
+                InfoNote(about && onLive, T(
+                    "Anyone with the link sees where you are. Sharing always stops when you arrive, and you can stop it any time, here or on Home.",
+                    "כל מי שיש לו את הקישור רואה איפה אתם. השיתוף תמיד נפסק כשמגיעים, ואפשר להפסיק אותו בכל רגע, כאן או במסך הבית.",
+                ), Modifier.padding(top = K.gap3))
+            }
             AnimatedVisibility(
-                startLive != null,
+                live != null,
                 enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
                 exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
-            ) { KavSegmented(listOf(T("Route", "מסלול"), T("Live", "בזמן אמת")), if (live) 1 else 0, { liveChosen = it == 1 }) }
-            ShareCard(prep.trip, r, prep.card, prep.shot, prep.mapShown, Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)),
-                mapAspect = prep.mapSize?.let { it.width / it.height.toFloat() } ?: 4f)
-            // Under the card, what goes with each kind of link: the route's own choices, or who sees a live one, and its stop.
-            AnimatedContent(if (!live) 0 else if (liveWas) 2 else 1, transitionSpec = { inPlace() }, label = "linkKind") { kind ->
-                if (kind == 0) Column {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).clickable { options = !options }
-                            .padding(vertical = K.gap2),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
-                    ) {
-                        val days = prep.style.expiryDays
-                        Text(T("The link lasts $days days", "הקישור בתוקף $days ימים"), style = K.type.subhead,
-                            modifier = Modifier.weight(1f))
-                        Text(T("Options", "אפשרויות"), style = K.type.subhead, color = K.accentInk)
-                        OptionsChevron(options)
+            ) { KavSegmented(listOf(T("Route", "מסלול"), T("Live", "בזמן אמת")), if (onLive) 1 else 0, { liveChosen = it == 1 }) }
+            val aspect by animateFloatAsState(prep.mapSize?.let { it.width / it.height.toFloat() } ?: 4f, spring(dampingRatio = 1f, stiffness = 500f), label = "mapAspect")
+            ShareCard(prep.trip, r, prep.card, prep.shot, prep.mapShown, Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)), mapAspect = aspect)
+            // Under the card, what each comes with brings its own gap, so it eases in and out together with it.
+            Column {
+                // How tall the choices and the apps are, for what stands in their place: the sheet keeps still then.
+                var room by remember { mutableIntStateOf(0) }
+                AnimatedContent(onLive && left, transitionSpec = { inPlace() }, label = "liveLeft") { isLeft ->
+                    if (isLeft) LiveLinkLeft(room) else Column(Modifier.onSizeChanged { if (onLive) room = it.height }) {
+                        // What goes with each kind of link: the route's own choices, or when a live one is revoked.
+                        AnimatedContent(onLive, transitionSpec = { inPlace() }, label = "linkKind") { isLive ->
+                            if (!isLive) Column {
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(K.rCard)).clickable { options = !options }
+                                        .padding(vertical = K.gap2),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap2),
+                                ) {
+                                    val days = prep.style.expiryDays
+                                    Text(T("The link lasts $days days", "הקישור בתוקף $days ימים"), style = K.type.subhead,
+                                        modifier = Modifier.weight(1f))
+                                    Text(T("Options", "אפשרויות"), style = K.type.subhead, color = K.accentInk)
+                                    OptionsChevron(options)
+                                }
+                                AnimatedVisibility(
+                                    options,
+                                    enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                                    exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
+                                ) { Column { LinkOptions { LinkEdits.count++ } } }
+                            } else LiveLinkChoices(link, liveWas && LiveShare.on, minutes, arrive = link?.arrive?.takeIf { it > 0 } ?: prep.trip.arr, onMinutes = {
+                                minutes = it
+                                if (LiveShare.on && live != null) {
+                                    LiveShare.revokeIn(ctx, it)
+                                    // The server hears of it now, not with the trip's next word, and again once one that came right after
+                                    // another word may go; with the sheet closed by then too.
+                                    live.viewModelScope.launch(Dispatchers.IO) {
+                                        repeat(2) { i ->
+                                            if (i > 0) delay(LiveShare.CHANGED_GAP_S * 1000)
+                                            live.activeJourney?.let { j -> runCatching { LiveShare.tick(ctx.applicationContext, j, live.journeyStep, live.fix) } }
+                                        }
+                                    }
+                                }
+                            })
+                        }
+                        // Sent, the sheet closes and is gone, so Share opens it again and Back goes on as before. Each kind of
+                        // link has its own targets, so a tap held for one is never sent with the other.
+                        key(onLive) {
+                            // With the room a target has over its icon, the gap there is between the other parts.
+                            Box(Modifier.padding(top = K.gap4 - K.gap1)) {
+                                if (onLive) ShareTargets(liveText?.getOrNull(), liveFailed, onSent = { liveSent = true }, onTap = { liveWanted = true; if (liveFailed) retry() }) { send -> close { send(); onDismiss() } }
+                                else ShareTargets(made?.getOrNull(), failed, onTap = { prep.wanted = true; if (failed) retry() }) { send -> close { send(); onDismiss() } }
+                            }
+                        }
                     }
-                    AnimatedVisibility(
-                        options,
-                        enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
-                        exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
-                    ) { Column { LinkOptions { LinkEdits.count++ } } }
-                } else Row(
-                    Modifier.fillMaxWidth().padding(vertical = if (kind == 1) K.gap2 else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
+                }
+                var shown by remember { mutableStateOf(foot) }
+                if (foot != null) shown = foot
+                AnimatedVisibility(
+                    foot != null,
+                    enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                    exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
                 ) {
-                    Text(
-                        if (kind == 2) T("Sharing live until you arrive", "השיתוף פעיל עד שתגיעו")
-                        else T("Anyone with the link sees where you are until you arrive.", "כל מי שיש לו את הקישור רואה איפה אתם עד שתגיעו."),
-                        style = K.type.subhead, modifier = Modifier.weight(1f),
-                    )
-                    if (kind == 2) KavButton(T("Stop sharing", "הפסקת השיתוף"), {
-                        uk.noammm.kav.LiveShare.stop(ctx)
-                        liveText = null; liveWas = false; liveWanted = false
-                    }, style = ButtonStyle.Secondary)
+                    val (kind, busy) = shown ?: return@AnimatedVisibility
+                    Column(Modifier.padding(top = K.gap4 - K.gap1)) {
+                        AnimatedVisibility(
+                            kind == Foot.FAILED,
+                            enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
+                            exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
+                        ) {
+                            Text(T("Couldn't make the link.", "לא הצלחנו ליצור את הקישור."), style = K.type.subhead, color = K.textSecondary,
+                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = K.gap3))
+                        }
+                        // As a trip's own End trip, while the link is on.
+                        KavButton(
+                            if (kind == Foot.ON) T("Stop sharing", "הפסקת השיתוף") else T("Try again", "נסו שוב"),
+                            { if (kind == Foot.FAILED) retry() else LiveShare.stop(ctx) },
+                            style = if (kind == Foot.ON) ButtonStyle.Destructive else ButtonStyle.Secondary,
+                            icon = if (kind == Foot.ON) Icons.Rounded.Close else null, busy = busy, wide = true,
+                        )
+                    }
                 }
-            }
-            androidx.compose.animation.AnimatedVisibility(
-                if (live) liveFailed else failed,
-                enter = fadeIn(tween(220, delayMillis = 60)) + expandVertically(spring(dampingRatio = 1f, stiffness = 500f)),
-                exit = fadeOut(tween(150)) + shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-                    Text(T("Couldn't make the link.", "לא הצלחנו ליצור את הקישור."), style = K.type.subhead,
-                        color = K.critical, modifier = Modifier.weight(1f))
-                    KavButton(T("Try again", "נסו שוב"), { if (live) { liveText = null; liveAttempt++ } else prep.again() }, style = ButtonStyle.Secondary)
-                }
-            }
-            // Sent, the sheet closes and is gone, so Share opens it again and Back goes on as before. Each kind of link
-            // has its own targets, so a tap held for one is never sent with the other.
-            key(live) {
-                if (live) ShareTargets(liveText?.getOrNull(), liveFailed, onSent = { liveSent = true }, onTap = { liveWanted = true; if (liveFailed) { liveText = null; liveAttempt++ } }) { send -> close { send(); onDismiss() } }
-                else ShareTargets(made?.getOrNull(), failed, onTap = { prep.wanted = true; if (failed) prep.again() }) { send -> close { send(); onDismiss() } }
             }
         }
     }
+}
+
+// What the button at the foot of the Share sheet is for: a live link that's on, one stopped with the server still to be
+// told, or a link that couldn't be made.
+private enum class Foot { ON, LEFT, FAILED }
+
+// In place of the choices and the apps, as tall as they were (room, in pixels): the live link is stopped and the server
+// isn't told yet. About as tall too where the sheet opens on it.
+@Composable
+private fun LiveLinkLeft(room: Int) = Column(
+    Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { room.toDp() }.coerceAtLeast(160.dp)),
+    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(K.gap3, Alignment.CenterVertically),
+) {
+    Icon(Icons.Rounded.CloudOff, null, tint = K.textTertiary, modifier = Modifier.size(28.dp))
+    Text(LiveShare.leftSaid(), style = K.type.subhead.copy(lineBreak = LineBreak.Heading), color = K.textSecondary, textAlign = TextAlign.Center)
+}
+
+// When a live link is revoked by itself. What the choice comes to is said by the clock beside it: a time past the arrival
+// is no promise, as arriving ends the link.
+@Composable
+private fun LiveLinkChoices(link: LiveShare.Link?, on: Boolean, minutes: Int, arrive: Long, onMinutes: (Int) -> Unit) {
+    val now = rememberNow(10_000) / 1000
+    Column(Modifier.fillMaxWidth()) {
+        val endsAt = if (on && link != null) link.endsAt else revokeTime(minutes, now)
+        val first = endsFirst(endsAt, arrive)
+        val said = clockFormat().format(Date((if (first > 0) first else arrive) * 1000)).let {
+            if (first > 0) T("at $it", "ב-$it") else if (minutes == 0) T("about $it", "בערך ב-$it") else T("when you arrive", "כשתגיעו")
+        }
+        // Where the two don't fit side by side (a large text, a long language), the time goes under.
+        FlowRow(Modifier.fillMaxWidth().padding(bottom = K.gap2), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(T("Stop automatically", "הפסקה אוטומטית"), style = K.type.body, modifier = Modifier.padding(end = K.gap3).alignByBaseline())
+            ChangingText(said, Modifier.alignByBaseline()) { Text(it, style = K.type.subhead.tabular, color = K.textSecondary, maxLines = 1) }
+        }
+        KavSegmented(
+            LIVE_MINUTES.map { m -> if (m == 0) T("When I arrive", "בהגעה") else if (m == 60) T("1 hour", "שעה") else durMinutes(m) },
+            LIVE_MINUTES.indexOf(minutes).coerceAtLeast(0), { i -> LIVE_MINUTES[i].let { if (it != minutes) onMinutes(it) } },
+        )
+    }
+}
+
+// When a live link is revoked by itself: on arriving, or after so many minutes. No longer ones: it ends with its trip.
+private val LIVE_MINUTES = listOf(0, 15, 30, 60)
+
+// The sheet for the trip under way, from elsewhere than its own page (Home's live link).
+@Composable
+internal fun TripShareSheet(model: KavModel, journey: ActiveJourney, onDismiss: () -> Unit) {
+    val r = journey.resolved
+    // As it stands as the sheet opens: its picture doesn't change under it.
+    val shared = remember(journey.trip) {
+        androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+            val now = System.currentTimeMillis() / 1000
+            val going = journey.cutTrip()
+            val steps = journey.steps()
+            val step = model.journeyStep.coerceIn(0, maxOf(steps.lastIndex, 0))
+            val gone = rideGone(uk.noammm.kav.TripService.goneNow, steps, step, r, journey.chosen, model.fix, now)
+            asItStands(going, r, journey.chosen, now, liveArrival(going, steps, step, r, journey.chosen, model.fix, now, gone), 0, steps, step, model.fix, gone, journey.setOut)
+        }
+    }
+    val prep = rememberSharePrep(shared, r, journey.fromLabel, journey.endLabel(), active = true, open = true)
+    SharePicture(prep, r)
+    ShareSheet(prep, r, model, liveFirst = true, onDismiss = onDismiss)
 }
 
 // Down while the Options are closed, up while they're open.
@@ -312,7 +454,7 @@ private fun OptionsChevron(open: Boolean) {
 private object ShareLinks {
     private val made = HashMap<String, String>()
     fun key(trip: Transit.Itinerary, from: String, to: String, style: ShareStyle) =
-        "${trip.guid}|${trip.dep}|$from|$to|${style.json()}"
+        "${trip.guid}|${trip.dep / 60}|${trip.arr / 60}|$from|$to|${style.json()}"
     fun made(key: String): String? = synchronized(made) { made[key] }
     fun keep(key: String, text: String) = synchronized(made) { made[key] = text }
 }
@@ -328,6 +470,8 @@ private const val CARD_WAIT_MS = 6_000L
 private const val PREP_DELAY_MS = 1_500L
 // How long a picked link choice waits for the next before its link is made.
 private const val LINK_SETTLE_MS = 700L
+// After a live link was sent, as long as the sheet takes to close where it does.
+private const val SENT_SETTLE_MS = 400L
 // The least of the picture's height its map keeps.
 private const val CARD_MAP_SHARE = .42f
 // The link's page's accent, the same in every look: its pin at the trip's end.
@@ -346,7 +490,7 @@ internal class CardLook(val look: Look, val palette: Palette, val rtl: Boolean, 
             val (from, to) = sharedNames(trip, fromLabel, toLabel, Prefs.favourites(ctx))
                 .let { (a, b) -> (net?.shown(a, english) ?: a) to (net?.shown(b, english) ?: b) }
             val hm = clockFormat()
-            val leave = hm.format(Date(plannedLeave(trip) * 1000))
+            val leave = hm.format(Date(trip.dep * 1000))
             val arrive = hm.format(Date(trip.arr * 1000))
             return CardLook(
                 look, palette(look), he,
@@ -439,7 +583,7 @@ internal object RouteShots {
 
     // size: the picture's map in its pixels, scale of them to its dp. Null where it can't be drawn.
     suspend fun take(ctx: Context, trip: Transit.Itinerary, r: Transit.Resolved, card: CardLook, size: IntSize, scale: Float): RouteShot? {
-        val key = "${trip.guid}|${trip.dep}|${card.look}|${card.rtl}|${size.width}x${size.height}|$scale"
+        val key = "${trip.legs.map { Triple(it.kind, it.lineId, it.shape) }.hashCode()}|${card.look}|${card.rtl}|${size.width}x${size.height}|$scale"
         synchronized(kept) { kept[key] }?.let { return it }
         val legs = trip.legs.filter { it.shape.size >= 2 }
         if (legs.isEmpty() || size.width <= 0 || size.height <= 0) return null
@@ -447,7 +591,7 @@ internal object RouteShots {
         val tints = routeTints(rides, r, card.look == Look.LIGHT)
         val p = card.palette
         val drawn = tripWays(trip.legs, r.stops).filterIndexed { i, _ -> trip.legs[i].shape.size >= 2 }
-        val start = legs.first().shape.first()
+        val start = legs.first().way.first()
         // The rings where rides are boarded and left are the trip map's own, on the card's page colour.
         val dots = boardingMarkers(rides, tints, r).map { if (it.fill == MapInk.bg) it.copy(fill = p.bg) else it } + listOf(
             MapDot(start.first, start.second, p.bg, 6f),
@@ -456,10 +600,25 @@ internal object RouteShots {
         val w = (size.width / scale).roundToInt()
         val h = (size.height / scale).roundToInt()
         val camera = fit(legs.flatMap { it.shape }, w, h) ?: return null
-        uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
         // Kav's own map, whatever map the screens show: from the phone, with nothing asked of a server once its file is
         // there, and read from where the file is kept until then (MapPacks.tiles).
         val map = MapFile.styleJson(ctx, MapFile.Type.STANDARD, card.look, MapFile.names)
+        fun shot(picture: android.graphics.Bitmap, at: (Double, Double) -> Offset): RouteShot {
+            var ride = 0
+            val ways = legs.mapIndexed { i, leg ->
+                val walk = leg.kind == Transit.LegKind.WALK
+                RouteShot.Way(drawn[i].map { at(it.first, it.second) }, if (walk) p.textSecondary else tints[ride++], walk)
+            }
+            val end = legs.last().shape.last()
+            return RouteShot(picture.asImageBitmap(), scale, ways, dots.map { it to at(it.lat, it.lon) }, at(end.first, end.second))
+        }
+        if (MapEngine.draws(ctx, MapFile.Type.STANDARD)) {
+            val view = RustView.of(camera.target!!.latitude, camera.target!!.longitude, camera.zoom, w, h, scale)
+            rustPicture(ctx, labelled(map, card.rtl, true), view, scale, wait = 10_000)?.let { picture ->
+                return shot(picture) { lat, lon -> view.toScreen(lat, lon) ?: Offset.Zero }.also { synchronized(kept) { kept[key] = it } }
+            }
+        }
+        uk.noammm.kav.data.GovMapTiles.mapLibre(ctx)
         // With its places' names where it can be drawn with them, else without (labelled).
         for (named in listOf(true, false)) {
             val options = MapSnapshotter.Options(w, h)
@@ -468,25 +627,18 @@ internal object RouteShots {
                 .withCameraPosition(camera)
                 .withLogo(false)
                 .withAttribution(false)
-            val shot = withTimeoutOrNull(10_000) {
+            val taken = withTimeoutOrNull(10_000) {
                 suspendCancellableCoroutine<RouteShot?> { done ->
                     val snapshotter = MapSnapshotter(ctx, options)
                     // A timeout cancels from its own thread, and MapSnapshotter is only to be touched on the main thread.
                     done.invokeOnCancellation { android.os.Handler(android.os.Looper.getMainLooper()).post { snapshotter.cancel() } }
                     snapshotter.start({ s ->
-                        fun at(lat: Double, lon: Double) = s.pixelForLatLng(LatLng(lat, lon)).let { Offset(it.x, it.y) }
-                        var ride = 0
-                        val ways = legs.mapIndexed { i, leg ->
-                            val walk = leg.kind == Transit.LegKind.WALK
-                            RouteShot.Way(drawn[i].map { at(it.first, it.second) }, if (walk) p.textSecondary else tints[ride++], walk)
-                        }
-                        val end = legs.last().shape.last()
-                        done.resume(RouteShot(s.bitmap.asImageBitmap(), scale, ways, dots.map { it to at(it.lat, it.lon) }, at(end.first, end.second)))
+                        done.resume(shot(s.bitmap) { lat, lon -> s.pixelForLatLng(LatLng(lat, lon)).let { Offset(it.x, it.y) } })
                     }, { done.resume(null) })
                 }
             } ?: continue
-            synchronized(kept) { kept[key] = shot }
-            return shot
+            synchronized(kept) { kept[key] = taken }
+            return taken
         }
         return null
     }
@@ -495,19 +647,19 @@ internal object RouteShots {
     // have; or with no names at all. A still picture fails whole on a single letter the fonts don't have (a place named
     // in another script too), where the map on screen just leaves that letter out. Road numbers stay off it: their
     // plates are images the app adds, which a still picture made from a style can't take (MapSnapshotter adds them
-    // before it's ready and crashes).
-    internal fun labelled(style: String, rtl: Boolean, named: Boolean): String {
+    // before it's ready and crashes). rtl null: named as the style has them, for Kav's own engine, which leaves out a letter too.
+    internal fun labelled(style: String, rtl: Boolean?, named: Boolean): String {
         val json = org.json.JSONObject(style)
         val layers = json.getJSONArray("layers")
         val kept = org.json.JSONArray()
         val name = org.json.JSONArray().put("coalesce")
-        for (key in if (rtl) listOf("name:he", "name:en") else listOf("name:en", "name:he")) name.put(org.json.JSONArray().put("get").put(key))
+        for (key in if (rtl == true) listOf("name:he", "name:en") else listOf("name:en", "name:he")) name.put(org.json.JSONArray().put("get").put(key))
         for (i in 0 until layers.length()) {
             val layer = layers.getJSONObject(i)
             if (layer.optString("type") == "symbol") {
                 if (!named || layer.optString("id") == "kav_road_shields") continue
                 val layout = layer.optJSONObject("layout")
-                if (layout != null && "\"name" in layout.opt("text-field")?.toString().orEmpty()) layout.put("text-field", name)
+                if (rtl != null && layout != null && "\"name" in layout.opt("text-field")?.toString().orEmpty()) layout.put("text-field", name)
             }
             kept.put(layer)
         }
@@ -628,10 +780,13 @@ private fun jpeg(picture: Bitmap): ByteArray? {
 // An app to send the trip with: its icon and its name.
 private class Target(val name: String, val icon: ImageBitmap?, val send: (Context, String) -> Unit)
 
-// The apps worth a tap of their own, in this order, where they're installed and take text.
+// The apps worth a tap of their own, in this order, where they're installed and take text: the ones that send it to
+// someone. Not X, whose sharing is a post everyone sees. SMS is whichever app the phone sends its messages with.
+private const val SMS = "sms"
 private val APPS = listOf(
-    "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.thoughtcrime.securesms",
-    "com.google.android.apps.messaging", "com.samsung.android.messaging", "com.facebook.orca",
+    "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "com.instagram.android", "com.facebook.orca", "org.thoughtcrime.securesms", SMS,
+    "com.viber.voip", "com.discord", "jp.naver.line.android", "com.google.android.apps.dynamite", "com.microsoft.teams",
+    "com.Slack", "com.google.android.gm",
 )
 
 // Copy link first, then the installed apps, then More, always ready to tap. A tap that comes before the link is made is
@@ -644,11 +799,14 @@ private fun ShareTargets(
     val ctx = LocalContext.current
     val apps = remember {
         val pm = ctx.packageManager
-        APPS.mapNotNull { pkg ->
+        val sms = runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(ctx) }.getOrNull() ?: "com.google.android.apps.messaging"
+        APPS.map { if (it == SMS) sms else it }.distinct().mapNotNull { pkg ->
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg)
-            val info = pm.resolveActivity(send, 0) ?: return@mapNotNull null
-            val icon = runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-            pkg to Target(info.loadLabel(pm).toString(), icon) { c, t ->
+            if (pm.resolveActivity(send, 0) == null) return@mapNotNull null
+            // The app's own name and icon: an app with more than one way in resolves to Android's own chooser.
+            val app = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
+            val icon = runCatching { app.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+            pkg to Target(app.loadLabel(pm).toString(), icon) { c, t ->
                 c.startActivity(Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg)
                     .putExtra(Intent.EXTRA_TEXT, t).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }

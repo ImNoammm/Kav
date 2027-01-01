@@ -24,6 +24,7 @@ import uk.noammm.kav.ui.Shown
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.clockFormat
 import uk.noammm.kav.ui.minsLeft
+import uk.noammm.kav.ui.numberSaid
 import java.util.Date
 
 // The phone's alarm, a restart, a new clock or an alert swiped away: the alerts' notifications brought up to date and the
@@ -90,8 +91,10 @@ object LineAlerts {
             .filter { it.tag == TAG && showing.none { a -> notificationId(a) == it.id } }
             .forEach { nm.cancel(TAG, it.id) }
         if (showing.isEmpty()) return
-        // Trains to a station on the way are told by their timetable trip.
-        val net = if (showing.none { it.picked.isNotEmpty() }) null else Loaded.net ?: runBlocking { runCatching { loadNet(ctx) }.getOrNull() }
+        // Trains to a station on the way are told by their timetable trip, and where trains end is named in another language than
+        // the ministry's by the timetable.
+        val named = uk.noammm.kav.data.StopNames.english || Prefs.stopNamesAdded(ctx) != null
+        val net = if (showing.none { it.picked.isNotEmpty() || named && it.toward.isNotEmpty() }) null else Loaded.net ?: runBlocking { runCatching { loadNet(ctx) }.getOrNull() }
         // All at once and twenty seconds at most, well inside what the system allows a broadcast.
         val pool = java.util.concurrent.Executors.newFixedThreadPool(showing.size.coerceAtMost(4))
         try {
@@ -118,7 +121,7 @@ object LineAlerts {
         return board.due.filter { it.stop == a.code && it.expected > 0 }.mapNotNull { d ->
             // A train goes by where it ends, as the timetable names it; a bus by its number.
             val label = if (a.toward.isNotEmpty()) board.lines[d.route]?.to?.takeIf { forTrain(net, a, d, board.lines[d.route], now) }?.let(::shownName)
-                else d.number.takeIf { it in a.lines }
+                else d.number.takeIf { it in a.lines }?.let(::numberSaid)
             label?.let { Coming(it, d.expected, d.underWay) }
         }
     }
@@ -148,7 +151,7 @@ object LineAlerts {
                 .build(),
         )
         val lines = if (a.toward.isNotEmpty()) a.stations.joinToString(T.comma) { shownName(it.name) }.let { T("Trains to $it", "רכבות אל $it") }
-            else a.lines.joinToString(T.comma)
+            else a.lines.joinToString(T.comma, transform = ::numberSaid)
         val text = coming?.let { comingText(it, now) { at -> clockFormat().format(Date(at * 1000)) } }
             ?: T("Couldn't get the times. Trying again in a minute.", "לא הצלחנו לקבל את הזמנים. ננסה שוב בעוד דקה.")
         val open = PendingIntent.getActivity(

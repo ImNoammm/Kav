@@ -96,6 +96,7 @@ import org.json.JSONTokener
 import uk.noammm.kav.data.KavLive
 import uk.noammm.kav.data.StopNames
 import uk.noammm.kav.data.Transit
+import uk.noammm.kav.data.shownName
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -493,14 +494,14 @@ internal fun reportJson(
 
 // A report about the bus of a ride, the one the rider is on when Kav knows it, from where they got on to where they
 // got off.
-internal fun rideReport(ride: Transit.Leg, r: Transit.Resolved, bus: Transit.Arrival?, at: Long): ReportFor? {
+internal fun rideReport(ride: Transit.Leg, r: Transit.Resolved, bus: Transit.Arrival?, at: Long, trip: Long = ride.tripId): ReportFor? {
     // The ministry's form is for the ministry's lines: an extension's ride isn't reported there.
     if (uk.noammm.kav.ext.RefTable.isHandle(ride.lineId)) return null
     val line = r.line(ride.lineId)
     val stops = ride.stops.map { id -> r.stop(id).let { ReportStop(id, it?.name.orEmpty(), it?.code?.ifBlank { null }) } }
     val mode = legMode(ride, r)
     if (mode == Mode.TRAIN || mode == Mode.TRAM || mode == Mode.SUBWAY) return ReportFor(
-        line = ride.shortName.ifBlank { line?.number.orEmpty() }.ifBlank { return null },
+        line = uk.noammm.kav.numberOf(ride, trip, r).ifBlank { return null },
         agency = r.agencyName(line?.agencyId ?: -1).orEmpty(),
         origin = r.stopName(ride.fromStop).orEmpty(), destination = r.stopName(ride.toStop).orEmpty(),
         stops = stops,
@@ -945,7 +946,7 @@ private fun CheckStep(d: Draft, onFill: (Filling) -> Unit) {
         Summary(T("What happened", "מה קרה"), listOf("${aboutLabel(about)} · ${issue.label}")) { d.go(ReportStep.WHAT) }
         Summary(T("The ride", "הנסיעה"), listOfNotNull(
             if (d.report.train) trainLabel(d.report, ride.line)
-            else listOf(T("Line ${ride.line}", "קו ${ride.line}"), formOperator(d.report.agency)).filter { it.isNotBlank() }.joinToString(" · "),
+            else listOf(numberSaid(ride.line).let { T("Line $it", "קו $it") }, operatorLabel(formOperator(d.report.agency))).filter { it.isNotBlank() }.joinToString(" · "),
             ride.from?.name?.ifBlank { null }?.let { from ->
                 if (issue.atStop) T("At $from", "בתחנה $from")
                 else ride.to?.name?.ifBlank { null }?.let { T("From $from to $it", "מ$from אל $it") } ?: T("From $from", "מ$from")
@@ -986,7 +987,7 @@ private fun StepPage(
             verticalArrangement = Arrangement.spacedBy(K.gap3),
         ) {
             Text(title, style = K.type.title)
-            note?.let { Text(it, style = K.type.subhead) }
+            note?.let { Text(it, style = K.type.subhead.even) }
             Spacer(Modifier.height(K.gap1))
             content()
         }
@@ -1028,9 +1029,9 @@ private fun BusCard(r: ReportFor) {
         .padding(horizontal = K.gap4, vertical = K.gap3), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             if (r.train) trainLabel(r, r.line)
-            else listOf(T("Line ${r.line}", "קו ${r.line}"), formOperator(r.agency)).filter { it.isNotBlank() }.joinToString(" · "),
+            else listOf(numberSaid(r.line).let { T("Line $it", "קו $it") }, operatorLabel(formOperator(r.agency))).filter { it.isNotBlank() }.joinToString(" · "),
             fontSize = 16.sp, color = K.text, fontWeight = FontWeight.Medium)
-        r.destination.ifBlank { null }?.let { Text(T("to $it", "לכיוון $it"), style = K.type.subhead) }
+        r.destination.ifBlank { null }?.let(::shownName)?.let { Text(T("to $it", "לכיוון $it"), style = K.type.subhead) }
         r.plate?.let { Text(T("Number plate $it", "מספר רישוי $it"), style = K.type.subhead) }
     }
 }

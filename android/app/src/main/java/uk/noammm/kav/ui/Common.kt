@@ -83,10 +83,23 @@ internal fun TabPage(model: uk.noammm.kav.KavModel, tab: uk.noammm.kav.Tab, open
     DisposableEffect(key) { onDispose { model.page(key, null) } }
 }
 
-// Such a page's room: with no tab bar over it, it goes down to the screen's edge from its first frame.
+// The screen's edges: safeDrawing without the keyboard. That one is read anew in each frame the keyboard moves, and
+// every page that only asked for the status bar's height was made again in each of them.
+internal val screenEdges: WindowInsets
+    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+
+// Such a page's room: with no tab bar over it, it goes down to the screen's edge from its first frame. A page with a
+// field on it makes room for the keyboard itself.
 @Composable
 internal fun PageRoom(open: Boolean = true, content: @Composable () -> Unit) = CompositionLocalProvider(
-    LocalBottomBarInset provides if (open) WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() else LocalBottomBarInset.current,
+    LocalBottomBarInset provides if (open) screenEdges.asPaddingValues().calculateBottomPadding() else LocalBottomBarInset.current,
+    content = content,
+)
+
+// The room of what opens over the tabs. fields: one of these is open, and stands clear of the keyboard, as the fields in it need.
+@Composable
+internal fun OverRoom(fields: Boolean, content: @Composable () -> Unit) = CompositionLocalProvider(
+    LocalBottomBarInset provides (if (fields) WindowInsets.safeDrawing else screenEdges).asPaddingValues().calculateBottomPadding(),
     content = content,
 )
 
@@ -262,8 +275,8 @@ internal fun CrowdLevel(crowd: uk.noammm.kav.data.GoogleCrowd.Crowd) {
 val ISRAEL: TimeZone = TimeZone.getTimeZone("Asia/Jerusalem")
 
 // Times read "14:05", or "2:05 PM" for anyone who asked for AM/PM, kept left to right as one piece inside Hebrew, where
-// it would otherwise read "PM 2:05".
-val CLOCK get() = if (!Shown.twelveHour) "HH:mm" else if (T.rtl) "'\u2066'h:mm a'\u2069'" else "h:mm a"
+// it would otherwise read "PM 2:05", and never broken before the AM or PM.
+val CLOCK get() = if (!Shown.twelveHour) "HH:mm" else if (T.rtl) "'\u2066'h:mm\u00A0a'\u2069'" else "h:mm\u00A0a"
 
 // One per thread (a SimpleDateFormat isn't safe across them), made again only when the clock's style changes: screens
 // ask for it for each time they show.
@@ -275,13 +288,18 @@ fun clockFormat(): java.text.SimpleDateFormat = clocks.get()?.takeIf { it.toPatt
 fun hhmm(s: Int): String {
     val h = (s / 3600) % 24; val m = (s / 60) % 60
     return if (!Shown.twelveHour) "%02d:%02d".format(Locale.US, h, m)
-    else T.ltr("%d:%02d %s".format(Locale.US, (h + 11) % 12 + 1, m, if (h < 12) "AM" else "PM"))
+    else T.ltr("%d:%02d\u00A0%s".format(Locale.US, (h + 11) % 12 + 1, m, if (h < 12) "AM" else "PM"))
 }
 
 // A length of time, written one way everywhere: "55 min", "1 hr 8 min", "2 hr".
 fun dur(s: Int): String = durMinutes((s / 60.0).roundToInt())
 
 fun durMinutes(m: Int): String = durParts(m).joinToString(" ") { (n, unit) -> "$n $unit" }
+
+// The same inside a Hebrew sentence (T.heMin).
+fun heDur(m: Int): String = if (m == 1) T.heMin(m) else durMinutes(m)
+
+fun minWalk(m: Int): String = T("$m min walk", if (m == 1) "דקת הליכה" else "$m דק׳ הליכה")
 
 // Its numbers and their units, for setting the numbers larger.
 fun durParts(m: Int): List<Pair<Int, String>> = when {
@@ -598,7 +616,7 @@ internal fun WeekHeldUp(why: Timetable.Why, modifier: Modifier = Modifier) {
         Icon(arrivingIcon(why), null, tint = K.dim, modifier = Modifier.size(24.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = K.type.headline)
-            if (more != null) Text(more, style = K.type.subhead, color = K.textSecondary)
+            if (more != null) Text(more, style = K.type.subhead.even, color = K.textSecondary)
         }
     }
 }
@@ -1272,7 +1290,7 @@ internal fun StopGlyphOrPhoto(
             }
         }
         if (!none) {
-            androidx.compose.animation.Crossfade(shot, animationSpec = tween(220), label = "stopPhoto") { p ->
+            SeldomChanging(shot, tween(220)) { p ->
                 if (p == null) StopTile(thumb, kind) else StopPhotoTile(asked, p, thumb)
             }
             return
@@ -1310,7 +1328,7 @@ internal fun PlaceGlyphOrPhoto(
             }
         }
     }
-    androidx.compose.animation.Crossfade(shot.takeIf { asked != null }, animationSpec = tween(220), label = "placePhoto") { b ->
+    SeldomChanging(shot.takeIf { asked != null }, tween(220)) { b ->
         if (b == null) Box(
             Modifier.size(thumb).clip(RoundedCornerShape(K.rTile)).background(K.fill),
             contentAlignment = Alignment.Center,

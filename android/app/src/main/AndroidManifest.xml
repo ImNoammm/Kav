@@ -110,6 +110,7 @@
         android:theme="@style/Theme.Kav"
         android:supportsRtl="true"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:largeHeap="true">
         <activity
             android:name=".MainActivity"
@@ -277,6 +278,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="ongoing transit trip status" />
         </service>
+        <!-- an update or a restart of the phone in the middle of a trip: its notification comes back -->
+        <receiver
+            android:name=".TripBack"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Stop sharing, on a live trip link's notification (LiveShare). -->
         <receiver

@@ -166,7 +166,7 @@ internal fun rideOrder(count: Int, current: Int): List<Int> {
     return (first until count) + (first - 1 downTo 0)
 }
 
-// A trip's stops, the whole of them at any zoom: beads on the line seen whole, growing to rings close in (MapDot.far).
+// A trip's stops: where it's boarded and left, and the ones between, all of them together at any zoom.
 // Which ones show doesn't turn on the zoom, or they'd come and go in groups under the fingers. Left out for good is one
 // at a stop already there, and one on the road of a ride drawn over its own. Later ones in front: the coming ride's.
 internal fun tripStops(
@@ -187,7 +187,7 @@ internal fun tripStops(
         if (there.any { metres(at.first, at.second, it.first, it.second) < SAME_STOP_M }) return
         if (above.any { distanceToPath(at.first, at.second, it) < SAME_STOP_M }) return
         there += at
-        beads += dots.map { it.copy(far = STOP_FAR) }
+        beads += dots
     }
     val setOut = starts.distinct().filter { (lat, lon) -> there.none { metres(lat, lon, it.first, it.second) < SAME_STOP_M } }
     for (i in order) {
@@ -204,7 +204,7 @@ internal fun tripStops(
     } + ends.asReversed().flatten()
 }
 
-private const val SAME_STOP_M = 15.0
+internal const val SAME_STOP_M = 15.0
 
 // The walk inside a station has no path, so each end gets a mark instead of a line.
 internal enum class StationPoint { ENTRANCE, EXIT, PLATFORM }
@@ -625,20 +625,23 @@ private fun splitWalk(
 // Whether a trip has anything to draw on a map.
 internal fun onMap(trip: Transit.Itinerary): Boolean = trip.legs.any { it.shape.size >= 2 }
 
+// The trip under way, for its page's map: the step it's on and where the phone is.
+internal class OnTrip(val step: Step?, val fix: Fix?)
+
 // The trip's page's map. contentPadding: the room the page's buttons and sheet take over it. draw: its route draws
 // itself as the page opens. me and heading: where the rider is and which way the phone faces. onShown says whether the
-// map is on screen, for as long as it's there.
+// map is on screen, for as long as it's there. on: under way, what's behind the rider is gray, as navigation has it.
 @Composable
 internal fun RouteMap(
     trip: Transit.Itinerary, r: Transit.Resolved, modifier: Modifier, contentPadding: PaddingValues, draw: RouteDraw,
-    me: Pair<Double, Double>?, heading: Float?, onShown: (Boolean) -> Unit,
+    me: Pair<Double, Double>?, heading: Float?, onShown: (Boolean) -> Unit, on: OnTrip? = null,
 ) {
     val legs = trip.legs.filter { it.shape.size >= 2 }
     if (legs.isEmpty()) return
     var inView by remember { mutableStateOf(false) }
     val seen = inView && !LocalMapCovered.current
     DisposableEffect(seen) { onShown(seen); onDispose { onShown(false) } }
-    val points = legs.flatMap { it.shape }
+    val points = legs.flatMap { it.way }
     val ways = remember(trip, r.stops) { tripWays(trip.legs, r.stops).filterIndexed { i, _ -> trip.legs[i].shape.size >= 2 } }
     val vehicles = trip.rides.flatMap { it.options }.mapNotNull { o ->
         r.arrival(o)?.takeIf { it.hasLocation }?.let { it to modeOf(r.routeType(r.line(o.lineId)?.agencyId ?: -1)) }
@@ -657,22 +660,35 @@ internal fun RouteMap(
         val roads = rides.map { it.shape } + greyRoads
         legs.indices.filter { legs[it].kind == Transit.LegKind.WALK }.map { it to walksOver(listOf(ways[it]), roads) }
     }
-    val marks = remember(trip, tints, r, MapInk.light) { stationMarks(trip.legs, rides, tints, r) }
+    // Walked before the rider strayed from it (Leg.behind), gray as navigation has it.
+    val behind = legs.indices.flatMap { i -> legs[i].behind.map { i to it.way } }
+    val now = rememberNow(10_000) / 1000
+    // The ride as it's drawn here, the plan's own: another of its lines taken, for as long as that goes along the same road.
+    val ridden = (on?.step as? Step.Ride)?.let { trip.legs.getOrNull(it.legIndex) }
+    val riding = rides.indexOfFirst { it === ridden }
+    val passed = remember(riding, trip, r, on?.fix, now) { rides.getOrNull(riding)?.let { pointsBehind(it, stopsBehind(it, r, on?.fix, now), r) }.orEmpty() }
+    val first = legsBehind(on?.step, trip.legs)
+    val done = remember(trip, first) { rides.indices.filterTo(HashSet()) { i -> trip.legs.indexOfFirst { it === rides[i] } < first } }
+    // On the ride's road, which the map has gray up to the rider's arrow (TileMap's "me" track).
+    val onRoad = rides.getOrNull(riding)?.let { ride -> on?.fix?.takeIf { it.isFresh(now) }?.let { RideRoad.place(ride, it) } }
+    val inks = tints.mapIndexed { i, tint -> if (i in done) MapInk.routeIdle else tint }
+    val marks = remember(trip, inks, r, MapInk.light) { stationMarks(trip.legs, rides, inks, r) }
     val entrance = rememberVectorPainter(Icons.AutoMirrored.Rounded.Login)
     val exit = rememberVectorPainter(Icons.AutoMirrored.Rounded.Logout)
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
-    val geometry = remember(legs, ways, walks, greyRoads, greyStops, r.stops, tints, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
+    val geometry = remember(legs, ways, walks, greyRoads, greyStops, r.stops, tints, riding, passed, done, marks, MapInk.bg, MapInk.text, MapInk.icons, K.accent, dir) {
         val station = tripMarks(marks, legs.last().shape.lastOrNull(), entrance, exit, density, dir)
         MapGeometry(
             lines = greyRoads.map { MapLine(it, MapInk.routeIdle, 3f, casing = 6f) } +
+                behind.map { (leg, way) -> MapLine(way, MapInk.routeIdle, 2f, dashed = true, leg = leg) } +
                 walks.flatMap { (leg, walk) -> walk.clear.map { MapLine(it, MapInk.muted, 2f, dashed = true, leg = leg) } } +
-                rideLegs.mapIndexed { i, leg -> MapLine(ways[leg], tints[i], 4f, casing = 7f, leg = leg) }.asReversed(),
+                rideLegs.mapIndexed { i, leg -> MapLine(ways[leg], inks[i], 4f, casing = 7f, leg = leg) }.asReversed(),
             overRides = walks.flatMap { (leg, walk) -> walk.over.map { MapLine(it, MapInk.text, 2.5f, dashed = true, leg = leg) } },
             route = ways,
             dots = tripStops(rides, rides.indices.toList(), tints, r.stops, greyStops,
-                listOf(legs.first().shape.first()) + legs.filter { it.visit != null }.map { it.shape.first() },
-                rideStopPoints(rides, r.stops)),
+                listOf(legs.first().way.first()) + legs.filter { it.visit != null }.map { it.way.first() },
+                rideStopPoints(rides, r.stops), riding, passed, done),
             markers = station.markers,
             images = station.images,
         )
@@ -683,8 +699,10 @@ internal fun RouteMap(
     val moving = remember(vehicles, roads, density, MapInk.icons) {
         vehicleGeometry(vehicles, density, routeName = { names[it.tripId].orEmpty() })
     }
-    val rider = remember(me, heading != null, density, MapInk.text, MapInk.icons) {
-        riderArrowGeometry(me, heading?.let { 0f }, density)
+    val at = onRoad?.let { it.lat to it.lon } ?: me
+    val facing = onRoad?.let { bearingAlong(it.lat, it.lon, rides[riding].shape) } ?: heading
+    val rider = remember(at, facing != null, density, MapInk.text, MapInk.icons) {
+        riderArrowGeometry(at, facing?.let { 0f }, density)
     }
     TileMap(
         points,
@@ -692,14 +710,16 @@ internal fun RouteMap(
         contentPadding = contentPadding,
         geometry = geometry,
         draw = draw,
+        aheadOf = trip,
         live = moving.copy(
             halos = moving.halos + rider.halos,
             images = moving.images + rider.images,
+            tracks = if (onRoad == null) moving.tracks else moving.tracks + ("me" to ways[rideLegs[riding]]),
             // All in one source as they glide, so a glow is never in two at once, drawn twice and brighter.
             together = true,
         ),
         rider = rider.markers.firstOrNull(),
-        riderHeading = heading,
+        riderHeading = facing,
         showRouteControl = true,
         extOn = "trip", name = "trip page",
     )

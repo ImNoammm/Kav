@@ -33,6 +33,8 @@ internal object LaunchArrow {
     const val LIFT = 8f
     const val LOW = -12f
     const val IN = 420
+    // From here on, nine tenths of the way up, it may take off: it goes on rising into its flight.
+    const val UP = 220
 
     // The slow surge: how far forward, for how long each way, and how much longer the slipstream gets with it.
     const val SURGE = 1.6f
@@ -132,7 +134,7 @@ internal class LaunchWind(ink: Int) {
 class SplashFlight(context: Context, private val icon: View, private val accent: Int, ink: Int) : View(context) {
     private val fastOutSlowIn = PathInterpolator(0.4f, 0f, 0.2f, 1f)
 
-    // Time into the exit, ms (0 to TOTAL), set by MainActivity's animator.
+    // Time into the exit, ms of its own (0 to TOTAL), set by MainActivity's animator, which runs it at SPEED.
     var t = 0f
         set(v) { field = v; invalidate() }
 
@@ -146,7 +148,7 @@ class SplashFlight(context: Context, private val icon: View, private val accent:
         private set
 
     // How much of the launch screen's color is still there, 1 to 0.
-    val backdrop get() = 1 - fastOutSlowIn.getInterpolation(((t - 60) / 240).coerceIn(0f, 1f))
+    val backdrop get() = 1 - fastOutSlowIn.getInterpolation((t / 240).coerceIn(0f, 1f))
 
     private val arrow = PathParser.createPathFromPathData(ARROW)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink }
@@ -262,12 +264,14 @@ class SplashFlight(context: Context, private val icon: View, private val accent:
     }
 
     companion object {
-        // The exit's timeline, ms: the arrow speeds up all the way and is off the screen at TRAVEL; its glow grows over
+        // The exit's timeline, ms at SPEED 1: the arrow speeds up all the way and is off the screen at TRAVEL; its glow grows over
         // GLOW; the trail drains TAIL after it, off screen.
         const val TRAVEL = 330f
         const val GLOW = 240f
         const val TAIL = 90f
         const val TOTAL = TRAVEL + TAIL
+        // How fast that runs: 0.25 s to the edge of the screen, and Home is whole under it in 0.18 s.
+        const val SPEED = 4f / 3
         private const val STEPS = 20
 
         // Kav's arrow as splash_icon.xml draws it.

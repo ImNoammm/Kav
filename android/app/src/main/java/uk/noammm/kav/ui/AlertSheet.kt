@@ -276,7 +276,7 @@ internal fun AlertSheet(model: KavModel, net: Net, stop: Int, onDismiss: () -> U
             } else ChoiceHeading(T("Lines", "קווים"))
             if (numbers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(K.gap2), verticalArrangement = Arrangement.spacedBy(K.gap2)) {
                 numbers.forEach { n ->
-                    KavChip(n, n in lines, { lines = if (n in lines) lines - n else lines + n }, Modifier.semantics { contentDescription = T("Line $n", "קו $n") }, check = true)
+                    KavChip(numberSaid(n), n in lines, { lines = if (n in lines) lines - n else lines + n }, Modifier.semantics { contentDescription = numberSaid(n).let { T("Line $it", "קו $it") } }, check = true)
                 }
             }
             ChoiceHeading(T("Days", "ימים"))
@@ -439,7 +439,7 @@ internal fun DayToggle(label: String, on: Boolean, modifier: Modifier, onClick: 
             .clickable(role = Role.Checkbox, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = K.type.subhead, color = ink, maxLines = 1)
+        TextUpTo(1.3f) { Text(label, style = K.type.subhead, color = ink, maxLines = 1) }
     }
 }
 
@@ -587,7 +587,7 @@ internal fun daysSaid(on: List<Int>): String = when {
 // "Sun-Thu · 08:00-09:00": an alert's days and hours.
 internal fun alertWhen(a: LineAlert): String {
     val days = daysSaid((0..6).filter { a.days and (1 shl it) != 0 })
-    val walk = " · " + T("${a.walkMin} min walk", "${a.walkMin} דק׳ הליכה")
+    val walk = " · " + minWalk(a.walkMin)
     if (a.kind == LineAlert.Kind.LAST) return days + " · " +
         T("${a.warnMin} min before the last ride", "${a.warnMin} דקות לפני הנסיעה האחרונה") + if (a.leaveNow) walk else ""
     // The hours as one left-to-right piece: with AM and PM, Hebrew put the later time first ("9:00 AM-8:00 AM").
@@ -597,7 +597,7 @@ internal fun alertWhen(a: LineAlert): String {
 
 // "12, 18", or "To Tel Aviv Center" at a station: what an alert is for.
 internal fun alertWhat(a: LineAlert): String =
-    if (a.toward.isNotEmpty()) a.stations.joinToString(T.comma) { shownName(it.name) }.let { T("To $it", "אל $it") } else a.lines.joinToString(T.comma)
+    if (a.toward.isNotEmpty()) a.stations.joinToString(T.comma) { shownName(it.name) }.let { T("To $it", "אל $it") } else a.lines.joinToString(T.comma, transform = ::numberSaid)
 
 // "12, 18 · Sun-Thu · 08:00-09:00": its lines, days and hours.
 internal fun alertSummary(a: LineAlert): String = "${alertWhat(a)} · ${alertWhen(a)}"

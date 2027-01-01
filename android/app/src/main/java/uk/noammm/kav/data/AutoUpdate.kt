@@ -1,16 +1,22 @@
 package uk.noammm.kav.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
+import androidx.profileinstaller.DeviceProfileWriter
+import androidx.profileinstaller.ProfileInstaller
 import org.json.JSONObject
 import uk.noammm.kav.InstallStatus
 import uk.noammm.kav.Prefs
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 // Kav updating itself: the background check (Checks) downloads a newer release on Wi-Fi, or on mobile data when the rider
 // allows it, kept only when it's signed as the installed Kav is, or by a key it proves it rotated to (sameSigners). Only
@@ -61,8 +67,9 @@ internal object AutoUpdate {
 
     // Install now: the download, checked once more, to Android's installer with Kav on the screen. On Android 12 and newer
     // it asks for no tap of its own, as the rider just gave one; Android or Play Protect may still ask (InstallStatus).
+    // plain: the last try was turned down, so this one leaves out the profile (compiled), in case that was why.
     // Blocks, so off the main thread.
-    fun installNow(ctx: Context): Boolean {
+    fun installNow(ctx: Context, plain: Boolean): Boolean {
         val n = state(ctx) ?: return false
         val apk = apk(ctx, n.to).takeIf { it.exists() } ?: return false
         if (!sameApp(ctx, apk)) {
@@ -83,6 +90,10 @@ internal object AutoUpdate {
                     apk.inputStream().use { it.copyTo(out) }
                     s.fsync(out)
                 }
+                // Named as the APK is: Android reads the two together.
+                if (!plain && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) compiled(ctx, apk)?.let { dm ->
+                    s.openWrite("kav.dm", 0, dm.size.toLong()).use { out -> out.write(dm); s.fsync(out) }
+                }
                 s.commit(InstallStatus.sender(ctx, id))
             }
         } catch (e: Exception) {
@@ -91,6 +102,34 @@ internal object AutoUpdate {
         }
         return true
     }
+
+    // With this beside the APK, Android compiles Kav as it installs it. Without, an update runs uncompiled, its start and each
+    // page slower, until the phone has been idle on its charger for a while. It holds the profile the APK has in it
+    // (baseline-prof.txt), rewritten for this Android as profileinstaller does it; null when that can't be done.
+    @SuppressLint("RestrictedApi")
+    private fun compiled(ctx: Context, apk: File): ByteArray? = runCatching {
+        val app = ctx.packageManager.getPackageArchiveInfo(apk.path, 0)!!.applicationInfo!!
+        app.sourceDir = apk.path
+        app.publicSourceDir = apk.path
+        val assets = ctx.packageManager.getResourcesForApplication(app).assets
+        val profile = File(ctx.cacheDir, "update.prof").apply { delete() }
+        val silent = object : ProfileInstaller.DiagnosticsCallback {
+            override fun onDiagnosticReceived(code: Int, data: Any?) = Unit
+            override fun onResultReceived(code: Int, data: Any?) = Unit
+        }
+        val writer = DeviceProfileWriter(assets, { it.run() }, silent, "base.apk", "dexopt/baseline.prof", "dexopt/baseline.profm", profile)
+        try {
+            if (!writer.deviceAllowsProfileInstallerAotWrites() || !writer.read().transcodeIfNeeded().write()) return null
+            ByteArrayOutputStream().also { out ->
+                ZipOutputStream(out).use { zip ->
+                    zip.putNextEntry(ZipEntry("primary.prof"))
+                    profile.inputStream().use { it.copyTo(zip) }
+                }
+            }.toByteArray()
+        } finally {
+            profile.delete()
+        }
+    }.getOrNull()
 
     // An update this Kav came from, to say so once. One that never got installed is let go after a week.
     fun notice(ctx: Context): Notice? {

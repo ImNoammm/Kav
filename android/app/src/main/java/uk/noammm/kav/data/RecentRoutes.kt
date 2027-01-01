@@ -52,7 +52,7 @@ object RecentRoutes {
     // Those of the trips still among the recent ones.
     internal fun among(kept: List<ActiveJourney>, trips: List<RecentTrip>): List<ActiveJourney> = kept.filter { k ->
         val (from, to) = ends(k) ?: return@filter false
-        trips.any { t -> RoutePredictor.samePlace(t.to, to) && t.from?.let { RoutePredictor.samePlace(it, from) } != false }
+        trips.any { t -> RoutePredictor.samePlace(t.to, to) && uk.noammm.kav.ui.recentStart(t)?.let { RoutePredictor.samePlace(it, from) } != false }
     }
 
     @Synchronized fun keepAmong(ctx: Context, trips: List<RecentTrip>) = savePlaces(ctx, among(places(ctx), trips))

@@ -12,3 +12,9 @@
 
 # The root Android accessibility host reports a View class name. Keep its name stable in release builds.
 -keepnames class androidx.compose.ui.platform.AndroidComposeView
+
+# The map's own surface on Android 17 (ui/MapSurface.kt, OwnMapSurface) goes in this field of MapLibre's.
+-keepclassmembers class org.maplibre.android.maps.renderer.surfaceview.MapLibreGLSurfaceView { android.opengl.GLSurfaceView$EGLWindowSurfaceFactory eglWindowSurfaceFactory; }
+
+# Called from Kav's own map engine by name (map/Native.kt).
+-keep interface uk.noammm.kav.map.Native$* { *; }

@@ -10827,6 +10827,7 @@
    "type": "symbol",
    "source": "protomaps",
    "source-layer": "places",
+   "maxzoom": 15,
    "filter": [
     "==",
     "kind",
@@ -12109,7 +12110,7 @@
       0,
       1
      ],
-     15,
+     14.5,
      [
       "case",
       [
@@ -12118,13 +12119,13 @@
         "get",
         "min_zoom"
        ],
-       15
+       14
       ],
       0,
       1
      ],
-     16,
-     1
+     15,
+     0
     ],
     "icon-opacity": [
      "interpolate",

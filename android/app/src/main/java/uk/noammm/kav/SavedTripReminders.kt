@@ -60,6 +60,7 @@ class SavedTripReminderCheck : JobService() {
 internal object SavedTripReminders {
     const val ACTION_OPEN = "uk.noammm.kav.OPEN_SAVED_TRIP_REMINDER"
     const val EXTRA_SAVED_TRIP = "uk.noammm.kav.SAVED_TRIP_ID"
+    const val EXTRA_DEPARTURE = "uk.noammm.kav.SAVED_TRIP_DEPARTURE"
     private const val ACTION_WAKE = "uk.noammm.kav.SAVED_TRIP_REMINDER_WAKE"
     private const val CHANNEL = "saved-trip-reminders"
     private const val JOB = 625
@@ -300,10 +301,16 @@ internal object SavedTripReminders {
                 else T("No $time trip found tomorrow, check before you leave", "לא נמצאה נסיעה מחר בשעה $time, כדאי לבדוק לפני שיוצאים")
             Notice.MOVED -> if (today) T("Your ${clock(r.moved)} leaves at $time today", "היום היציאה בשעה $time במקום ${clock(r.moved)}")
                 else T("Your ${clock(r.moved)} leaves at $time tomorrow", "מחר היציאה בשעה $time במקום ${clock(r.moved)}")
-            Notice.UNCHECKED -> T("Usual departure at $time, not checked today", "היציאה הרגילה בשעה $time, לא נבדקה היום")
-            Notice.DEPARTURE -> T("Planned departure at $time", "יציאה מתוכננת בשעה $time")
+            Notice.UNCHECKED -> if (today) T("Usual departure at $time, not checked today", "היציאה הרגילה בשעה $time, לא נבדקה היום")
+                else T("Usual departure tomorrow at $time, not checked yet", "היציאה הרגילה מחר בשעה $time, עוד לא נבדקה")
+            Notice.DEPARTURE -> if (today) T("Planned departure at $time", "יציאה מתוכננת בשעה $time")
+                else T("Planned departure tomorrow at $time", "יציאה מתוכננת מחר בשעה $time")
         }
     }
+
+    // When a tapped reminder's trip is planned for, in milliseconds as a search has it: the departure it told of while that is
+    // over an hour away, or "tomorrow at 7:42" opened tonight's routes; otherwise 0, now.
+    internal fun planFor(departure: Long, now: Long): Long = if (departure > now + 3600) departure * 1000 else 0L
 
     private fun post(ctx: Context, entry: SavedTrips.Entry, r: Rule, now: Long, notice: Notice) {
         val nm = NotificationManagerCompat.from(ctx)
@@ -314,7 +321,7 @@ internal object SavedTripReminders {
         val text = entry.journey.toLabel + " · " + words(r, notice, today = Times.date(r.leaves) == Times.date(now))
         val tap = Intent(ctx, MainActivity::class.java).setAction(ACTION_OPEN)
             .setData(android.net.Uri.fromParts("kav-saved-trip", entry.id.toString(), null))
-            .putExtra(EXTRA_SAVED_TRIP, entry.id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(EXTRA_SAVED_TRIP, entry.id).putExtra(EXTRA_DEPARTURE, r.next).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val open = PendingIntent.getActivity(ctx, entry.id.hashCode(), tap, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_trip_notice)
             .setContentTitle(T("Trip reminder", "תזכורת לנסיעה")).setContentText(text)

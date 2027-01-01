@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.pow
 
 // Allow highway speed and a little error in the two fixes. Use the length around a bend, not the chord.
@@ -65,11 +66,14 @@ internal class BusRoad(val path: List<Pair<Double, Double>>, calls: List<BusCall
     // from learning, this beat the timetable's pace at every distance from the report, so it also covers buses
     // standing at a stop or a light, which the timetable's pace can't. Where the server also sent shares, that pace is
     // scaled by how far buses in this state at this place went by their next report: one long at a light or a timing stop
-    // goes less far, one already rolling through goes further (stood: seconds it has stood at one spot).
+    // goes less far, one already rolling through goes further (stood: seconds it has stood at one spot). How that goes on
+    // with the seconds since the report is BusPace's: a bus with no newer report is more and more likely to be standing.
     // The report before only tunes the pace a little (rate below), so the estimate starts from the first report; a pair
     // that can't be trusted (too far apart or too close in time, set out before the trip, either report off the road, the
     // bus gone back or further than a bus can) leaves it to this report alone instead of dropping it.
-    private fun learnedEstimate(previous: BusFix?, fix: BusFix, first: Long, fresh: Int, p: BusProfile, stood: Long): BusGuess? {
+    private fun learnedEstimate(
+        previous: BusFix?, fix: BusFix, first: Long, fresh: Int, p: BusProfile, stood: Long, before: BusFix?,
+    ): BusGuess? {
         val m = locate(fix.point) ?: return null
         if (at.last() - m < 80) return null
         val dt = previous?.let { fix.at - it.at } ?: 0L
@@ -96,7 +100,14 @@ internal class BusRoad(val path: List<Pair<Double, Double>>, calls: List<BusCall
         // on, where the estimate drew them 200 to 600 m away. Speed 0 alone says little: 85 to 95% of such buses had
         // moved on within 30 s, and holding them put them 100 to 300 m behind at 30 to 60 s, so they go on as before.
         val held = first > 0 && fix.at < first || stood >= HELD_AFTER_S
-        return LearnedEstimate(m, start, if (held) 0.0 else rate * share, t, tau, p.cell, at.last(), fix.at, fresh)
+        val going = if (held || !p.shared) null else {
+            val dt2 = if (moved == null || before == null) 0L else previous.at - before.at
+            val moved2 = before?.takeIf { dt2 in 1L until fresh.toLong() }?.let { locate(it.point) }
+                ?.let { m - moved!! - it }?.takeIf { it > -30 }
+            val ahead = DoubleArray(BusPace.AHEAD_M.size) { timeAt(minOf(m + BusPace.AHEAD_M[it], at.last() - 1)) - start }
+            BusPace.steps(fix.speed, moved, dt, moved2, dt2, stood, ahead, start - timeAt(maxOf(m - 200, 0.0)), share, rate)
+        }
+        return LearnedEstimate(m, start, if (held) 0.0 else rate * share, t, tau, p.cell, at.last(), fix.at, fresh, going)
     }
 
     // Discard an ambiguous fix where the route passes the same place twice.
@@ -134,9 +145,9 @@ internal class BusRoad(val path: List<Pair<Double, Double>>, calls: List<BusCall
     }
 
     // previous: the bus's report before this one, null before a second one has come (only a learned profile goes
-    // without it).
-    fun estimate(previous: BusFix?, fix: BusFix, first: Long, fresh: Int, stood: Long = 0): BusGuess? {
-        learned?.let { return learnedEstimate(previous, fix, first, fresh, it, stood) }
+    // without it). before: the one before that, where there is one.
+    fun estimate(previous: BusFix?, fix: BusFix, first: Long, fresh: Int, stood: Long = 0, before: BusFix? = null): BusGuess? {
+        learned?.let { return learnedEstimate(previous, fix, first, fresh, it, stood, before) }
         if (previous == null) return null
         val dt = fix.at - previous.at
         if (first <= 0 || previous.at < first || dt !in 4L until fresh.toLong() || fix.speed !in 7..115) return null
@@ -217,6 +228,8 @@ internal class BusProfile(val cell: Double, private val steps: ByteArray, privat
     fun seconds(kind: Int, band: Int, c: Int): Double =
         if (c !in 0 until cells) 0.0 else (steps[(kind * PROFILE_BANDS.size + band) * cells + c].toInt() and 0xff) / 4.0
 
+    val shared get() = shares?.size == BUS_STATES * (cells + 1)
+
     // How much of the profile's time a bus in this state covers by its next report against what the estimate assumes, at
     // cell c: learned there, else over the route, else 1.
     fun share(state: Int, c: Int): Double {
@@ -247,16 +260,98 @@ internal val PROFILE_BANDS = intArrayOf(0, 6, 10, 15, 19)
 internal class LearnedEstimate(
     private val from: Double, private val start: Double, private val rate: Double, private val t: DoubleArray,
     private val tau: DoubleArray, private val cell: Double, private val terminal: Double, val at: Long, private val fresh: Int,
+    private val going: DoubleArray? = null,
 ) : BusGuess {
     override val held get() = rate == 0.0
 
     override fun distance(now: Long): Double? {
         val age = (now - at * 1000) / 1000.0
         if (age < 0 || age >= fresh) return null
-        val x = start + age * rate
+        val x = start + rate * (going?.let { BusPace.covered(it, age) } ?: age)
         val i = tau.binarySearch(x)
         val c = (if (i >= 0) i else -i - 2).coerceIn(0, t.size - 1)
         val m = maxOf(c * cell + (x - tau[c]) / t[c] * cell, from)
         return m.takeIf { it < terminal - 35 }
     }
+}
+
+// How many seconds of its pace a bus covers in each second after its report, by how it was going and the usual pace of the road
+// ahead: a small network (16 inputs, two layers of 24, 7 steps) learned on five days of live reports of 245 routes. Tested on
+// 217 other routes on seven later days, how far off a bus is drawn when its next report was made fell from 37 to 32 m at the
+// median and from 116 to 104 m for the worst tenth, and after 90 s without one from 85 to 65 m.
+internal object BusPace {
+    val AHEAD_M = intArrayOf(50, 100, 200, 400, 800)  // the usual time to each of these ahead is an input
+    private val AGES = doubleArrayOf(0.0, 20.0, 30.0, 45.0, 60.0, 75.0, 90.0, 110.0)  // seconds after the report; a step to each
+
+    private class Layer(val weights: DoubleArray, val bias: DoubleArray) {
+        operator fun invoke(x: DoubleArray) =
+            DoubleArray(bias.size) { j -> x.indices.sumOf { x[it] * weights[it * bias.size + j] } + bias[j] }
+    }
+
+    private val layers by lazy {
+        val data = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(NET)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun next(n: Int): DoubleArray { val unit = data.getFloat(); return DoubleArray(n) { data.getShort() * unit.toDouble() } }
+        listOf(16 to 24, 24 to 24, 24 to 7).map { (from, to) -> Layer(next(from * to), next(to)) }
+    }
+
+    // moved: meters since the report dt seconds before (null: none to go by), moved2 those of the pair before it. ahead: the
+    // profile's seconds to AHEAD_M, behind: over the last 200 m.
+    fun steps(
+        speed: Int, moved: Double?, dt: Long, moved2: Double?, dt2: Long, stood: Long, ahead: DoubleArray, behind: Double,
+        share: Double, rate: Double,
+    ): DoubleArray {
+        fun flag(on: Boolean) = if (on) 1.0 else 0.0
+        fun pace(meters: Double?, seconds: Long) = if (meters == null) 0.0 else minOf(maxOf(meters, 0.0) / seconds, 30.0) / 10
+        val x = doubleArrayOf(flag(speed == 0), speed.coerceIn(0, 110) / 50.0, flag(moved != null), pace(moved, dt),
+            minOf(dt, 90L) / 45.0, flag(moved2 != null), pace(moved2, dt2), minOf(stood, 300L) / 100.0) +
+            DoubleArray(ahead.size) { AHEAD_M[it] / maxOf(ahead[it], AHEAD_M[it] / 25.0) / 10 } +
+            doubleArrayOf(200 / maxOf(behind, 8.0) / 10, share, rate)
+        for (i in x.indices) x[i] = x[i].coerceIn(-5.0, 8.0)
+        val (one, two, out) = layers
+        fun DoubleArray.over() = also { for (i in it.indices) it[i] = maxOf(it[i], 0.0) }
+        return out(two(one(x).over()).over()).also { for (i in it.indices) it[i] = ln(1 + exp(it[i])) }
+    }
+
+    fun covered(steps: DoubleArray, age: Double): Double {
+        var sum = 0.0
+        for (i in steps.indices) {
+            val end = if (i == steps.lastIndex) age else AGES[i + 1]
+            sum += steps[i] * (minOf(age, end) - AGES[i]).coerceAtLeast(0.0)
+        }
+        return sum
+    }
+
+    private const val NET =
+        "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"
 }

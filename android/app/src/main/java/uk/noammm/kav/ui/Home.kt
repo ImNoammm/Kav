@@ -19,6 +19,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ShareLocation
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
@@ -38,9 +39,11 @@ import org.json.JSONObject
 import uk.noammm.kav.ext.Slots
 import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.KavModel
+import uk.noammm.kav.LiveShare
 import uk.noammm.kav.Prefs
 import uk.noammm.kav.RecentTrip
 import uk.noammm.kav.TicketStore
+import uk.noammm.kav.endsFirst
 import uk.noammm.kav.followTitle
 import uk.noammm.kav.followsBus
 import uk.noammm.kav.data.Transit
@@ -58,6 +61,8 @@ import androidx.compose.animation.core.animateFloat
 @Composable
 internal fun HomeScreen(
     model: KavModel,
+    // Where its list is: kept outside, or Home came back at its top from every page opened over it.
+    listState: androidx.compose.foundation.lazy.LazyListState,
     recentTrips: List<RecentTrip>,
     onSearch: () -> Unit,
     onFavourite: (Transit.Place) -> Unit,
@@ -78,13 +83,15 @@ internal fun HomeScreen(
     // Kept here too, so one removed leaves its page and Home at once.
     var recents by remember(recentTrips) { mutableStateOf(recentTrips) }
     var reminderFor by remember { mutableStateOf<SavedTrips.Entry?>(null) }
+    var sharingLive by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(allTrips || allSaved) { allTrips = false; allSaved = false }
     // Home's icon closes these pages, as the other tabs' icons close theirs.
     TopOnTap(model, uk.noammm.kav.Tab.Directions) { allTrips = false; allSaved = false }
     TabPage(model, uk.noammm.kav.Tab.Directions, allTrips || allSaved)
     val pages = androidx.compose.animation.core.updateTransition(allTrips to allSaved, "recentTrips")
+    val up = statusBarHeight()
     pages.AnimatedContent(
-        Modifier.fillMaxSize().noTaps { pages.currentState != pages.targetState },
+        Modifier.behindStatusBar().fillMaxSize().noTaps { pages.currentState != pages.targetState },
         transitionSpec = { if (targetState.first || targetState.second) forward() else backward() },
     ) { (history, savedPage) -> PageRoom(history || savedPage) page@{
     if (savedPage) {
@@ -97,7 +104,7 @@ internal fun HomeScreen(
         val rows = arrange.order.mapNotNull { id -> savedTrips.firstOrNull { it.id == id } }
         // The last one removed leaves nothing to list.
         LaunchedEffect(savedTrips.isEmpty()) { if (savedTrips.isEmpty()) allSaved = false }
-        Column(Modifier.fillMaxSize().background(K.bg)) {
+        Column(Modifier.fillMaxSize().background(K.bg).padding(top = up)) {
             ScreenHeader(T("Saved trips", "נסיעות שמורות"), back = { allSaved = false }) {
                 ChangingText(if (arranging) T("Done", "סיום") else T("Edit", "עריכה")) {
                     Text(it, style = K.type.caption, color = K.accentInk,
@@ -139,7 +146,7 @@ internal fun HomeScreen(
         var removing by remember { mutableStateOf(false) }
         androidx.activity.compose.BackHandler(removing) { removing = false }
         LaunchedEffect(recents.isEmpty()) { if (recents.isEmpty()) allTrips = false }
-        Column(Modifier.fillMaxSize().background(K.bg)) {
+        Column(Modifier.fillMaxSize().background(K.bg).padding(top = up)) {
             ScreenHeader(T("Recent trips", "נסיעות אחרונות"), back = { allTrips = false }) {
                 ChangingText(if (removing) T("Done", "סיום") else T("Edit", "עריכה")) {
                     Text(it, style = K.type.caption, color = K.accentInk,
@@ -184,23 +191,22 @@ internal fun HomeScreen(
     // The old Home (before 5.2's map), switched in Settings > Look (OldHome).
     remember { OldHome.load(ctx); HomeOrder.load(ctx) }
     val mapShown = ext == null && !OldHome.on && HomeMap.shown(ctx, model.here)
+    // It goes on up behind the status bar, as Live's does, but not under a skin's topBar, which has that place.
+    val raised = mapShown && K.skin?.get("topBar") == null
+    val above = if (raised) up else 0.dp
     val mapLiquid = rememberLiquidBackdrop()
     val payButton = !OldHome.on && (Shown.payments || PayMode.lost.isNotEmpty() || PayMode.offer)
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    // The field and the buttons at the top are glass on the map (MapGlass) at rest, until the list under it comes up to them.
-    val stretch = androidx.compose.foundation.rememberOverscrollEffect()
-    val rests = atRest(listState, stretch)
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val onMap = remember(listState, density, rests) { MapGlassArea { rests() && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < with(density) { 60.dp.toPx() } } }
+    // The field and the buttons at the top are the page's own glass, never the map's (MapGlass): the list scrolls the map
+    // away under them, and at each change from the one to the other their color jumped and the map's was left behind.
     TopOnTap(model, uk.noammm.kav.Tab.Directions) { listState.animateScrollToItem(0) }
     val pull = rememberHomePull()
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().padding(top = up - above)) {
         Column(Modifier.fillMaxSize()) {
             // No title: where to is what this screen is for, so it leads, with Settings beside it.
-            FloatingTop(top = { CompositionLocalProvider(LocalMapGlass provides onMap) {
+            FloatingTop(top = {
                 // On a skin's topBar, with room under the field.
                 Row(
-                    Modifier.fillMaxWidth().topBar()
+                    Modifier.fillMaxWidth().padding(top = above).topBar()
                         .padding(start = K.gap4, end = K.gap4, top = K.gap3, bottom = if (K.skin?.get("topBar") != null) K.gap3 else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(K.gap3),
@@ -229,11 +235,10 @@ internal fun HomeScreen(
                         },
                     contentAlignment = Alignment.TopEnd,
                 ) { PayButton() }
-            } }, estimate = K.gap3 + 52.dp, fade = 28.dp) { topSpace, backdrop ->
+            }, estimate = above + K.gap3 + 52.dp, fade = if (raised) 0.dp else HOME_EDGE) { topSpace, backdrop ->
             LazyColumn(
                 Modifier.fillMaxSize().then(backdrop).watchTouch(ext),
                 state = listState,
-                overscrollEffect = stretch,
                 contentPadding = PaddingValues(start = K.gap4, end = K.gap4, top = topSpace + K.gap4,
                     bottom = K.gap6 + LocalBottomBarInset.current),
             ) {
@@ -241,7 +246,7 @@ internal fun HomeScreen(
                 val journey = model.activeJourney
                 // From under the top to the places' tiles, which sit over its foot. A tap where it shows, above them, only
                 // moves to the Live tab (Noam, 27 Nov 2026).
-                if (mapShown) item(key = "map") { CompositionLocalProvider(LocalMapGlass provides onMap) {
+                if (mapShown) item(key = "map") {
                     HomeLiveMap(model, PaddingValues(top = topSpace, bottom = MAP_HEIGHT - MAP_WINDOW), Modifier
                         .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null,
                             role = Role.Button, onClickLabel = T("Open Live", "מעבר ללשונית בזמן אמת")) {
@@ -249,14 +254,14 @@ internal fun HomeScreen(
                         }
                         .layout { m, c ->
                             val side = K.gap4.roundToPx()
-                            val above = (topSpace + K.gap4).roundToPx()
-                            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth + 2 * side, MAP_HEIGHT.roundToPx()))
-                            layout(c.maxWidth, (MAP_WINDOW.roundToPx() - above).coerceAtLeast(0)) { p.place(-side, -above) }
+                            val over = (topSpace + K.gap4).roundToPx()
+                            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth + 2 * side, (above + MAP_HEIGHT).roundToPx()))
+                            layout(c.maxWidth, ((above + MAP_WINDOW).roundToPx() - over).coerceAtLeast(0)) { p.place(-side, -over) }
                         }
                         .glassBackdrop(mapLiquid))
-                } } else if (payButton) item(key = "pay-room") { Spacer(Modifier.height(48.dp)) }
+                } else if (payButton) item(key = "pay-room") { Spacer(Modifier.height(48.dp)) }
                 if (ext != null && ext.covers(journey != null)) {
-                    extHomeItems(model, ext, journey?.let { j -> { JourneyCard(model, j) { onResume(false) } } })
+                    extHomeItems(model, ext, journey?.let { j -> { Column { JourneyCard(model, j) { onResume(false) }; LiveLinkCard { sharingLive = true } } } })
                     return@LazyColumn
                 }
                 ext?.let { extHomeStrip(it) }
@@ -284,7 +289,13 @@ internal fun HomeScreen(
                 } }
                 if (!OldHome.on) item(key = "handle") {
                     val trip = model.activeJourney
-                    HomeHandle(pull, when {
+                    // Whether a card under it shows: one with nothing to say has no height.
+                    val cards by remember { derivedStateOf {
+                        val items = listState.layoutInfo.visibleItemsInfo
+                        val at = items.indexOfFirst { it.key == "handle" }
+                        at < 0 || items.drop(at + 1).any { it.size > 0 }
+                    } }
+                    HomeHandle(pull, cards, when {
                         trip == null -> T("Open Live", "מעבר ללשונית בזמן אמת")
                         trip.trip.followsBus -> followTitle(trip.trip, trip.resolved)
                         else -> T("Resume trip", "המשך נסיעה")
@@ -303,6 +314,8 @@ internal fun HomeScreen(
                                     Box(cardMotion().padding(top = K.gap4)) { JourneyCard(model, journey) { onResume(false) } }
                                 }
                             } }
+                            // With no trip too: one that ended offline, its link still to be told.
+                            if (LiveShare.link != null) item(key = "live-links") { LiveLinkCard(cardMotion()) { sharingLive = true } }
                             // Where the rider is likely going now, from their past searches (RoutePredictor).
                             if (model.activeJourney == null) item(key = "predicted") {
                                 PredictedTrip(model, onTrip, onLatest, cardMotion().padding(top = K.gap4))
@@ -368,12 +381,18 @@ internal fun HomeScreen(
                 }
                 for (id in if (OldHome.on) HomeOrder.defaults(homeExt) else HomeOrder.order(HomeOrder.saved, homeExt)) section(id)
             }
+            if (raised) HomeTop(listState)
             }
         }
     }
 
     // Follow's sheet, from the on-bus card in the list above (OnBus.kt).
     OnBusSheet(model)
+    if (sharingLive) {
+        val trip = model.activeJourney
+        LaunchedEffect(trip == null) { if (trip == null) sharingLive = false }
+        if (trip != null) TripShareSheet(model, trip) { sharingLive = false }
+    }
     if (creating) FavouriteEditor(
         existing = null,
         onSave = { name, icon ->
@@ -418,6 +437,25 @@ internal object OldHome {
         store(ctx).edit().putBoolean("old", value).apply()
     }
 }
+
+// What's up behind the status bar on Home: its map under a shade, and the page's own edge once the list has scrolled the map away.
+@Composable
+private fun HomeTop(list: androidx.compose.foundation.lazy.LazyListState) {
+    val away by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 } }
+    if (!LocalPeeked.current) {
+        OnMapTop()
+        DisposableEffect(away) { MapTop.scrolled = away; onDispose { MapTop.scrolled = false } }
+    }
+    val edge = androidx.compose.animation.core.animateFloatAsState(if (away) 1f else 0f, androidx.compose.animation.core.tween(200), label = "homeTop")
+    MapShade()
+    Column(Modifier.fillMaxWidth().graphicsLayer { alpha = edge.value }) {
+        Spacer(Modifier.fillMaxWidth().height(statusBarHeight()).background(K.bg))
+        ScrollEdge(scrolled = true, height = HOME_EDGE)
+    }
+}
+
+// How far under the top what scrolls there fades out.
+private val HOME_EDGE = 28.dp
 
 // Home's map, tall from under the top, and where the places' tiles start over it.
 private val MAP_HEIGHT = 300.dp
@@ -473,7 +511,7 @@ internal fun savedTripLine(journey: ActiveJourney, reminder: Int?): String {
         start?.let { T("from $it", fromPlaceHe(it)) },
         ridesSaid(journey).ifBlank { null }
             ?: durMinutes(journey.trip.durationMin.coerceAtLeast(1)).let { T("Walk $it", "הליכה $it") }.replace(' ', '\u00A0'),
-        reminder?.let { T("Reminder $it min before", "תזכורת $it דק׳ לפני").replace(' ', '\u00A0') },
+        reminder?.let { T("Reminder $it min before", "תזכורת ${T.heMin(it)} לפני").replace(' ', '\u00A0') },
     ).joinToString(" · ")
 }
 
@@ -488,7 +526,7 @@ private fun ridesSaid(journey: ActiveJourney): String {
         if (ride.kind == Transit.LegKind.BIKE) return@joinToString T("Cycle", "רכיבה")
         if (ride.kind == Transit.LegKind.CAR) return@joinToString T("Car", "רכב")
         val type = rideType(ride, r)
-        val all = rideNumbers(ride, r).map { T.iso(it) }
+        val all = rideNumbers(ride, r).map { T.iso(numberSaid(it)) }
         val numbers = when {
             modeOf(type) == Mode.TRAIN -> emptyList()
             rides.size > 1 -> all.take(1)
@@ -554,6 +592,51 @@ private fun tripWhen(at: Long): String {
     return T.dates("d MMM").apply { timeZone = ISRAEL }.format(Date(at))
 }
 
+// The trip's live link while someone with it can see where the rider is: where to, when it's revoked, and the X that revokes
+// it now. The X turns into a spinner until the server has said the link is gone, and only then does the card leave; where the
+// server can't be reached the card stays and says so. The row opens the Share sheet, where the time is changed.
+@Composable
+private fun LiveLinkCard(modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // As it was last while the card leaves.
+    var link by remember { mutableStateOf(LiveShare.link) }
+    LiveShare.link?.let { link = it }
+    val l = link ?: return
+    val now = rememberNow(5_000) / 1000
+    // Its time has come: gone here then too, without waiting for the trip's next tick.
+    val over = !l.ending && l.endsAt in 1..now
+    LaunchedEffect(over) { if (over) LiveShare.stop(ctx) }
+    Column(modifier.padding(top = K.gap4).fillMaxWidth().panel(K.rCard)) {
+        Text(T("Live location links", "קישורי מיקום חי"), style = K.type.caption, color = K.textSecondary,
+            modifier = Modifier.padding(start = K.gap4, end = K.gap4, top = K.gap4, bottom = K.gap1))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                .then(if (l.ending) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = T("Share trip", "שיתוף נסיעה"), onClick = onOpen))
+                .padding(start = K.gap4, end = K.gap1, top = K.gap3, bottom = K.gap3),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3),
+        ) {
+            Icon(Icons.Rounded.ShareLocation, contentDescription = null, tint = K.accentInk, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(l.to.ifEmpty { T("Current trip", "הנסיעה הנוכחית") }, style = K.type.body)
+                val left = endsFirst(l.endsAt, l.arrive)
+                val minutes = ((left - now + 59) / 60).toInt().coerceAtLeast(1)
+                ChangingText(when {
+                    l.stuck -> LiveShare.leftSaid()
+                    left > 0 -> T("Ends in ${durMinutes(minutes)}", "נגמר בעוד ${heDur(minutes)}")
+                    else -> T("Until you arrive", "עד שתגיעו")
+                }) { Text(it, style = K.type.subhead, color = K.textSecondary) }
+            }
+            androidx.compose.animation.Crossfade(l.ending && !l.stuck, Modifier.overlapsHeight(), tween(200), label = "revoke") { busy ->
+                Box(Modifier.size(48.dp).clip(CircleShape).then(if (busy) Modifier else Modifier.clickable(
+                    role = Role.Button, onClickLabel = T("Stop sharing", "הפסקת השיתוף")) { LiveShare.stop(ctx) }), contentAlignment = Alignment.Center) {
+                    if (busy) Spinner(20.dp)
+                    else Icon(Icons.Rounded.Close, contentDescription = T("Stop sharing", "הפסקת השיתוף"), tint = K.textSecondary, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () -> Unit) {
     PlannedPlatforms(journey.trip, journey.resolved)
@@ -574,6 +657,10 @@ private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () ->
         rideGone(goneBefore, steps, current, journey.resolved, journey.chosen, model.fix, now)
     }
     SideEffect { goneBefore = gone }
+    val later = remember(journey, current, model.fix, now, gone) {
+        laterUnderWay(journey.cutTrip(), steps, current, journey.resolved, journey.chosen,
+            uk.noammm.kav.goesBy(steps, current, journey.resolved, journey.chosen, now, gone), model.fix, now, gone)
+    }
     val pager = rememberPagerState(initialPage = current) { steps.size }
     val scope = rememberCoroutineScope()
     LaunchedEffect(current) { pager.animateScrollToPage(current) }
@@ -606,9 +693,10 @@ private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () ->
             beyondViewportPageCount = 1,
         ) { page ->
             Column(Modifier.fillMaxWidth().padding(horizontal = K.gap4).onSizeChanged { pageHeights[page] = it.height }.animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f))) {
-                StepCard(steps[page], journey.resolved, active = page == current, now = now, chosen = journey.chosen,
+                StepCard(steps[page], journey.resolved, active = page == current, now = now, chosen = uk.noammm.kav.goesBy(steps, current, journey.resolved, journey.chosen, now, gone), picks = journey.chosen,
                     fix = model.fix,
                     onChoose = { leg, option ->
+                        uk.noammm.kav.lineTapped(steps, leg, option, journey.resolved, now, gone)
                         model.activeJourney?.takeIf { it.trip === journey.trip }
                             ?.let { model.activeJourney = it.copy(chosen = it.chosen + (leg to option)) }
                     },
@@ -618,18 +706,20 @@ private fun JourneyCard(model: KavModel, journey: ActiveJourney, onResume: () ->
                     tripArgs = { JSONObject().put("trip", uk.noammm.kav.ext.Slots.trip(journey.cutTrip(), journey.resolved)) },
                     navParts = false,
                     gone = gone,
+                    ready = if (page > current) changeReady(journey.cutTrip(), steps[page], later) else 0,
                     waitNote = missedKept(steps, current, journey.cutTrip(), journey.resolved, model.fix, now, gone)?.takeIf { it.step == page }?.line,
                     arrive = liveArrival(journey.cutTrip(), steps, current, journey.resolved, journey.chosen, model.fix, now, gone),
+                    arriveLive = arrivalLive(journey.cutTrip(), steps, current, journey.resolved, uk.noammm.kav.goesBy(steps, current, journey.resolved, journey.chosen, now, gone), model.fix, now, gone),
                     arrived = journey.takeIf { it.arrived > 0 })
             }
         }
-        // The dots in the middle; back to the step on now, from another, at the end of the same row.
-        if (steps.size > 1) Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = K.gap3), contentAlignment = Alignment.Center) {
+        // The dots in the middle; back to the step on now, from another, at the end of the same row, which is no taller for it.
+        if (steps.size > 1) Box(Modifier.fillMaxWidth().heightIn(min = 16.dp).padding(horizontal = K.gap3), contentAlignment = Alignment.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 for (i in steps.indices) StepDot(looked = i == pager.currentPage, now = i == current)
             }
             androidx.compose.animation.AnimatedVisibility(
-                pager.currentPage != current, Modifier.align(Alignment.CenterEnd),
+                pager.currentPage != current, Modifier.align(Alignment.CenterEnd).overlapsHeight(),
                 enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)),
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)),
             ) {

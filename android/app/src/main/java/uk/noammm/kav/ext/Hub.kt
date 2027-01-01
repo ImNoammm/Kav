@@ -111,7 +111,7 @@ class Hub(
     private var defaults: List<String> = settings().optJSONArray("defaults").strings()
 
     private fun settings() = runCatching { JSONObject(settingsFile.readText()) }.getOrElse { JSONObject() }
-    private fun saveSettings() = write(settingsFile, JSONObject().put("blockList", useBlockList).put("defaults", JSONArray(defaults)).toString().toByteArray())
+    private fun saveSettings() = Files.replace(settingsFile, JSONObject().put("blockList", useBlockList).put("defaults", JSONArray(defaults)).toString().toByteArray())
 
     // Sources an older Kav kept (signed ones) are left behind.
     private fun load(): List<Source> = runCatching {
@@ -225,13 +225,13 @@ class Hub(
 
     // The rider's switch for one extension. On, it runs at once (the caller starts its code, ExtApp.loadNative); an
     // extension that can't run (Registry.Installed.problem) stays off. Turning one on that the crash guard switched off
-    // clears that.
+    // clears that. On a phone with no room left to keep the change, it stays as it was.
     fun setEnabled(identity: String, on: Boolean) {
-        registry.change(identity) {
+        runCatching { registry.change(identity) {
             val crashed = it.problem == NativeGuard.CRASHED
             if (on && it.problem.isNotEmpty() && !crashed) it else it.copy(enabled = on, problem = if (on && crashed) "" else it.problem,
                 enabledAt = if (on && !it.enabled) now() else it.enabledAt)
-        }
+        } }
     }
 
     // The manifest an extension has as installed now, by namespace (Selections checks the rider's rules against it).

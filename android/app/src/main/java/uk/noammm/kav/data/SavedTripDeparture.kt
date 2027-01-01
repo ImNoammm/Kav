@@ -29,7 +29,7 @@ internal object SavedTripDeparture {
         val car = carStart(journey.trip)
         if (car == null && journey.trip.legs.any { it.kind == Transit.LegKind.CAR }) return null
         val start = car?.at
-            ?: journey.trip.legs.firstNotNullOfOrNull { it.shape.firstOrNull() ?: journey.resolved.stop(it.fromStop)?.point }
+            ?: journey.trip.legs.firstNotNullOfOrNull { it.way.firstOrNull() ?: journey.resolved.stop(it.fromStop)?.point }
         val end = journey.trip.legs.asReversed().firstNotNullOfOrNull { it.shape.lastOrNull() ?: journey.resolved.stop(it.toStop)?.point }
         return if (start != null && end != null && start != end) start to end else null
     }

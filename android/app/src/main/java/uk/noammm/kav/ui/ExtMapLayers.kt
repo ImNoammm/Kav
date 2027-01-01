@@ -25,10 +25,12 @@ private val EXT_LAYERS = listOf("kav-ext-area", "kav-ext-outline", "kav-ext-line
 
 private fun argb(c: Int) = "rgba(${(c shr 16) and 255},${(c shr 8) and 255},${c and 255},${((c ushr 24) / 255f)})"
 
-private fun iconName(b: android.graphics.Bitmap) = "kav-ext-${System.identityHashCode(b)}"
+internal fun iconName(b: android.graphics.Bitmap) = "kav-ext-${System.identityHashCode(b)}"
+
+internal val Style.hasExtLayers get() = getSource(SRC_EXT) != null
 
 internal fun Style.ensureExtLayers() {
-    if (getSource(SRC_EXT) != null) return
+    if (hasExtLayers) return
     addSource(GeoJsonSource(SRC_EXT))
     val kind = Expression.get("kind")
     fun of(k: String) = Expression.eq(kind, Expression.literal(k))

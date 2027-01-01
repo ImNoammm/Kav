@@ -19,6 +19,8 @@ import uk.noammm.kav.data.stopOfKey
 import uk.noammm.kav.ui.Shown
 import uk.noammm.kav.ui.T
 import uk.noammm.kav.ui.clockFormat
+import uk.noammm.kav.ui.minWalk
+import uk.noammm.kav.ui.numberSaid
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Date
@@ -74,9 +76,9 @@ object LeaveNow {
     }
 
     // The departures an alert is for that its stop still has ahead, as the stop's own board has them: the timetable's
-    // of yesterday's, today's and tomorrow's service, each at its live time once the server has it under way, and
-    // what the server has due that the timetable can't place. For trains to stations the rider picked on the way, only
-    // those that stop at one. board: null when the server couldn't be asked, and then the timetable alone.
+    // of yesterday's, today's and tomorrow's service, each at its live time once the server has it under way, or at
+    // Kav's for it till then, and what the server has due that the timetable can't place. For trains to stations the rider
+    // picked on the way, only those that stop at one. board: null when the server couldn't be asked, and then the timetable alone.
     internal fun departures(net: Net?, a: LineAlert, board: KavLive.Board?, now: Long): List<LeaveNowTimes.Dep> {
         val out = ArrayList<LeaveNowTimes.Dep>()
         val stop = net?.stopOfKey(a.stop) ?: -1
@@ -107,7 +109,7 @@ object LeaveNow {
             }
         }
         for (t in live) {
-            if (t in placed) continue
+            if (t in placed || t.waits) continue
             val line = board?.lines?.get(t.due.route)
             val wanted = if (a.toward.isNotEmpty()) LineAlerts.forTrain(net, a, t.due, line, now) else t.due.number in a.lines
             if (wanted) out.add(LeaveNowTimes.Dep(t.due.number, line?.to.orEmpty(), if (t.trip >= 0) midnight + t.static else 0L, t.due.expected, t.due.key))
@@ -209,10 +211,10 @@ object LeaveNow {
             "The train to ${shownName(dep.endName)} leaves at $time from ${a.name}",
             "הרכבת אל ${shownName(dep.endName)} יוצאת ב-$time מ${a.name}",
         ) else T(
-            "Line ${dep.line} leaves at $time from ${a.name}",
-            "קו ${dep.line} יוצא ב-$time מ${a.name}",
+            "Line ${numberSaid(dep.line)} leaves at $time from ${a.name}",
+            "קו ${numberSaid(dep.line)} יוצא ב-$time מ${a.name}",
         )
-        val text = leaves + " · " + T("${a.walkMin} min walk", "${a.walkMin} דק׳ הליכה")
+        val text = leaves + " · " + minWalk(a.walkMin)
         val open = PendingIntent.getActivity(
             ctx, notificationId(a),
             Intent(ctx, MainActivity::class.java).putExtra(EXTRA_STOP, a.stop).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

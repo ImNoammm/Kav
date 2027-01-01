@@ -1,6 +1,7 @@
 package uk.noammm.kav.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,8 +47,22 @@ class WalkDistanceTest {
         val point = 32.0005 to 34.0002
         val projected = 32.0005 to 34.0
         assertEquals(at(point).distanceTo(projected) + at(projected).distanceTo(shape.last()), distance.remaining(at(point))!!, 0.3)
-        assertNull(distance.remaining(at(32.0005 to 34.001, 110)))
-        assertEquals(0.0, distance.remaining(at(shape.last(), 120))!!, 0.01)
+        assertNull(distance.remaining(at(32.0005 to 34.001, 140)))
+        assertEquals(0.0, distance.remaining(at(shape.last(), 150))!!, 0.01)
+    }
+
+    // 31 December 2026: off the walk, the card went from "676 m left" to "10 min · 853 m", the whole of the walk, until
+    // the new one came.
+    @Test fun offTheWalkTheDistanceStaysUntilANewWalkHasHadTimeToCome() {
+        val shape = listOf(32.0 to 34.0, 32.002 to 34.0)
+        val distance = WalkDistance(shape)
+        assertFalse(distance.begun)
+        val on = distance.remaining(at(32.0005 to 34.0, 100))!!
+        for (t in 110L..130 step 10) assertEquals(on, distance.remaining(at(32.0006 to 34.0011, t))!!, 0.01)
+        // For longer, nothing is known, and it isn't the plan's whole walk either.
+        assertNull(distance.remaining(at(32.0006 to 34.0011, 131)))
+        assertTrue(distance.begun)
+        assertTrue(distance.remaining(at(32.0010 to 34.0, 140))!! < on - 40)
     }
 
     @Test fun aRoughFixSoonAfterASharpOneKeepsItsDistance() {
@@ -68,7 +83,8 @@ class WalkDistanceTest {
         assertNull(distance.remaining(at(shape.first(), accuracy = 75f)))
         val end = at(shape.last(), 110)
         assertEquals(0.0, distance.remaining(end)!!, 0.01)
-        assertNull(distance.remaining(at(shape.first(), 105)))
+        // The card and the notification share it, and one may bring an older place than the other's: nothing goes back.
+        assertEquals(0.0, distance.remaining(at(shape.first(), 105))!!, 0.01)
         assertEquals(0.0, distance.remaining(end)!!, 0.01)
         assertNull(WalkDistance(emptyList()).remaining(end))
         assertNull(WalkDistance(listOf(shape.first(), shape.first())).remaining(at(shape.first())))

@@ -130,7 +130,7 @@ internal fun followNotice(journey: ActiveJourney, now: Long, gone: Long): TripNo
     val platform = r.platform(ride, wait).takeIf { it.isNotBlank() }?.let { T("Platform $it", "רציף $it") }
     val timed = if (due.live) T("Live", "בזמן אמת") else T("Scheduled", "מתוזמן")
     return notice("$name · $leaves", listOfNotNull(away?.let(::awayText), timed, platform, stop.ifBlank { null }).joinToString(" · "),
-        if (mins == 0L) T("now", "עכשיו") else T("$mins min", "$mins דק׳"),
+        if (mins == 0L) T("now", "עכשיו") else if (mins < 60) T("$mins min", "$mins דק׳") else leaves,
     ).copy(dueText = leaves, due = due, brief = listOfNotNull(platform, away?.let(::awayText)).joinToString(" · "), line = ride)
 }
 
@@ -170,10 +170,8 @@ internal fun followWake(journey: ActiveJourney, fix: Fix?, now: Long, fired: Set
     else (busDue(journey.trip, journey.resolved, now).timeUtc - now - closeIn(journey, fix, now)).takeIf { it > 0 }
 
 // A departure at a stop as the timetable has it: its stop time (-1 for a bus the timetable has no trip for), when it's
-// timetabled, and its live time, or null.
-internal class BusAt(val st: Int, val dep: Long, val live: Transit.Departure?) {
-    val due get() = live?.timeUtc ?: dep
-}
+// timetabled, its live time, or null, and when it's due as its row says.
+internal class BusAt(val st: Int, val dep: Long, val live: Transit.Departure?, val due: Long = live?.timeUtc ?: dep)
 
 // How far ahead a bus can be followed: as far as a stop's live times go.
 private const val FOLLOW_AHEAD_S = Transit.LIVE_AHEAD_S

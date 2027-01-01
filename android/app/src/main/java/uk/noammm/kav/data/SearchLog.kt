@@ -96,7 +96,7 @@ object SearchLog {
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val to = o.optJSONObject("to") ?: return@mapNotNull null
             RoutePredictor.Searched(o.optLong("at"), o.optDouble("lat"), o.optDouble("lon"), Transit.Place(
-                to.optString("n"), to.optString("d"), to.optDouble("lat"), to.optDouble("lon"), to.optInt("t", 5), to.optInt("m", -1)))
+                uk.noammm.kav.ui.nameOf(to.optString("n"), to.optDouble("lat"), to.optDouble("lon")), to.optString("d"), to.optDouble("lat"), to.optDouble("lon"), to.optInt("t", 5), to.optInt("m", -1)))
         }
     }
 }

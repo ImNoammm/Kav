@@ -107,3 +107,7 @@ private fun sunDown(day: LocalDate, at: Pair<Double, Double>, below: Double): Lo
 // was found. searchAt: when the rider wants to leave; from: where.
 internal fun nothingOnDaysOff(searchAt: Long, from: Pair<Double, Double>, routes: List<Transit.Itinerary>): DaysOff? =
     if (routes.any { it.rides.isNotEmpty() }) null else daysOff(searchAt, from)
+
+// Whether a search found a walk of ten minutes at most all the way: with no ride beside it, nobody needs one.
+internal fun shortWalk(routes: List<Transit.Itinerary>): Boolean =
+    routes.any { t -> t.legs.all { it.kind == Transit.LegKind.WALK } && t.arr - t.dep <= 600 }

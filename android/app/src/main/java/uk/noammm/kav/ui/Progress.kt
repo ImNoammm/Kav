@@ -2,7 +2,9 @@ package uk.noammm.kav.ui
 
 import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.data.Transit
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -95,6 +97,7 @@ internal fun alongFrom(at: Pair<Double, Double>, path: List<Pair<Double, Double>
     val f = Flat(at.first, at.second)
     var nearest = Double.MAX_VALUE
     var best = Double.MAX_VALUE; var found: Double? = null; var walked = 0.0
+    var fx = 0.0; var fy = 0.0
     for (i in 0 until path.lastIndex) {
         val ax = f.x(path[i].second); val ay = f.y(path[i].first)
         val bx = f.x(path[i + 1].second); val by = f.y(path[i + 1].first)
@@ -102,10 +105,13 @@ internal fun alongFrom(at: Pair<Double, Double>, path: List<Pair<Double, Double>
         val len = sqrt(dx * dx + dy * dy)
         val seg = metres(path[i].first, path[i].second, path[i + 1].first, path[i + 1].second)
         val t = if (len == 0.0) 0.0 else (((-ax) * dx + (-ay) * dy) / (len * len)).coerceIn(0.0, 1.0)
-        val d = sqrt((ax + dx * t).let { it * it } + (ay + dy * t).let { it * it })
+        val px = ax + dx * t; val py = ay + dy * t
+        val d = sqrt(px * px + py * py)
         val along = walked + seg * t
         nearest = min(nearest, d)
-        if (d <= reach && along >= from - 5.0 && d < best) { best = d; found = along }
+        // Out of a dead end by the way in, a place is on both: the pass that comes first.
+        val later = found?.let { along - it > 2 * hypot(px - fx, py - fy) + 10 } == true
+        if (d <= reach && along >= from - 5.0 && d < best - (if (later) SAME_PLACE_M else TIE_M)) { best = d; found = along; fx = px; fy = py }
         walked += seg
     }
     return found?.takeIf { best <= nearest + 10.0 }
@@ -120,6 +126,7 @@ internal fun alongNext(at: Pair<Double, Double>, path: List<Pair<Double, Double>
     val f = Flat(at.first, at.second)
     val n = path.lastIndex
     val d = DoubleArray(n); val along = DoubleArray(n)
+    val x = DoubleArray(n); val y = DoubleArray(n)
     var walked = 0.0
     for (i in 0 until n) {
         val ax = f.x(path[i].second); val ay = f.y(path[i].first)
@@ -128,7 +135,8 @@ internal fun alongNext(at: Pair<Double, Double>, path: List<Pair<Double, Double>
         val len = sqrt(dx * dx + dy * dy)
         val seg = metres(path[i].first, path[i].second, path[i + 1].first, path[i + 1].second)
         val t = if (len == 0.0) 0.0 else (((-ax) * dx + (-ay) * dy) / (len * len)).coerceIn(0.0, 1.0)
-        d[i] = sqrt((ax + dx * t).let { it * it } + (ay + dy * t).let { it * it })
+        x[i] = ax + dx * t; y[i] = ay + dy * t
+        d[i] = sqrt(x[i] * x[i] + y[i] * y[i])
         along[i] = walked + seg * t
         walked += seg
     }
@@ -136,52 +144,80 @@ internal fun alongNext(at: Pair<Double, Double>, path: List<Pair<Double, Double>
     val nearest = d.min()
     val start = if ((ahead until n).minOf { d[it] } > nearest + BACK_CLEAR_M) 0 else ahead
     val best = (start until n).minOf { d[it] }
-    // The first run of stretches about as near as the nearest: one pass by the place.
-    var runBest = Double.MAX_VALUE; var runAlong = along[start]; var inRun = false
+    // The first run of stretches about as near as the nearest: one pass by the place. A road back at the same spot without
+    // having gone far from it, out of a dead end, is a later pass all the same, unless it's clearly nearer.
+    var runBest = Double.MAX_VALUE; var runAt = start; var inRun = false
     for (i in start until n) {
         if (d[i] <= best + slack) {
             inRun = true
-            if (d[i] < runBest) { runBest = d[i]; runAlong = along[i] }
+            val later = along[i] - along[runAt] > 2 * hypot(x[i] - x[runAt], y[i] - y[runAt]) + 10
+            if (d[i] < runBest - (if (later) LATER_PASS_M else TIE_M)) { runBest = d[i]; runAt = i }
         } else if (inRun) break
     }
-    return runAlong
+    return along[runAt]
 }
 
 // Clearly nearer: a stretch passed already beats every one ahead by this much.
 private const val BACK_CLEAR_M = 50.0
+// A later pass of the same run is taken when it's nearer by this much.
+private const val LATER_PASS_M = 6.0
+// For a place known to be on the road, two passes this near each other are as near; and nearer by less than TIE_M is only rounding.
+private const val SAME_PLACE_M = 1.0
+private const val TIE_M = .01
 
-// How far along a walk the rider is, going on from where they were last, as on a ride (RideAlong): a walk that comes
-// back by where it set out (up one street and back along the next) isn't taken for where they are. Where the fix can't
-// tell two passes apart (within its accuracy), it's the one the walk gets to first: the nearest pass alone had the
-// rider halfway along a walk they hadn't begun.
+// The walks the rider is on or was on lately, each with what is left of it (WalkDistance), going on from where they were last, as
+// on a ride (RideAlong): a walk that comes back by where it set out (up one street and back along the next) isn't taken for
+// where they are.
 internal object WalkAlong {
-    private val last = HashMap<String, Double>()
-
-    fun of(shape: List<Pair<Double, Double>>, dep: Long, fix: Fix): Double {
-        if (shape.size < 2) return 0.0
-        val key = "$dep:${shape.first()}:${shape.last()}"
-        synchronized(last) {
-            val a = alongNext(fix.lat to fix.lon, shape, (last[key] ?: 0.0) - 30.0, max(15.0, fix.accuracy.toDouble()))
-            last[key] = a
-            return a
-        }
+    internal val walks = object : LinkedHashMap<String, WalkDistance>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, WalkDistance>) = size > 30
     }
+
+    fun of(shape: List<Pair<Double, Double>>, dep: Long): WalkDistance = synchronized(walks) {
+        walks.getOrPut("$dep:${shape.size}:${shape.firstOrNull()}:${shape.lastOrNull()}") { WalkDistance(shape) }
+    }
+
+    fun of(walk: Transit.Leg): WalkDistance = of(walk.shape, walk.dep)
 }
 
 // How far along a ride the rider or their bus is, going on from where it was last: the road passing the same corner
 // again later (line 37's loop) isn't taken for where they are now, which showed the loop ridden while it was still ahead.
+// A place a little behind the last is the GPS wandering, not the bus going back: they stay where they were until it has been
+// behind for a while. at: when they were there; bus: its trip, for a bus's own report, which is kept apart from the phone's
+// place, as the two are never from the same moment.
 internal object RideAlong {
-    private val last = HashMap<String, Double>()
+    private class Place(val spot: Pair<Double, Double>, val at: Long, val along: Double, val behindSince: Long)
+    private val last = HashMap<String, Place>()
 
-    fun of(ride: Transit.Leg, at: Pair<Double, Double>): Double {
-        val key = "${ride.tripId}:${ride.fromStop}:${ride.toStop}"
+    fun of(ride: Transit.Leg, fix: Fix): Double = of(ride, fix.lat to fix.lon, fix.at)
+
+    fun of(ride: Transit.Leg, spot: Pair<Double, Double>, at: Long = 0, bus: Long = 0): Double {
+        val key = "${ride.tripId}:${ride.fromStop}:${ride.toStop}:$bus"
         synchronized(last) {
-            val a = alongNext(at, ride.shape, (last[key] ?: 0.0) - 30.0)
-            last[key] = a
-            return a
+            val was = last[key]
+            // The same fix again, or its place on the road (RideRoad), which the trip's map asks about next.
+            if (was != null && was.at == at && (was.spot == spot || pointAlong(ride.shape, was.along) == spot)) return was.along
+            val held = was?.along ?: 0.0
+            var along = alongNext(spot, ride.shape, held - BACK_M)
+            var behind = 0L
+            if (was != null && along < held) {
+                // Back the way they came, where the road itself comes straight back, out of a dead end or round a U-turn: that's
+                // the road ahead of them, not the one behind.
+                if (along < held - WANDER_M) alongFrom(spot, ride.shape, held, reach = distanceToPath(spot.first, spot.second, ride.shape) + 3)
+                    ?.takeIf { it <= held + (held - along) + 2 * WANDER_M }?.let { along = max(it, held) }
+                if (along < held - WANDER_M) behind = if (was.behindSince > 0) was.behindSince else at
+                if (along >= held - BACK_M && (behind == 0L || at - behind < BEHIND_S)) along = max(along, held) else behind = 0L
+            }
+            last[key] = Place(spot, at, along, behind)
+            return along
         }
     }
 }
+
+// Behind by less is the GPS wandering; by more than BACK_M, or for BEHIND_S, they went back.
+private const val WANDER_M = 10.0
+private const val BACK_M = 30.0
+private const val BEHIND_S = 10L
 
 // Where a rider on a ride is shown: on its road, as a navigation app keeps a car on its road while the GPS wanders off
 // it, until the phone has been well off the road for a while, or far off at once, when the bus has gone another way and
@@ -200,7 +236,7 @@ internal object RideRoad {
                 if (off > FAR_OFF_ROAD_M || fix.at - since >= OFF_ROAD_S) return null
             }
         }
-        val (lat, lon) = pointAlong(ride.shape, RideAlong.of(ride, fix.lat to fix.lon)) ?: return null
+        val (lat, lon) = pointAlong(ride.shape, RideAlong.of(ride, fix)) ?: return null
         return fix.copy(lat = lat, lon = lon)
     }
 }
@@ -217,11 +253,14 @@ internal fun stopAlongs(ride: Transit.Leg, pointOf: (Int) -> Pair<Double, Double
 
 // The stretch of a road between two places on it, the second ahead of the first the way the road goes, to glide a
 // vehicle along. Null when either is off the road, the second is behind, or the way round is far longer than the gap,
-// the road meeting the place again further on.
+// the road meeting the place again further on. after: how far along the first is known to be at least, on a road that passes
+// it more than once.
+internal class RoadStretch(val from: Double, val to: Double, val points: List<Pair<Double, Double>>)
+
 internal fun roadBetween(
-    from: Pair<Double, Double>, to: Pair<Double, Double>, path: List<Pair<Double, Double>>,
-): List<Pair<Double, Double>>? {
-    val a = alongFrom(from, path) ?: return null
+    from: Pair<Double, Double>, to: Pair<Double, Double>, path: List<Pair<Double, Double>>, after: Double? = null,
+): RoadStretch? {
+    val a = after?.let { alongFrom(from, path, it) } ?: alongFrom(from, path) ?: return null
     val b = alongFrom(to, path, a) ?: return null
     if (b <= a || b - a > 3 * metres(from.first, from.second, to.first, to.second) + 300) return null
     val out = arrayListOf(pointAlong(path, a) ?: return null)
@@ -231,13 +270,15 @@ internal fun roadBetween(
         if (walked > a && walked < b) out += path[i + 1]
     }
     out += pointAlong(path, b) ?: return null
-    return out
+    return RoadStretch(a, b, out)
 }
 
-internal fun bearingAlong(lat: Double, lon: Double, path: List<Pair<Double, Double>>, lookahead: Double = 40.0): Float? =
-    if (path.size < 2) null else bearingAt(path, alongPath(lat, lon, path), lookahead)
+// The way a road goes where it passes nearest a place.
+internal fun bearingAlong(lat: Double, lon: Double, path: List<Pair<Double, Double>>): Float? =
+    RoadWay.of(path)?.heading(alongPath(lat, lon, path))
 
-// The way a road goes at metres `at` along it.
+// Which way a road goes from metres `at` along it, corners cut: whether something goes the same way as it. What an arrow
+// on it faces is RoadWay's.
 internal fun bearingAt(path: List<Pair<Double, Double>>, at: Double, lookahead: Double = 40.0): Float? {
     if (path.size < 2) return null
     val from = pointAlong(path, at) ?: return null
@@ -302,7 +343,7 @@ internal fun stepTarget(step: Step, r: Transit.Resolved, chosen: Map<Int, Int>):
 
 private fun departureOf(step: Step.Wait, r: Transit.Resolved, chosen: Map<Int, Int>): Transit.Departure {
     val ride = rideOf(step, chosen)
-    return r.departures(ride, step.wait).firstOrNull { it.tripId == ride.tripId }
+    return r.tripDepartures(ride, step.wait).firstOrNull { it.tripId == ride.tripId }
         ?: Transit.Departure(ride.tripId, ride.dep)
 }
 
@@ -316,12 +357,73 @@ private fun riding(fix: Fix, shape: List<Pair<Double, Double>>, onRoute: Double,
 // A bus of the ride can be the one the rider is on: one of its line is due at the stop within a few minutes or was due
 // already (it may be running late), or one is reported near them. Not while the next is still minutes away and the
 // bus they're on, another line's, only goes their next line's way for a while. A train is one due then by its own time
-// (trainLeaves), wherever its place, made from its times, has it and whatever its station's board has left.
-private fun busCanBeThere(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, fix: Fix): Boolean =
-    r.departures(ride, wait, now).filter { it.state != Transit.TimeState.CANCELED }.minOfOrNull { it.timeUtc }
-        .let { it == null || it <= now + DUE_SOON_S } ||
+// (trainLeaves), wherever its place, made from its times, has it and whatever its station's board has left. At a walker's pace
+// they are on none that hasn't left: a rider back along the railway from a stop too far was on the train they walked to.
+// gone: the bus that left without them (rideGone), which isn't the one that can be there with no other known: a rider who stayed on
+// past their stop was on it for 50 minutes.
+private fun busCanBeThere(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long, fix: Fix, gone: Long): Boolean =
+    if (r.isTrain(ride) && fix.speed in STROLLS..WALKS) r.trainLeaves(ride) <= now
+    else r.tripDepartures(ride, wait, now).filter { it.state != Transit.TimeState.CANCELED }.minOfOrNull { it.timeUtc }
+        .let { if (it == null) gone == 0L || gone != ride.tripId else it <= now + DUE_SOON_S } ||
         r.live.values.any { it.lineId == ride.lineId && it.hasLocation && fix.distanceTo(it.lat to it.lon) < NEAR_BUS_M } ||
+        busesBy(ride, r, fix, fix.speed).any { (bus, off) -> off < ON_BUS_M && fix.at - bus.sampleUtc <= BUS_REPORT_S } ||
         r.isTrain(ride) && r.trainLeaves(ride) <= now + DUE_SOON_S
+
+// The buses reported on a ride's line, each with how far along its road it can be from the rider by now, gone on since its
+// report at this speed, in metres. One reported ahead of them never comes nearer, however old its report.
+private fun busesBy(ride: Transit.Leg, r: Transit.Resolved, fix: Fix, speed: Float): List<Pair<Transit.Arrival, Double>> {
+    if (ride.shape.size < 2) return emptyList()
+    val stops = ride.stops.toHashSet()
+    val rider = alongPath(fix.lat, fix.lon, ride.shape)
+    return r.live.values.filter { it.lineId == ride.lineId && it.hasLocation && it.stopId in stops && it.sampleUtc <= fix.at &&
+        distanceToPath(it.lat, it.lon, ride.shape) < ON_BUS_M }
+        .groupBy { it.tripId }.values.map { at -> at.maxBy { it.sampleUtc } }.map {
+        val past = rider - alongPath(it.lat, it.lon, ride.shape)
+        it to if (past < 0) -past else (past - speed * (fix.at - it.sampleUtc)).coerceAtLeast(0.0)
+    }
+}
+
+private const val ON_BUS_M = 150.0
+private const val BUS_REPORT_S = 90L
+// Faster than a bus goes here, in metres a second.
+internal const val BUS_FASTEST = 28f
+private const val BUS_USUAL = 10f
+
+// The bus of another line first seen to carry the rider, for each ride: a later report of it has to say so too.
+private val carrying = java.util.concurrent.ConcurrentHashMap<Long, Transit.Arrival>()
+
+// The lines chosen, with the one the rider is really on: another line of the stop that goes the same way, boarded with no tap
+// on the card that lists it, is taken all the same (a rider on a 193 had the trip wait for the 274 for ten minutes and then
+// said off the route, with no word of when to get off). Only once two reports in a row have a bus of it by the rider on its
+// road, past the stop, and their own line's is known to be elsewhere: one that says nothing of where it is is still theirs.
+internal fun boardedLine(steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, fix: Fix?): Map<Int, Int> {
+    val step = steps.getOrNull(current)
+    val (ride, wait, leg) = when (step) {
+        is Step.Walk -> Triple(step.toRide ?: return chosen, step.toWait, step.toLeg)
+        is Step.Wait -> Triple(step.ride, step.wait, step.legIndex)
+        is Step.Ride -> Triple(step.ride, step.wait, step.legIndex)
+        else -> return chosen
+    }
+    val live = fix?.takeIf { it.isFresh(now) } ?: return chosen
+    val options = Transit.boardingOptions(ride, wait)
+    if (options.size < 2) return chosen
+    val pick = boardingIndex(chosen[leg] ?: 0, options.size)
+    val (own, ownWait) = options[pick]
+    // Only with the rider on its road too: on another that turns off at the stop, theirs pulling in there spoke for them, and the trip said
+    // they had left the route.
+    if ((own.shape.isEmpty() || distanceToPath(live.lat, live.lon, own.shape) < ON_BUS_M) && busesBy(own, r, live, BUS_FASTEST).any { it.second < ON_BUS_M }) { carrying.remove(ride.tripId); return chosen }
+    val theirs = if (step is Step.Ride) listOfNotNull(riderTrip(own, r, live, now)) else
+        r.tripDepartures(own, ownWait, now).filter { it.state != Transit.TimeState.CANCELED && it.timeUtc <= now + DUE_SOON_S }.map { it.tripId }
+    if (theirs.any { busOn(own, r, it) == null }) return chosen
+    val walks = steps.take(current + 1).mapNotNull { (it as? Step.Walk)?.leg?.shape?.takeIf { s -> s.isNotEmpty() } }
+    val (on, bus) = options.indices.filter { it != pick && riding(live, options[it].first.shape, 60.0, 150.0, walks) }
+        .flatMap { i -> busesBy(options[i].first, r, live, live.speed).filter { live.at - it.first.sampleUtc <= BUS_REPORT_S }.map { i to it } }
+        .minByOrNull { it.second.second }?.takeIf { it.second.second < ON_BUS_M } ?: return chosen
+    val first = carrying[ride.tripId]?.takeIf { it.tripId == bus.first.tripId }
+    if (first == null) carrying[ride.tripId] = bus.first
+    if (first == null || first.sampleUtc >= bus.first.sampleUtc) return chosen
+    return chosen + (leg to on)
+}
 
 // Supplemental evidence for boarding the current ride only. Near either alighting point, the existing ride-end test
 // could consume both boarding and alighting at once, so do not infer boarding there from a newly associated position.
@@ -344,14 +446,14 @@ private fun offWalks(fix: Fix, walks: List<List<Pair<Double, Double>>>): Boolean
     return walks.none { distanceToPath(fix.lat, fix.lon, it) < clear }
 }
 
-private fun onStep(step: Step, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix, walks: List<List<Pair<Double, Double>>>): Boolean = when (step) {
+private fun onStep(step: Step, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix, walks: List<List<Pair<Double, Double>>>, gone: Long): Boolean = when (step) {
     is Step.Walk -> {
         val start = step.leg.shape.firstOrNull()
         distanceToPath(fix.lat, fix.lon, step.leg.shape) < ON_WALK_M - 3 * fix.slack &&
             (start == null || fix.distanceTo(start) > 100 + 3 * fix.slack)
     }
     is Step.Wait -> stepTarget(step, r, chosen)?.let { fix.distanceTo(it) < 40 - 3 * fix.slack } == true
-    is Step.Ride -> rideOf(step, chosen).let { riding(fix, it.shape, 50.0, 150.0, walks) && busCanBeThere(it, step.wait, r, fix.at, fix) }
+    is Step.Ride -> rideOf(step, chosen).let { riding(fix, it.shape, 50.0, 150.0, walks) && busCanBeThere(it, step.wait, r, fix.at, fix, gone) }
     is Step.Arrive -> stepTarget(step, r, chosen)?.let { fix.distanceTo(it) < 40 - 3 * fix.slack } == true
     else -> false
 }
@@ -359,13 +461,16 @@ private fun onStep(step: Step, r: Transit.Resolved, chosen: Map<Int, Int>, fix: 
 // A phone that stops reporting hasn't moved, so where you were last seen beats the timetable.
 // `seen` is that place, or null once a ride has been assumed since; `waitForFix` holds the
 // timetable back while a first fix is still to come.
+// placeToCome: Kav has just been started and the phone is about to say where it is: a ride's own time doesn't end it before that,
+// as one running late was over the moment Android started Kav again on it.
 // startNow: the rider wants a trip to move to its first walk at once (Settings), not at its time or once they move off.
 // fromHere: they began the trip where it starts, so moving off it starts the trip; one from elsewhere waits for its time,
 // unless they are on its first walk (firstWalk) as far past its start: they set out, whatever was known when they began it.
+// late: how much later than planned the ride before it got there, which with no place since all that comes after it is too.
 private fun done(
     step: Step, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, live: Fix?, seen: Fix?, waitForFix: Boolean,
     walks: List<List<Pair<Double, Double>>>, startNow: Boolean = false, fromHere: Boolean = true,
-    firstWalk: List<Pair<Double, Double>> = emptyList(), currentWait: Boolean = false,
+    firstWalk: List<Pair<Double, Double>> = emptyList(), currentWait: Boolean = false, placeToCome: Boolean = false, gone: Long = 0, late: Long = 0,
 ): Boolean {
     val target = stepTarget(step, r, chosen)
     val slack = live?.slack ?: 0.0
@@ -384,7 +489,7 @@ private fun done(
                 target == null -> now >= step.leg.arr
                 live != null -> live.distanceTo(target) < 40 + if (last) 0.0 else slack
                 seen != null -> seen.distanceTo(target) < 40 + if (last) 0.0 else seen.slack
-                else -> !waitForFix && now >= step.leg.arr
+                else -> !waitForFix && now >= step.leg.arr + late
             }
         }
         is Step.Wait -> {
@@ -397,14 +502,19 @@ private fun done(
                 val past = alongPath(live.lat, live.lon, ride.shape) > 20 + 3 * slack
                 (onRoute && past && away > 40 + 3 * slack && live.speed > 5f && offWalks(live, walks) ||
                     riding(live, ride.shape, 60.0, 150.0, walks)) &&
-                    (busCanBeThere(ride, step.wait, r, now, live) || currentWait && boardingSpotNear(ride, r, now, live))
+                    (busCanBeThere(ride, step.wait, r, now, live, gone) || currentWait && boardingSpotNear(ride, r, now, live))
             } else {
-                val dep = departureOf(step, r, chosen)
-                dep.status != 3 && now >= dep.timeUtc && when {
+                // Seen at the stop once it was gone, as its card says by then (stillDue), they weren't on it: it's the next one after.
+                val own = departureOf(step, r, chosen)
+                val at = seen?.at ?: ((step.wait?.dep ?: ride.dep) + late)
+                val dep = if (seen == null && late == 0L || r.stillDue(ride, own, at)) own
+                    else r.tripDepartures(ride, step.wait, now).filter { it.status != 3 && it.timeUtc > at }.minByOrNull { it.timeUtc } ?: return false
+                (dep.status != 3 && now >= dep.timeUtc && when {
                     target == null -> true
                     seen != null -> seen.distanceTo(target) < 60 - 3 * seen.slack
                     else -> !waitForFix
-                }
+                // Put on that one, the ride and what comes after it go by it: they were over by the time of the one that had left.
+                }).also { if (it && dep !== own) uk.noammm.kav.trains[ride.tripId] = uk.noammm.kav.Train(dep.tripId, uk.noammm.kav.numberOf(ride, dep.tripId, r), dep.timeUtc - ride.dep, ride.dep) }
             }
         }
         is Step.Ride -> {
@@ -412,9 +522,9 @@ private fun done(
             // Near the stop the ride's own way round: its road passing close by before it gets there, as round a loop,
             // isn't the stop yet.
             val reached = live != null && (ride.shape.size < 2 ||
-                RideAlong.of(ride, live.lat to live.lon) > pathLength(ride.shape) - REACHED_M - slack)
+                RideAlong.of(ride, live) > pathLength(ride.shape) - REACHED_M - slack)
             (live != null && ride.shape.isNotEmpty() && reached && live.distanceTo(ride.shape.last()) < 60 + slack) ||
-                if (live != null && target != null) reached && live.distanceTo(target) < 45 + slack else now >= r.alightAt(ride) + 60
+                if (live != null && target != null) reached && live.distanceTo(target) < 45 + slack else !placeToCome && now >= maxOf(r.alightAt(ride), alightBy(ride, r, seen, now)) + 60
         }
         is Step.Taxi -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
         is Step.Cycle -> if (live != null && target != null) live.distanceTo(target) < 45 + slack else now >= step.leg.arr
@@ -437,10 +547,48 @@ private fun walkedBack(steps: List<Step>, i: Int, chosen: Map<Int, Int>, fix: Fi
     return k.takeIf { distanceToPath(fix.lat, fix.lon, walk.leg.shape) < ON_WALK_M - 3 * fix.slack }
 }
 
+// Back to a wait or a ride the trip has gone on from while the rider hasn't: it went by the clock with no position to go
+// by, or the bus that brought them went on along the next one's road. They stand at the stop of the ride they were to
+// board, or are still riding the one they were to get off, whose bus isn't at their stop yet by its live time.
+private fun goneTooSoon(steps: List<Step>, i: Int, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix, walks: (Int) -> List<List<Pair<Double, Double>>>): Int? {
+    val step = steps[i]
+    if (step is Step.Arrive || fix.accuracy > POOR_FIX_M / 4) return null
+    val k = (i - 1 downTo max(0, i - 2)).firstOrNull { steps[it] is Step.Wait }
+    if (k != null && fix.speed < WALKS && stepTarget(steps[k], r, chosen)?.let { fix.distanceTo(it) < BY_STOP_M } == true &&
+        (if (step is Step.Ride) RideAlong.of(rideOf(step, chosen), fix) < 100 else step !is Step.Walk || distanceToPath(fix.lat, fix.lon, step.leg.shape) > ON_WALK_M)) return k
+    val j = (i - 1 downTo max(0, i - 2)).firstOrNull { steps[it] is Step.Ride } ?: return null
+    val ride = rideOf(steps[j] as Step.Ride, chosen)
+    val due = r.live[Transit.ArrivalKey(ride.toStop, riderTrip(ride, r, fix, fix.at) ?: return null)] ?: return null
+    return j.takeIf {
+        fix.speed > 5f && fix.at - due.sampleUtc < 120 && due.rtUtc > fix.at + 30 && riding(fix, ride.shape, 50.0, 150.0, walks(j)) &&
+            alongPath(fix.lat, fix.lon, ride.shape) < pathLength(ride.shape) - 2 * REACHED_M
+    }
+}
+
+// The ride whose last stretch the rider's bus is still driving, the trip at it or at the walk or the wait after it: the next bus's
+// stop and road are often within reach by then, and the trip was on that one before they had got off the first.
+private fun stillAboard(steps: List<Step>, i: Int, chosen: Map<Int, Int>, fix: Fix): Int? {
+    val j = (i downTo max(0, i - 2)).firstOrNull { steps[it] is Step.Ride } ?: return null
+    val ride = rideOf(steps[j] as Step.Ride, chosen)
+    if (fix.speed <= WALKS || ride.shape.size < 2 || distanceToPath(fix.lat, fix.lon, ride.shape) > ON_WALK_M + fix.slack) return null
+    return j.takeIf { pathLength(ride.shape) - RideAlong.of(ride, fix) in BY_STOP_M + fix.slack..REACHED_M }
+}
+
+// Off the ride that ends the trip, though not seen at its stop: on foot near it, on a train's platform, which is long, or past a
+// bus's stop a minute after it got there.
+private fun offAtEnd(step: Step, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix, now: Long): Boolean {
+    val ride = (step as? Step.Ride)?.let { rideOf(it, chosen) }?.takeIf { it.shape.size >= 2 } ?: return false
+    if (fix.speed > WALKS || fix.accuracy > POOR_FIX_M / 4 || fix.distanceTo(ride.shape.last()) > NEAR_END_M) return false
+    val left = pathLength(ride.shape) - RideAlong.of(ride, fix)
+    return if (r.isTrain(ride)) left < REACHED_M else left < BY_STOP_M && now >= r.alightAt(ride) + 60
+}
+
+private const val BY_STOP_M = 25.0
+
 private fun rideLeftBehind(step: Step.Ride, chosen: Map<Int, Int>, fix: Fix): Boolean {
     val ride = rideOf(step, chosen)
     if (ride.shape.size < 2) return false
-    return RideAlong.of(ride, fix.lat to fix.lon) > pathLength(ride.shape) - 60 - fix.slack
+    return RideAlong.of(ride, fix) > pathLength(ride.shape) - 60 - fix.slack
 }
 
 // Out of a car: not while it drives on past the place, but once it has slowed down there; with no fix, a minute after the
@@ -461,6 +609,7 @@ private fun carLeftBehind(steps: List<Step>, i: Int, r: Transit.Resolved, chosen
 // A car about to stop, and a rider on foot, in metres a second.
 private const val CAR_SLOW = 8f
 private const val WALKS = 2.5f
+private const val STROLLS = .5f
 
 // How far before the end of its road a ride counts as at its stop, by the way it goes.
 private const val REACHED_M = 150.0
@@ -474,27 +623,52 @@ internal fun minutesToAlight(ride: Transit.Leg, r: Transit.Resolved, fix: Fix?, 
 internal fun minutesOff(mins: Long, progress: Float, stops: Int): Long =
     if (progress >= 1f && stops - progress.toInt() > 1) mins.coerceAtLeast(1) else mins
 
-internal fun secondsToAlight(ride: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long): Long {
-    val at = rideTimes(ride, r, riderTrip(ride, r, fix, now), emptyMap(), fix, now).lastOrNull()?.utc ?: r.alightAt(ride)
-    return (at - now).coerceAtLeast(0)
+internal fun secondsToAlight(ride: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long): Long =
+    (alightBy(ride, r, fix, now) - now).coerceAtLeast(0)
+
+// When the ride gets to the rider's stop by where the phone last had them, however long ago, and their bus then: silent since, it
+// still tells a late ride from its plan, and theirs from the bus they missed.
+internal fun alightBy(ride: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long): Long {
+    val at = fix?.at ?: now
+    return rideTimes(ride, r, riderTrip(ride, r, fix, at), emptyMap(), fix, at).lastOrNull()?.utc ?: r.alightAt(ride)
 }
 
 // When the rider's bus gets to a stop of the ride, and whether that's its live time.
 internal class StopTime(val utc: Long, val live: Boolean)
 
+// The stops' times of a ride ahead, moved to when the bus it goes by now leaves and gets off (Later): the plan's own can be gone.
+internal fun List<StopTime>.between(leaves: Long, off: Long): List<StopTime> {
+    if (isEmpty()) return this
+    val first = leaves - first().utc
+    val last = off - last().utc
+    return mapIndexed { i, t -> StopTime(t.utc + first + (last - first) * i / lastIndex.coerceAtLeast(1), t.live) }
+}
+
 internal const val NEAR_BUS_M = 400.0
 private const val ELSEWHERE_M = 1_500.0
 
 // The bus the rider is on. Aboard, it's the one of the ride's line reported nearest to them; when that isn't near and
-// the planned one is reported far off, they're on a bus with no live data (null). Otherwise it's the planned one.
+// the planned one is reported far off, they're on a bus with no live data (null). Otherwise it's the planned one, or the later
+// train they waited for instead (trainOf).
 internal fun riderTrip(ride: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long): Long? {
-    val aboard = fix?.takeIf { it.isFresh(now) && it.aboard(ride.shape) } ?: return ride.tripId
+    val theirs = uk.noammm.kav.trainOf(ride)
+    val aboard = fix?.takeIf { it.isFresh(now) && it.aboard(ride.shape) } ?: return theirs
     val stops = ride.stops.toHashSet()
     val buses = r.live.values.filter { it.lineId == ride.lineId && it.hasLocation && it.stopId in stops }
         .groupBy { it.tripId }.mapValues { (_, at) -> at.maxBy { it.sampleUtc } }
     fun away(a: Transit.Arrival) = metres(aboard.lat, aboard.lon, a.lat, a.lon)
-    buses.values.minByOrNull(::away)?.takeIf { away(it) < NEAR_BUS_M }?.let { return it.tripId }
-    return if (buses[ride.tripId]?.let { away(it) > ELSEWHERE_M } == true) null else ride.tripId
+    // Theirs has gone on since its report, so it's where that has it by now, not the one whose last report is nearest: another
+    // of the line passing by was taken for theirs for a moment, and the trip's arrival with it.
+    val rider = RideAlong.of(ride, aboard)
+    fun off(a: Transit.Arrival): Double {
+        if (distanceToPath(a.lat, a.lon, ride.shape) > ON_BUS_M) return away(a)
+        val since = (aboard.at - a.sampleUtc) * max(aboard.speed, BUS_USUAL).toDouble()
+        val past = rider - RideAlong.of(ride, a.lat to a.lon, a.sampleUtc, a.tripId)
+        return abs(past - past.coerceIn(min(since, 0.0), max(since, 0.0)))
+    }
+    buses.values.minWithOrNull(compareBy({ (off(it) / ON_BUS_M).toInt() }, ::away))?.takeIf { away(it) < NEAR_BUS_M || off(it) < ON_BUS_M }?.let { return it.tripId }
+    // The two were never seen at the same moment: with the phone asked every two minutes, their own bus has gone on since.
+    return if (buses[theirs]?.let { away(it) > ELSEWHERE_M + BUS_FASTEST * abs(it.sampleUtc - aboard.at) } == true) null else theirs
 }
 
 // Where the rider's bus was reported last, among its live times at the ride's stops.
@@ -549,9 +723,8 @@ internal fun rideTimes(
     val live = ride.stops.map { id -> trip?.let { r.live[Transit.ArrivalKey(id, it)] }?.rtUtc?.takeIf { it > 0 } }
     val known = ArrayList<Pair<Double, Long>>()
     ride.stops.indices.forEach { i -> live[i]?.let { known += share[i] to it } }
-    fix?.takeIf { length > 0 && it.isFresh(now) && it.aboard(shape) }
-        ?.let { known += (RideAlong.of(ride, it.lat to it.lon) / length) to now }
-    val delay = r.delays[ride.tripId] ?: 0L
+    if (length > 0) riddenTo(ride, busOn(ride, r, trip), fix, now)?.let { known += (it.along / length) to it.at }
+    val delay = r.lateBy(ride)
     return ride.stops.indices.map { i ->
         live[i]?.let { return@map StopTime(it, true) }
         val before = known.filter { it.first <= share[i] }.maxByOrNull { it.first }
@@ -577,17 +750,36 @@ internal fun pathLength(path: List<Pair<Double, Double>>): Double {
 }
 
 // The trip is over: at its destination once its last step is reached or its planned arrival has passed; near it a
-// while after that arrival (got there another way, or the destination pin is off the door); or long after it, wherever
-// the rider is. It then ends by itself (MainActivity, TripService).
+// while after that arrival (got there another way, or the destination pin is off the door), once they have been there for
+// longer than walking up to it takes: a late trip was over 250 m from the door, the rider still walking or on the bus,
+// and one standing in traffic 150 m from it counted as there too;
+// or long after it, wherever the rider is. It then ends by itself (MainActivity, TripService).
 internal fun arrivedAtEnd(steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, fix: Fix?, arr: Long): Boolean {
     if (now > arr + OVER_S) return true
-    val live = fix?.takeIf { it.isFresh(now) } ?: return false
     val end = steps.lastOrNull() as? Step.Arrive ?: return false
-    val away = stepTarget(end, r, chosen)?.let { live.distanceTo(it) } ?: return false
-    if (now > arr + LATE_S && away < NEAR_END_M) return true
-    return onStep(end, r, chosen, live, emptyList()) && (current == steps.lastIndex || now > arr)
+    val pin = stepTarget(end, r, chosen)
+    if (steps.getOrNull(current) !is Step.Ride && fix != null && pin != null && NearEnd.since(fix, pin)?.let { now - it >= AT_END_S } == true && now > arr + LATE_S) return true
+    val live = fix?.takeIf { it.isFresh(now) } ?: return false
+    // Their bus can go right past the door on its way to the stop.
+    if (steps.getOrNull(current) is Step.Ride && live.speed > WALKS) return false
+    return onStep(end, r, chosen, live, emptyList(), 0) && (current == steps.lastIndex || now > arr)
 }
 
+// Since when the rider has been near the trip's end, a phone that has said nothing since counting as still there.
+private object NearEnd {
+    private var pin: Pair<Double, Double>? = null
+    private var since = 0L
+
+    @Synchronized fun since(fix: Fix, end: Pair<Double, Double>): Long? {
+        val near = fix.distanceTo(end) < NEAR_END_M
+        if (!near || pin != end || fix.at < since) since = fix.at
+        pin = end.takeIf { near }
+        return since.takeIf { near }
+    }
+}
+
+// Longer than a slow walk of NEAR_END_M takes.
+private const val AT_END_S = 360L
 private const val OVER_S = 2 * 3600L
 private const val LATE_S = 15 * 60L
 private const val NEAR_END_M = 250.0
@@ -630,18 +822,33 @@ internal fun journeyProgress(
     canLocate: Boolean,
     startNow: Boolean = false,
     fromHere: Boolean = true,
+    // Seconds since Kav was started or began to watch the trip.
+    up: Long = 0,
+    // The bus seen leaving without the rider (rideGone), by its trip.
+    gone: Long = 0,
 ): Int {
     if (steps.isEmpty()) return 0
     var i = current.coerceIn(0, steps.lastIndex)
+    // A trip for later, started to be told when to leave, isn't begun by what the rider does until then: one for Sunday, started on
+    // Friday at its stop, went on to wait for its bus, and never said when to leave.
+    if (i == 0 && !startNow && (steps[0] as? Step.Start)?.let { it.time - now > FOR_LATER_S } == true) return 0
     val live = fix?.takeIf { it.isFresh(now) }
     // The walks that tell walking from riding, for the step at k: all of the trip's, but for a rough fix only those
     // before it, as a rider on a later walk is past the ride.
     fun walks(k: Int) = steps.filterIndexed { j, s -> s is Step.Walk && (j < k || live == null || live.slack == 0.0) }
         .mapNotNull { (it as Step.Walk).leg.shape.takeIf { s -> s.isNotEmpty() } }
-    if (live != null) walkedBack(steps, i, chosen, live)?.let { i = it }
+    if (live != null) (goneTooSoon(steps, i, r, chosen, live, ::walks) ?: walkedBack(steps, i, chosen, live))?.let { i = it }
+    // Off a ride by its last stretch the trip goes on to what comes next, and no further while the bus still drives there.
+    // Only soon after a ride: one who has stood at the stop for a while and drives off is on one of them, listed or not.
+    val left = gone.takeIf { (steps.take(i + 1).lastOrNull { it is Step.Ride } as? Step.Ride)?.let { now < r.alightAt(rideOf(it, chosen)) + STAYED_ON_S } == true } ?: 0
+    val aboard = live?.let { stillAboard(steps, i, chosen, it) }?.let { it + 1 } ?: steps.lastIndex
+    // Nor to the end of a trip that a ride ends while it drives by there: a rider who stayed on was told "You're here" for two hours.
+    // Seen slower there once, they are there, whatever takes them on from it.
+    val drivenBy = live != null && live.speed > WALKS && steps.getOrNull(steps.lastIndex - 1) is Step.Ride
+    val last = if (drivenBy) aboard.coerceAtMost(maxOf(i, steps.lastIndex - 1)) else aboard
     if (live != null) {
-        for (k in steps.lastIndex downTo i + 1) {
-            if (!onStep(steps[k], r, chosen, live, walks(k))) continue
+        for (k in last downTo i + 1) {
+            if (!onStep(steps[k], r, chosen, live, walks(k), left)) continue
             if ((i until k).any { j ->
                     steps[j] is Step.Car && !done(steps[j], r, chosen, now, live, fix, false, emptyList()) &&
                         !carLeftBehind(steps, j, r, chosen, live) ||
@@ -654,31 +861,82 @@ internal fun journeyProgress(
         }
     }
     val waitForFix = fix == null && canLocate
-    while (i < steps.lastIndex) {
+    while (i < last) {
         val seen = fix?.takeIf { f ->
             (0 until i).none { j -> (steps[j] as? Step.Ride)?.let { f.at < rideOf(it, chosen).arr - 300 } == true }
         }
         if (!done(steps[i], r, chosen, now, live, seen, waitForFix, walks(i), startNow, fromHere,
-                (steps.getOrNull(i + 1) as? Step.Walk)?.leg?.shape.orEmpty(), currentWait = i == current)) break
+                (steps.getOrNull(i + 1) as? Step.Walk)?.leg?.shape.orEmpty(), currentWait = i == current,
+                placeToCome = uk.noammm.kav.placeToCome(fix, up - uk.noammm.kav.GET_OFF_HEARD_S, canLocate), gone = left,
+                late = (steps.take(i).lastOrNull { it is Step.Ride } as? Step.Ride)?.let { rideOf(it, chosen) }?.let { r.alightAt(it) - it.arr }?.coerceAtLeast(0) ?: 0) &&
+            !(i == steps.lastIndex - 1 && live != null && offAtEnd(steps[i], r, chosen, live, now))) break
         i++
     }
     return i
 }
 
+// A trip that leaves later than this from now is one for later, in seconds.
+private const val FOR_LATER_S = 3_600L
+
+// How long after a ride's end its rider can be one who stayed on.
+private const val STAYED_ON_S = 600L
+
 internal const val ON_WALK_M = 45.0
 
 internal const val AT_WALK_START_M = 80.0
 
-internal const val OFF_WALK_M = 120.0
-
-internal fun onWalkNow(lat: Double, lon: Double, path: List<Pair<Double, Double>>, held: Boolean): Boolean {
-    if (path.isEmpty()) return true
-    val d = distanceToPath(lat, lon, path)
-    if (held) return d <= OFF_WALK_M
-    if (d <= ON_WALK_M) return true
+// Whether a rider is on a walk or by its start, for the map to go with them. One who looks at it from elsewhere sees the walk:
+// with the map on their own street it would be out of sight.
+internal fun onWalkNow(lat: Double, lon: Double, path: List<Pair<Double, Double>>): Boolean {
+    if (path.isEmpty() || distanceToPath(lat, lon, path) <= ON_WALK_M) return true
     val s = path.first()
     return metres(lat, lon, s.first, s.second) <= AT_WALK_START_M
 }
+
+// How close the map is as it goes with a rider on a walk: off it, as far out as keeps the way back to it in sight at the edge, up to
+// a couple of kilometres. A rough fix far off keeps the walk in sight too.
+internal fun walkZoom(lat: Double, lon: Double, path: List<Pair<Double, Double>>): Float {
+    val off = if (path.isEmpty()) 0.0 else distanceToPath(lat, lon, path)
+    return (WALK_ZOOM - kotlin.math.log2((off / WALK_EDGE_M).coerceAtLeast(1.0))).coerceAtLeast(WALK_FAR_ZOOM).toFloat()
+}
+
+private const val WALK_ZOOM = 19.1
+private const val WALK_FAR_ZOOM = 14.7
+// This far off a walk its line is still between the off the route card and the step's own at WALK_ZOOM, whichever way it lies, in
+// large text too.
+private const val WALK_EDGE_M = 90.0
+
+// How far along its road a ride is by now: where the phone or the rider's bus (arrival) said last, and when. The bus counts
+// once it's under way on the ride's road, past the boarding stop by where it is on it (raw positions can sit off it a little).
+// The phone's word is the rider's own, but far from the stop it's asked only every two minutes: a later report of the bus,
+// no further on than a bus gets in that time, has them there. Not of a bus the phone's last word had elsewhere (notTheirs):
+// one of their line they missed, a kilometre ahead.
+internal class RiddenTo(val along: Double, val at: Long)
+
+internal fun riddenTo(ride: Transit.Leg, arrival: Transit.Arrival?, fix: Fix?, now: Long): RiddenTo? {
+    val shape = ride.shape
+    val phone = fix?.takeIf { it.isFresh(now) && it.aboard(shape) }?.let { RiddenTo(RideAlong.of(ride, it), it.at) }
+    val bus = arrival?.takeIf {
+        it.hasLocation && distanceToPath(it.lat, it.lon, shape) < 150 && alongPath(it.lat, it.lon, shape) >= 60
+    }?.let { RiddenTo(RideAlong.of(ride, it.lat to it.lon, it.sampleUtc, it.tripId), it.sampleUtc) }
+    if (bus == null) return phone
+    // Seen still at the start of the road, they aren't on a bus kilometers along it.
+    if (phone == null) return bus.takeIf { fix == null || !fix.isFresh(now) || distanceToPath(fix.lat, fix.lon, shape) >= 150 || canBeTheirs(ride, arrival, fix) }
+    return if (canBeTheirs(ride, arrival, fix) && bus.at > phone.at && bus.along >= phone.along) bus else phone
+}
+
+// Whether a bus of the ride's line can be the one the rider is on, by its report and the phone's place, the one gone on
+// since the other. One the phone had elsewhere isn't until the two are seen together (notTheirs).
+private fun canBeTheirs(ride: Transit.Leg, bus: Transit.Arrival, fix: Fix): Boolean {
+    val ahead = RideAlong.of(ride, bus.lat to bus.lon, bus.sampleUtc, bus.tripId) - RideAlong.of(ride, fix)
+    val far = ON_BUS_M + BUS_FASTEST * abs(bus.sampleUtc - fix.at)
+    val can = ahead in (if (bus.sampleUtc <= fix.at) -far..ON_BUS_M else -ON_BUS_M..far)
+    val which = ride.tripId to bus.tripId
+    if (abs(ahead) <= ON_BUS_M) notTheirs -= which else if (!can && bus.sampleUtc <= fix.at) notTheirs += which
+    return can && which !in notTheirs
+}
+
+private val notTheirs = java.util.Collections.synchronizedSet(HashSet<Pair<Long, Long>>())
 
 internal fun stopsProgress(
     ride: Transit.Leg,
@@ -689,19 +947,8 @@ internal fun stopsProgress(
 ): Float {
     val shape = ride.shape
     if (shape.size >= 2) {
-        // The rider's bus, once it's under way on the ride's route, past the boarding stop by where it is on the road (raw
-        // positions can sit off it a little).
-        val vehicle = arrival?.takeIf {
-            it.hasLocation && distanceToPath(it.lat, it.lon, shape) < 150 && alongPath(it.lat, it.lon, shape) >= 60
-        }
-        val live = fix?.takeIf { it.isFresh(now) && it.aboard(shape) }
-        val at = when {
-            live != null -> live.lat to live.lon
-            vehicle != null -> vehicle.lat to vehicle.lon
-            else -> null
-        }
-        if (at != null) {
-            val along = RideAlong.of(ride, at)
+        val along = riddenTo(ride, arrival, fix, now)?.along
+        if (along != null) {
             var passed = 0
             var prev = 0.0
             var next = Double.NaN

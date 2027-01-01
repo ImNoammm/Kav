@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 
 // What the rider picked an extension for, in its own versioned file. A pick
 // whose extension isn't there (uninstalled, blocked, safe mode) stays a pick and shows why it doesn't work; it never
@@ -142,10 +141,7 @@ object Selections {
         if (r.filters.isNotEmpty()) slots.put("filters", org.json.JSONArray(r.filters.map { it.json() }))
         r.rank?.let { slots.put("rank", it.json()) }
         if (r.annotate.isNotEmpty()) slots.put("annotate", org.json.JSONArray(r.annotate.map { it.json() }))
-        f.parentFile?.mkdirs()
-        val tmp = File(f.path + ".tmp")
-        FileOutputStream(tmp).use { it.write(JSONObject().put("format", FORMAT).put("slots", slots).toString().toByteArray()); it.fd.sync() }
-        if (!tmp.renameTo(f)) throw java.io.IOException("couldn't save the choice")
+        if (!Files.replace(f, JSONObject().put("format", FORMAT).put("slots", slots).toString().toByteArray())) return
         planners = tabs
         resting = asleep
         opens = first
@@ -179,7 +175,7 @@ object SafeMode {
 
     // Takes effect from the next start, as extensions are registered then.
     fun set(dir: File, on: Boolean, why: String = "rider") {
-        if (on) { dir.mkdirs(); marker(dir).writeText(why) } else { marker(dir).delete(); File(dir, "crashes").delete() }
+        if (on) Files.replace(marker(dir), why.toByteArray()) else { marker(dir).delete(); File(dir, "crashes").delete() }
     }
 
     // Counts the times Kav closes with an error; the third within WINDOW_S turns safe mode on for the next start.

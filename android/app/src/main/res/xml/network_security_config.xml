@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GovMap's certificate leads to a root (Sectigo Public Server Authentication Root R46, 2021) that Android has only since 15:
+     on older ones GovMap's maps and addresses never came. Kav brings that root along, for GovMap alone. -->
+<network-security-config>
+    <domain-config>
+        <domain includeSubdomains="true">govmap.gov.il</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/sectigo_root_r46" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

@@ -12,6 +12,9 @@ interface LiveProvider {
     // A route's road already known, without asking: empty when it isn't.
     fun shapeNow(route: Int): List<Pair<Double, Double>> = emptyList()
 
+    // The same, asked for again first when it's from before the last night (Roads.old).
+    fun shapeToday(route: Int): List<Pair<Double, Double>> = shapeNow(route)
+
     // A route's learned pace along that road, as its shape came with it: metres a cell, the steps and the shares when sent
     // (BusProfile).
     fun profileNow(route: Int): Triple<Double, ByteArray, ByteArray?>? = null

@@ -374,7 +374,7 @@ internal fun ChangeBlock(c: TrainChange, modifier: Modifier = Modifier) {
             else -> T("Switch to platform ${c.out}", "יש לעבור לרציף ${c.out}")
         }?.let { ChangeLine(Icons.Rounded.SwapHoriz, it) }
         if (c.across) ChangeLine(Icons.AutoMirrored.Rounded.DirectionsWalk, T("Across the platform", "בצד השני של הרציף"))
-        ChangeLine(Icons.Rounded.Schedule, T("Wait about ${durMinutes(c.waitMin)}", "זמן המתנה כ-${durMinutes(c.waitMin)}"))
+        ChangeLine(Icons.Rounded.Schedule, T("Wait about ${durMinutes(c.waitMin)}", "זמן המתנה כ${if (c.waitMin == 1) "" else "-"}${heDur(c.waitMin)}"))
     }
 }
 
@@ -390,8 +390,8 @@ private fun ChangeLine(icon: ImageVector, text: String) {
 internal fun lateBy(d: Transit.Departure): Int? =
     d.takeIf { it.rtUtc > 0 && it.staticUtc > 0 }?.let { ((it.rtUtc - it.staticUtc) / 60).toInt() }?.takeIf { it > 0 }
 
-internal fun lateLabel(minutes: Int): String = T("$minutes min late", "באיחור של $minutes דק׳")
-internal fun earlyLabel(minutes: Int): String = T("$minutes min early", "בהקדמה של $minutes דק׳")
+internal fun lateLabel(minutes: Int): String = T("$minutes min late", "באיחור של ${T.heMin(minutes)}")
+internal fun earlyLabel(minutes: Int): String = T("$minutes min early", "בהקדמה של ${T.heMin(minutes)}")
 
 // The journeys not worth rushing for, as Better Rail marks them: a train that leaves later gets there no later. Only
 // when that train is direct or has fewer changes, so the one thing a rider risks by waiting is the wait itself, never

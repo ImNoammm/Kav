@@ -12,18 +12,36 @@ fun Net.departuresAt(stop: Int, now: Int, today: Int, limit: Int = 60): List<Pai
     }
     val yesterday = (today + 6) % 7
     val tomorrow = (today + 1) % 7
-    val out = ArrayList<Pair<Int, Int>>()
-    var i = dStart[stop]
-    while (i < dStart[stop + 1]) {
-        val st = dConn[i]
-        val dep = stDep[st]
-        val t = tripOf(st)
-        if (dep >= now && runsOn(t, today)) out.add(st to dep)
-        if (dep - 86_400 >= now && runsOn(t, yesterday)) out.add(st to dep - 86_400)
-        if (dep < 86_400 && runsOn(t, tomorrow)) out.add(st to dep + 86_400)
-        i++
+    val first = dStart[stop]
+    val end = dStart[stop + 1]
+    // The first of the stop's departures at that second of the timetable's day or later: they're in order.
+    fun from(second: Int): Int {
+        var lo = first; var hi = end
+        while (lo < hi) { val mid = (lo + hi) ushr 1; if (stDep[dConn[mid]] < second) lo = mid + 1 else hi = mid }
+        return lo
     }
-    return out.sortedBy { it.second }.take(limit)
+    // Up to limit departures of each of the three days, each in order, then the first of them all. At the same second the
+    // one earlier in the stop's list comes first.
+    val days = intArrayOf(today, yesterday, tomorrow)
+    val shift = intArrayOf(0, -86_400, 86_400)
+    val at = intArrayOf(from(now), from(now + 86_400), first)
+    val until = intArrayOf(end, end, from(86_400))
+    fun next(d: Int) { while (at[d] < until[d] && !runsOn(tripOf(dConn[at[d]]), days[d])) at[d]++ }
+    for (d in days.indices) next(d)
+    val out = ArrayList<Pair<Int, Int>>(minOf(limit, end - first))
+    while (out.size < limit) {
+        var best = -1; var soonest = 0
+        for (d in days.indices) {
+            if (at[d] >= until[d]) continue
+            val dep = stDep[dConn[at[d]]] + shift[d]
+            if (best < 0 || dep < soonest || dep == soonest && at[d] < at[best]) { best = d; soonest = dep }
+        }
+        if (best < 0) break
+        out.add(dConn[at[best]] to soonest)
+        at[best]++
+        next(best)
+    }
+    return out
 }
 
 // A train on a station's board as a live source names it: the timetable trip that is its row, and where it really

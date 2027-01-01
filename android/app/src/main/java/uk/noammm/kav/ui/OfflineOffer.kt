@@ -90,7 +90,7 @@ internal fun OfflineCard(offer: OfflineOffer, onStop: (Int) -> Unit) {
             if (offer.ways.isNotEmpty()) Separator()
             StopRow(net, s.stop, onStop) {
                 val walk = ceil(s.metres / 1.33 / 60).toInt().coerceAtLeast(1)
-                Text(distanceLabel(s.metres) + " · " + T("$walk min walk", "$walk דק׳ הליכה"), style = K.type.subhead)
+                Text(distanceLabel(s.metres) + " · " + minWalk(walk), style = K.type.subhead)
             }
         }
     }

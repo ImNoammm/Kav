@@ -5,7 +5,6 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -13,11 +12,14 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -26,15 +28,21 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -47,22 +55,33 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.SubcomposeLayoutState
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import uk.noammm.kav.Tab
+import uk.noammm.kav.TabLifecycle
 
 // Android's back gesture, followed by what it closes (Android 14 and later): a sheet and Settings go down a little with
 // the finger, a page moves away from the finger's edge and shrinks a little over what's before it. A step inside Extensions
@@ -215,6 +234,12 @@ internal fun PageBack(follow: BackFollow, enabled: Boolean = true, under: () -> 
 // Whether a page is only seen under another that follows the gesture: what costs much to start (Home's map) waits.
 internal val LocalPeeked = compositionLocalOf { false }
 
+// Whether the tab a page is in isn't the one asked for any more, though it may still be fading out (TabStack).
+internal val LocalTabLeft = staticCompositionLocalOf<() -> Boolean> { { false } }
+
+// Whether a page is on its way out, never to come back: its map stops drawing then (MapRun).
+internal val LocalPageLeaving = compositionLocalOf { false }
+
 // A page only seen under another: what it asks for, its maps and its Back wait until it's in front.
 private object Peeked : LifecycleOwner {
     override val lifecycle = LifecycleRegistry(this).apply { currentState = Lifecycle.State.CREATED }
@@ -229,7 +254,8 @@ internal fun <S> FollowedContent(
     modifier: Modifier,
     transitionSpec: AnimatedContentTransitionScope<S>.() -> ContentTransform,
     label: String,
-    content: @Composable AnimatedContentScope.(S) -> Unit,
+    stays: Staying<S>? = null,
+    content: @Composable (S) -> Unit,
 ) {
     val pages = remember { SeekableTransitionState(targetState) }
     val transition = rememberTransition(pages, label)
@@ -237,11 +263,21 @@ internal fun <S> FollowedContent(
     val under = follow.under
     val left = follow.left
     val place = remember { FollowPlace() }
+    val coming = remember { ComingPage() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state = lifecycle.currentStateAsState()
+    val tabLeft = LocalTabLeft.current
     LaunchedEffect(targetState, under, left) {
+        val toMake = coming.page == targetState || stays?.page(targetState) != true
+        coming.page = ComingPage.NONE
         if (under == null) {
+            // Its tab goes too, with the page as it is: the next one, coming in meanwhile, flashed up over the tab's fade.
+            snapshotFlow { tabLeft() && state.value.isAtLeast(Lifecycle.State.STARTED) }.first { !it }
             // Behind another tab too: the page is there as its tab comes in, rather than sliding in under that change.
             if (follow.cut || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { follow.cut = false; pages.snapTo(targetState) }
+            else if (toMake && pages.currentState == pages.targetState && pages.currentState != targetState && !animationsOff()) {
+                coming.leave(pages, targetState, transition)
+            }
             // Also when it's there already: it's what settles the page a gesture came back to.
             pages.animateTo(targetState)
         } else if (under.tab == null) {
@@ -252,22 +288,151 @@ internal fun <S> FollowedContent(
         } else if (left == false) follow.rest() // Gone, it's the tab under it that comes in front (TabStack).
     }
     VeilMaps { follow.under != null || transition.currentState != transition.targetState }
-    transition.AnimatedContent(
-        modifier.onGloballyPositioned { place.of(it) }.noTaps { follow.under != null || transition.currentState != transition.targetState },
-        // Under the page that follows, the one before it just stands there.
-        transitionSpec = {
-            if (follow.under == null) transitionSpec()
-            else ContentTransform(EnterTransition.None, ExitTransition.None, targetContentZIndex = -1f, sizeTransform = null)
-        },
-    ) { page ->
-        val scope = this
-        val peeked = follow.under != null && page != pages.currentState
-        CompositionLocalProvider(
-            LocalPeeked provides peeked,
-            LocalLifecycleOwner provides if (peeked) Peeked else LocalLifecycleOwner.current,
-        ) {
-            Box(Modifier.fillMaxSize().then(if (peeked) Modifier else Modifier.follows(follow, place)), propagateMinConstraints = true) {
-                scope.content(page)
+    Box(modifier.onGloballyPositioned { place.of(it) }.noTaps { follow.under != null || transition.currentState != transition.targetState }) {
+        if (stays != null) StayingPage(stays, targetState, pages, transition, follow, place, coming, content)
+        transition.AnimatedContent(
+            Modifier.fillMaxSize(),
+            // Under the page that follows, the one before it just stands there.
+            transitionSpec = {
+                if (follow.under == null) transitionSpec()
+                else ContentTransform(EnterTransition.None, ExitTransition.None, targetContentZIndex = -1f, sizeTransform = null)
+            },
+        ) { page ->
+            if (stays?.page(page) == true) Spacer(Modifier.fillMaxSize())
+            else {
+                val peeked = follow.under != null && page != pages.currentState
+                FollowedPage(follow, place, peeked) {
+                    CompositionLocalProvider(LocalPageLeaving provides (!peeked && page != targetState)) {
+                        coming.Room(page) { content(page) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The page coming in, made in pieces before the one left goes: made in one go, a stop's page held the screen for a tenth of
+// a second before anything answered the tap.
+internal class ComingPage {
+    // The page being made, NONE once it can show. Null is a page as any other: Settings' list.
+    var page by mutableStateOf<Any?>(NONE)
+    private var room: Pair<SubcomposeLayoutState, @Composable () -> Unit>? = null
+    private var size: Constraints? = null
+
+    @Composable
+    fun Room(of: Any?, content: @Composable () -> Unit) {
+        val state = remember { SubcomposeLayoutState() }
+        val now by rememberUpdatedState(content)
+        val sized = remember { arrayOfNulls<Pair<IntSize, @Composable () -> Unit>>(1) }
+        SubcomposeLayout(state, Modifier.fillMaxSize()) { constraints ->
+            // Another function for another size, so the page is composed for that size before it is laid out in it.
+            val at = IntSize(constraints.maxWidth, constraints.maxHeight)
+            val whole = (sized[0]?.takeIf { it.first == at }
+                ?: Pair<IntSize, @Composable () -> Unit>(at) { CompositionLocalProvider(LocalPageRoom provides at) { now() } }.also { sized[0] = it }).second
+            val making = page == of
+            if (making) { size = constraints; room = state to whole }
+            val made = if (making) emptyList() else subcompose(Unit, whole).map { it.measure(constraints) }
+            layout(constraints.maxWidth, constraints.maxHeight) { made.forEach { it.place(0, 0) } }
+        }
+    }
+
+    // Makes it, while the first part of the change goes by (away), in which only the page left moves: that one answers the
+    // tap, and goes no further than half its way until this one is whole, as nothing else would be on the screen.
+    // strips: as makeAhead's.
+    suspend fun <S> leave(pages: SeekableTransitionState<S>, to: S, transition: Transition<S>, away: Int = AWAY, strips: Int = 1) = coroutineScope {
+        val pace = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+        room = null
+        page = to
+        pages.seekTo(0f, to)
+        val making = launch {
+            while (room == null) withFrameNanos {}
+            room?.let { (state, whole) -> state.makeAhead(Unit, { size }, strips, soon = true, page = whole) }
+            page = NONE
+        }
+        val asked = withFrameNanos { it }
+        var last = asked
+        var at = 0f
+        do {
+            val now = withFrameNanos { it }
+            val waits = making.isActive && now - asked < LONGEST_WAIT * 1_000_000L
+            // A long frame counts as two at most, as in steadily.
+            at = minOf(at + minOf((now - last) / 1e6f, 33f) / pace, if (waits) away / 2f else away.toFloat())
+            last = now
+            // No motion: it's there at once.
+            if (transition.totalDurationNanos > away * 1_000_000L) pages.seekTo(at * 1e6f / transition.totalDurationNanos, to)
+        } while (waits || at < away)
+        page = NONE
+        // Not ready even so: the rest is made as it shows.
+        if (room == null) making.cancel()
+    }
+
+    companion object {
+        val NONE = Any()
+        private const val LONGEST_WAIT = 400
+    }
+}
+
+@Composable
+private fun FollowedPage(follow: BackFollow, place: FollowPlace, peeked: Boolean, page: @Composable () -> Unit) = CompositionLocalProvider(
+    LocalPeeked provides peeked,
+    LocalLifecycleOwner provides if (peeked) Peeked else LocalLifecycleOwner.current,
+) {
+    Box(Modifier.fillMaxSize().then(if (peeked) Modifier else Modifier.follows(follow, place)), propagateMinConstraints = true) { page() }
+}
+
+// A page others open over, which stays made under them, out of sight and with nothing in it running: going back to it only
+// shows it, where making a list again held the screen for many frames. page: whether it is this one. before: whether it is
+// one that this one was itself opened from: back there, it goes.
+internal class Staying<S>(val page: (S) -> Boolean, val before: (S) -> Boolean = { false }) {
+    // Whether anything of it is drawn. Under a page that follows the gesture, only when it's the one that page uncovers:
+    // not over another tab, nor over another page of this one.
+    @Suppress("UNCHECKED_CAST")
+    fun shows(now: S, still: Boolean, inFront: Boolean, under: BackFollow.Under?): Boolean =
+        if (under != null) inFront || (under.tab == null && page(under.page as S)) else !still || page(now)
+}
+
+// How much of a kept page shows, and how far aside it is. At rest they're made anew, whole: a change broken off by Back lasts
+// longer than one that isn't, and once its page is gone the library puts these back to where they started, which was nothing.
+@Composable
+internal fun <S> Transition<S>.staying(stays: Staying<S>, still: Boolean): Pair<State<Float>, State<Float>> = key(still) {
+    animateFloat({ pageSpec(stays.page(targetState)) }, "stayingShown") { if (stays.page(it)) 1f else 0f } to
+        animateFloat({ pageSpec(stays.page(targetState)) }, "stayingAside") { if (stays.before(it)) 1f else 0f }
+}
+
+// It moves as AnimatedContent would move it by forward() and backward().
+@Composable
+private fun <S> StayingPage(
+    stays: Staying<S>, now: S, pages: SeekableTransitionState<S>, transition: Transition<S>, follow: BackFollow, place: FollowPlace,
+    coming: ComingPage, content: @Composable (S) -> Unit,
+) {
+    val made = remember { arrayOf<Any?>(ComingPage.NONE) }
+    val still = follow.under == null && transition.currentState == transition.targetState && transition.targetState == now
+    // Opened now, it is made in pieces as any page is.
+    if (made[0] === ComingPage.NONE && stays.page(now) && pages.currentState != now) coming.page = now
+    if (stays.page(now)) made[0] = now else if (still && stays.before(now)) made[0] = ComingPage.NONE
+    if (made[0] === ComingPage.NONE) return
+    @Suppress("UNCHECKED_CAST")
+    val page = made[0] as S
+    val (shown, aside) = transition.staying(stays, still)
+    // Its field, if it was being typed in, lets the keyboard go.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(stays.page(now)) { if (!stays.page(now)) focus.clearFocus() }
+    val inFront = stays.page(pages.currentState)
+    val peeked = follow.under != null && !inFront
+    val shows = stays.shows(now, still, inFront, follow.under)
+    TabLifecycle(!still || stays.page(now)) {
+        // A layout of its own and not a modifier of one: a modifier that went from nothing to the list while its tab was out of
+        // sight was measured, but never put in its place again as the tab came back, and the tab stayed empty.
+        Layout(
+            { FollowedPage(follow, place, peeked) { coming.Room(page) { content(page) } } },
+            // The page the gesture takes away is over the one it uncovers.
+            Modifier.fillMaxSize().zIndex(if (follow.under != null && inFront) 1f else -1f),
+        ) { (kept), constraints ->
+            val p = if (shows) kept.measure(constraints) else null
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                p?.placeWithLayer(0, 0) {
+                    if (follow.under == null) { alpha = shown.value; translationX = aside.value * pageShift(size.width) }
+                }
             }
         }
     }

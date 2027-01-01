@@ -54,21 +54,119 @@ class Net private constructor() {
     lateinit var tripStart: IntArray; private set
     // Bit 0 is Sunday.
     lateinit var tripDays: IntArray; private set
-    lateinit var stStop: StopOfTime; private set
-    lateinit var stDep: IntArray; private set
 
-    // The stop times where the trip takes no one on, and those where it lets no one off, a bit each, as the timetable's
-    // "only" section marks them. Empty where a timetable has no such section, and every stop is for both.
-    private var noBoarding = LongArray(0)
-    private var noAlighting = LongArray(0)
+    // The week's trips repeat: its 6.8 million stop times are some 7,000 runs, each the stops in order with their times
+    // from its start, over and over. Each run is held once (runStop and runDep, from runAt[r] until runAt[r + 1]), and a
+    // trip is its run and when it starts: a tenth of the memory, and little to go through at start.
+    private lateinit var tripRun: IntArray
+    private lateinit var tripFrom: IntArray
+    private lateinit var runAt: IntArray
+    private lateinit var runStop: IntArray
+    private lateinit var runDep: IntArray
+    // Where the run's trips take no one on (NO_BOARDING) or let no one off (NO_ALIGHTING), as the timetable's "only"
+    // section marks them: a trip marked is of a run of its own. Empty where a timetable has no such section, and every
+    // stop is for both.
+    private var runOnly = ByteArray(0)
+    // The trip that has stop time i * NEAR: where tripOf starts looking.
+    private lateinit var nearTrip: IntArray
+
+    // The stop and the departure of each stop time, which count from the first trip's first to the last one's last.
+    val stStop = StopOfTime()
+    val stDep = DepartureOfTime()
+
+    inner class StopOfTime {
+        val size: Int get() = tripStart[tripRoute.size]
+        operator fun get(i: Int): Int = runStop[place(i)]
+    }
+
+    inner class DepartureOfTime {
+        val size: Int get() = tripStart[tripRoute.size]
+        val indices: IntRange get() = 0 until size
+        operator fun get(i: Int): Int { val t = tripOf(i); return tripFrom[t] + runDep[runAt[tripRun[t]] + i - tripStart[t]] }
+    }
+
+    // Where a stop time is in runStop, runDep and runOnly.
+    private fun place(i: Int): Int { val t = tripOf(i); return runAt[tripRun[t]] + i - tripStart[t] }
 
     // Each stop's departures: dConn[dStart[s] until dStart[s + 1]] are its stop times that aren't their trip's last and
-    // take riders on, as indexes into stStop and stDep, by departure and at the same second by that index.
+    // take riders on, as indexes into stStop and stDep, by departure and at the same second by that index. A stop's are
+    // put in order when they're first asked for.
     lateinit var dStart: IntArray; private set
-    lateinit var dConn: IntArray; private set
+    val dConn = Departures()
 
-    lateinit var hay: Array<String>; private set
-    var hayEn: Array<String> = emptyArray(); private set
+    // A stop's places in the runs, callsAt[callStart[s] until callStart[s + 1]], and each run's trips,
+    // runTrips[runTripStart[r] until runTripStart[r + 1]].
+    private lateinit var callStart: IntArray
+    private lateinit var callsAt: IntArray
+    private lateinit var runTripStart: IntArray
+    private lateinit var runTrips: IntArray
+
+    inner class Departures {
+        private inner class Of(val stop: Int, val from: Int, val list: IntArray)
+
+        // The last stop asked about, and those asked about lately, one for each place in the table.
+        @Volatile private var last: Of? = null
+        private val lately = java.util.concurrent.atomic.AtomicReferenceArray<Of>(LATELY)
+
+        val size: Int get() = dStart[nStops]
+
+        operator fun get(i: Int): Int {
+            val of = last?.takeIf { i >= it.from && i - it.from < it.list.size } ?: find(i)
+            return of.list[i - of.from]
+        }
+
+        private fun find(i: Int): Of {
+            if (i !in 0 until size) throw IndexOutOfBoundsException("departure $i of $size")
+            var lo = 0; var hi = nStops - 1
+            while (lo < hi) {
+                val mid = (lo + hi + 1) ushr 1
+                if (dStart[mid] <= i) lo = mid else hi = mid - 1
+            }
+            val of = lately[lo % LATELY]?.takeIf { it.stop == lo } ?: Of(lo, dStart[lo], ordered(lo)).also { lately[lo % LATELY] = it }
+            last = of
+            return of
+        }
+
+        // A departure above its stop time: in order as numbers, they're in order by departure, then by stop time.
+        private fun ordered(s: Int): IntArray {
+            val keys = LongArray(dStart[s + 1] - dStart[s])
+            var n = 0
+            for (c in callStart[s] until callStart[s + 1]) {
+                val k = callsAt[c]
+                val r = runOf(k)
+                for (i in runTripStart[r] until runTripStart[r + 1]) {
+                    val t = runTrips[i]
+                    keys[n++] = ((tripFrom[t] + runDep[k]).toLong() shl 32) or (tripStart[t] + k - runAt[r]).toLong()
+                }
+            }
+            keys.sort()
+            return IntArray(n) { keys[it].toInt() }
+        }
+
+        private fun runOf(k: Int): Int = java.util.Arrays.binarySearch(runAt, k).let { if (it >= 0) it else -it - 2 }
+    }
+
+    // Each stop's name and town as search reads them, and in English: found by its English name too, whichever the rider reads.
+    val hay: Array<String> by lazy { Array(nStops) { nameAndTown(name[it], city.getOrElse(townFor[it]) { "" }) } }
+    val hayEn: Array<String> by lazy {
+        if (nameEn.isEmpty()) emptyArray()
+        else Array(nStops) { s -> nameAndTown(nameEn[s].ifEmpty { shown(name[s].substringBefore('/'), true) }, cityEn.getOrElse(townFor[s]) { "" }) + RAIL_NAMES[code[s]]?.let { "\n" + searched(it) }.orEmpty() }
+    }
+
+    // The town a stop is searched by: its own, or the nearest stop's where the timetable has none, as for every train station.
+    internal val townFor: IntArray by lazy {
+        fun named(s: Int) = cityOf(s).isNotBlank()
+        IntArray(nStops) { s ->
+            if (named(s)) return@IntArray cityOf[s]
+            var at = s; var near = Double.MAX_VALUE
+            for (o in 0 until nStops) {
+                val north = lat[o] - lat[s]; val east = (lon[o] - lon[s]) * 0.85
+                val d = north * north + east * east
+                if (d < near && named(o)) { near = d; at = o }
+            }
+            cityOf[at]
+        }
+    }
 
     val nStops get() = lat.size
     val nRoutes get() = rShort.size
@@ -109,10 +207,8 @@ class Net private constructor() {
 
     // Whether the trip takes riders on at that stop time, and whether it lets them off there, as the timetable marks
     // it. A trip's last stop has no mark for taking no one on: no trip does.
-    fun takesOn(stopTime: Int): Boolean = !marked(noBoarding, stopTime)
-    fun letsOff(stopTime: Int): Boolean = !marked(noAlighting, stopTime)
-
-    private fun marked(bits: LongArray, i: Int): Boolean = (i ushr 6) < bits.size && bits[i ushr 6] ushr (i and 63) and 1L != 0L
+    fun takesOn(stopTime: Int): Boolean = runOnly.isEmpty() || runOnly[place(stopTime)].toInt() and NO_BOARDING == 0
+    fun letsOff(stopTime: Int): Boolean = runOnly.isEmpty() || runOnly[place(stopTime)].toInt() and NO_ALIGHTING == 0
 
     // Whether a line of that number calls at the stop only to let riders off: it leaves there with no one new.
     fun onlyLetsOff(stop: Int, number: String): Boolean =
@@ -123,7 +219,7 @@ class Net private constructor() {
     // none of them takes riders on, 2 where none lets them off, 3 where neither, 0 at a stop like any other.
     fun onlyAt(routes: Set<Int>, stops: List<Int>): IntArray {
         val out = IntArray(stops.size)
-        if (noBoarding.isEmpty()) return out
+        if (runOnly.isEmpty()) return out
         val places = HashMap<Int, MutableList<Int>>()
         stops.forEachIndexed { i, s -> places.getOrPut(s) { ArrayList(1) }.add(i) }
         val called = BooleanArray(stops.size); val on = BooleanArray(stops.size); val off = BooleanArray(stops.size)
@@ -137,6 +233,11 @@ class Net private constructor() {
         for (i in out.indices) if (called[i]) out[i] = (if (on[i]) 0 else NO_BOARDING) or (if (off[i]) 0 else NO_ALIGHTING)
         return out
     }
+
+    // A stop's name as an end of a line (Lines' terminusKey): before any '/', its dashes and spaces set straight. Kept
+    // by stop, as the list of lines asks for the same few thousand again and again.
+    private val endKeys by lazy { arrayOfNulls<String>(nStops) }
+    fun endKey(stop: Int): String = endKeys[stop] ?: endName(name[stop]).also { endKeys[stop] = it }
 
     // The trips of a line's routes, in the timetable's order, without going through the week's every trip.
     fun tripsOf(route: Int): IntArray =
@@ -165,25 +266,23 @@ class Net private constructor() {
     // Each stop's routes that have a trip taking no one on there.
     private val lettingOff: Map<Int, IntArray> by lazy {
         val found = HashMap<Int, HashSet<Int>>()
-        for (w in noBoarding.indices) {
-            var bits = noBoarding[w]
-            while (bits != 0L) {
-                val st = w * 64 + java.lang.Long.numberOfTrailingZeros(bits)
-                bits = bits and (bits - 1)
-                found.getOrPut(stStop[st]) { HashSet() }.add(tripRoute[tripOf(st)])
-            }
+        if (runOnly.isNotEmpty()) for (r in 0 until runAt.size - 1) for (k in runAt[r] until runAt[r + 1]) {
+            if (runOnly[k].toInt() and NO_BOARDING == 0) continue
+            for (i in runTripStart[r] until runTripStart[r + 1]) found.getOrPut(runStop[k]) { HashSet() }.add(tripRoute[runTrips[i]])
         }
         found.mapValues { it.value.toIntArray() }
     }
+    // Whether two trips call at the same stops with the same times between them (their run).
+    fun sameRun(a: Int, b: Int): Boolean = tripRun[a] == tripRun[b]
     fun runsOn(t: Int, day: Int): Boolean = tripDays[t] and (1 shl day) != 0
 
     fun tripOf(stopTime: Int): Int {
-        var lo = 0; var hi = tripRoute.size - 1
-        while (lo < hi) {
-            val mid = (lo + hi + 1) ushr 1
-            if (tripStart[mid] <= stopTime) lo = mid else hi = mid - 1
-        }
-        return lo
+        if (stopTime < 0) return 0
+        val last = tripRoute.size - 1
+        if (stopTime >= tripStart[last + 1]) return last
+        var t = nearTrip[stopTime / NEAR]
+        while (tripStart[t + 1] <= stopTime) t++
+        return t
     }
 
     // The platform a line leaves a bus station from, at about that second of the day: the only one the timetable has it
@@ -248,17 +347,40 @@ class Net private constructor() {
     val stopWords: Array<String> by lazy {
         Array(nStops) {
             val named = name[it] + nameEn.getOrNull(it)?.takeIf { e -> e.isNotEmpty() }?.let { e -> " $e" }.orEmpty()
-            spacedWords(if (code[it] > 0) named + " " + code[it] else named)
+            spacedWords(quoteless(if (code[it] > 0) named + " " + code[it] else named))
         }
+    }
+    // What a line is searched by (searchRoutes): its number, its names with what riders type for the weekend lines, and the
+    // first line of the same number and name, which stands for the others.
+    internal val routeNumber: Array<String> by lazy { Array(nRoutes) { rShort[it].lowercase() } }
+    internal val routeWords: Array<String> by lazy {
+        Array(nRoutes) { r ->
+            val aliases = when (agencyOf(r)) {
+                NAIM_NAME -> NAIM_WORDS
+                "סבבוס" -> "sababus " + sababusColors[rShort[r]].orEmpty()
+                else -> ""
+            }
+            searched(rShort[r] + " " + rLong[r] + " " + aliases)
+        }
+    }
+    // Each route's first and last stop, two a route, as its row in Lines has them (lineEndpoints); -1 with no trips.
+    internal val routeEnds: IntArray by lazy {
+        IntArray(2 * nRoutes) { -1 }.also { for (r in 0 until nRoutes) representativeTrip(r).let { t -> if (t >= 0) { it[2 * r] = stStop[tripStart[t]]; it[2 * r + 1] = tripLast(t) } } }
+    }
+    internal val routeSame: IntArray by lazy {
+        val first = HashMap<String, Int>(nRoutes * 2)
+        IntArray(nRoutes) { first.getOrPut(rShort[it] + "\u0000" + rLong[it]) { it } }
     }
     val stopType: IntArray by lazy {
         val out = IntArray(nStops) { -1 }
+        val run = IntArray(runAt.size - 1) { -1 }
         for (t in tripRoute.indices) {
-            val type = rType[tripRoute[t]]
-            for (k in tripStart[t] until tripStart[t + 1]) {
-                val s = stStop[k]
-                if (out[s] < 0 || type < out[s]) out[s] = type
-            }
+            val type = rType[tripRoute[t]]; val r = tripRun[t]
+            if (run[r] < 0 || type < run[r]) run[r] = type
+        }
+        for (r in run.indices) if (run[r] >= 0) for (k in runAt[r] until runAt[r + 1]) {
+            val s = runStop[k]
+            if (out[s] < 0 || run[r] < out[s]) out[s] = run[r]
         }
         out
     }
@@ -303,7 +425,7 @@ class Net private constructor() {
         p = 4
 
         val nS = vi(); val nR = vi(); val nT = vi(); val nC = vi()
-        val nST = vi()
+        vi() // how many stop times there are
         agency = Array(vi()) { vs() }
 
         city = Array(nC) { vs() }
@@ -326,21 +448,22 @@ class Net private constructor() {
 
         tripRoute = IntArray(nT); tripStart = IntArray(nT + 1)
         tripDays = IntArray(nT)
-        val stops = StopOfTime(nST, nS); val deps = IntArray(nST)
+        tripRun = IntArray(nT); tripFrom = IntArray(nT)
+        val runs = Runs(b)
         var k = 0
         for (t in 0 until nT) {
             tripRoute[t] = vi(); tripDays[t] = vi()
             val n = vi()
-            var pt = vi(); var ps = 0
+            tripFrom[t] = vi()
             tripStart[t] = k
-            for (j in 0 until n) {
-                val d = pt + vi() + vi(); val s = ps + vi()
-                deps[k] = d; stops[k] = s; k++
-                pt = d; ps = s
-            }
+            k += n
+            // Three numbers a stop time, of five bytes each at most.
+            if (p + n * 15 > filled) await(p + n * 15)
+            tripRun[t] = runs.at(p, n)
+            p = runs.end
         }
         tripStart[nT] = k
-        stStop = stops; stDep = deps
+        runAt = runs.at.copyOf(runs.count + 1); runStop = runs.stop.copyOf(runs.size); runDep = runs.dep.copyOf(runs.size)
 
         platform = Array(nS) { "" }
         var s = 0
@@ -359,10 +482,6 @@ class Net private constructor() {
             p = end
         }
 
-        hay = Array(nS) { (name[it] + " " + cityOf(it)).lowercase() }
-        // Found by its English name too, whichever the rider reads.
-        hayEn = if (nameEn.isEmpty()) emptyArray()
-            else Array(nS) { (nameEn[it] + " " + cityEn.getOrElse(cityOf[it]) { "" }).trim().lowercase() }
         b = ByteArray(0)
         unpacking = null; filled = Int.MAX_VALUE
     }
@@ -372,104 +491,152 @@ class Net private constructor() {
     // counted from the last one, and which way it's marked. Marks that don't fit the trips they name are all left out.
     private fun readOnly(nT: Int) {
         val ways = Array(vi()) { IntArray(vi() * 3) { vi() } }
-        val on = LongArray((stStop.size + 63) ushr 6); val off = LongArray(on.size)
+        val marked = IntArray(vi()); val how = IntArray(marked.size)
         var t = 0
-        repeat(vi()) {
+        for (m in marked.indices) {
             t += vi()
-            val way = ways.getOrNull(vi())
+            val way = ways.getOrNull(vi().also { how[m] = it })
             if (way == null || t !in 0 until nT) return
-            var k = tripStart[t]
+            marked[m] = t
+            var k = 0
             for (r in way.indices step 3) {
                 k += way[r]
                 val end = k + way[r + 1]
-                if (way[r] < 0 || end < k || end > tripStart[t + 1]) return
-                while (k < end) {
-                    if (way[r + 2] and NO_BOARDING != 0) on[k ushr 6] = on[k ushr 6] or (1L shl (k and 63))
-                    if (way[r + 2] and NO_ALIGHTING != 0) off[k ushr 6] = off[k ushr 6] or (1L shl (k and 63))
-                    k++
-                }
+                if (way[r] < 0 || end < k || end > tripStart[t + 1] - tripStart[t]) return
+                k = end
             }
         }
-        noBoarding = on; noAlighting = off
+        // Marked trips move to runs of their own, after the others; the same run marked the same way is one run.
+        val made = HashMap<Long, Int>()
+        val of = ArrayList<IntArray>()
+        val plain = runAt.size - 1
+        for (m in marked.indices) {
+            val old = tripRun[marked[m]]
+            tripRun[marked[m]] = made.getOrPut((old.toLong() shl 32) or how[m].toLong()) { of.add(intArrayOf(old, how[m])); plain + of.size - 1 }
+        }
+        val at = runAt.copyOf(plain + of.size + 1)
+        fun length(r: Int): Int = at[r + 1] - at[r]
+        for (i in of.indices) at[plain + i + 1] = at[plain + i] + length(of[i][0])
+        val size = at[plain + of.size]
+        val stop = runStop.copyOf(size); val dep = runDep.copyOf(size); val only = ByteArray(size)
+        for (i in of.indices) {
+            val from = at[of[i][0]]; var k = at[plain + i]
+            stop.copyInto(stop, k, from, from + length(plain + i)); dep.copyInto(dep, k, from, from + length(plain + i))
+            only.copyInto(only, k, from, from + length(plain + i))
+            val way = ways[of[i][1]]
+            for (r in way.indices step 3) {
+                k += way[r]
+                repeat(way[r + 1]) { only[k] = (only[k].toInt() or way[r + 2]).toByte(); k++ }
+            }
+        }
+        runAt = at; runStop = stop; runDep = dep; runOnly = only
     }
 
-    // The stop times go to their stops as they come in the file, which reads it once from end to end, and each stop's
-    // few are then put in order. Sorting them all by time first, then dealing them out, jumped about the week's 6.7
-    // million stop times three times over and took most of the time the timetable needs to open.
-    private fun buildConnections() {
+    // What's looked up in the runs: each run's trips, each stop's places in them and how many departures it has.
+    private fun index() {
         val nT = tripRoute.size
-        val nS = lat.size
-        val stop = stStop; val dep = stDep; val start = tripStart
-        dStart = IntArray(nS + 1)
-        for (t in 0 until nT) {
-            var k = start[t]; val z = start[t + 1] - 1
-            while (k < z) { if (takesOn(k)) dStart[stop[k] + 1]++; k++ }
+        nearTrip = IntArray(tripStart[nT] / NEAR + 1)
+        var t = 0
+        for (i in nearTrip.indices) {
+            while (t < nT - 1 && tripStart[t + 1] <= i * NEAR) t++
+            nearTrip[i] = t
         }
-        var most = 0
-        for (s in 0 until nS) {
-            if (dStart[s + 1] > most) most = dStart[s + 1]
-            dStart[s + 1] += dStart[s]
+        val nRuns = runAt.size - 1
+        runTripStart = IntArray(nRuns + 1)
+        for (r in tripRun) runTripStart[r + 1]++
+        for (r in 0 until nRuns) runTripStart[r + 1] += runTripStart[r]
+        val fill = runTripStart.copyOf()
+        runTrips = IntArray(nT)
+        for (i in 0 until nT) runTrips[fill[tripRun[i]]++] = i
+
+        // Not a trip's last stop, nor one it takes no one on at.
+        fun leaves(k: Int, r: Int) = k < runAt[r + 1] - 1 && (runOnly.isEmpty() || runOnly[k].toInt() and NO_BOARDING == 0)
+        callStart = IntArray(nStops + 1); dStart = IntArray(nStops + 1)
+        for (r in 0 until nRuns) {
+            val trips = runTripStart[r + 1] - runTripStart[r]
+            if (trips > 0) for (k in runAt[r] until runAt[r + 1]) if (leaves(k, r)) { callStart[runStop[k] + 1]++; dStart[runStop[k] + 1] += trips }
         }
-        val m = dStart[nS]
-        val fill = dStart.copyOf(nS)
-        val conn = IntArray(m); val at = IntArray(m)
-        for (t in 0 until nT) {
-            var k = start[t]; val z = start[t + 1] - 1
-            while (k < z) {
-                if (takesOn(k)) {
-                    val i = fill[stop[k]]++
-                    conn[i] = k; at[i] = dep[k]
-                }
-                k++
-            }
-        }
-        // Each stop's are its own to put in order, so the stops are shared out between a few threads, about as many
-        // stop times to each.
-        val threads = minOf(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
-        val cuts = IntArray(threads + 1)
-        var s = 0
-        for (w in 1 until threads) {
-            while (s < nS && dStart[s] < m.toLong() * w / threads) s++
-            cuts[w] = s
-        }
-        cuts[threads] = nS
-        val starts = dStart
-        val sorting = (0 until threads).map { w ->
-            kotlin.concurrent.thread(name = "kav-week-$w", isDaemon = true) { sortDepartures(starts, conn, at, cuts[w], cuts[w + 1], most) }
-        }
-        sorting.forEach { it.join() }
-        dConn = conn
+        for (s in 0 until nStops) { callStart[s + 1] += callStart[s]; dStart[s + 1] += dStart[s] }
+        val at = callStart.copyOf()
+        callsAt = IntArray(callStart[nStops])
+        for (r in 0 until nRuns) if (runTripStart[r + 1] > runTripStart[r])
+            for (k in runAt[r] until runAt[r + 1]) if (leaves(k, r)) callsAt[at[runStop[k]]++] = k
     }
 
-    // A stop time's departure above its index: in order as numbers, they're in order by departure, then by index.
-    private fun sortDepartures(starts: IntArray, conn: IntArray, at: IntArray, from: Int, to: Int, most: Int) {
-        val keys = LongArray(most)
-        for (s in from until to) {
-            val a = starts[s]; val n = starts[s + 1] - a
-            if (n < 2) continue
-            var sorted = true
-            for (i in 1 until n) if (at[a + i] < at[a + i - 1]) { sorted = false; break }
-            if (sorted) continue
-            for (i in 0 until n) keys[i] = (at[a + i].toLong() shl 32) or conn[a + i].toLong()
-            java.util.Arrays.sort(keys, 0, n)
-            for (i in 0 until n) conn[a + i] = keys[i].toInt()
-        }
+    // The week as it's held, to be read back as it is (ready) rather than unpacked and gone through at every start.
+    // made: what it was made of and by, which must be the same when it's read.
+    fun write(file: java.io.File, made: String) {
+        val texts = listOf(arrayOf(made), agency, city, name, rShort, rLong, platform, cityEn, nameEn, moreEn.keys.toTypedArray(), moreEn.values.toTypedArray())
+        val at = LongArray(nStops * 2) { java.lang.Double.doubleToRawLongBits(if (it < nStops) lat[it] else lon[it - nStops]) }
+        val places = IntArray(at.size * 2) { (at[it / 2] ushr (it % 2 * 32)).toInt() }
+        val only = IntArray(runOnly.size) { runOnly[it].toInt() }
+        val written = texts.map { all -> all.map { it.toByteArray() } }
+        val numbers = listOf(places, code, cityOf, rType, rAgency, tripRoute, tripStart, tripDays, tripRun, tripFrom, runAt, runStop, runDep, only) +
+            written.map { all -> IntArray(all.size) { all[it].size } }
+        val size = 8 + numbers.sumOf { 4 + it.size * 4 } + written.sumOf { all -> all.sumOf { it.size } }
+        val b = java.nio.ByteBuffer.allocateDirect(size).order(java.nio.ByteOrder.nativeOrder())
+        b.position(8)
+        for (n in numbers) { b.putInt(n.size); b.asIntBuffer().put(n); b.position(b.position() + n.size * 4) }
+        for (all in written) for (t in all) b.put(t)
+        b.position(8)
+        val sum = java.util.zip.CRC32().apply { update(b) }.value.toInt()
+        b.putInt(0, READY).putInt(4, sum).position(0)
+        java.io.FileOutputStream(file).use { o -> while (b.hasRemaining()) o.channel.write(b); o.fd.sync() }
     }
 
     companion object {
+        // What write put there, changed with it.
+        private const val READY = 0x4b415631
+
+        // The week as write left it; null when it isn't there, isn't whole or was made of something else.
+        fun ready(file: java.io.File, made: String): Net? = runCatching {
+            java.io.RandomAccessFile(file, "r").use { f ->
+                val b = f.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, f.length()).order(java.nio.ByteOrder.nativeOrder())
+                if (b.getInt(0) != READY) return null
+                b.position(8)
+                if (java.util.zip.CRC32().apply { update(b) }.value.toInt() != b.getInt(4)) return null
+                b.position(8)
+                fun ints(): IntArray = IntArray(b.getInt()).also { b.asIntBuffer().get(it); b.position(b.position() + it.size * 4) }
+                val numbers = Array(14) { ints() }
+                val lengths = Array(11) { ints() }
+                val letters = ByteArray(b.remaining()).also { b.get(it) }
+                var p = 0
+                fun texts(i: Int): Array<String> = Array(lengths[i].size) { k ->
+                    val n = lengths[i][k]
+                    (if (n == 0) "" else String(letters, p, n, StandardCharsets.UTF_8)).also { p += n }
+                }
+                if (texts(0).single() != made) return null
+                val net = Net()
+                numbers[0].let { x ->
+                    val nS = x.size / 4
+                    fun at(i: Int) = java.lang.Double.longBitsToDouble((x[2 * i].toLong() and 0xffffffffL) or (x[2 * i + 1].toLong() shl 32))
+                    net.lat = DoubleArray(nS) { at(it) }; net.lon = DoubleArray(nS) { at(nS + it) }
+                }
+                net.code = numbers[1]; net.cityOf = numbers[2]; net.rType = numbers[3]; net.rAgency = numbers[4]
+                net.tripRoute = numbers[5]; net.tripStart = numbers[6]; net.tripDays = numbers[7]; net.tripRun = numbers[8]; net.tripFrom = numbers[9]
+                net.runAt = numbers[10]; net.runStop = numbers[11]; net.runDep = numbers[12]
+                net.runOnly = ByteArray(numbers[13].size) { numbers[13][it].toByte() }
+                net.agency = texts(1); net.city = texts(2); net.name = texts(3); net.rShort = texts(4); net.rLong = texts(5); net.platform = texts(6)
+                net.cityEn = texts(7); net.nameEn = texts(8)
+                val he = texts(9); val en = texts(10)
+                net.moreEn = HashMap<String, String>().apply { for (i in he.indices) put(he[i], en[i]) }
+                net.index()
+                net
+            }
+        }.getOrNull()
+
         // A stop's marks, as the "only" section and onlyAt have them.
         const val NO_BOARDING = 1
         const val NO_ALIGHTING = 2
 
+        private const val NEAR = 32
+        private const val LATELY = 256
+
         fun read(input: InputStream): Net = read(input.buffered().use { it.readBytes() })
 
         // A gzip file ends with its size unpacked, so it's unpacked straight into an array of that size, on a thread of
-        // its own while this one reads what's unpacked so far, rather than one after the other. The bundle is let go
-        // before the stops' departures are worked out, which need as much room again.
-        fun read(file: ByteArray): Net = parsed(file).also { it.buildConnections() }
-
-        // Returned without the unpacked bundle, which nothing holds once this ends.
-        private fun parsed(file: ByteArray): Net {
+        // its own while this one reads what's unpacked so far, rather than one after the other.
+        fun read(file: ByteArray): Net {
             val net = Net()
             val size = unpackedSize(file)
             if (size > 0) {
@@ -477,6 +644,7 @@ class Net private constructor() {
                 net.parse(u.out, u)
                 u.finish()
             } else net.parse(file)
+            net.index()
             return net
         }
 
@@ -532,14 +700,80 @@ class Net private constructor() {
     }
 }
 
-// The stop of each stop time. There are far fewer than 65,536 stops, so each takes two bytes rather than four, 13 MB
-// less for the week; a bundle with more stops than that keeps four.
-class StopOfTime internal constructor(size: Int, stops: Int) {
-    private val two: CharArray? = if (stops <= 65536) CharArray(size) else null
-    private val four: IntArray? = if (stops <= 65536) null else IntArray(size)
-    val size: Int get() = two?.size ?: four!!.size
-    operator fun get(i: Int): Int = if (two != null) two[i].code else four!![i]
-    internal operator fun set(i: Int, stop: Int) {
-        if (two != null) two[i] = stop.toChar() else four!![i] = stop
+// The different runs among a bundle's trips, found as they're read. A trip's stops and times are written from its start, so
+// two trips of one run are the same bytes, and only a run's first is worked out.
+private class Runs(private val b: ByteArray) {
+    var count = 0; private set
+    var at = IntArray(8193); private set
+    var stop = IntArray(1 shl 18); private set
+    var dep = IntArray(1 shl 18); private set
+    val size get() = at[count]
+    // Where the last trip asked about ends in the bundle.
+    var end = 0; private set
+
+    // Where each run's first trip is in the bundle, and the runs by their bytes' hash, each 1 above its number.
+    private var from = IntArray(8192)
+    private var bytes = IntArray(8192)
+    private var table = IntArray(1 shl 15)
+
+    // The run of the trip written from p on, of n stops.
+    fun at(p: Int, n: Int): Int {
+        var i = p; var left = n * 3; var h = n
+        while (left > 0) {
+            val x = b[i++].toInt()
+            h = h * 31 + x
+            if (x >= 0) left--
+        }
+        end = i
+        val length = i - p
+        h = h xor (h ushr 15)
+        var slot = h and (table.size - 1)
+        while (table[slot] != 0) {
+            val r = table[slot] - 1
+            if (bytes[r] == length && at[r + 1] - at[r] == n && same(from[r], p, length)) return r
+            slot = (slot + 1) and (table.size - 1)
+        }
+        table[slot] = count + 1
+        return add(p, length, n)
+    }
+
+    private fun same(a: Int, c: Int, n: Int): Boolean {
+        for (i in 0 until n) if (b[a + i] != b[c + i]) return false
+        return true
+    }
+
+    private fun add(p: Int, length: Int, n: Int): Int {
+        val r = count
+        if (r == from.size) { from = from.copyOf(r * 2); bytes = bytes.copyOf(r * 2); at = at.copyOf(r * 2 + 1) }
+        from[r] = p; bytes[r] = length
+        var k = at[r]
+        while (k + n > stop.size) { stop = stop.copyOf(stop.size * 2); dep = dep.copyOf(dep.size * 2) }
+        var i = p; var time = 0; var s = 0
+        fun vi(): Int {
+            var sh = 0; var x: Int; var v = 0
+            do { x = b[i++].toInt() and 0xFF; v = v or ((x and 0x7f) shl sh); sh += 7 } while (x and 0x80 != 0)
+            return (v ushr 1) xor -(v and 1)
+        }
+        repeat(n) {
+            time += vi() + vi(); s += vi()
+            dep[k] = time; stop[k] = s; k++
+        }
+        at[r + 1] = k
+        count = r + 1
+        if (count * 2 > table.size) grow()
+        return r
+    }
+
+    private fun grow() {
+        val old = table
+        table = IntArray(old.size * 2)
+        for (x in old) if (x != 0) {
+            var h = at[x] - at[x - 1]
+            for (i in from[x - 1] until from[x - 1] + bytes[x - 1]) h = h * 31 + b[i]
+            h = h xor (h ushr 15)
+            var slot = h and (table.size - 1)
+            while (table[slot] != 0) slot = (slot + 1) and (table.size - 1)
+            table[slot] = x
+        }
     }
 }

@@ -650,6 +650,9 @@ object Tags {
     fun learn(s: Snapshot) { for (p in s.annotate) for (t in p.tags.keys) of(p, t) }
 }
 
+// Its walks whole (Leg.whole).
+internal fun Transit.Itinerary.whole() = if (legs.all { it.behind.isEmpty() }) this else with(legs = legs.map { it.whole() })
+
 // The same route with some of it changed; everything else as it was.
 internal fun Transit.Itinerary.with(
     legs: List<Transit.Leg> = this.legs, dep: Long = this.dep, arr: Long = this.arr, tags: List<String> = this.tags,

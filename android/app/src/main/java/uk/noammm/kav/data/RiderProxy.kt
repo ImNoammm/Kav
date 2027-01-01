@@ -126,15 +126,21 @@ object RiderProxy {
         val run = java.util.concurrent.Executor { it.run() }
         if (s.on) {
             val scheme = if (s.kind == Kind.SOCKS) "socks5" else "http"
-            val config = ProxyConfig.Builder().addProxyRule("$scheme://${s.host}:${s.port}")
-                .addBypassRule("localhost").addBypassRule("127.0.0.1").build()
-            ProxyController.getInstance().setProxyOverride(config, run) {}
+            told(s.host) { host ->
+                val config = ProxyConfig.Builder().addProxyRule("$scheme://$host:${s.port}")
+                    .addBypassRule("localhost").addBypassRule("127.0.0.1").build()
+                ProxyController.getInstance().setProxyOverride(config, run) {}
+            }
             overridden = true
         } else if (overridden) {
             ProxyController.getInstance().clearProxyOverride(run) {}
             overridden = false
         }
     }
+
+    // WebView throws at an address that can't be one ("http://1.2.3.4", "1.2.3.4:8080"), and would at every start of Kav after
+    // it. The pages are then sent to one that leads nowhere, as Kav's own requests are, never past the proxy.
+    internal fun told(host: String, tell: (String) -> Unit) = try { tell(host) } catch (_: IllegalArgumentException) { tell("proxy.invalid") }
 
     // A connection for url, through the rider's proxy when there is one. Handed the proxy itself, the phone's own HTTP
     // stack tries it alone: left to the ProxySelector, it falls back to a direct connection when the proxy can't be

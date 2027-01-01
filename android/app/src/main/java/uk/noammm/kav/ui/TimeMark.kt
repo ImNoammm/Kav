@@ -1,7 +1,5 @@
 package uk.noammm.kav.ui
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -35,13 +33,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // The mark before a time: the signal in the time's color while it's live, struck through and gray while it isn't (d null
-// is a time from the timetable alone). A time that turns live while it's on the screen wakes its signal (SignalMark); any
-// other new mark fades in over the old.
+// is a time from the timetable alone), and none for a canceled one. A time that turns live while it's on the screen wakes
+// its signal (SignalMark); any other new mark fades in over the old.
 @Composable
 fun DepMarkGlyph(d: Transit.Departure?, size: Dp = 11.dp) {
     val mark = d?.let(::depMark) ?: DepMark.LIVE_OFF
     val live = mark == DepMark.LIVE || mark == DepMark.LIVE_STILL
-    val signal = live || mark == DepMark.LIVE_OFF
+    val signal = mark != DepMark.NONE
     // The signal as it was last, for while another mark comes over it, and its live color while it goes quiet.
     var awake by remember { mutableStateOf(live) }
     var tint by remember { mutableStateOf(K.realtime) }
@@ -50,10 +48,9 @@ fun DepMarkGlyph(d: Transit.Departure?, size: Dp = 11.dp) {
     if (live && d != null) tint = depColour(d)
     if (mark == DepMark.LIVE_OFF) quiet = K.scheduled
     val shown = remember { booleanArrayOf(false) }
-    Crossfade(if (signal) DepMark.LIVE else mark, animationSpec = tween(220), label = "mark") { kind ->
+    SeldomChanging(if (signal) DepMark.LIVE else mark, tween(220)) { kind ->
         when (kind) {
             DepMark.LIVE, DepMark.LIVE_STILL, DepMark.LIVE_OFF -> SignalMark(awake, tint, quiet, size, joins = remember { shown[0] })
-            DepMark.CLOCK -> ClockGlyph(K.muted, size)
             DepMark.NONE -> Unit
         }
     }
@@ -69,16 +66,15 @@ fun DepMarkGlyph(d: Transit.Departure?, size: Dp = 11.dp) {
 private fun SignalMark(live: Boolean, tint: Color, quiet: Color, size: Dp, joins: Boolean) {
     val woken = remember { Animatable(if (!live) 0f else if (joins) STRIKE_PART else 1f) }
     val ctx = LocalContext.current
-    LaunchedEffect(live) {
-        val to = if (live) 1f else 0f
-        if (woken.value == to) return@LaunchedEffect
+    val to = if (live) 1f else 0f
+    if (woken.targetValue != to || woken.isRunning) LaunchedEffect(live) {
         if (savingPower(ctx)) woken.snapTo(to)
         else woken.animateTo(to, tween((MORPH_MS * abs(to - woken.value)).roundToInt(), easing = LinearEasing))
     }
     // Asleep, a new live color isn't seen: it's there before the first part lights.
     val asleep by remember { derivedStateOf { woken.value == 0f } }
-    val lit = animateColorAsState(tint, if (asleep) snap() else tween(220), label = "signalTint")
-    val gray = animateColorAsState(quiet, tween(220), label = "signalQuiet")
+    val lit = seldomTint(tint, if (asleep) snap() else tween(220))
+    val gray = seldomTint(quiet, tween(220))
     Canvas(Modifier.size(size)) { drawSignal(woken.value, lit.value, gray.value) }
 }
 

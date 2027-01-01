@@ -333,7 +333,7 @@ internal fun ThirdPartyNotice(onClose: () -> Unit) {
         Text(T("Third-party extensions", "תוספים של צד שלישי"), style = K.type.title)
         Column(verticalArrangement = Arrangement.spacedBy(K.gap3)) {
             NoticeRow(Icons.Rounded.Groups, T("Other people make and publish extensions and their sources.", "אנשים אחרים יוצרים ומפרסמים את התוספים ואת המקורות שלהם."))
-            NoticeRow(Icons.Rounded.VerifiedUser, T("Kav doesn't make, review or endorse them.", "\u200fKav לא יוצרת אותם, לא בוחנת אותם ולא ממליצה עליהם."))
+            NoticeRow(Icons.Rounded.GppMaybe, T("Kav doesn't make, review or endorse them.", "\u200fKav לא יוצרת אותם, לא בוחנת אותם ולא ממליצה עליהם."))
             NoticeRow(Icons.Rounded.Gavel, T("Each publisher alone is responsible for theirs.", "כל מפרסם אחראי לבדו למה שהוא מפרסם."))
             NoticeRow(Icons.Rounded.Policy, T("Kav's privacy policy doesn't cover them.", "מדיניות הפרטיות של Kav לא חלה עליהם."))
         }
@@ -368,7 +368,7 @@ private fun NoticeCard(onContinue: () -> Unit) {
                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Column(verticalArrangement = Arrangement.spacedBy(K.gap3)) {
                     NoticeRow(Icons.Rounded.Groups, T("Extensions are made by other people, not by Kav.", "תוספים נוצרים על ידי אנשים אחרים, לא על ידי Kav."))
-                    NoticeRow(Icons.Rounded.VerifiedUser, T("Kav doesn't review them and isn't responsible for what they do.", "‏Kav לא בוחנת אותם ואינה אחראית למה שהם עושים."))
+                    NoticeRow(Icons.Rounded.GppMaybe, T("Kav doesn't review them and isn't responsible for what they do.", "‏Kav לא בוחנת אותם ואינה אחראית למה שהם עושים."))
                     NoticeRow(Icons.Rounded.Android, T("They're someone else's code, and can do anything Kav can on this phone.", "הם קוד של מישהו אחר, ויכולים לעשות בטלפון הזה כל מה שKav יכולה."))
                     NoticeRow(Icons.Rounded.Gavel, T("Installing one is your own call.", "ההחלטה להתקין תוסף היא שלכם בלבד."))
                 }
@@ -382,7 +382,7 @@ private fun NoticeCard(onContinue: () -> Unit) {
 private fun NoticeRow(icon: ImageVector, text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
         Icon(icon, null, tint = K.textSecondary, modifier = Modifier.padding(top = 1.dp).size(20.dp))
-        Text(text, style = K.type.body, modifier = Modifier.weight(1f))
+        Text(text, style = K.type.body.even, modifier = Modifier.weight(1f))
     }
 }
 
@@ -399,7 +399,7 @@ internal fun Popup(onDismiss: () -> Unit, buttons: @Composable () -> Unit, conte
 }
 
 // A question (docs/DESIGN.md, 13): what it asks, a line of what the answer does, and two answers side by side, the way
-// out at the start. Two whose words don't fit so are one above the other, the main one on top (stacked). ends: the
+// out at the start. Two whose words don't fit so are one above the other, the main one on top (stacked, and in large text). ends: the
 // answer ends or deletes something.
 @Composable
 internal fun AskPopup(
@@ -408,7 +408,7 @@ internal fun AskPopup(
 ) {
     val style = if (ends) ButtonStyle.Destructive else ButtonStyle.Primary
     Popup(onDismiss, {
-        if (stacked) Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
+        if (stacked || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f) Column(verticalArrangement = Arrangement.spacedBy(K.gap2)) {
             KavButton(yes, onYes, style = style, wide = true)
             KavButton(no, onNo, style = ButtonStyle.Secondary, wide = true)
         } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.gap2)) {

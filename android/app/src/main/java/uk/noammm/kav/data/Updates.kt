@@ -69,7 +69,7 @@ object Updates {
 
     fun stored(ctx: Context): Release? = runCatching { fromJson(JSONObject(storeFile(ctx).readText())) }.getOrNull()
 
-    fun store(ctx: Context, release: Release) = storeFile(ctx).writeText(toJson(release).toString())
+    fun store(ctx: Context, release: Release) { uk.noammm.kav.ext.Files.replace(storeFile(ctx), toJson(release).toString().toByteArray()) }
 
     // GitHub's newest release when the last answer is a day old, or there's none yet; null when it isn't time. Blocks,
     // so off the main thread.

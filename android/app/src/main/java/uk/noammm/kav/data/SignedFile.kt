@@ -37,8 +37,7 @@ internal class SignedFile(private val name: String, private val url: String, pri
         val signature = get("$url.sig")?.toString(Charsets.UTF_8) ?: return
         checked.writeText("")
         if (!verify(body, signature) || !take(body)) return
-        kept.writeBytes(body)
-        keptSignature.writeText(signature)
+        if (uk.noammm.kav.ext.Files.replace(kept, body)) uk.noammm.kav.ext.Files.replace(keptSignature, signature.toByteArray())
     }
 
     // ECDSA P-256 over the file's exact bytes, as `openssl dgst -sha256 -sign` makes it.

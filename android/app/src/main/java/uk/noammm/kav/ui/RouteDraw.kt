@@ -24,11 +24,12 @@ class RouteDraw(still: Boolean) {
     val share get() = FastOutSlowInEasing.transform(at.coerceIn(0f, 1f)) + (at - 1f).coerceAtLeast(0f)
 
     companion object {
-        const val LINE_MS = 700f
-        const val STOPS_MS = 80L
         // How long a mark (a station's way in, the end) takes to come in, as a share of the line's time.
         const val MARK_IN = .2f
         const val END = 1f + MARK_IN
+        // Half a second for all of it.
+        const val LINE_MS = 500f / END
+        const val STOPS_MS = 80L
     }
 }
 
@@ -67,6 +68,8 @@ internal class DrawnRoute(legs: List<List<Pair<Double, Double>>>) {
         for (l in legs) { add(Piece(thinned(l), from)); from += last().length }
     }
     private val total = roads.lastOrNull()?.let { it.from + it.length } ?: 0.0
+    // Whether there is a road to draw yet.
+    val known get() = total > 0.0
     private val pieces = java.util.IdentityHashMap<List<Pair<Double, Double>>, Piece>()
     private val reached = HashMap<Pair<Double, Double>, Float>()
 

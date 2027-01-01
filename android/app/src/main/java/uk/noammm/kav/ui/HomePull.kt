@@ -1,6 +1,8 @@
 package uk.noammm.kav.ui
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -61,9 +63,9 @@ internal fun rememberHomePull(): HomePull {
 
 // The handle on Home's first card, as on Live's sheet. Pulled down it opens the trip under way, or Live with none (Noam,
 // 26 Dec 2026); a tap does too. It takes no room of its own: it lies in the card's top edge, whichever card is first.
-// onUp: a finger going up from it, which scrolls the list as anywhere else on it.
+// Not there with no card under it (cards), as on a new rider's Home. onUp: a finger going up from it, which scrolls the list as anywhere else on it.
 @Composable
-internal fun HomeHandle(pull: HomePull, opens: String, onUp: (Float) -> Unit, onOpen: () -> Unit) {
+internal fun HomeHandle(pull: HomePull, cards: Boolean, opens: String, onUp: (Float) -> Unit, onOpen: () -> Unit) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -89,6 +91,7 @@ internal fun HomeHandle(pull: HomePull, opens: String, onUp: (Float) -> Unit, on
         pull.finger = (was + by).coerceAtLeast(0f)
         if (was < far && pull.finger >= far) haptics.saveTick()
     }
+    val seen by animateFloatAsState(if (cards) 1f else 0f, if (cards) tween(200) else snap(), label = "homeHandle")
     Box(
         Modifier.zIndex(1f).fillMaxWidth().layout { m, c ->
             val p = m.measure(c.copy(minHeight = 0))
@@ -96,8 +99,9 @@ internal fun HomeHandle(pull: HomePull, opens: String, onUp: (Float) -> Unit, on
         }.then(with(pull) { Modifier.pulled() }),
         contentAlignment = Alignment.TopCenter,
     ) {
-        Box(
+        if (cards) Box(
             Modifier.size(120.dp, 40.dp)
+                .graphicsLayer { alpha = seen }
                 .draggable(drag, Orientation.Vertical, onDragStarted = { if (!pull.opening) pull.going?.cancel() }, onDragStopped = { speed ->
                     if (!pull.opening) { if (pull.finger > 0f && (speed > thrown || pull.finger >= far && speed > -thrown)) open() else back() }
                 })

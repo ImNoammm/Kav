@@ -36,6 +36,7 @@ import uk.noammm.kav.ui.clockFormat
 import uk.noammm.kav.ui.firstRide
 import uk.noammm.kav.ui.leavePlan
 import uk.noammm.kav.ui.liveAtStop
+import uk.noammm.kav.ui.numberSaid
 import java.util.Date
 
 // The phone's alarm, a restart, an update or a new clock: the watched rides due looked at and the next wake set, off the
@@ -254,7 +255,8 @@ internal object UsualRides {
                 val seen = row.at?.spot?.let { now - it.at <= KavLive.STALE_S } == true
                 val route = net.tripRoute[trip]
                 Times.Bus(net.rShort[route].takeIf { ride.type != 2 }.orEmpty(), midnight + row.dep, if (seen) midnight + row.shown else 0,
-                    midnight + row.dep - (net.stDep[row.c] - net.stDep[net.tripStart[trip]]), net.rLong[route])
+                    midnight + row.dep - (net.stDep[row.c] - net.stDep[net.tripStart[trip]]), net.rLong[route],
+                    midnight + if (row.at?.waits == true) row.shown else row.dep)
             }
         // A station's unnumbered stop has its platforms' buses over again, without their live times.
         }.sortedByDescending { it.live }.distinctBy { Triple(it.line, it.planned, it.starts) }
@@ -284,22 +286,22 @@ internal object UsualRides {
     }
 
     internal fun title(t: Times.Trouble): String = when (t.kind) {
-        Times.Kind.LATE -> if (t.line.isEmpty()) T("Your train is ${t.minutes} min late", "הרכבת שלכם מאחרת ב-${t.minutes} דק׳")
-            else T("Your ${t.line} is ${t.minutes} min late", "קו ${t.line} מאחר ב-${t.minutes} דק׳")
-        Times.Kind.NONE -> T("No ${t.line} in the next ${t.minutes} min", "אין קו ${t.line} ב-${t.minutes} הדקות הקרובות")
-        Times.Kind.NO_SERVICE -> T("The ${t.line} isn't running today", "קו ${t.line} לא פועל היום")
-        Times.Kind.SKIPS_START -> T("The ${t.line} skips your stop today", "קו ${t.line} לא עוצר היום בתחנה שלכם")
-        Times.Kind.SKIPS_END -> T("The ${t.line} skips the stop you get off at today", "קו ${t.line} לא עוצר היום בתחנה שבה אתם יורדים")
+        Times.Kind.LATE -> if (t.line.isEmpty()) T("Your train is ${t.minutes} min late", "הרכבת שלכם מאחרת ${T.heMin(t.minutes, "ב")}")
+            else T("Your ${numberSaid(t.line)} is ${t.minutes} min late", "קו ${numberSaid(t.line)} מאחר ${T.heMin(t.minutes, "ב")}")
+        Times.Kind.NONE -> T("No ${numberSaid(t.line)} in the next ${t.minutes} min", "אין קו ${numberSaid(t.line)} ב-${t.minutes} הדקות הקרובות")
+        Times.Kind.NO_SERVICE -> T("The ${numberSaid(t.line)} isn't running today", "קו ${numberSaid(t.line)} לא פועל היום")
+        Times.Kind.SKIPS_START -> T("The ${numberSaid(t.line)} skips your stop today", "קו ${numberSaid(t.line)} לא עוצר היום בתחנה שלכם")
+        Times.Kind.SKIPS_END -> T("The ${numberSaid(t.line)} skips the stop you get off at today", "קו ${numberSaid(t.line)} לא עוצר היום בתחנה שבה אתם יורדים")
     }
 
     // The soonest bus that works, the usual one or another. A time of the timetable's is said to be one.
     internal fun rest(t: Times.Trouble): String {
         val next = t.next ?: return T("Tap to find another way", "הקישו כדי למצוא דרך אחרת")
-        val time = clockFormat().format(Date(next.at * 1000)) + if (next.live > 0) "" else T(" by the timetable", " לפי לוח הזמנים")
+        val time = clockFormat().format(Date(next.at * 1000)) + if (next.live > 0 || next.due != next.planned) "" else T(" by the timetable", " לפי לוח הזמנים")
         // The late one itself: no other comes before it.
         if (t.kind == Times.Kind.LATE && next.line == t.line && ((next.live - next.planned) / 60).toInt() == t.minutes) return T("Leaves at $time", "יציאה ב-$time")
         return if (next.line == t.line) T("The next one leaves at $time", "היציאה הבאה ב-$time")
-            else T("Line ${next.line} leaves at $time", "קו ${next.line} יוצא ב-$time")
+            else T("Line ${numberSaid(next.line)} leaves at $time", "קו ${numberSaid(next.line)} יוצא ב-$time")
     }
 
     private fun post(ctx: Context, r: Ride, t: Times.Trouble, now: Long) {

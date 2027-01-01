@@ -80,11 +80,13 @@ object Backup {
                 SavedTrips.restore(SavedTrips.dir(ctx), it, now)
                 SavedTripReminders.restore(ctx, o.optJSONArray("savedTripReminders"), now)
             }
-            Restored(
-                o.optJSONArray("favourites")?.length() ?: 0,
-                o.optJSONArray("trips")?.length() ?: 0,
-                o.optJSONArray("recents")?.length() ?: 0,
-            )
+            restored(o)
         }
+    }
+
+    // What the file brought, for the rider to see it's theirs: the trips they kept among the trips.
+    internal fun restored(o: JSONObject): Restored {
+        fun count(key: String) = o.optJSONArray(key)?.length() ?: 0
+        return Restored(count("favourites"), count("savedTrips") + count("trips"), count("recents"))
     }
 }

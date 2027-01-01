@@ -21,20 +21,28 @@ import uk.noammm.kav.data.Transit
 
 // The road a route takes, from Kav's server: empty until it comes, or if the route has none.
 @Composable
+internal fun rememberKavShape(route: Int): List<Pair<Double, Double>> = rememberKavRoad(route).road
+
+// missed: a try for it has ended without one.
+internal class KavRoad(val road: List<Pair<Double, Double>>, val missed: Boolean)
+
+@Composable
 @android.annotation.SuppressLint("ProduceStateDoesNotAssignValue")
-internal fun rememberKavShape(route: Int): List<Pair<Double, Double>> = androidx.compose.runtime.key(route, KavLive.source, KavLive.server) {
-    val shape by produceState(KavLive.shapeNow(route)) {
-        value = KavLive.shapeNow(route)
-        if (route <= 0 || value.isNotEmpty()) return@produceState
-        // One that didn't come, or came empty, while the server restarts say, is asked for again a little later, and
-        // then less often, for as long as it's wanted.
+internal fun rememberKavRoad(route: Int): KavRoad = androidx.compose.runtime.key(route, KavLive.source, KavLive.server) {
+    val shape by produceState(KavRoad(KavLive.shapeNow(route), route <= 0)) {
+        if (route <= 0) return@produceState
+        // One that didn't come is asked for again within a second: a request lost on the way is the usual reason, and until
+        // it's here the map has nothing of the line, or its stops alone. Then less and less often, for as long as it's
+        // wanted: the server may be restarting.
         var wait = 0L
-        while (true) {
+        while (value.road.isEmpty()) {
             delay(wait)
-            withContext(Dispatchers.IO) { runCatching { KavLive.shape(route) }.getOrNull() }
-                ?.takeIf { it.size >= 2 }?.let { value = it; return@produceState }
-            wait = (wait * 2).coerceIn(5_000, 60_000)
+            val road = withContext(Dispatchers.IO) { runCatching { KavLive.shape(route) }.getOrNull() }?.takeIf { it.size >= 2 }
+            if (road != null) value = KavRoad(road, false) else if (!value.missed) value = KavRoad(emptyList(), true)
+            wait = (wait * 2).coerceIn(700, 30_000)
         }
+        // One kept from before the last night shows at once, and then today's: a line's road changes from one day to another.
+        withContext(Dispatchers.IO) { runCatching { KavLive.shapeToday(route) }.getOrNull() }?.takeIf { it.size >= 2 && it != value.road }?.let { value = KavRoad(it, false) }
     }
     shape
 }
@@ -118,7 +126,7 @@ internal fun locationHeadline(sampleUtc: Long, now: Long): Pair<String, androidx
 internal fun updatedAgo(seconds: Long): String {
     val s = seconds.coerceAtLeast(0)
     return if (s < 60) T("Location updated $s s ago", "המיקום עודכן לפני $s שנ׳")
-    else T("Location updated ${s / 60} min ago", "המיקום עודכן לפני ${s / 60} דק׳")
+    else T("Location updated ${s / 60} min ago", "המיקום עודכן לפני ${T.heMin(s / 60)}")
 }
 
 // Whether a bus really stands, as the map holds it (BusRoad.learnedEstimate): it reported speed 0 before its trip's first

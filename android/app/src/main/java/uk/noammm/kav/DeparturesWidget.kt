@@ -26,6 +26,7 @@ import uk.noammm.kav.ui.operatorPlate
 import uk.noammm.kav.ui.plateFor
 import uk.noammm.kav.ui.routesAt
 import uk.noammm.kav.ui.sababusColor
+import uk.noammm.kav.ui.sababusLabel
 import java.util.Date
 
 // A home screen widget with the next buses at a saved stop: the one the rider chose for it as it was placed
@@ -134,7 +135,7 @@ internal object NextBuses {
         return listOfNotNull(aged, nextRedraw(got.deps, now)).minOrNull()
     }
 
-    private val HALF = Regex(" [AP]M")
+    private val HALF = Regex("\u00A0[AP]M")
 
     // What the widget shows: the stop's name, its departures with their clock times, and when they were fetched, or that
     // they are the timetable's because the server couldn't be reached. got null: nothing fetched (saved: a stop to show).
@@ -147,7 +148,7 @@ internal object NextBuses {
         val shown = due(got.deps, now)
         val rows = shown.map { d ->
             // Within the next two hours, so no AM or PM: where to needs its room.
-            Widgets.Row(d.to, null, clock(d.at).replace(HALF, ""), if (d.line.isBlank()) "train" else null, d.line.ifBlank { null }, null)
+            Widgets.Row(d.to, null, clock(d.at).replace(HALF, ""), if (d.line.isBlank()) "train" else null, d.line.ifBlank { null }?.let { sababusLabel(it) ?: it }, null)
         }
         val note = if (got.reached) T("Updated ${clock(got.at)}", "עודכן ב-${clock(got.at)}")
             else T("No connection · timetable", "אין חיבור · לוח זמנים")

@@ -61,9 +61,10 @@ internal object UsualRideTimes {
         leaves(days, now).flatMap { looks(it, checked, now) }.filter { it > now }.minOrNull()
 
     // One bus of the ride at its stop: its line (none for a train), the timetable's time, the live one where the bus is
-    // really seen on its way (0 otherwise), when it sets out from its first stop, and the ministry's name for the line's way.
-    class Bus(val line: String, val planned: Long, val live: Long = 0, val starts: Long = 0, val way: String = "") {
-        val at: Long get() = if (live > 0) live else planned
+    // really seen on its way (0 otherwise), when it sets out from its first stop, the ministry's name for the line's way, and
+    // when its stop's board has it without a live one.
+    class Bus(val line: String, val planned: Long, val live: Long = 0, val starts: Long = 0, val way: String = "", val due: Long = planned) {
+        val at: Long get() = if (live > 0) live else due
     }
 
     // Late by less than this, the rider waits a little and is told nothing: most buses are a few minutes off, and so is a

@@ -3,8 +3,12 @@ package uk.noammm.kav.ui
 import uk.noammm.kav.ActiveJourney
 import uk.noammm.kav.TripAlert
 import uk.noammm.kav.followsBus
+import uk.noammm.kav.goesBy
+import uk.noammm.kav.nextWaited
 import uk.noammm.kav.data.KavPlan
 import uk.noammm.kav.data.Transit
+import uk.noammm.kav.ridesOf
+import kotlin.math.abs
 import kotlin.math.max
 import uk.noammm.kav.ext.with
 
@@ -33,7 +37,12 @@ internal class Failure(
     val next: Long = 0,
     val bus: Transit.Leg? = null,
     val otherBus: Boolean = false,
-)
+    // The line of the next departure.
+    val nextLine: Transit.Leg? = null,
+) {
+    constructor(kind: Broken, key: String, from: ReplanFrom, missed: Transit.Leg, arrive: Long = 0, leaves: Long = 0, next: Pair<Long, Transit.Leg?>) :
+        this(kind, key, from, missed, arrive, leaves, next.first, nextLine = next.second)
+}
 
 internal fun retainedFailure(held: Pair<Int, Failure>?, step: Int, failing: Failure?): Pair<Int, Failure>? = when {
     failing?.kind == Broken.OFF_ROUTE -> null
@@ -54,6 +63,43 @@ private const val AT_STATION_M = 250.0
 // A change fails when the rider gets to its stop more than this after every bus there that the plan offers has left: a
 // bus a minute or two late is no failure.
 internal const val CHANGE_LATE_S = 120L
+
+// Whether a bus at a change is still made by a rider there at `ready`, off the ride `from` (in a car, the ride it takes them to).
+internal fun changeMade(from: Transit.Leg, dep: Transit.Departure, ready: Long, now: Long, car: Boolean = false): Boolean =
+    dep.status != 3 && surelyMade(from, dep.tripId, dep.timeUtc + CHANGE_LATE_S - ready, now, dep.timeUtc - now, car)
+
+// The same by the times alone, with nothing kept of what was said before: for what only lists departures or looks ahead, which
+// would change what the warning about the change goes by.
+internal fun inTime(dep: Transit.Departure, ready: Long): Boolean = dep.timeUtc + CHANGE_LATE_S >= ready
+
+// When the rider is at the stop of the trip's ride at leg, off the ride before it (off: when that one gets there); 0 for the first.
+internal fun readyAt(trip: Transit.Itinerary, leg: Int, off: (Int) -> Long): Long {
+    val before = (leg - 1 downTo 0).firstOrNull { trip.legs[it].kind == Transit.LegKind.RIDE } ?: return 0
+    return off(before) + walkBetween(trip, before, leg)
+}
+
+// Whether a rider makes a bus, spare: the seconds they have over. What was said of it stays until the other is sure: by
+// MADE_SURE_S at once, by less once it has lasted MADE_LASTS_S. A bus just made or just missed had the trip's arrival go there
+// and back by the time between two buses at every report. ahead: how long until it leaves. Far off, both take a twentieth of that:
+// two minutes say nothing of a change an hour and a half away. after: the ride they come off, whose trip has
+// the same id every day (MadeBus.dep). A car's rider has to know at once that they're too late.
+private fun surelyMade(after: Transit.Leg, bus: Long, spare: Long, now: Long, ahead: Long, car: Boolean): Boolean {
+    if (busesMade.size > 200) busesMade.clear()
+    val made = spare >= 0
+    return busesMade.compute(after.tripId to bus) { _, last ->
+        val was = last?.takeIf { abs(it.dep - after.dep) < 43_200 }
+        val since = was?.doubtSince ?: now
+        if (was == null || made == was.made || abs(spare) >= max(MADE_SURE_S, ahead / 20) || now - since >= max(MADE_LASTS_S, ahead / 20) || car && !made) MadeBus(made, null, after.dep)
+        else MadeBus(was.made, since, after.dep)
+    }!!.made
+}
+
+// doubtSince: when its times began to say the other, null while they don't. dep: when the plan has the ride they come off leave.
+internal class MadeBus(val made: Boolean, val doubtSince: Long?, val dep: Long)
+
+internal val busesMade = java.util.concurrent.ConcurrentHashMap<Pair<Long, Long>, MadeBus>()
+private const val MADE_SURE_S = 120L
+internal const val MADE_LASTS_S = 75L
 
 // Far off the route: this far from everything still ahead in the trip.
 internal const val OFF_ROUTE_M = 500.0
@@ -134,11 +180,56 @@ internal fun walkSecondsAtPace(walkSeconds: Long, walkMeters: Int, plannedSecond
     return minOf(walkSeconds, Math.round(walkMeters * pace))
 }
 
+// The rider's own way since they left a walk's planned one, by the phone's sharp positions, for what's drawn behind them
+// once the walk is made anew. Kept only while they're off it, and in the trip alone (Leg.behind).
+internal class OwnWay {
+    private var walk: List<Pair<Double, Double>> = emptyList()
+    private val way = ArrayList<Pair<Double, Double>>()
+
+    fun points(): List<Pair<Double, Double>> = way.toList()
+
+    fun add(step: Step?, fix: Fix) {
+        val planned = (step as? Step.Walk)?.leg?.shape.orEmpty()
+        if (planned != walk) { walk = planned; way.clear() }
+        if (planned.isEmpty() || fix.accuracy > OWN_WAY_ACCURACY_M) return
+        val at = fix.lat to fix.lon
+        if (distanceToPath(fix.lat, fix.lon, planned) <= OWN_WAY_OFF_M) way.clear()
+        if (way.isEmpty() || metres(way.last(), at) >= OWN_WAY_EVERY_M) way.add(at)
+    }
+}
+
+private const val OWN_WAY_ACCURACY_M = 25f
+private const val OWN_WAY_OFF_M = 20.0
+private const val OWN_WAY_EVERY_M = 8.0
+// Two places further apart than this aren't joined: the line between them would go through houses.
+private const val OWN_WAY_GAP_M = 40.0
+
+private fun metres(a: Pair<Double, Double>, b: Pair<Double, Double>) = metres(a.first, a.second, b.first, b.second)
+
+// What is behind a rider who walks on anew from here: what was behind already, of the walk they strayed from (its legs) the
+// way to where they left it, and their own way from there (OwnWay), as far as it's known. The walk goes on beginning where it
+// began.
+internal fun walkedOn(walk: List<Transit.Leg>, here: Pair<Double, Double>?, own: List<Pair<Double, Double>>): List<Transit.Walked> {
+    val before = walk.flatMap { it.behind }
+    val way = walk.flatMap { it.shape }
+    if (here == null || way.isEmpty()) return before
+    val left = own.firstOrNull() ?: here
+    val planned = if (way.size < 2) way else splitPath(way, left.first, left.second).first
+    val pieces = arrayListOf(arrayListOf(planned.last()))
+    for (p in own + here) if (metres(pieces.last().last(), p) <= OWN_WAY_GAP_M) pieces.last().add(p) else pieces.add(arrayListOf(p))
+    return before + Transit.Walked(planned) + pieces.filter { pathLength(it) > 0 }.map { Transit.Walked(it, own = true) }
+}
+
+// When the walk that begins with this leg of the trip began: the trip's first, when the rider set out (ActiveJourney.setOut),
+// which may be long before the plan had them to.
+private fun walkBegan(leg: Transit.Leg, index: Int, setOut: Long): Long =
+    if (leg.began > 0) leg.began else if (index == 0 && setOut > 0) setOut else leg.dep
+
 // The trip with its walk's street part walked from here, leaving now: the planner's walk as one leg in its place, and
 // empty legs at its end for the rest of the legs it had, so every leg after it keeps its place (the lines chosen, the
 // alerts given). The legs after it in the walk, and the wait after the walk, move with its new end; the trip's own end
 // too when the walk ends it. The walk from here keeps the pace of the part it replaces (walkSecondsAtPace()).
-internal fun followedWalk(trip: Transit.Itinerary, step: Step.Walk, walk: List<Transit.Leg>, now: Long): Transit.Itinerary? {
+internal fun followedWalk(trip: Transit.Itinerary, step: Step.Walk, walk: List<Transit.Leg>, now: Long, own: List<Pair<Double, Double>> = emptyList(), setOut: Long = 0): Transit.Itinerary? {
     val run = streetLegs(step, trip) ?: return null
     if (walk.isEmpty() || walk.any { it.kind != Transit.LegKind.WALK }) return null
     val to = detourTarget(step, trip) ?: return null
@@ -152,6 +243,8 @@ internal fun followedWalk(trip: Transit.Itinerary, step: Step.Walk, walk: List<T
         Transit.LegKind.WALK, dep = now, arr = arrive, toStop = last.toStop, meters = walk.sumOf { it.meters },
         shape = walk.flatMap { it.shape }, turns = walk.flatMap { it.turns }, visit = first.visit,
         insideMeters = walk.sumOf { it.insideMeters }, insideSeconds = walk.sumOf { it.insideSeconds },
+        behind = walkedOn(run.map { trip.legs[it] }, walk.firstNotNullOfOrNull { it.shape.firstOrNull() }, own),
+        began = walkBegan(first, run.first, setOut),
     )
     val shift = arrive - last.arr
     val end = step.legs.last
@@ -186,10 +279,10 @@ internal sealed interface Detour {
 // change.
 internal fun detour(
     trip: Transit.Itinerary, steps: List<Step>, at: Int, walk: List<Transit.Leg>, here: Pair<Double, Double>,
-    r: Transit.Resolved, chosen: Map<Int, Int>, now: Long,
+    r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, own: List<Pair<Double, Double>> = emptyList(), setOut: Long = 0,
 ): Detour? {
     val step = steps.getOrNull(at) as? Step.Walk ?: return null
-    val next = followedWalk(trip, step, walk, now) ?: return null
+    val next = followedWalk(trip, step, walk, now, own, setOut) ?: return null
     val after = buildSteps(next, "", "")
     if (after.size != steps.size) return null
     val arrive = (after[at] as? Step.Walk)?.leg?.arr ?: return null
@@ -228,7 +321,7 @@ private fun carFailure(
     val own = departureOf(ride, wait, r, now)
     if (own.status == 3) return Failure(Broken.CANCELLED, "cancelled-${waiting.legIndex}-${ride.tripId}", from, ride,
         next = nextDeparture(options, r, now, ready, ride.tripId))
-    if (options.any { (o, w) -> departureOf(o, w, r, now).let { it.status != 3 && it.timeUtc + CHANGE_LATE_S >= ready } }) return null
+    if (options.any { (o, w) -> changeMade(ride, departureOf(o, w, r, now), ready, now, car = true) }) return null
     return Failure(Broken.LATE_CHANGE, "late-${waiting.legIndex}-${ride.tripId}", from, ride, ready, own.timeUtc,
         nextDeparture(options, r, now, ready))
 }
@@ -236,13 +329,13 @@ private fun carFailure(
 private fun choice(step: Step.Wait, chosen: Map<Int, Int>) = boardingChoice(step.ride, step.wait, chosen[step.legIndex] ?: 0)
 
 private fun departureOf(ride: Transit.Leg, wait: Transit.Leg?, r: Transit.Resolved, now: Long) =
-    r.departures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
+    r.tripDepartures(ride, wait, now).firstOrNull { it.tripId == ride.tripId } ?: Transit.Departure(ride.tripId, ride.dep)
 
-// The soonest departure from `from` on of any of the lines, not the bus missed nor a cancelled one; 0 if none known.
-private fun nextDeparture(options: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, from: Long, except: Long = 0L): Long =
-    options.flatMap { (o, w) -> r.departures(o, w, now) }
-        .filter { it.tripId != except && it.status != 3 && it.timeUtc >= from }
-        .minOfOrNull { it.timeUtc } ?: 0L
+// The soonest departure from `from` on of any of the lines and its line, not the bus missed nor a cancelled one; 0 if none known.
+private fun nextDeparture(options: List<Pair<Transit.Leg, Transit.Leg?>>, r: Transit.Resolved, now: Long, from: Long, except: Long = 0L): Pair<Long, Transit.Leg?> =
+    options.flatMap { (o, w) -> r.tripDepartures(o, w, now).map { it to o } }
+        .filter { (d, _) -> d.tripId != except && d.status != 3 && d.timeUtc >= from }
+        .minByOrNull { it.first.timeUtc }?.let { (d, o) -> d.timeUtc to o } ?: (0L to null)
 
 // The plan's own walk from one ride to the next.
 internal fun walkBetween(trip: Transit.Itinerary, from: Int, to: Int): Long {
@@ -335,55 +428,104 @@ private fun reachStop(step: Step, waiting: Step.Wait, fix: Fix?, now: Long): Lon
     return walkEnds(walk, fix, now)
 }
 
-// The bus a rider on the walk to its stop goes for: the soonest of its lines that gets there no later than the plan's own,
-// or of the one they picked, that they're there for or miss by under a minute. spare: the seconds between getting to the stop and its leaving, known only by a live time
-// and a sharp fix on the walk taken just now, as a minute's mistake has someone miss a bus. Without that fix, the bus the
-// wait card counts to (nextWaited).
-internal class WalkBus(val ride: Transit.Leg, val dep: Transit.Departure, val spare: Long?) {
+// Whether a rider on the walk makes a bus: at the plan's pace, only by hurrying (HURRY_PACE), or not even so.
+internal enum class Made { IN_TIME, HURRY, MISSED }
+
+// The bus a rider on the walk to its stop is told of: the one its wait counts to (nextWaited), made or not. One that hasn't
+// left is never passed over for a later one: a rider told of a bus in 14 minutes slows down, and misses the one that
+// comes early (31 Dec 2026). made: known only by a sharp fix on the walk taken just now; without it, only the bus. spare: the
+// seconds between getting to the stop and its leaving, for one made at the plan's pace, known only by a live time, as a
+// minute's mistake has someone miss a bus. then: with that bus not made so, the one after it.
+internal class WalkBus(
+    val ride: Transit.Leg, val dep: Transit.Departure, val spare: Long? = null, val made: Made? = null, val then: WalkBus? = null,
+) {
     val tight get() = spare != null && spare < 60
     fun due(now: Long) = dep.status != 3 && dep.timeUtc >= now - 60
 }
+
+// A walk can be hurried up to this many times the plan's pace.
+private const val HURRY_PACE = 2
+
+// reach: when the rider gets to the stop at the plan's pace.
+private fun madeOf(at: Long, reach: Long, now: Long, by: Long = hurried(reach, now)): Made = when {
+    at >= reach -> Made.IN_TIME
+    at >= by -> Made.HURRY
+    else -> Made.MISSED
+}
+
+internal fun hurried(reach: Long, now: Long): Long = now + (reach - now) / HURRY_PACE
 
 // The bus the rider is on the way to at a step: the walk's own, and before setting out the one the time to leave is for.
 internal fun nextBus(steps: List<Step>, current: Int, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix?, now: Long, gone: Long): WalkBus? =
     when (val step = steps.getOrNull(current)) {
         is Step.Walk -> walkBus(step, r, chosen, fix, now, gone)
-        is Step.Start -> step.leave?.let { p ->
-            val (ride, at) = boarding(p, r, chosen, now)
-            val wait = Transit.boardingOptions(p.ride, p.wait).firstOrNull { it.first == ride }?.second
-            WalkBus(ride, r.departures(ride, wait, now).firstOrNull { it.timeUtc == at } ?: Transit.Departure(ride.tripId, at), null)
-        }
+        is Step.Start -> step.leave?.let { startBus(it, r, chosen, now, gone) }
         else -> null
     }?.takeIf { it.due(now) }
 
+// Before setting out: the bus the time to leave is for, and the trip's own first while it hasn't left, though the walk to its
+// stop doesn't make it at the plan's pace any more.
+internal fun startBus(p: LeavePlan, r: Transit.Resolved, chosen: Map<Int, Int>, now: Long, gone: Long): WalkBus {
+    val (ride, at) = boarding(p, r, chosen, now)
+    val wait = Transit.boardingOptions(p.ride, p.wait).firstOrNull { it.first == ride }?.second
+    val next = WalkBus(ride, r.tripDepartures(ride, wait, now).firstOrNull { it.timeUtc == at } ?: Transit.Departure(ride.tripId, at),
+        made = madeOf(at, now + p.walkS, now))
+    val (own, ownWait) = boardingChoice(p.ride, p.wait, chosen[p.legIndex] ?: 0)
+    val first = r.tripDepartures(own, ownWait, now)
+        .firstOrNull { it.tripId == own.tripId && (gone == 0L || it.tripId != gone) && it.status != 3 && it.timeUtc < at && r.stillDue(own, it, now) } ?: return next
+    // The time to leave has gone on to the next one (boarding), so this one is hurried for from its very last second on.
+    return WalkBus(own, first, made = madeOf(first.timeUtc - 1, now + p.walkS, now), then = next)
+}
+
 private const val WALK_FIX_S = 30L
+
+// When the earliest bus leaves that a rider on a walk still makes, by when they get to its stop (walkReach): by hurrying, and at
+// a change, as on board (changeArrival), and for a train, which stands a while, up to CHANGE_LATE_S late. The walk's card and the
+// trip's arrival both go by it.
+internal fun walkMakes(step: Step.Walk, reach: Long, now: Long, train: Boolean): Long =
+    minOf(hurried(reach, now), reach - if (train || step.legs.first > 0) CHANGE_LATE_S else 0L)
+
+// When a rider on a walk gets to its stop at the plan's pace, while what is left of it is known (WalkDistance); else null.
+internal fun walkReach(step: Step.Walk, fix: Fix?, now: Long): Long? =
+    fix?.takeIf { it.isFresh(now) && WalkAlong.of(step.leg).remaining(it) != null }?.let { walkEnds(step.leg, it, now) }
 
 internal fun walkBus(step: Step.Walk, r: Transit.Resolved, chosen: Map<Int, Int>, fix: Fix?, now: Long, gone: Long): WalkBus? {
     val planned = step.toRide ?: return null
     val pick = chosen[step.toLeg]
     val all = Transit.boardingOptions(planned, step.toWait)
     val own = boardingChoice(planned, step.toWait, pick ?: 0)
-    val reach = fix?.takeIf {
-        now - it.at <= WALK_FIX_S && it.accuracy <= OFF_WALK_ACCURACY_M && distanceToPath(it.lat, it.lon, step.leg.shape) <= ON_WALK_M + it.slack
-    }?.let { walkEnds(step.leg, it, now) }
-    fun soonest(lines: List<Pair<Transit.Leg, Transit.Leg?>>) = lines
-        .flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
-        .filter { (_, d) -> d.status != 3 && (gone == 0L || d.tripId != gone) && d.timeUtc > reach!! - 60 }
+    val reach = walkReach(step, fix, now)
+    fun soonest(lines: List<Pair<Transit.Leg, Transit.Leg?>>, after: Long) = lines
+        .flatMap { (o, w) -> r.tripDepartures(o, w, now).map { o to it } }
+        .filter { (o, d) -> d.status != 3 && (gone == 0L || d.tripId != gone) && r.stillDue(o, d, now) && d.timeUtc > after }
         .minByOrNull { it.second.timeUtc }
     // Another line's when it leaves sooner and gets there no later, as at the stop (nextWaited).
-    val made = if (reach == null) null else soonest(listOf(own))?.let { mine ->
-        if (pick != null) mine else uk.noammm.kav.soonerLine(own.first, mine.second, all, r, now, gone, reach - 60) ?: mine
-    } ?: if (pick != null) null else soonest(all)
-    if (reach != null && made != null) return made.let { (o, d) -> WalkBus(o, d, if (d.live) d.timeUtc - reach else null) }
-    val dep = uk.noammm.kav.nextWaited(own.first, own.second, r, now, gone, all)
-    return WalkBus((listOf(own) + all).firstOrNull { (o, w) -> o.tripId == dep.tripId || r.departures(o, w, now).any { it.tripId == dep.tripId } }?.first ?: own.first, dep, null)
+    fun next(after: Long) = soonest(listOf(own), after)?.let { mine ->
+        if (pick != null) mine else uk.noammm.kav.soonerLine(own.first, mine.second, all, r, now, gone, after) ?: mine
+    } ?: if (pick != null) null else soonest(all, after)
+    val waited = uk.noammm.kav.nextWaited(own.first, own.second, r, now, gone, all, pick != null, walking = true)
+    val (ride, dep) = (if (waited.status == 3) next(0) else null)
+        ?: ((listOf(own) + all).firstOrNull { (o, w) -> o.tripId == waited.tripId || r.tripDepartures(o, w, now).any { it.tripId == waited.tripId } }?.first ?: own.first) to waited
+    if (reach == null) return WalkBus(ride, dep)
+    val by = walkMakes(step, reach, now, r.isTrain(own.first))
+    val made = madeOf(dep.timeUtc, reach, now, by)
+    // A place no longer a moment old says no more than that it is made: not to hurry, to someone who has walked on since.
+    if (made != Made.MISSED && now - fix!!.at > WALK_FIX_S) return WalkBus(ride, dep)
+    if (made == Made.IN_TIME) return WalkBus(ride, dep, if (dep.live) dep.timeUtc - reach else null, made)
+    // The one after it that is made, by hurrying too: between the two may be one that isn't.
+    val then = next(maxOf(dep.timeUtc, by - 1)) ?: next(dep.timeUtc)
+    return WalkBus(ride, dep, made = made, then = then?.let { (o, d) -> WalkBus(o, d, made = madeOf(d.timeUtc, reach, now, by)) })
 }
 
-// When a rider on a walk gets to its end, at the plan's pace over what is left of it (all of it with no fix).
+// When a rider on a walk gets to its end, at the plan's pace over what is left of it (all of it with no fix). Off it, as it was
+// when they were last seen on it: by the nearest part of the walk it went minutes down and up again.
 internal fun walkEnds(walk: Transit.Leg, fix: Fix?, now: Long): Long {
     val whole = (walk.arr - walk.dep).coerceAtLeast(0)
     val length = if (walk.shape.size >= 2) pathLength(walk.shape) else 0.0
     if (fix == null || length <= 0) return now + whole
+    val walked = WalkAlong.of(walk)
+    walked.remaining(fix)
+    if (walked.begun) return maxOf(now, (if (walked.seenAt >= fix.at) now else walked.seenAt) + (walked.left / length * whole).toLong())
     return now + ((1 - alongPath(fix.lat, fix.lon, walk.shape) / length).coerceIn(0.0, 1.0) * whole).toLong()
 }
 
@@ -407,7 +549,7 @@ internal fun keptOnNext(
     // At the stop the next one is still there for a minute past its time, as the wait card has it.
     val reach = reachStop(steps[at], waiting, fix, now)?.let { if (steps[at] === waiting) it - 59 else it } ?: return null
     val (option, next) = Transit.boardingOptions(waiting.ride, waiting.wait)
-        .flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
+        .flatMap { (o, w) -> r.tripDepartures(o, w, now).map { o to it } }
         .filter { (_, d) -> d.tripId != gone && d.status != 3 && d.timeUtc >= reach }
         .minByOrNull { it.second.timeUtc } ?: return null
     val arrive = r.live[Transit.ArrivalKey(option.toStop, next.tripId)]?.rtUtc?.takeIf { it > 0 }
@@ -449,8 +591,8 @@ internal fun planFailure(
     // The ride waited for already known to have gone (rideGone), by its trip; 0 for none.
     gone: Long = 0L,
 ): Failure? {
-    // A followed bus is no route to plan again.
-    if (steps.isEmpty() || trip.followsBus) return null
+    // A followed bus is no route to plan again. Nor is a plan judged by its own times while its live ones are still asked for.
+    if (steps.isEmpty() || trip.followsBus || r.unasked && KavPlan.refreshes(trip)) return null
     val at = current.coerceIn(0, steps.lastIndex)
     val step = steps[at]
     if (step is Step.Start || step is Step.Arrive) return null
@@ -502,10 +644,16 @@ internal fun planFailure(
     val change = rideStep?.change
     if (rideStep != null && change != null) {
         val ride = boardingChoice(rideStep.ride, rideStep.wait, chosen[rideStep.legIndex] ?: 0).first
-        val arrive = arrival(ride)
+        // Another line the trip goes by at the stop (goesBy) that makes the change is no failure.
+        val sooner = waiting?.let { w ->
+            goesBy(steps, at, r, chosen, now, gone).takeIf { it != chosen }?.let { by -> choice(w, by).first }?.let { line ->
+                nextWaited(ride, choice(w, chosen).second, r, now, gone, Transit.boardingOptions(w.ride, w.wait), w.legIndex in chosen, step is Step.Walk).timeUtc + (line.arr - line.dep)
+            }
+        }
+        val arrive = arrival(ride).let { if (sooner == null) it else minOf(it, sooner) }
         val ready = arrive + walkBetween(trip, rideStep.legIndex, change.legIndex)
         val options = Transit.boardingOptions(change.ride, change.wait)
-        if (options.none { (o, w) -> departureOf(o, w, r, now).let { it.status != 3 && it.timeUtc + CHANGE_LATE_S >= ready } }) {
+        if (options.none { (o, w) -> changeMade(ride, departureOf(o, w, r, now), ready, now) }) {
             val from = (if (riding != null) fromChange(ride, arrive) else fromHere) ?: return null
             val (next, nextWait) = choice(change, chosen)
             return Failure(Broken.LATE_CHANGE, "late-${change.legIndex}-${next.tripId}", from, next, arrive,
@@ -558,7 +706,7 @@ internal fun planFailure(
 
 // A ride's name, "Bus 7", kept whole: a line break never falls inside it.
 internal fun rideName(ride: Transit.Leg, r: Transit.Resolved): String {
-    val number = ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() }
+    val number = numberSaid(ride.shortName.ifBlank { r.line(ride.lineId)?.number.orEmpty() })
     val mode = modeName(legMode(ride, r))
     return (if (number.isBlank()) mode else "$mode $number").replace(' ', '\u00A0')
 }
@@ -587,9 +735,12 @@ internal fun failureTitle(f: Failure, r: Transit.Resolved): String {
 internal fun failureText(f: Failure, r: Transit.Resolved, now: Long): String? {
     val hm = clockFormat()
     fun time(utc: Long) = hm.format(java.util.Date(utc * 1000))
+    fun number(ride: Transit.Leg?) = ride?.let { numberSaid(it.shortName.ifBlank { r.line(it.lineId)?.number.orEmpty() }) }.orEmpty()
+    // Another line than the one missed, by its number.
+    val line = number(f.nextLine).takeIf { it.isNotBlank() && it != number(f.missed) }
     val next = f.next.takeIf { it > 0 }?.let { minsLeft(it - now) }
-        ?.let { if (it == 0L) T("The next one is now", "היציאה הבאה ממש עכשיו")
-            else T("The next one is in ${durMinutes(it.toInt())}", "היציאה הבאה בעוד ${durMinutes(it.toInt())}") }
+        ?.let { if (it == 0L) line?.let { T("The $line is now", "קו $line ממש עכשיו") } ?: T("The next one is now", "היציאה הבאה ממש עכשיו")
+            else it.toInt().let { m -> line?.let { T("The $line is in ${durMinutes(m)}", "קו $line בעוד ${heDur(m)}") } ?: T("The next one is in ${durMinutes(m)}", "היציאה הבאה בעוד ${heDur(m)}") } }
     val change = f.missed?.takeIf { f.kind == Broken.LATE_CHANGE || f.kind == Broken.OFF_ROUTE }?.let { ride ->
         val stop = r.stopName(ride.fromStop)?.takeIf { it.isNotBlank() }
         val line = rideName(ride, r)
@@ -606,15 +757,17 @@ internal fun failureText(f: Failure, r: Transit.Resolved, now: Long): String? {
 // the alert's line, and the card's line when the planner found none. While it asks, the button keeps its words.
 internal class ReplanWords(val button: String, val alert: String, val failed: String)
 
-internal fun replanWords(f: Failure): ReplanWords = if (f.next > 0) ReplanWords(
+internal fun replanWords(f: Failure, offline: Boolean = false): ReplanWords = if (f.next > 0) ReplanWords(
     T("Update the route", "עדכון המסלול"),
     T("Tap to update the route", "הקישו לעדכון המסלול"),
-    T("Couldn't update the route. Try again.", "המסלול לא עודכן. נסו שוב."),
+    if (offline) noConnection() else T("Couldn't update the route. Try again.", "המסלול לא עודכן. נסו שוב."),
 ) else ReplanWords(
     T("New route from here", "מסלול חדש מכאן"),
     T("Tap for a new route from here", "הקישו למסלול חדש מכאן"),
-    T("Couldn't find a new route. Try again.", "לא נמצא מסלול חדש. נסו שוב."),
+    if (offline) noConnection() else T("Couldn't find a new route. Try again.", "לא נמצא מסלול חדש. נסו שוב."),
 )
+
+private fun noConnection() = T("No connection", "אין חיבור לאינטרנט")
 
 // The trip alert for a plan that stopped working, once per failure; the app's card has the new route.
 internal fun replanAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: Long, gone: Long = 0L): TripAlert? {
@@ -630,12 +783,15 @@ internal fun replanAlert(journey: ActiveJourney, current: Int, fix: Fix?, now: L
 // on), as a change is made (CHANGE_LATE_S), and the next one is the first after it. tight: less than that is left over.
 internal class NextChange(val ride: Transit.Leg, val dep: Transit.Departure, val minutes: Long, val tight: Boolean, val nextLater: Long?)
 
-internal fun nextChange(step: Step.Ride, r: Transit.Resolved, now: Long, arrive: Long): NextChange? {
+internal fun nextChange(
+    step: Step.Ride, r: Transit.Resolved, now: Long, arrive: Long,
+    made: (Transit.Departure, Long) -> Boolean = ::inTime,
+): NextChange? {
     val change = step.change ?: return null
     val ready = arrive + ((change.wait?.dep ?: step.ride.arr) - step.ride.arr).coerceAtLeast(0)
-    val deps = Transit.boardingOptions(change.ride, change.wait).flatMap { (o, w) -> r.departures(o, w, now).map { o to it } }
+    val deps = Transit.boardingOptions(change.ride, change.wait).flatMap { (o, w) -> r.tripDepartures(o, w, now).map { o to it } }
         .filter { it.second.status != 3 }.sortedBy { it.second.timeUtc }
-    val (ride, taken) = deps.firstOrNull { it.second.timeUtc + CHANGE_LATE_S >= ready } ?: return null
+    val (ride, taken) = deps.firstOrNull { made(it.second, ready) } ?: return null
     val next = deps.firstOrNull { it.second.timeUtc >= taken.timeUtc + 60 && it.second.tripId != taken.tripId }?.second
     return NextChange(ride, taken, minsLeft(taken.timeUtc - arrive), taken.timeUtc - ready < CHANGE_LATE_S,
         next?.let { minsLeft(it.timeUtc - taken.timeUtc) })
@@ -650,17 +806,21 @@ internal fun changeArrival(
     trip: Transit.Itinerary, step: Step.Ride, riding: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long,
 ): Long? {
     val change = step.change ?: return null
-    // Not with a stop on the way before it, where the rider stays as long as they asked.
-    if (trip.legs.subList(step.legIndex + 1, change.legIndex + 1).any { it.visit != null }) return null
-    val ready = now + secondsToAlight(riding, r, fix, now) + walkBetween(trip, step.legIndex, change.legIndex)
-    val off = Transit.boardingOptions(change.ride, change.wait).flatMap { (o, w) ->
-        r.departures(o, w, now).filter { it.status != 3 && it.timeUtc + CHANGE_LATE_S >= ready }
-            .map { if (it.tripId == o.tripId) r.alightAt(o) else it.timeUtc + (o.arr - o.dep) }
-    }.minOrNull() ?: return null
-    val later = off - change.ride.arr
+    val later = (changeBus(trip, step, riding, r, fix, now) ?: return null).off(r) - change.ride.arr
     val after = trip.legs.drop(change.legIndex + 1)
     if (after.none { it.kind == Transit.LegKind.RIDE }) return trip.arr + later
     return trip.arr + (later - after.filter { it.kind == Transit.LegKind.WAIT }.sumOf { it.arr - it.dep }).coerceAtLeast(0)
+}
+
+// That first bus at the change: of its lines' next ones, the one that gets off first.
+internal fun changeBus(trip: Transit.Itinerary, step: Step.Ride, riding: Transit.Leg, r: Transit.Resolved, fix: Fix?, now: Long): WaitedBus? {
+    val change = step.change ?: return null
+    // Not with a stop on the way before it, where the rider stays as long as they asked.
+    if (trip.legs.subList(step.legIndex + 1, change.legIndex + 1).any { it.visit != null }) return null
+    val ready = now + secondsToAlight(riding, r, fix, now) + walkBetween(trip, step.legIndex, change.legIndex)
+    return Transit.boardingOptions(change.ride, change.wait).flatMap { (o, w) ->
+        r.tripDepartures(o, w, now).filter { changeMade(riding, it, ready, now) }.map { WaitedBus(o, it.timeUtc, it.tripId == o.tripId, it.live) }
+    }.minByOrNull { it.off(r) }
 }
 
 // Before setting out: how long after the bus the rider changes to the next one leaves, by the leg changed to, where that
@@ -683,6 +843,7 @@ private const val LONG_MISS_MIN = 30L
 // riddenOn: the route found for a rider still on a ride past their stop, with the journey's ride going on to where it starts.
 internal fun replanned(
     journey: ActiveJourney, given: ReplanFrom, routeTypes: List<Int>, current: Int, riddenOn: RidingOn? = null,
+    own: List<Pair<Double, Double>> = emptyList(),
 ): Pair<ActiveJourney, Int>? {
     // In a car: the new route starts where the rider is, in place of the car ride. The extension that added it may give
     // the car going on to another place (results.add), which keeps the ride's own start and time; else the rider gets out
@@ -749,7 +910,12 @@ internal fun replanned(
     // The stops on the way that the legs kept visit stay the trip's too, so its list goes on matching its legs. One passed
     // whose leg on isn't kept (the rider is on the walk from it) is behind the trip.
     val visitsKept = trip.legs.take(from.keep).count { it.visit != null }
-    val next = switched(journey, from, route, resolved, journey.stopovers.take(visitsKept) + stopovers)
+    // From the middle of a walk, the new route's own first walk goes on from it.
+    val strayed = (journey.steps().getOrNull(current) as? Step.Walk)?.takeIf { from.time == 0L && route.legs.first().kind == Transit.LegKind.WALK }
+    val on = if (strayed == null) route else route.with(legs = route.legs.mapIndexed { i, l ->
+        if (i == 0) l.copy(behind = walkedOn(listOf(strayed.leg), l.shape.firstOrNull() ?: from.at, own),
+            began = walkBegan(strayed.leg, strayed.legs.first, journey.setOut)) else l })
+    val next = switched(journey, from, on, resolved, journey.stopovers.take(visitsKept) + stopovers)
     return next to stepAfterSwitch(next, from, current)
 }
 
@@ -795,11 +961,22 @@ internal fun stepAfterSwitch(next: ActiveJourney, from: ReplanFrom, current: Int
 
 // The trip's alerts already given, once it has gone on with a new route under its own name: those of the legs it changed
 // may come again, and those of the failures behind it are done with. A leg the same at its place keeps its alerts, as
-// a ride after a walk walked again does.
+// a ride after a walk walked again does. Only a walk that follows the rider is no new route: "off the route" came again at each
+// one, nine times in four minutes to a rider carried past their station.
 internal fun firedAfterSwitch(fired: Set<String>, was: List<Transit.Leg>, now: List<Transit.Leg>): Set<String> =
     fired.filterNot { k ->
-        k.startsWith("replan-") || LEG_ALERT.matchEntire(k)?.groupValues?.get(1)?.toIntOrNull()?.let { was.getOrNull(it) != now.getOrNull(it) } == true
+        k.startsWith("replan-") && !(k.startsWith("replan-off-") && ridesOf(was) == ridesOf(now)) ||
+            LEG_ALERT.matchEntire(k)?.let { legChanged(it.groupValues[1], was, now) } == true
     }.toSet()
 
-// A ride's alerts by its leg (tripAlert): arriving (the next bus's with that bus after the leg), get off.
-private val LEG_ALERT = Regex("(?:wait|ride|car)-(\\d+)(?:-.+)?")
+private fun legChanged(leg: String, was: List<Transit.Leg>, now: List<Transit.Leg>): Boolean =
+    leg.toIntOrNull()?.let { was.getOrNull(it) != now.getOrNull(it) } == true
+
+// Whether the alert in the shade goes then too: the failure's, one that may come again, and the time to leave for a bus the trip
+// no longer takes, which isn't told again to a rider on the way.
+internal fun goesAtSwitch(key: String, was: List<Transit.Leg>, now: List<Transit.Leg>): Boolean =
+    key.startsWith("replan-") || firedAfterSwitch(setOf(key), was, now).isEmpty() || key.startsWith("leave-") && legChanged(key.substringAfter('-'), was, now)
+
+// A ride's alerts by its leg (tripAlert): arriving (the next bus's with that bus after the leg), get off, its bus early on
+// the walk to it (hurryAlert).
+private val LEG_ALERT = Regex("(?:wait|ride|car|made|hurry)-(\\d+)(?:-.+)?")

@@ -154,7 +154,7 @@ internal fun stopDetail(net: Net, stop: Int, town: Boolean = true): String = lis
     net.platform.getOrElse(stop) { "" }.takeIf { it.isNotEmpty() }?.let { T.iso(T("Platform $it", "רציף $it").replace(' ', '\u00A0')) },
     // Not a weekend line's stop, whose number is Kav's own and on no sign.
     net.code.getOrElse(stop) { 0 }.takeIf { it in 1..999_999 }?.let { T.iso(T("Stop $it", "תחנה $it").replace(' ', '\u00A0')) },
-    net.cityName(stop).takeIf { town && it.isNotBlank() }?.let { T.iso(it) },
+    net.cityName(stop).takeIf { town && it.isNotBlank() }?.let { T.iso(it.replace(' ', '\u00A0')) },
 ).joinToString(" · ")
 
 // A place as the place search's spots tell it (place.pick, search.result): its name, detail, where it is, its type and
@@ -166,7 +166,7 @@ internal fun placeJson(p: Transit.Place): org.json.JSONObject = org.json.JSONObj
 internal fun placeOf(o: org.json.JSONObject): Transit.Place? {
     val lat = o.optDouble("lat"); val lon = o.optDouble("lon")
     if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
-    return Transit.Place(o.optString("name"), o.optString("detail"), lat, lon, o.optInt("type", 5), o.optInt("mode", -1))
+    return Transit.Place(nameOf(o.optString("name"), lat, lon), o.optString("detail"), lat, lon, o.optInt("type", 5), o.optInt("mode", -1))
 }
 
 // Stops as places, and which way each goes where another of them has its name.
@@ -294,12 +294,11 @@ fun PlacePicker(
         }
         // A point copied from a map is that very place.
         uk.noammm.kav.data.TripLink.coordinates(q)?.let { (lat, lon) ->
-            places = listOf(Transit.Place("%.5f, %.5f".format(java.util.Locale.US, lat, lon), T("Coordinates", "קואורדינטות"), lat, lon))
+            places = listOf(Transit.Place(pointName(lat, lon, net ?: netToName(ctx)), T("Coordinates", "קואורדינטות"), lat, lon))
             stations = emptyList(); busy = false; doneFor = q
             return@LaunchedEffect
         }
         busy = true
-        kotlinx.coroutines.delay(280)
         val at = here
         val near = async(kotlinx.coroutines.Dispatchers.Default) {
             try {
@@ -311,7 +310,10 @@ fun PlacePicker(
                 emptyList<Transit.Place>() to emptyMap<Transit.Place, String>()
             }
         }
+        // Stops come from the phone, with each letter; what's asked of the network waits for a pause in the typing.
+        val typing = async { kotlinx.coroutines.delay(280) }
         val address = async(kotlinx.coroutines.Dispatchers.IO) {
+            typing.await()
             try {
                 uk.noammm.kav.data.Addresses.find(q, at)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -321,6 +323,7 @@ fun PlacePicker(
             }
         }
         val google = async(kotlinx.coroutines.Dispatchers.IO) {
+            typing.await()
             try {
                 uk.noammm.kav.data.Search.provider.suggest(q, at)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -331,14 +334,15 @@ fun PlacePicker(
         }
         near.await().let { (found, ways) -> stations = found; stationWays = ways }
         busy = stations.isEmpty()
+        typing.await()
         val typed = kotlinx.coroutines.withTimeoutOrNull(3000) { google.await() }
         // A typo gets no places from Google, only the text it would correct it to, so its places come from that text.
-        val suggested = typed?.queries?.firstOrNull()?.takeIf { typed.places.isEmpty() }?.let { fixed ->
+        val suggested = typed?.takeIf { it.places.isEmpty() }?.let { otherWords(q, it.queries) }?.let { fixed ->
             kotlinx.coroutines.withTimeoutOrNull(3000) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching { uk.noammm.kav.data.Search.provider.suggest(fixed, at) }.getOrNull()
                 }
-            }?.let { again -> uk.noammm.kav.data.GoogleMaps.Suggestions(again.places, typed.queries) }
+            }?.let { again -> uk.noammm.kav.data.GoogleMaps.Suggestions(again.places, typed.queries, again.houses) }
         } ?: typed
         // A typo Google corrects ("תחנת רכת חדרה") still finds the station, under the first correction that names one.
         val fixes = suggested?.queries.orEmpty().take(3)
@@ -350,11 +354,12 @@ fun PlacePicker(
             }.getOrNull()
         }?.let { (found, ways) -> stations = found; stationWays = ways }
         val exact = kotlinx.coroutines.withTimeoutOrNull(3000) { address.await() }.orEmpty()
-        // The search's places. A suggested address only knows its street's position, so it gives way to the house itself.
+        // The search's places. A suggested address only knows its street's position, so it gives way to the house itself, when
+        // that was found ("rotshild 1" isn't); a place whose name has the number ("Bar 51") stays.
         val number = uk.noammm.kav.data.searchWords(q).firstOrNull { it.first().isDigit() }
         val fromGoogle = suggested?.places.orEmpty()
-            .filter { p -> number == null || uk.noammm.kav.data.searchWords(p.name).none { it == number } }
-        places = (exact + fromGoogle).take(5)
+            .filter { p -> exact.isEmpty() || p !in suggested!!.houses || uk.noammm.kav.data.searchWords(p.name).none { it == number } }
+        places = (exact + fromGoogle).distinctBy { it.name to it.detail }.take(5)
         unanswered = typed == null
         busy = false
         doneFor = q
@@ -399,7 +404,7 @@ fun PlacePicker(
     val showRecents = q.isBlank() && recentShown.isNotEmpty()
     val found = q.isNotBlank() && (places.isNotEmpty() || stations.isNotEmpty())
 
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = under }.background(K.bg)) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = under }) {
     FloatingTop(top = {
         Row(
             Modifier.fillMaxWidth().padding(start = K.gap4, end = K.gap4, top = K.gap3).heightIn(min = 48.dp),
@@ -410,8 +415,10 @@ fun PlacePicker(
         }
     }, estimate = K.gap3 + 52.dp) { topSpace, backdrop ->
     LazyColumn(
-        Modifier.fillMaxSize().then(backdrop),
-        contentPadding = PaddingValues(top = topSpace, bottom = LocalBottomBarInset.current),
+        // The page's ground is in what the glass copies too, or Home's map under this page showed in the field.
+        Modifier.fillMaxSize().then(backdrop).background(K.bg),
+        // Read as the list is laid out, not as it's made: the keyboard moves in every frame.
+        contentPadding = screenEdges.union(WindowInsets.ime).only(WindowInsetsSides.Bottom).add(WindowInsets(top = topSpace)).asPaddingValues(),
     ) {
         if (q.isBlank() && setting == null) item(key = "favourites") {
             FavouriteStrip(
@@ -449,7 +456,7 @@ fun PlacePicker(
                 androidx.compose.animation.Crossfade(
                     if (locateFailed) T("Couldn't get an accurate location. Tap to retry", "לא התקבל מיקום מדויק. הקישו כדי לנסות שוב")
                     else if (ready) T("My location", "המיקום שלי")
-                    else T("Use my location", "השתמשו במיקום שלי"),
+                    else T("Use my location", "שימוש במיקום שלי"),
                     Modifier.weight(1f, fill = false), animationSpec = androidx.compose.animation.core.tween(220), label = "here",
                 ) { said -> Text(said, style = K.type.body, color = if (ready) K.text else K.textSecondary) }
                 if (!ready && !locating && !locateFailed && !hasLocationPermission(ctx)) Text(
@@ -558,7 +565,8 @@ internal fun SelectOnMapRow(onClick: () -> Unit) {
 
 // Fades in over the page it opens from, and out the same way: drawn after that page, which stays (under it, faded as
 // under search: underSearch). It doesn't rise as search does: the map's own surface came in at its place while the
-// header slid up to it, so the top looked late. The keyboard of the search it came from goes down as it opens.
+// header slid up to it, so the top looked late. The keyboard of the search it came from goes down as it opens. The whole
+// page goes on up behind the status bar with its map: a fade cuts what stands out of the page that fades.
 @Composable
 fun StopMapPicker(
     visible: Boolean,
@@ -573,7 +581,7 @@ fun StopMapPicker(
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(visible) { if (visible) { focusManager.clearFocus(); keyboard?.hide() } }
-    androidx.compose.animation.AnimatedVisibility(visible, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+    androidx.compose.animation.AnimatedVisibility(visible, Modifier.behindStatusBar(), enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
         VeilMaps()
         MapPickerScreen(net, here, onPick, onDismiss, onLocate, allowPin, onStop)
     }
@@ -613,7 +621,7 @@ private fun MapPickerScreen(
     }
     val open = loaded
     if (open == null) {
-        Column(Modifier.fillMaxSize().background(K.bg)) {
+        Column(Modifier.fillMaxSize().background(K.bg).padding(top = statusBarHeight())) {
             StopMapHeader(allowPin, onDismiss)
             if (week != uk.noammm.kav.data.Timetable.State.Ready || arrived && !loadError)
                 WeekArriving()
@@ -662,6 +670,22 @@ private fun nearestLabel(net: Net, lat: Double, lon: Double): String =
     net.nearestStops(lat, lon, k = 1, radius = 400.0).firstOrNull()?.let { (i, d) ->
         T("near ${net.stopName(i)}", "ליד ${net.stopName(i)}") + " · " + distanceLabel(d)
     } ?: ""
+
+// A point with no name of its own, by the stop nearest to it: never its coordinates, which tell a rider nothing.
+internal fun pointName(lat: Double, lon: Double, net: Net? = uk.noammm.kav.Loaded.net): String =
+    net?.nearestStops(lat, lon, k = 1, radius = 400.0)?.firstOrNull()?.let { (i, _) ->
+        T("Point near ${net.stopName(i)}", "נקודה ליד ${net.stopName(i)}")
+    } ?: T("Pinned location", "מיקום מסומן")
+
+// A place's name as it came (a link, an extension, a trip kept by an older Kav), or its point's when it has none or
+// it's only coordinates.
+internal fun nameOf(name: String?, lat: Double, lon: Double): String = if (noName(name)) pointName(lat, lon) else name.orEmpty()
+
+internal fun noName(name: String?) = name.isNullOrBlank() || uk.noammm.kav.data.TripLink.coordinates(name) != null
+
+// The timetable a point is named by, read first when Kav has only just opened; null with none on the phone yet.
+internal suspend fun netToName(ctx: android.content.Context): Net? =
+    try { uk.noammm.kav.loadNet(ctx) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
 
 // Full-screen stop picker thresholds: larger than Live Map's half-screen box so panning at the
 // opening zoom or tapping My location (zoom 16) never hides stops, with a wider off-screen buffer.
@@ -831,13 +855,14 @@ private fun StopMapBody(
     // A new one each tap of My location, so the same spot can be gone back to again.
     var locateTo by remember { mutableStateOf<MapZoomTo?>(null) }
     var headerHeight by remember { mutableIntStateOf(0) }
+    val up = statusBarHeight()
     val liquid = rememberLiquidBackdrop()
     CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides remember { MapGlassArea() }) {
         Box(Modifier.fillMaxSize().background(K.bg)) {
             TileMap(
                 points,
                 Modifier.fillMaxSize().glassBackdrop(liquid),
-                contentPadding = PaddingValues(top = with(density) { headerHeight.toDp() }.coerceAtLeast(K.gap3 + 48.dp), bottom = LocalBottomBarInset.current),
+                contentPadding = PaddingValues(top = up + with(density) { headerHeight.toDp() }.coerceAtLeast(K.gap3 + 48.dp), bottom = LocalBottomBarInset.current),
                 recenterOn = here,
                 recenterControl = false,
                 zoomTo = locateTo,
@@ -885,7 +910,9 @@ private fun StopMapBody(
                     }
                 },
             )
-            StopMapHeader(allowPin, onDismiss, Modifier.onSizeChanged { headerHeight = it.height }, here?.let { (lat, lon) -> { locateTo = MapZoomTo(lat, lon, 16f) } })
+            OnMapTop()
+            MapShade()
+            StopMapHeader(allowPin, onDismiss, Modifier.padding(top = up).onSizeChanged { headerHeight = it.height }, here?.let { (lat, lon) -> { locateTo = MapZoomTo(lat, lon, 16f) } })
             var last by remember { mutableStateOf<MapPick?>(null) }
             if (chosen != null) last = chosen
             androidx.compose.animation.AnimatedVisibility(
@@ -988,7 +1015,7 @@ private fun StopMapBody(
                                     val extra = routes.size - PICKER_MAX_BADGES
                                     if (extra > 0) {
                                         Box(
-                                            Modifier.height(24.dp).clip(RoundedCornerShape(K.rBadge))
+                                            Modifier.fillMaxRowHeight().heightIn(min = 24.dp).clip(RoundedCornerShape(K.rBadge))
                                                 .background(K.fill).padding(horizontal = K.gap2),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -1022,7 +1049,7 @@ private fun StopMapBody(
                                             if (onStop != null) onStop(pick.index) else onPick(placeOf(net, pick.index))
                                         is MapPick.Point ->
                                             onPick(Transit.Place(
-                                                T("Pinned location", "מיקום מסומן"),
+                                                pointName(pick.lat, pick.lon, net),
                                                 nearestLabel(net, pick.lat, pick.lon), pick.lat, pick.lon,
                                             ))
                                     }
@@ -1061,6 +1088,10 @@ internal class OwnPlace(val place: Transit.Place, val section: String, val icon:
 
 private const val OWN_PLACES = 5
 
+// The first of the searches Google offers that isn't the one typed: for "Azrieli Center" it has no place, only searches, and
+// the first of them is "azrieli center".
+internal fun otherWords(q: String, offered: List<String>): String? = offered.firstOrNull { !it.trim().equals(q.trim(), ignoreCase = true) }
+
 // The rider's own places that fit the words typed, each word starting one of the place's: the saved ones, then the ones
 // they often go to, then the recent, each place once. A word of its name is needed: an address has its town's name too,
 // which every place there would answer to.
@@ -1068,8 +1099,8 @@ internal fun ownPlaces(q: String, favourites: List<Favourite>, frequent: List<Tr
     val need = uk.noammm.kav.data.searchWords(q).map { " $it" }
     if (need.isEmpty()) return emptyList()
     fun fits(p: Transit.Place, vararg names: String): Boolean {
-        val name = uk.noammm.kav.data.spacedWords(names.joinToString(" ") + " " + p.name)
-        val all = name + uk.noammm.kav.data.spacedWords(p.detail)
+        val name = uk.noammm.kav.data.spacedWords(uk.noammm.kav.data.quoteless(names.joinToString(" ") + " " + p.name))
+        val all = name + uk.noammm.kav.data.spacedWords(uk.noammm.kav.data.quoteless(p.detail))
         return need.any { it in name } && need.all { it in all }
     }
     val out = ArrayList<OwnPlace>()

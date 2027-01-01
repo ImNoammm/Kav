@@ -94,6 +94,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -247,10 +248,9 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
     part(
         "kav",
         "Kav",
-        T.ltr("Kav ${Updates.installedVersion(ctx)}") +
+        T.ltr(Updates.installedVersion(ctx)) +
             model.update?.let { T(" · ${it.version} is available", " · גרסה ${it.version} זמינה") }.orEmpty(),
     ) {
-        Spacer(Modifier.height(K.gap1))
         UpdateSection(model)
         Column(Modifier.fillMaxWidth().padding(horizontal = K.gap3)) {
             AutomaticUpdates()
@@ -263,9 +263,9 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
             Column(Modifier.fillMaxWidth().panel(K.rCard).padding(vertical = K.gap2)) {
                 Absent(T("No account", "אין חשבון"))
                 Absent(T("No ads", "אין פרסומות"))
-                Absent(T("No analytics or attribution", "אין אנליטיקה או ייחוס"))
+                Absent(T("No analytics or attribution", "אין אנליטיקה ואין מעקב"))
                 Absent(T("No support chat", "אין צ'אט תמיכה"))
-                Absent(T("No upsell", "אין מכירה נוספת"))
+                Absent(T("No upsell", "אין ניסיונות למכור לכם עוד"))
             }
             Credits()
         }
@@ -280,9 +280,8 @@ fun SettingsScreen(model: KavModel, active: Boolean = true, onClose: () -> Unit)
         page.takeIf { sheet == null }, follow, Modifier.fillMaxSize().background(K.bg),
         transitionSpec = {
             if (SettingsNav.backward) { SettingsNav.backward = false; backward() } else if (targetState != null) forward() else backward()
-        }, label = "settingsPage",
+        }, label = "settingsPage", stays = Staying({ it == null }),
     ) { shown ->
-        VeilMaps()
         val open = parts.firstOrNull { it.id == shown }
         val scroll = rememberScrollState()
         var headHeight by remember { mutableIntStateOf(0) }
@@ -397,7 +396,7 @@ private fun PartGroup(parts: List<SettingsPart>, onOpen: (String) -> Unit) {
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(p.title, fontSize = 16.sp, color = K.text)
-                    Text(p.summary, fontSize = 14.sp, color = p.summaryColor ?: K.dim, lineHeight = 20.sp, maxLines = 2,
+                    Text(p.summary, fontSize = 14.sp, color = p.summaryColor ?: K.textSecondary, lineHeight = 20.sp, maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.width(K.gap2))
@@ -466,7 +465,7 @@ private fun BugReportSheet(onClose: () -> Unit) {
 @Composable
 internal fun LookChoices(inset: Dp = 0.dp, heading: @Composable (String) -> Unit) {
     val ctx = LocalContext.current
-    heading(T("Look", "מראה"))
+    heading(T("Theme", "ערכת נושא"))
     LookRow(inset)
     if (!liquidGlassReady) return
     heading(T("Glass", "זכוכית"))
@@ -660,7 +659,7 @@ internal fun UpdatePromptsRow() {
 internal fun MapChoices() {
     val ctx = LocalContext.current
     // The map as it looks with the choices under it, around Dizengoff Center, as a still picture (MapPreview).
-    MapPreview(200.dp, Modifier.padding(top = K.gap2))
+    MapPreview(200.dp)
     InfoHeader(
         T("Provider", "ספק"),
         T(
@@ -673,35 +672,33 @@ internal fun MapChoices() {
     val at = providers.indexOfFirst { MapFile.type in it.second }
     // A provider's first map when it's picked.
     KavSegmented(providers.map { it.first }, at, { i -> if (i != at) pick(providers[i].second.first()) })
-    fun open(t: MapFile.Type) = providers[at].second.contains(t)
-    // Kav's own map: its buildings standing up in 3D close in, or flat.
-    ProviderRows(open(MapFile.Type.STANDARD)) {
-        row {
-            ToggleRow(T("3D buildings", "בניינים בתלת-ממד"), MapFile.buildings3d, { Icon(Icons.Rounded.Apartment, contentDescription = null, tint = toggleInk(MapFile.buildings3d), modifier = Modifier.size(20.dp)) },
-                subtitle = T("Stand up when you tilt the map", "מתרוממים כשמטים את המפה"),
-                subtitleMaxLines = Int.MAX_VALUE) { on ->
-                MapFile.buildings3d = on; Prefs.setBuildings3d(ctx, on)
+    // The rows of the provider picked, in the place of the last one's.
+    AnimatedContent(at, transitionSpec = { inPlace() }, label = "providerRows") { shown ->
+        val maps = providers[shown].second
+        Column {
+            ListGroup(Modifier.padding(top = K.gap3)) {
+                // Kav's own map: its buildings standing up in 3D close in, or flat.
+                if (MapFile.Type.STANDARD in maps) row {
+                    ToggleRow(T("3D buildings", "בניינים בתלת-ממד"), MapFile.buildings3d, { Icon(Icons.Rounded.Apartment, contentDescription = null, tint = toggleInk(MapFile.buildings3d), modifier = Modifier.size(20.dp)) },
+                        subtitle = T("Every map tilts a little to show them", "כל מפה נוטה קצת כדי להראות אותם"),
+                        subtitleMaxLines = Int.MAX_VALUE) { on ->
+                        MapFile.buildings3d = on; Prefs.setBuildings3d(ctx, on)
+                    }
+                }
+                // Esri's photos take their names from Kav's map, so the same switch.
+                if (MapFile.Type.STANDARD in maps || MapFile.Type.SATELLITE in maps) row { KeepMapRow(MapFile.keep == true) { keepMap(ctx, it) } }
+                for ((t, look) in listOf(
+                    MapFile.Type.LIBERTY to T("Light, in color", "בהירה, צבעונית"),
+                    MapFile.Type.BRIGHT to T("Light", "בהירה"),
+                    MapFile.Type.DARK to T("Dark gray", "אפורה כהה"),
+                    MapFile.Type.FIORD to T("Dark blue", "כחולה כהה"),
+                    MapFile.Type.GOVMAP to T("Survey of Israel streets, names in Hebrew", "רחובות המרכז למיפוי ישראל, שמות בעברית"),
+                    MapFile.Type.GOVMAP_PHOTO to T("Survey of Israel aerial photos, 2025", "תצלומי אוויר של המרכז למיפוי ישראל, 2025"),
+                )) if (t in maps) row { RadioRow(mapName(t), look, MapFile.type == t) { pick(t) } }
             }
+            MapDownload(MapFile.provider(MapFile.type.takeIf { it in maps } ?: maps.first()))
         }
-        row { KeepMapRow(MapFile.keep == true) { keepMap(ctx, it) } }
     }
-    // Esri's photos take their names from Kav's map, so the same switch.
-    ProviderRows(open(MapFile.Type.SATELLITE)) { row { KeepMapRow(MapFile.keep == true) { keepMap(ctx, it) } } }
-    ProviderRows(open(MapFile.Type.LIBERTY)) {
-        for ((t, look) in listOf(
-            MapFile.Type.LIBERTY to T("Light, in color", "בהירה, צבעונית"),
-            MapFile.Type.BRIGHT to T("Light", "בהירה"),
-            MapFile.Type.DARK to T("Dark gray", "אפורה כהה"),
-            MapFile.Type.FIORD to T("Dark blue", "כחולה כהה"),
-        )) row { RadioRow(mapName(t), look, MapFile.type == t) { pick(t) } }
-    }
-    ProviderRows(open(MapFile.Type.GOVMAP)) {
-        for ((t, look) in listOf(
-            MapFile.Type.GOVMAP to T("Survey of Israel streets, names in Hebrew", "רחובות המרכז למיפוי ישראל, שמות בעברית"),
-            MapFile.Type.GOVMAP_PHOTO to T("Survey of Israel aerial photos, 2025", "תצלומי אוויר של המרכז למיפוי ישראל, 2025"),
-        )) row { RadioRow(mapName(t), look, MapFile.type == t) { pick(t) } }
-    }
-    MapDownload()
 }
 
 private fun ghostBusesTitle() = T("Estimated real-time live location", "מיקום משוער בזמן אמת")
@@ -719,7 +716,7 @@ private fun ExperimentalNotice(onClose: () -> Unit) {
 @Composable
 private fun ExperimentalChoices() {
     val ctx = LocalContext.current
-    ListGroup(Modifier.padding(top = K.gap2)) {
+    ListGroup {
         row {
             ToggleRow(ghostBusesTitle(), MapFile.ghostBuses, {
                 Icon(Icons.Rounded.DirectionsBus, contentDescription = null, tint = toggleInk(MapFile.ghostBuses), modifier = Modifier.size(20.dp))
@@ -744,16 +741,6 @@ private val MAP_PROVIDERS = listOf(
     "GovMap" to listOf(MapFile.Type.GOVMAP, MapFile.Type.GOVMAP_PHOTO),
     "Esri" to listOf(MapFile.Type.SATELLITE),
 )
-
-// The rows of the provider picked, in and out as every dependent row is.
-@Composable
-private fun ProviderRows(open: Boolean, rows: ListGroupScope.() -> Unit) {
-    AnimatedVisibility(
-        open,
-        enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)),
-        exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120)),
-    ) { ListGroup(Modifier.padding(top = K.gap3), content = rows) }
-}
 
 internal fun mapName(t: MapFile.Type) = when (t) {
     MapFile.Type.STANDARD -> T("Standard", "רגילה")
@@ -831,42 +818,40 @@ internal fun keepMap(ctx: android.content.Context, on: Boolean) {
 // Keep on your phone, what it's for and its size, with a Download pill at its end; then the download in its mark's place while it
 // saves, or why it failed with Try again; then that it's on the phone. Kav's own map has its switch (KeepMapRow) in its place.
 @Composable
-private fun MapDownload() {
+private fun MapDownload(provider: uk.noammm.kav.data.MapTileProvider) {
+    if (!provider.usesPack || provider.fetchesPack) return
     val ctx = LocalContext.current
-    val provider = MapFile.provider()
     val pack = provider.pack
     val state = pack.state
-    AnimatedVisibility(provider.usesPack && !provider.fetchesPack, enter = expandVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeIn(tween(200, delayMillis = 60)), exit = shrinkVertically(spring(dampingRatio = 1f, stiffness = 500f)) + fadeOut(tween(120))) {
-        KavCard(Modifier.padding(top = K.gap3)) {
-            val now = state
-            val ready = now is MapPack.State.Ready
-            // Its mark at the start, as the rows above have theirs, lit once the file is on the phone: what follows lines
-            // up with their words and reads as where the file stands.
-            val saving = now is MapPack.State.Downloading
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
-                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                    DownloadIcon((now as? MapPack.State.Downloading)?.progress, saving, ready, label = T("Saving to your phone", "נשמרת בטלפון")) {
-                        Icon(if (ready) Icons.Rounded.DownloadDone else Icons.Rounded.Download, contentDescription = null,
-                            tint = toggleInk(ready), modifier = Modifier.size(20.dp))
-                    }
+    KavCard(Modifier.padding(top = K.gap3)) {
+        val now = state
+        val ready = now is MapPack.State.Ready
+        // Its mark at the start, as the rows above have theirs, lit once the file is on the phone: what follows lines
+        // up with their words and reads as where the file stands.
+        val saving = now is MapPack.State.Downloading
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.gap3)) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                DownloadIcon((now as? MapPack.State.Downloading)?.progress, saving, ready, label = T("Saving to your phone", "נשמרת בטלפון")) {
+                    Icon(if (ready) Icons.Rounded.DownloadDone else Icons.Rounded.Download, contentDescription = null,
+                        tint = toggleInk(ready), modifier = Modifier.size(20.dp))
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    ChangingText(if (ready) T("On your phone", "שמורה בטלפון") else T("Keep on your phone", "שמירה בטלפון")) { Text(it, fontSize = 16.sp, color = K.text) }
-                    val size = megabytes(pack.bytes shr 20)
-                    val failed = now as? MapPack.State.Failed
-                    ChangingText(
-                        when {
-                            failed != null -> T("Couldn't download. ${failed.why.text()}", "ההורדה לא הצליחה. ${failed.why.text()}").trim()
-                            else -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
-                        },
-                    ) { Text(it, style = K.type.subhead, color = if (failed != null) K.critical else K.textSecondary) }
-                }
-                AnimatedVisibility(!ready && !saving,
-                    enter = fadeIn(tween(200, delayMillis = 60)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
-                    exit = fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f))) {
-                    SmallButton(if (now is MapPack.State.Failed) T("Try again", "נסו שוב") else T("Download", "הורדה")) {
-                        pack.download(ctx.applicationContext.filesDir)
-                    }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ChangingText(if (ready) T("On your phone", "שמורה בטלפון") else T("Keep on your phone", "שמירה בטלפון")) { Text(it, fontSize = 16.sp, color = K.text) }
+                val size = megabytes(pack.bytes shr 20)
+                val failed = now as? MapPack.State.Failed
+                ChangingText(
+                    when {
+                        failed != null -> T("Couldn't download. ${failed.why.text()}", "ההורדה לא הצליחה. ${failed.why.text()}").trim()
+                        else -> T("Work offline too · $size", "עובדות גם בלי אינטרנט · $size")
+                    },
+                ) { Text(it, style = K.type.subhead, color = if (failed != null) K.critical else K.textSecondary) }
+            }
+            AnimatedVisibility(!ready && !saving,
+                enter = fadeIn(tween(200, delayMillis = 60)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 1f, stiffness = 500f)),
+                exit = fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(spring(dampingRatio = 1f, stiffness = 500f))) {
+                SmallButton(if (now is MapPack.State.Failed) T("Try again", "נסו שוב") else T("Download", "הורדה")) {
+                    pack.download(ctx.applicationContext.filesDir)
                 }
             }
         }

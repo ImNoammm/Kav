@@ -11,6 +11,7 @@ import java.net.URI
 import java.util.Base64
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import uk.noammm.kav.ext.whole
 
 // The browser and Kav read the same saved route. Provider request data and live positions are left out.
 internal object TripShare {
@@ -91,9 +92,8 @@ internal object TripShare {
         val lines = r.lines.filterKeys { it in lineIds }
         val agencies = lines.values.map { it.agencyId }.toSet()
         val details = Transit.Resolved(lines, r.stops.filterKeys { it in stopIds }, r.routeTypes.filterKeys { it in agencies })
-        val o = JourneyFile.routesJson(listOf(trip), details, emptyList()).put("v", 1).put("colors", JSONArray(colors))
-        // Its start as Kav says it, the time to leave: the link's page and a chat's preview show this one.
-        o.getJSONArray("trips").getJSONObject(0).put("dep", uk.noammm.kav.ui.plannedLeave(trip))
+        // A walk the rider strayed from goes with it whole: its page and other phones know one way, from where it began.
+        val o = JourneyFile.routesJson(listOf(trip.whole()), details, emptyList()).put("v", 1).put("colors", JSONArray(colors))
         // Of a ride in someone's car, its road, its times and where it lets the rider out: not which extension added it.
         o.getJSONArray("trips").getJSONObject(0).getJSONArray("legs").let { a ->
             for (i in 0 until a.length()) {

@@ -11,7 +11,18 @@ internal fun onCarRoad(leg: Transit.Leg, fix: Fix): Boolean =
 
 private const val CAR_ROAD_M = 200.0
 
-internal fun carAlong(leg: Transit.Leg, fix: Fix): Double = WalkAlong.of(leg.shape, leg.dep, fix)
+internal fun carAlong(leg: Transit.Leg, fix: Fix): Double = roadAlong(leg.shape, leg.dep, fix)
+
+// How far along the road of a car, taxi or bicycle the rider is, going on from where they were last (alongNext).
+internal fun roadAlong(shape: List<Pair<Double, Double>>, dep: Long, fix: Fix): Double {
+    if (shape.size < 2) return 0.0
+    val key = "$dep:${shape.first()}:${shape.last()}"
+    return synchronized(lastAlong) {
+        alongNext(fix.lat to fix.lon, shape, (lastAlong[key] ?: 0.0) - 30.0, maxOf(15.0, fix.accuracy.toDouble())).also { lastAlong[key] = it }
+    }
+}
+
+private val lastAlong = HashMap<String, Double>()
 
 // Seconds until the rider gets out of the car. With a fresh fix on its road: the rest of the road at the plan's pace, so a
 // car that set out late or stands in traffic gets there later by as much. Its pace so far isn't taken for the rest: streets

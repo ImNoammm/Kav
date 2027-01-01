@@ -6,6 +6,7 @@ import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -52,12 +54,41 @@ fun Modifier.controlOutline(shape: Shape = K.capsule): Modifier {
     return outlined(shape, style, K.borderStrong, card = false)
 }
 
-private fun Modifier.outlined(shape: Shape, style: String, color: Color, card: Boolean): Modifier = drawWithCache {
-    val rr = when (val o = shape.createOutline(size, layoutDirection, this)) {
-        is Outline.Rounded -> o.roundRect
-        is Outline.Rectangle -> RoundRect(o.rect)
-        is Outline.Generic -> RoundRect(o.path.getBounds())
+// The edge of a sheet that reaches the screen's own edges: only where the page shows over it, going out round its corners. A line
+// down the screen's side looked like a frame round the phone. beside: a panel at the screen's end, edged at its start.
+internal fun Modifier.edgeOutline(shape: Shape, beside: Boolean): Modifier = drawWithCache {
+    val rr = roundRect(shape)
+    val far = maxOf(rr.topLeftCornerRadius.y, rr.topRightCornerRadius.y).coerceAtLeast(1f)
+    fun fading(color: Color): Brush = listOf(color, color.copy(alpha = 0f)).let {
+        if (!beside) Brush.verticalGradient(it, endY = far)
+        else if (layoutDirection == LayoutDirection.Ltr) Brush.horizontalGradient(it, endX = far)
+        else Brush.horizontalGradient(it.reversed(), startX = size.width - far)
     }
+    val style = K.outline
+    val over: DrawScope.() -> Unit = if (style == null) {
+        val path = Path().apply { addRoundRect(rr.inset(.25f * density)) }
+        val edge = fading(K.separator);
+        { drawPath(path, edge, style = Stroke(.5f * density)) }
+    } else {
+        val draw = outlineOf(style, rr, K.separator, card = true)
+        val fade = fading(Color.Black)
+        val layer = obtainGraphicsLayer().apply {
+            compositingStrategy = CompositingStrategy.Offscreen
+            record { draw.over(this); drawRect(fade, blendMode = BlendMode.DstIn) }
+        };
+        { drawLayer(layer) }
+    }
+    onDrawWithContent { drawContent(); over() }
+}
+
+private fun CacheDrawScope.roundRect(shape: Shape): RoundRect = when (val o = shape.createOutline(size, layoutDirection, this)) {
+    is Outline.Rounded -> o.roundRect
+    is Outline.Rectangle -> RoundRect(o.rect)
+    is Outline.Generic -> RoundRect(o.path.getBounds())
+}
+
+private fun Modifier.outlined(shape: Shape, style: String, color: Color, card: Boolean): Modifier = drawWithCache {
+    val rr = roundRect(shape)
     val draw = outlineOf(style, rr, color, card)
     val over = kept(style, draw.over)
     onDrawWithContent {

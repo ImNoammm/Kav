@@ -130,10 +130,10 @@ fun Favourite.named(p: Transit.Place): Transit.Place =
 
 // A trip's end as other apps get it. A favourite's own name ("Grandma") is the rider's alone and finds nothing in another
 // app, so an end under it, near where that favourite is, goes by the place it was saved at: its name or address, else
-// its coordinates.
+// what's near it.
 fun List<Favourite>.realName(name: String, at: Pair<Double, Double>?): String =
     firstOrNull { f -> f.label == name && f.place != null && (at == null || metres(at.first, at.second, f.place.lat, f.place.lon) <= 500) }
-        ?.place?.let { p -> p.name.takeIf { it.isNotBlank() } ?: "%.5f, %.5f".format(java.util.Locale.US, p.lat, p.lon) } ?: name
+        ?.place?.let { p -> nameOf(p.name, p.lat, p.lon) } ?: name
 
 // The narrowest a column may get: a tile and the gap beside it.
 private val SLOT = 72.dp + K.gap2

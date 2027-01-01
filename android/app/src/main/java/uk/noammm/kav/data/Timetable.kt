@@ -14,6 +14,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import uk.noammm.kav.BuildConfig
 import uk.noammm.kav.Prefs
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -59,6 +60,11 @@ internal class TimetableStore(private val dir: File, key: String) {
         }.getOrNull()
     }
 
+    // The manifest of the copy in use, when its file is there at its size: quick, without going through the file.
+    fun inUse(): Manifest? = runCatching {
+        manifest(File(dir, MANIFEST).readBytes(), File(dir, SIGNATURE).readText())?.takeIf { it.size == File(dir, BODY).length() }
+    }.getOrNull()
+
     // The copy in use, and the one waiting for the next start.
     fun installed(): Manifest? = read(dir)?.first
     fun staged(): Manifest? = read(next)?.first
@@ -79,22 +85,28 @@ internal class TimetableStore(private val dir: File, key: String) {
         }
     }
 
-    // Keep next intact until all three files are installed. If Android stops us halfway, the next start can retry.
+    // The copy waiting, checked, takes the place of the one in use. Its files are moved, which takes no room on a full
+    // phone. The signature goes first and the manifest last, so a move Kav was closed in the middle of is told by what's
+    // left, and finished.
     fun promote(): Boolean {
         synchronized(LOCK) {
             if (!next.exists()) return false
-            if (read(next) == null) {
+            if (read(next) == null && !halfMoved()) {
                 next.deleteRecursively()
                 return false
             }
-            if (runCatching {
-                File(dir, MANIFEST).delete()
-                for (name in listOf(BODY, SIGNATURE, MANIFEST)) File(next, name).copyTo(File(dir, name), overwrite = true)
-            }.isFailure) return false
-            next.deleteRecursively()
-            return true
+            return move()
         }
     }
+
+    private fun move(): Boolean = listOf(SIGNATURE, BODY, MANIFEST).all { name ->
+        File(next, name).let { !it.exists() || it.renameTo(File(dir, name)) }
+    } && next.deleteRecursively()
+
+    // Not one Kav was closed in the middle of deleting: the signature in use is the waiting manifest's only once moved.
+    private fun halfMoved(): Boolean = !File(next, SIGNATURE).exists() && runCatching {
+        manifest(File(next, MANIFEST).readBytes(), File(dir, SIGNATURE).readText())
+    }.getOrNull() != null
 
     // The copy in use when it checks out. Past its seven days its weekdays are a week old or more, but they're the
     // timetable there is until a newer copy comes.
@@ -102,10 +114,13 @@ internal class TimetableStore(private val dir: File, key: String) {
 
     // Whether there's a copy, in use or waiting: its manifest checks out and its file is the manifest's size. Quick, for
     // a start that has to know whether to fetch one first; current() checks the whole file.
-    fun ready(): Boolean = listOf(dir, next).any { folder ->
-        runCatching {
-            manifest(File(folder, MANIFEST).readBytes(), File(folder, SIGNATURE).readText())?.size == File(folder, BODY).length()
-        }.getOrDefault(false)
+    fun ready(): Boolean {
+        synchronized(LOCK) { if (halfMoved()) move() }
+        return listOf(dir, next).any { folder ->
+            runCatching {
+                manifest(File(folder, MANIFEST).readBytes(), File(folder, SIGNATURE).readText())?.size == File(folder, BODY).length()
+            }.getOrDefault(false)
+        }
     }
 
     fun discard() {
@@ -182,7 +197,7 @@ internal object Timetable {
     // week. Its dates are read once for each timetable in memory, as a copy changes only at a start.
     @Volatile private var made: Pair<Net, TimetableStore.Manifest?>? = null
     fun covers(ctx: Context, net: Net, day: LocalDate): Boolean {
-        val m = (made?.takeIf { it.first === net } ?: (net to store(ctx).installed()).also { made = it }).second ?: return false
+        val m = (made?.takeIf { it.first === net } ?: (net to store(ctx).inUse()).also { made = it }).second ?: return false
         return !day.isBefore(m.from) && day.isBefore(m.from.plusDays(m.days.toLong()))
     }
 
@@ -191,9 +206,20 @@ internal object Timetable {
     fun load(ctx: Context): Net? {
         val s = store(ctx)
         s.promote()
+        val ready = ReadyWeeks(File(ctx.cacheDir, "week"), "${BuildConfig.VERSION_CODE}")
+        val m = s.inUse()
+        if (m != null) ready.open(m.sha256)?.let { return it }
         val body = s.current() ?: return null.also { state = State.Missing }
-        return runCatching { Net.read(body) }.getOrElse { s.discard(); state = State.Missing; null }
+        val net = runCatching { Net.read(body) }.getOrElse { s.discard(); state = State.Missing; return null }
+        // For the next start, once this one is over.
+        if (m != null) kotlin.concurrent.thread(name = "kav-week-keep", isDaemon = true, priority = Thread.MIN_PRIORITY) {
+            Thread.sleep(KEEP_AFTER_MS)
+            ready.keep(net, m.sha256)
+        }
+        return net
     }
+
+    private const val KEEP_AFTER_MS = 8_000L
 
     private var fetching: WeekFetch? = null
 
@@ -284,6 +310,8 @@ internal object Timetable {
         val body = fetch(at, key, TimetableStore.BODY, long = true, progress)?.takeIf { it.isNotEmpty() } ?: return false
         if (!s.stage(manifest, signature, body)) return false
         s.markChecked()
+        // Got ready now, in the background, so the start that takes it in needn't. Not the first week: Kav waits for that one.
+        if (have != null) runCatching { ReadyWeeks(File(ctx.cacheDir, "week"), "${BuildConfig.VERSION_CODE}").keep(Net.read(body), m.sha256) }
         return true
     }
 
@@ -332,6 +360,28 @@ internal object Timetable {
         } finally {
             c.disconnect()
         }
+    }
+}
+
+// The week as Kav holds it, kept beside the signed file it was read from, so a start reads it in some milliseconds rather
+// than checking, unpacking and going through the file: one for each file, by its hash, and for the version of Kav that made
+// it. Only a shortcut: with none that fits, the signed file is read.
+internal class ReadyWeeks(private val dir: File, private val version: String) {
+    private fun file(sha256: String) = File(dir, sha256.take(16))
+    private fun made(sha256: String) = "$sha256 $version"
+
+    // The week read from that file, and any other's let go.
+    fun open(sha256: String): Net? {
+        val f = file(sha256)
+        val net = Net.ready(f, made(sha256))
+        dir.listFiles()?.forEach { if (net == null || it != f) it.delete() }
+        return net
+    }
+
+    fun keep(net: Net, sha256: String) {
+        dir.mkdirs()
+        val part = File(dir, "part-${sha256.take(16)}")
+        if (runCatching { net.write(part, made(sha256)) }.isFailure || !part.renameTo(file(sha256))) part.delete()
     }
 }
 

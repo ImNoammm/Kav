@@ -85,6 +85,9 @@ internal fun sababusLabel(number: String): String? =
         else -> null
     }
 
+// A line's number in a sentence, as its badge has it: in English, "Bus סבבוס כחול".
+internal fun numberSaid(number: String): String = sababusLabel(number) ?: number
+
 internal fun sababusColor(number: String?): Color? = when (number) {
     "סבבוס לבן", "סבבוס כחול" -> Color(0xFF22C0F4)
     "סבבוס אדום" -> Color(0xFFE93323)

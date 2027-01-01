@@ -60,7 +60,7 @@ private const val OPENING_MS = 3_000L
 // (departed), so it does what the suggestion would.
 internal fun goesThere(latest: ActiveJourney?, place: Transit.Place, here: Pair<Double, Double>): Boolean {
     fun at(p: Pair<Double, Double>) = Transit.Place("", "", p.first, p.second)
-    val start = latest?.trip?.legs?.firstOrNull()?.shape?.firstOrNull() ?: return false
+    val start = latest?.trip?.legs?.firstOrNull()?.way?.firstOrNull() ?: return false
     val end = latest.trip.legs.lastOrNull()?.shape?.lastOrNull() ?: return false
     return RoutePredictor.samePlace(at(end), place) && RoutePredictor.samePlace(at(start), at(here))
 }
@@ -75,7 +75,7 @@ internal class LeaveNext(
         if (plan.atStop) return leftText(minsLeft(boards - now))
         val left = leaveAtFor(boards, plan.walkS, plan.marginS) - now
         val m = minsLeft(left)
-        return if (left <= 30 || m < 1) T("Leave now", "יציאה עכשיו") else T("Leave in $m min", "יציאה בעוד $m דק׳")
+        return if (left <= 30 || m < 1) T("Leave now", "יציאה עכשיו") else T("Leave in $m min", "יציאה בעוד ${T.heMin(m)}")
     }
 }
 
@@ -108,7 +108,7 @@ internal fun firstRide(plan: LeavePlan, r: Transit.Resolved): FirstRide? {
 // The soonest bus the walk still makes, of the lines the route's first ride can be taken by; null when Kav can't tell.
 // now: epoch seconds; board: the live times last heard at the stop.
 internal fun leaveNext(net: Net, journey: ActiveJourney, here: Pair<Double, Double>, now: Long, board: KavLive.Board?): LeaveNext? {
-    val start = journey.trip.legs.firstOrNull()?.shape?.firstOrNull() ?: return null
+    val start = journey.trip.legs.firstOrNull()?.way?.firstOrNull() ?: return null
     if (metres(start.first, start.second, here.first, here.second) > AT_START_M) return null
     val plan = leavePlan(journey.trip) ?: return null
     // Kept from a search for later: a tap would open that trip, not one for now.
@@ -122,7 +122,7 @@ internal fun leaveNext(net: Net, journey: ActiveJourney, here: Pair<Double, Doub
             now < lastLeaveFor(now - second + row.shown, plan.walkS) && ride.takenBy(net, row)
         }?.let { row ->
             val route = net.tripRoute[net.tripOf(row.c)]
-            LeaveNext(journey, plan, route, net.rShort[route], ride.type, now - second + row.shown, row.at?.dep)
+            LeaveNext(journey, plan, route, net.rShort[route], ride.type, now - second + row.shown, row.at?.live)
         }
     }.minByOrNull { it.boards }?.takeIf { it.boards - plan.walkS - now <= SOON_S }
 }

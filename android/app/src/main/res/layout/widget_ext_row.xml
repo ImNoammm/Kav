@@ -29,7 +29,7 @@
             android:gravity="center"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:minWidth="32dp"
+            android:minWidth="36sp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:textSize="13sp"

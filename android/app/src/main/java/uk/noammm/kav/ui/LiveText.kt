@@ -57,9 +57,11 @@ fun LiveText(
     val morph = remember { Morph() }
     morph.ids = inlineContent.keys
     // Each new text starts its change at once, so its first frame still shows the old one.
-    val change = remember(text) { Animatable(if (morph.now == null) 1f else 0f) }
+    val first = remember(text) { morph.now == null }
+    val change = remember(text) { Animatable(if (first) 1f else 0f) }
     val ctx = LocalContext.current
-    LaunchedEffect(change) {
+    // The first words are simply there: nothing runs for them, as each row of a list that scrolls in has several.
+    if (!first) LaunchedEffect(change) {
         // With the phone's power saver on, the new words are simply there.
         if (savingPower(ctx)) change.snapTo(1f) else change.animateTo(1f, tween(MORPH_MS, easing = LinearEasing))
         morph.was = null

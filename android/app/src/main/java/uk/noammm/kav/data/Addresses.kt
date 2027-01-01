@@ -34,6 +34,15 @@ object Addresses {
         return listOf(pick(found, house, typed.hasTown))
     }
 
+    // The place a link names in words alone ("geo:0,0?q=Dizengoff 250, Tel Aviv", an address tapped in a contact): the house
+    // itself, as the search's own rows have it, as a suggested address is only somewhere on its street. Null when nothing is
+    // found; throws when nobody could be asked.
+    fun named(query: String, at: Pair<Double, Double>?, search: PlaceSearch = Search.provider): Transit.Place? {
+        runCatching { find(query, at, search) }.getOrNull()?.firstOrNull()?.let { return it }
+        val said = search.suggest(query, at)
+        return said.places.firstOrNull() ?: uk.noammm.kav.ui.otherWords(query, said.queries)?.let { search.suggest(it, at).places.firstOrNull() }
+    }
+
     // GovMap's house wins when it's far from the search's, but only for a typed town: without one, GovMap's first match may
     // be the same street and number in another town.
     internal fun pick(found: Transit.Place, gov: Transit.Place?, townTyped: Boolean): Transit.Place =

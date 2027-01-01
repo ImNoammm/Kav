@@ -66,9 +66,13 @@ internal fun Net.nextDepartures(
             line.map { it.second }.distinctBy { it.timeUtc }.sortedBy { it.timeUtc }.take(3), labels[line.first().first].orEmpty()) }
         .sortedBy { it.departures.first().timeUtc }
     val excluded = HashSet<Pair<Int, Long>>()
+    val waiting = HashMap<Pair<Int, Long>, Long>()
     if (board != null) {
         val byTrip = rows.groupBy { tripOf(it) }
-        val matched = boarding.flatMap { s -> KavLive.boardTimes(this, s, board, now) }
+        val (waits, known) = boarding.flatMap { s -> KavLive.boardTimes(this, s, board, now) }.partition { it.waits }
+        val midnight = now - KavLive.secondOfDay(now)
+        waits.associateTo(waiting) { (it.trip to midnight + it.static) to midnight + it.rt }
+        val matched = known
             .filter { time ->
                 val reaches = byTrip[time.trip]?.any { st ->
                     val dest = time.to
@@ -81,7 +85,7 @@ internal fun Net.nextDepartures(
                 } == true
                 // Or one that has gone by before its time (Board.past).
                 if (time.due.expected < now - 60 || !reaches && time.to != null && time.trip in byTrip)
-                    excluded += time.trip to (now - KavLive.secondOfDay(now) + time.static)
+                    excluded += time.trip to (midnight + time.static)
                 time.due.expected >= now - 60 && reaches
             }
         val live = matched
@@ -96,8 +100,9 @@ internal fun Net.nextDepartures(
         val base = Schedules.base(day)
         for (st in rows) {
             val trip = tripOf(st)
-            val at = base + stDep[st]
-            if (at >= now && (trip to at) !in excluded && runsOn(trip, day.dayOfWeek.value % 7))
+            val planned = base + stDep[st]
+            val at = waiting[trip to planned] ?: planned
+            if (at >= now && (trip to planned) !in excluded && runsOn(trip, day.dayOfWeek.value % 7))
                 out += tripRoute[trip] to Transit.Departure(0, at, platform = platform[stStop[st]])
         }
     }
