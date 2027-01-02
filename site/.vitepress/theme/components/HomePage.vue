@@ -6,6 +6,8 @@ import { REPO } from '../releases'
 
 const { lang } = useData()
 const he = computed(() => lang.value === 'he')
+// Not in the build: the web server has it beside the open data (/data/), where a new build doesn't remove it.
+const VIDEO = '/data/video/kav-6.0.mp4'
 const features = [
   {
     title: 'Trips, step by step',
@@ -62,6 +64,8 @@ const features = [
         <DownloadButton caption />
       </div>
       <a class="kav-link-chevron kav-enter" style="--i: 4" :href="REPO">{{ he ? 'הקוד בGitHub' : 'Explore on GitHub' }}</a>
+      <video class="kav-hero__video kav-enter" style="--i: 5" controls playsinline preload="none" poster="/img/video.jpg" width="1280" height="720"
+        :aria-label="he ? 'הסרטון של Kav 6.0. יש בו אורות מהבהבים.' : 'The Kav 6.0 video. It has flashing lights.'" :src="VIDEO"></video>
     </section>
 
     <section class="kav-features" :aria-label="he ? 'מה אפשר לעשות עם Kav' : 'What Kav does'">

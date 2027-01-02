@@ -26,8 +26,6 @@ tools/server_build.sh
 server/eta/score.py
 server/selfhost/setup/preview.py
 site/scripts/deploy.sh
-# The trailer the site serves; the release carries it.
-site/public/trailer.mp4
 
 # Tests
 android/app/src/androidTest/
