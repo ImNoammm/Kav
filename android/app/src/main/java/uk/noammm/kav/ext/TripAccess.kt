@@ -100,7 +100,7 @@ object TripEvents {
         was == null && now == null -> emptyList()
         was == null -> listOf("start")
         now == null -> listOf("end")
-        was.trip !== now.trip || was.cut != now.cut -> listOf("replan")
+        was.trip.first !== now.trip.first || was.cut != now.cut -> listOf("replan")
         was.step != now.step -> listOf("step")
         was.shown != now.shown -> listOf("shown")
         else -> emptyList()

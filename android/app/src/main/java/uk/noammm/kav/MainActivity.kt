@@ -1605,6 +1605,23 @@ private fun Shell(model: KavModel) {
         }
     }
 
+    // A trip kept from before is on its lines' roads of now as soon as they can be had, and kept so (RoadsNow.kt).
+    LaunchedEffect(model.activeJourney?.trip) {
+        val was = model.activeJourney ?: return@LaunchedEffect
+        var wait = 30_000L
+        while (true) {
+            val on = withContext(Dispatchers.IO) { uk.noammm.kav.data.roadsNow(was.trip, was.resolved) }
+            val current = model.activeJourney?.takeIf { it.trip === was.trip } ?: break
+            if (on.trip !== was.trip) {
+                uk.noammm.kav.ui.RideAlong.moved(was.trip, on.trip)
+                model.activeJourney = current.copy(trip = on.trip, before = current.before + was.trip)
+                break
+            }
+            if (on.all) break
+            delay(wait)
+            wait = (wait * 2).coerceAtMost(600_000)
+        }
+    }
 
     val journeyActive = model.activeJourney != null
     LaunchedEffect(journeyActive, lifecycle) {

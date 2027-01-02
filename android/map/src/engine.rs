@@ -5,6 +5,7 @@ use crate::draw::{self, base::Base};
 use crate::draw::buildings::Buildings;
 use crate::draw::custom::{self, Foreign};
 use crate::draw::glass::{Glass, Pane};
+use crate::draw::share::Share;
 use crate::draw::overlay::Overlay;
 use crate::draw::raster::Raster;
 use crate::flight::{Flight, Goal, Need, Room};
@@ -107,7 +108,7 @@ pub struct Frame {
 
 pub struct Engine {
     gl: glow::Context, shared: Arc<Shared>, wake: Arc<dyn Fn() + Send + Sync>, assets: Arc<Assets>,
-    base: Base, stands: Buildings, overlay: Overlay, text: Text, glass: Glass, raster: Raster, tiles: Option<Tiles>, style: Option<Arc<Style>>,
+    base: Base, stands: Buildings, overlay: Overlay, text: Text, glass: Glass, share: Option<Share>, raster: Raster, tiles: Option<Tiles>, style: Option<Arc<Style>>,
     camera: Camera, flight: Option<Flight>, panes: Vec<Pane>, bare: bool, buildings: bool, standing: bool, up: buildings::Stands, foreign: BTreeMap<i32, (Foreign, bool)>, budget: usize, seen: i64, rows: Vec<[f32; 4]>,
     // The camera of the frame before the last, when the last was, and the time between them.
     before: (Camera, f64), apart: f64,
@@ -133,7 +134,7 @@ impl Engine {
     pub fn new(gl: glow::Context, shared: Arc<Shared>, assets: Arc<Assets>, budget: usize, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Engine, String> {
         draw::know(&gl);
         Ok(Engine {
-            base: Base::new(&gl)?, stands: Buildings::new(&gl)?, overlay: Overlay::new(&gl, shared.scene.clone())?, text: Text::new(&gl, assets.clone())?, glass: Glass::new(&gl)?, raster: Raster::new(&gl)?,
+            base: Base::new(&gl)?, stands: Buildings::new(&gl)?, overlay: Overlay::new(&gl, shared.scene.clone())?, text: Text::new(&gl, assets.clone())?, glass: Glass::new(&gl)?, share: None, raster: Raster::new(&gl)?,
             tiles: None, style: None, camera: Camera::default(), flight: None, panes: Vec::new(), bare: false, buildings: true, standing: false, up: Default::default(), foreign: BTreeMap::new(),
             gl, shared, wake, budget, assets, seen: 0, rows: Vec::new(), before: (Camera::default(), 0.0), apart: 0.0, leaving: None, coming: None, signs: Vec::new(), turning: None, needs: (0.0, Vec::new()),
         })
@@ -320,6 +321,7 @@ impl Engine {
             }
         }
         self.overlay.draw(gl, &cam, from..i32::MAX);
+        if let (Some(s), true) = (&mut self.share, sized) { s.draw(gl, &cam); }
         if let Some(b) = self.glass.read(gl) { *self.shared.bare.lock().unwrap_or_else(|e| e.into_inner()) = Some(b); }
         let asked = (self.bare && !self.glass.reads()).then_some(self.seen);
         if !self.panes.is_empty() || asked.is_some() { self.glass.draw(gl, &cam, &self.panes, asked); }
@@ -332,6 +334,15 @@ impl Engine {
         Frame { again, wait: wait.filter(|_| !again), whole, flying, seen: self.seen, tiles: drawn, bytes, failed, wants: new }
     }
 
+    // The map for the glass in Kav's window, in these textures of w x h from the next frame on; none: no more (Share).
+    pub fn share(&mut self, buffers: &[glow::Texture], w: i32, h: i32) -> Result<(), String> {
+        if let Some(old) = self.share.take() { old.clear(&self.gl); }
+        if !buffers.is_empty() { self.share = Some(Share::new(&self.gl, buffers, w, h)?); }
+        Ok(())
+    }
+    pub fn keep(&mut self, busy: u32) { if let Some(s) = &mut self.share { s.busy = busy; } }
+    pub fn shared(&mut self) -> (Option<usize>, bool) { self.share.as_mut().map_or((None, false), |s| s.done(&self.gl)) }
+
     // Whether this phone's driver draws right (Base::draws).
     pub fn draws(&mut self) -> Result<(), String> {
         if self.base.draws(&self.gl)? { Ok(()) } else { Err("this phone's driver draws wrong".into()) }
@@ -343,6 +354,7 @@ impl Engine {
         self.base = Base::new(&self.gl)?;
         self.stands = Buildings::new(&self.gl)?;
         self.glass = Glass::new(&self.gl)?;
+        self.share = None;
         self.raster.lost(&self.gl)?;
         self.overlay.lost(&self.gl)?;
         self.text.lost(&self.gl)?;

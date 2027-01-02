@@ -350,6 +350,9 @@ internal class MapPane(private val area: MapGlassArea, private val root: Any) {
         }
     }
 
+    // The map it moves over, seen itself and not a still of it, for that map's picture of a frame ago (LiveMap).
+    val over: MapStill? get() = area.maps.firstOrNull { it.ready && it.shown && it.root === root }?.still?.takeIf { it.live != null && !it.shows() }
+
     // The page's own glass stands in for the map's (liquidPane), until that one is there.
     var copied = false
     // It does as the pane moves, or waits for the map's: not for good, as on the cards cut at the edge beside the one in front.

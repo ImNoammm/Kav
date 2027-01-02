@@ -656,5 +656,5 @@ internal fun Transit.Itinerary.whole() = if (legs.all { it.behind.isEmpty() }) t
 // The same route with some of it changed; everything else as it was.
 internal fun Transit.Itinerary.with(
     legs: List<Transit.Leg> = this.legs, dep: Long = this.dep, arr: Long = this.arr, tags: List<String> = this.tags,
-    policy: String = this.policy,
-) = Transit.Itinerary(guid, group, legs, dep, arr, fare, currency, co2g, accessible, tags, section, sectionId, singleFares, provider, policy)
+    policy: String = this.policy, of: Transit.Itinerary? = null,
+) = Transit.Itinerary(guid, group, legs, dep, arr, fare, currency, co2g, accessible, tags, section, sectionId, singleFares, provider, policy, of)

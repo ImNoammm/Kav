@@ -212,6 +212,16 @@ internal object RideAlong {
             return along
         }
     }
+
+    // The trip's rides lie on other roads now, of the same way (RoadsNow.kt): as far along those as they were on the ones before.
+    fun moved(was: Transit.Itinerary, now: Transit.Itinerary) = synchronized(last) {
+        for ((a, b) in was.rides.flatMap { it.options }.zip(now.rides.flatMap { it.options })) if (a.shape !== b.shape)
+            for ((key, place) in last) if (key.startsWith("${a.tripId}:${a.fromStop}:${a.toStop}:")) {
+                val about = place.along * pathLength(b.shape) / pathLength(a.shape).coerceAtLeast(1.0)
+                val along = pointAlong(a.shape, place.along)?.let { alongNext(it, b.shape, about - 2 * BACK_M) } ?: about
+                last[key] = Place(place.spot, place.at, along, place.behindSince)
+            }
+    }
 }
 
 // Behind by less is the GPS wandering; by more than BACK_M, or for BEHIND_S, they went back.

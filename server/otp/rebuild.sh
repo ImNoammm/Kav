@@ -5,6 +5,11 @@ set -eu
 cd "$(dirname "$0")"
 OTP=opentripplanner/opentripplanner:2.10.0
 mkdir -p data/build data/serve
+# Tonight's timetable before the rest, so the lines new in it are matched tonight. Without it the last one's are, and
+# prepare.py fetches it itself.
+timeout -k 30 900 docker run --rm --init --user 1000:1000 -v "$PWD:/otp" -w /otp python:3.12-slim \
+  python3 prepare.py data/build timetable ||
+  echo "tonight's timetable isn't here yet"
 sh ./bus-lines.sh || echo "bus lines not matched tonight: the last ones kept"
 docker run --rm --user 1000:1000 -v "$PWD:/otp" -w /otp python:3.12-slim python3 prepare.py data/build
 # The app's own timetable for the seven days from today, from tonight's timetable with its real calendars and the weekend

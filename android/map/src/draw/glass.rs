@@ -20,7 +20,7 @@ const PAIRS: usize = 24;
 const LARGEST: i32 = 8192;
 // One pass of a Gaussian along dir, kept inside the pane's own copy. The middle texel, then those to each side two at a time: read
 // between the two, nearer the heavier one, the GPU adds them up itself. pair: how far from the middle, and its weight.
-const BLUR: &str = r#"
+pub(super) const BLUR: &str = r#"
 uniform sampler2D u_src;
 uniform vec2 u_dir;
 uniform int u_pairs;
@@ -130,7 +130,7 @@ fn lay(copies: &mut [Copy], widest: i32) -> (i32, i32) {
 }
 
 // A Gaussian of sigma to three of it as BLUR reads it, the weights adding up to 1; how many pairs that takes, the middle one of them.
-fn pairs(sigma: f32) -> (usize, [f32; PAIRS * 2]) {
+pub(super) fn pairs(sigma: f32) -> (usize, [f32; PAIRS * 2]) {
     let reach = (sigma * 3.0).ceil() as i32;
     let weight = |i: i32| if i > reach { 0.0 } else { (-((i * i) as f32) / (2.0 * sigma * sigma)).exp() };
     let mut pair = [0.0; PAIRS * 2];
@@ -147,9 +147,9 @@ fn pairs(sigma: f32) -> (usize, [f32; PAIRS * 2]) {
     (n, pair)
 }
 
-struct Program<const N: usize> { name: glow::Program, at: [Option<glow::UniformLocation>; N] }
+pub(super) struct Program<const N: usize> { pub name: glow::Program, pub at: [Option<glow::UniformLocation>; N] }
 
-fn with<const N: usize>(gl: &glow::Context, fragment: &str, names: [&str; N]) -> Result<Program<N>, String> {
+pub(super) fn with<const N: usize>(gl: &glow::Context, fragment: &str, names: [&str; N]) -> Result<Program<N>, String> {
     let name = program(gl, WHOLE, fragment)?;
     Ok(Program { name, at: names.map(|n| unsafe { gl.get_uniform_location(name, n) }) })
 }

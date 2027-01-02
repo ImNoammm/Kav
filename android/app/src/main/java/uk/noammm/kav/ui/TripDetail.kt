@@ -136,8 +136,8 @@ internal fun TripDetailScreen(
     val r = rememberFresher(trip, resolved)
     PlannedPlatforms(trip, r)
     var tracking by remember { mutableStateOf<Pair<Transit.Leg, Int>?>(null) }
-    var navigating by remember(trip) { mutableStateOf(startInNavigation && !startOnPage) }
-    var planFromNavigation by remember(trip) { mutableStateOf(startOnPage) }
+    var navigating by remember(trip.first) { mutableStateOf(startInNavigation && !startOnPage) }
+    var planFromNavigation by remember(trip.first) { mutableStateOf(startOnPage) }
     // Open on as the walk is followed anew (NavigateScreen's detour): the same trip to whoever shares it.
     var sharingOpen by remember { mutableStateOf(false) }
     LaunchedEffect(navigating) { onNavigating(navigating) }
@@ -209,15 +209,15 @@ internal fun TripDetailScreen(
     val savedEntry = model.savedTrip(trip, fromLabel, toLabel)
     // Where the page's sheet and scroll are, and that its route has drawn itself, kept while Live location is open over
     // it; the page shown over navigation has its own.
-    val sheet = rememberMapSheet(trip, "trip ${trip.guid}")
-    val sheetOver = rememberMapSheet(trip, "trip under way ${trip.guid}")
-    val draw = rememberRouteDraw(trip)
+    val sheet = rememberMapSheet(trip.first, "trip ${trip.guid}")
+    val sheetOver = rememberMapSheet(trip.first, "trip under way ${trip.guid}")
+    val draw = rememberRouteDraw(trip.first)
     // Under way, the trip as it's followed, a destination changed on the way too, and its steps, by which it gets there when
     // its own screen says (liveArrival).
     val journey = model.activeJourney?.takeIf { it.trip === trip }
     // Ended elsewhere (arrived, or the notification's End trip), its screen leaves as its own End trip does, also from the bus's
     // page over it: Back from there came to the ended trip, which looked under way and told nothing more.
-    val wasActive = remember(trip) { booleanArrayOf(false) }
+    val wasActive = remember(trip.first) { booleanArrayOf(false) }
     if (journey != null) wasActive[0] = true
     LaunchedEffect(journey == null) { if (journey == null && wasActive[0] && (navigating || planFromNavigation)) endTapped() }
     val going = journey?.cutTrip() ?: trip

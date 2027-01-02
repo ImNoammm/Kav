@@ -40,6 +40,7 @@ import bus_shapes
 GTFS_URL = os.environ.get("GTFS_URL", "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip")
 OSM_URL = os.environ.get("OSM_URL", "https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf")
 OSM_EVERY = 7 * 86400  # streets change slowly; the timetable is fetched every night
+TONIGHT = 3 * 3600  # a timetable fetched in the last hours is this night's (main())
 WAITS = (60, 120, 300, 600, 900)  # seconds between tries: about half an hour for the ministry's server to recover
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIONS = os.path.join(HERE, "stations.tsv")
@@ -390,7 +391,8 @@ def weekend_feed(path, head, stops, *, sababus):
             n, (a, b) = int(s["stop_sequence"]), ends[s["trip_id"]]
             return {"drop_off_type": "1"} if n == a else {"pickup_type": "1"} if n == b else {}
         out["stop_times.txt"] = [dict(s, trip_id=trip(s["trip_id"]), stop_id=stop_of[s["stop_id"]], **end(s)) for s in times]
-        out["shapes.txt"] = [dict(s, shape_id=shape(s["shape_id"])) for s in table("shapes.txt")]
+        # A line's points together, as everything that reads them takes them.
+        out["shapes.txt"] = [dict(s, shape_id=shape(s["shape_id"])) for s in sorted(table("shapes.txt"), key=lambda s: s["shape_id"])]
         for name in ("calendar.txt", "calendar_dates.txt"):
             out[name] = [dict(c, service_id=prefix + c["service_id"]) for c in table(name)]
     return out
@@ -1137,7 +1139,7 @@ def clean(raw, out, entrances=None, extra=None, railway=None, sababus=None, line
                     runs = bus_shapes.next_runs(
                         *(rows(src, name) if name in src.namelist() else [[]] for name in ("calendar.txt", "calendar_dates.txt")),
                         datetime.datetime.now(ISRAEL).date())
-                    on_roads = bus_shapes.put(f, tail, lines, trips, routes, runs)
+                    on_roads = bus_shapes.put(f, tail, lines, trips, routes, runs, weekend.pop("shapes.txt", ()))
                 else:
                     shutil.copyfileobj(f, tail, 1 << 20)
                 if weekend.get(info.filename):
@@ -1383,14 +1385,18 @@ def write_patterns(raw, where, today=None):
     return {"patterns": len(found["patterns"]), "routes": len(found["trips"])}
 
 
-def main(where):
+def main(where, only=""):
+    """only "timetable": the ministry's timetable alone, for bus-lines.sh to match its new lines before the rest is done."""
     os.makedirs(where, exist_ok=True)
     # The ministry's own timetable, which the arrival model (eta) measures delays against, kept beside the folder the
     # planner builds from rather than in it: the planner takes in every timetable it finds there. The weekend lines' too.
     official = os.path.join(os.path.dirname(os.path.abspath(where)), "official")
     os.makedirs(official, exist_ok=True)
     raw = os.path.join(where, "mot-gtfs.zip")
-    fetch(GTFS_URL, raw, whole_zip)
+    if only == "timetable":
+        return fetch(GTFS_URL, raw, whole_zip, WAITS[:2])
+    if not os.path.exists(raw) or time.time() - os.path.getmtime(raw) > TONIGHT:
+        fetch(GTFS_URL, raw, whole_zip)
     today = datetime.datetime.now(ISRAEL).date()
     railway = railway_runs([today + datetime.timedelta(days=k) for k in range(RAILWAY_DAYS)])
     sababus = fetch_sababus(official)
@@ -1410,4 +1416,4 @@ def main(where):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

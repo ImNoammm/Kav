@@ -3,13 +3,17 @@ package uk.noammm.kav.map
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.hardware.HardwareBuffer
+import android.os.Build
 import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.widget.FrameLayout
+import androidx.core.os.HandlerCompat
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Kav's own map, as a view. World places are Mercator 0..1 (MapPoint), the zoom is Kav's (256 real pixels x 2^zoom to the world), and
 // everything but the view itself may be called from any thread: it is a command for the next frame. What changes something gives
@@ -44,6 +48,11 @@ class RustMap(context: Context, budget: Int = 96 shl 20) : FrameLayout(context) 
     // Told once, on the main thread, when this phone can't draw it: another map has to.
     @Volatile var onRefused: (() -> Unit)? = null
 
+    // Told on the main thread as there's a new picture of the map for the glass in Kav's window (src/draw/share.rs). While it is set the map makes
+    // one with every frame.
+    @Volatile var onPicture: (() -> Unit)? = null
+        set(v) { field = v; host.wake() }
+
     private val density = resources.displayMetrics.density
     private val map: Long = Native.create({ host.wake() }, budget)
     private val pictures = Pictures({ url -> (fetch ?: throw IOException("no fetch"))(url) }) { number, w, h, rgba -> Native.picture(map, number, w, h, rgba) }
@@ -62,15 +71,48 @@ class RustMap(context: Context, budget: Int = 96 shl 20) : FrameLayout(context) 
         private val later by lazy { Handler(Looper.myLooper()!!) }
         private val wake = Runnable { host.wake() }
         private var works = false
+        // Told at once, also while the window waits for its next frame.
+        private val main = HandlerCompat.createAsync(Looper.getMainLooper())
         // Not by the view's own post, which waits while the view is in no window.
-        private fun refuse() { works = false; Handler(Looper.getMainLooper()).post { onRefused?.invoke(); onRefused = null } }
+        private fun refuse() { works = false; main.post { onRefused?.invoke(); onRefused = null } }
 
-        override fun begin() { onStart?.invoke(); works = runCatching { Native.start(map, files) }.getOrDefault(false); if (!works) refuse() }
+        // Its pictures (onPicture), and how large they are.
+        @Volatile var pictured: Ring<HardwareBuffer>? = null
+            private set
+        private var size = 0 to 0
+        private val told = AtomicBoolean()
+        private val tell = Runnable { told.set(false); onPicture?.invoke() }
+        // Whether another is on its way.
+        private fun look(ring: Ring<HardwareBuffer>): Boolean {
+            val n = Native.shared(map)
+            if (ring.came(n and Native.NO_PICTURE) && told.compareAndSet(false, true)) main.post(tell)
+            return n and Native.MORE != 0
+        }
+        private val done = object : Runnable { override fun run() { if (works && pictured?.let(::look) == true) later.postDelayed(this, 1) } }
+        private fun share(w: Int, h: Int) {
+            val now = if (Build.VERSION.SDK_INT >= 29 && onPicture != null) (w + 3) / 4 to (h + 3) / 4 else 0 to 0
+            if (now == size) return
+            size = now
+            val old = pictured
+            val new = if (now.first == 0) emptyList() else runCatching {
+                List(6) { HardwareBuffer.create(now.first, now.second, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT) }
+            }.getOrDefault(emptyList())
+            val shares = Native.share(map, new.takeIf { it.isNotEmpty() }?.toTypedArray(), now.first, now.second)
+            pictured = if (shares && new.isNotEmpty()) Ring(new) else null
+            old?.end { it.close() }
+            if (!shares) new.forEach { it.close() }
+        }
+
+        override fun begin() { size = 0 to 0; onStart?.invoke(); works = runCatching { Native.start(map, files) }.getOrDefault(false); if (!works) refuse() }
         override fun frame(seenAt: Long, w: Int, h: Int): Boolean {
             if (!works) return false
             val began = System.nanoTime()
             val goes = goOn(seenAt)
+            if (!host.early) share(w, h)
+            // Here too: with one frame right after the other `done` never gets its turn.
+            pictured?.let { look(it); Native.keep(map, it.busy()) }
             if (!Native.frame(map, seenAt, said)) { refuse(); return false }
+            if (pictured != null) { later.removeCallbacks(done); later.postDelayed(done, 2) }
             val bits = said[Native.BITS]
             val again = bits and Native.AGAIN != 0L
             if (bits and Native.WANTS != 0L) Native.wants(map)?.let { pictures.want(it) }
@@ -85,6 +127,8 @@ class RustMap(context: Context, budget: Int = 96 shl 20) : FrameLayout(context) 
         override fun refused() = refuse()
     }
     val host: MapHost = MapHost(context, draw).also { addView(it) }
+    // The newest of those pictures, drawn straight from the GPU; null when it was given already.
+    fun picture(): Bitmap? = if (Build.VERSION.SDK_INT >= 29) draw.pictured?.take { Bitmap.wrapHardwareBuffer(it, null) } else null
     // The place on the view the camera turns about, in pixels; the middle until it is set.
     private var anchor: Pair<Float, Float>? = null
     // Where the app last sent the camera; null once a flight was stopped on the way.

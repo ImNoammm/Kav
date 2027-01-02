@@ -37,6 +37,8 @@ internal interface MapDrawer {
     val there: Boolean? get() = null
     // Whether its glass stays from one style to the next; else each style has its own.
     val keepsGlass: Boolean get() = false
+    // Its picture for the glass in Kav's window; null where it gives none.
+    val live: LiveMap? get() = null
     // News of the pieces of the map itself (MapArrival).
     fun onPiece(told: (news: MapArrival.News, source: String, piece: String) -> Unit): AutoCloseable
 }

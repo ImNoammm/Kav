@@ -2521,6 +2521,7 @@ fun TileMap(
         // Home's glass shows nothing but the still, taken once a second as the map goes along with the rider: between two of
         // them it moves with the ground.
         still.follows = carryStill
+        still.live = mapView.live
         // Of the lower part, where there's no sky on a map leaned far back.
         fun corners() = with(still.size) { listOf(Offset(0f, height * .4f), Offset(width.toFloat(), height * .4f), Offset(width.toFloat(), height.toFloat()), Offset(0f, height.toFloat())) }
         still.groundNow = { map?.let { m -> Ground(cameraMoves.intValue, corners().map(m::toPlace)) } }
@@ -2556,9 +2557,9 @@ fun TileMap(
                         still.glass?.read()
                         changed[0] = false; changed[1] = false
                         if (still.renew(surface, seen)) { wholeAt = now; takenAt = now }
-                    } else if (!resting && !veiled.value && MapStills.standsIn) {
-                        // A pane that moves as the map does (navigation's cards) is glass over its still, which stood still while the
-                        // map flew to the next step: one after another, small ones, and a whole one again once it rests.
+                    } else if (!resting && !veiled.value && MapStills.standsIn && still.live?.comes != true) {
+                        // A pane that moves as the map does (navigation's cards) is glass over its still where the map gives no picture of its
+                        // own (LiveMap): one after another, small ones, and a whole one again once it rests.
                         still.renew(surface, seen, atOnce = true, small = true)
                         wholeAt = -1L
                         kotlinx.coroutines.delay(STILL_FLY_MS)
@@ -2576,7 +2577,7 @@ fun TileMap(
         // when it last rested.
         LaunchedEffect(Unit) {
             snapshotFlow { still.glass?.left ?: 0 }.collectLatest {
-                if (it > 0 && still.moves != cameraMoves.intValue) mapView.view.findSurface()?.let { s -> still.renew(s, cameraMoves.intValue, atOnce = true) }
+                if (it > 0 && still.moves != cameraMoves.intValue && still.live?.comes != true) mapView.view.findSurface()?.let { s -> still.renew(s, cameraMoves.intValue, atOnce = true) }
             }
         }
         // A page starts to come or go: a still of the map as it is at that moment, or what had just come on it (a line's road,

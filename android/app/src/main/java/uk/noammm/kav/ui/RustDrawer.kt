@@ -107,12 +107,13 @@ internal class RustDrawer(private val ctx: Context) : MapDrawer, MapEye {
 
     // The first move to where its screen looks; none yet while it's kept for the next one.
     private var placed = 0L
-    fun left() { placed = Long.MAX_VALUE }
+    fun left() { placed = Long.MAX_VALUE; live.leave() }
     // Its last move, and the last change it has drawn.
     private var moved = 0L
     private var drawn = 0L
     override val there get() = drawn >= moved
     override val keepsGlass get() = true
+    override val live = LiveMap(map)
 
     // Where it looks.
     var seen: RustView? = null

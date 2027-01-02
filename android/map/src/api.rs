@@ -60,6 +60,41 @@ pub extern "system" fn Java_uk_noammm_kav_map_Native_hold(_: JNIEnv, _: JClass, 
 extern "C" { fn eglGetProcAddress(name: *const libc::c_char) -> *const libc::c_void; }
 fn gl() -> glow::Context { crate::draw::calls(|n| unsafe { eglGetProcAddress(n.as_ptr()) }) }
 
+// A buffer of the app's (android.hardware.HardwareBuffer) as a texture of the context that is current.
+fn buffer(env: &JNIEnv, gl: &glow::Context, b: &JObject) -> Result<glow::Texture, String> {
+    use glow::HasContext;
+    use libc::c_void;
+    #[link(name = "android")]
+    extern "C" { fn AHardwareBuffer_fromHardwareBuffer(env: *mut jni::sys::JNIEnv, b: jni::sys::jobject) -> *mut c_void; }
+    #[link(name = "EGL")]
+    extern "C" { fn eglGetCurrentDisplay() -> *mut c_void; }
+    type Client = unsafe extern "C" fn(*const c_void) -> *mut c_void;
+    type Create = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void, *const i32) -> *mut c_void;
+    type Destroy = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;
+    type Target = unsafe extern "C" fn(u32, *mut c_void);
+    const NATIVE_BUFFER: u32 = 0x3140;
+    const PRESERVED: i32 = 0x30D2;
+    const NONE: i32 = 0x3038;
+    unsafe {
+        let find = |name: &std::ffi::CStr| { let f = eglGetProcAddress(name.as_ptr()); if f.is_null() { Err(format!("no {name:?}")) } else { Ok(f) } };
+        let client: Client = std::mem::transmute(find(c"eglGetNativeClientBufferANDROID")?);
+        let create: Create = std::mem::transmute(find(c"eglCreateImageKHR")?);
+        let destroy: Destroy = std::mem::transmute(find(c"eglDestroyImageKHR")?);
+        let target: Target = std::mem::transmute(find(c"glEGLImageTargetTexture2DOES")?);
+        let native = AHardwareBuffer_fromHardwareBuffer(env.get_raw(), b.as_raw());
+        if native.is_null() { return Err("no buffer".into()); }
+        let display = eglGetCurrentDisplay();
+        let image = create(display, std::ptr::null_mut(), NATIVE_BUFFER, client(native), [PRESERVED, 1, NONE].as_ptr());
+        if image.is_null() { return Err("a buffer the map can't draw in".into()); }
+        let t = gl.create_texture()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(t));
+        target(glow::TEXTURE_2D, image);
+        // The texture keeps what it needs of it.
+        destroy(display, image);
+        Ok(t)
+    }
+}
+
 fn doubles(env: &JNIEnv, a: &JDoubleArray) -> Vec<f64> {
     let mut v = vec![0.0; env.get_array_length(a).unwrap_or(0).max(0) as usize];
     if env.get_double_array_region(a, 0, &mut v).is_err() { v.clear(); }
@@ -429,6 +464,38 @@ pub extern "system" fn Java_uk_noammm_kav_map_Native_glass(env: JNIEnv, _: JClas
 
 #[no_mangle]
 pub extern "system" fn Java_uk_noammm_kav_map_Native_askBare(_: JNIEnv, _: JClass, at: jlong) -> jlong { safe(|| put(at, Command::Bare)) }
+
+// Draw thread, its context current. The map for the glass in Kav's window goes into these buffers of width x height in turn (Share); null: no more.
+#[no_mangle]
+pub extern "system" fn Java_uk_noammm_kav_map_Native_share(mut env: JNIEnv, _: JClass, at: jlong, buffers: JObjectArray, width: jint, height: jint) -> jboolean {
+    safe(|| {
+        let Some(e) = map(at).and_then(|m| unsafe { &mut *m.engine.get() }.as_mut()) else { return 0 };
+        let n = if buffers.is_null() { 0 } else { env.get_array_length(&buffers).unwrap_or(0) };
+        let gl = gl();
+        let made = (0..n).map(|i| env.get_object_array_element(&buffers, i).map_err(|e| e.to_string()).and_then(|b| buffer(&env, &gl, &b))).collect::<Result<Vec<_>, _>>()
+            .and_then(|t| e.share(&t, width, height));
+        if let Err(e) = &made { crate::log(&format!("no shared picture: {e}")); }
+        made.is_ok() as jboolean
+    })
+}
+
+// Draw thread: the ones of them the next frame leaves alone, a bit each (Share::busy).
+#[no_mangle]
+pub extern "system" fn Java_uk_noammm_kav_map_Native_keep(_: JNIEnv, _: JClass, at: jlong, busy: jint) {
+    safe(|| if let Some(e) = map(at).and_then(|m| unsafe { &mut *m.engine.get() }.as_mut()) { e.keep(busy as u32) })
+}
+
+// Draw thread, its context current: the number of the newest of those buffers the GPU is done with since the last time asked, 255 for none, and
+// 256 more while another is on its way.
+#[no_mangle]
+pub extern "system" fn Java_uk_noammm_kav_map_Native_shared(_: JNIEnv, _: JClass, at: jlong) -> jint {
+    safe(|| {
+        let Some(e) = map(at).and_then(|m| unsafe { &mut *m.engine.get() }.as_mut()) else { return NONE_SHARED };
+        let (newest, more) = e.shared();
+        (newest.map_or(0xff, |i| i as jint)) | (more as jint) << 8
+    })
+}
+const NONE_SHARED: jint = 0xff;
 
 // The map under the panes, once; null while it isn't here (Glass::read).
 #[no_mangle]

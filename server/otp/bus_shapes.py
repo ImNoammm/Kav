@@ -7,11 +7,16 @@ line on the roads as an encoded polyline, empty where the ministry's stays. prep
 A day still to come holds a line as it is until then: those checked against where the buses really drove.
 bus-lines.sh runs the three steps, for the lines the store hasn't and a fourteenth of the others again:
 
-    python3 bus_shapes.py pick <ministry's zip> <store> <dir> [most]   -> <dir>/feed.zip and picked.json
+    python3 bus_shapes.py pick <zip,zip...> <store> <dir> [most]       -> <dir>/feed.zip and picked.json
     python3 bus_shapes.py thin <dir>                                    the same two, once <dir>/roads.osm has the map's roads
     python3 bus_shapes.py keep <store> <dir>                           <dir>/gtfs-out and roads.osm, pfaedle's -> <store>
 
-thin and keep need numpy; the rest only the standard library.
+The zips are the ministry's and then the weekend lines'. The light rail and the Carmelit need no match, as the map names the
+tracks of each of their lines, each way's own:
+
+    python3 bus_shapes.py rails <ministry's zip> <store> <map.osm.pbf>  the map's tracks -> <store>
+
+thin, keep and rails need numpy, rails osmium too; the rest only the standard library.
 """
 import collections
 import csv
@@ -32,6 +37,10 @@ except ImportError:
     np = None  # prepare.py and pick do without it
 
 BUSES = ("3", "715", "8")
+RAILS = ("0", "5")  # the light rail's route type and the Carmelit's
+TRACKS = ("light_rail", "funicular")  # the map's words for them
+RAIL = "rail "  # before such a line's key in the store
+ASIDE = 60  # metres the ministry's line of one and its stops may be from its track: the Carmelit's is 41 m off its tunnel
 MOST = 1000  # lines matched in one go: under 5 minutes
 AGAIN = 14  # nights in which every line is matched once more, as the map changes
 FORGET = 90  # days a line no timetable has any more stays in the store
@@ -104,9 +113,17 @@ def load(store):
         return {}
 
 
-def lines_ridden(trips, at, routes, kind):
-    """{shape id: {route: its trips}} for the lines only buses ride."""
-    buses = {r[kind["route_id"]] for r in routes if r[kind["route_type"]] in BUSES}
+def save(store, kept):
+    """What load() reads, without the lines FORGET says to."""
+    oldest = (datetime.date.today() - datetime.timedelta(days=FORGET)).isoformat()
+    with open(store + ".part", "w", encoding="utf-8") as f:
+        f.writelines("%s\t%s\t%s\n" % (key, day, line) for key, (day, line) in kept.items() if day >= oldest)
+    os.replace(store + ".part", store)
+
+
+def lines_ridden(trips, at, routes, kind, types=BUSES):
+    """{shape id: {route: its trips}} for the lines only buses ride, or only routes of other types."""
+    buses = {r[kind["route_id"]] for r in routes if r[kind["route_type"]] in types}
     seen, others = collections.defaultdict(collections.Counter), set()
     for r in trips:
         shape = r[at["shape_id"]]
@@ -136,20 +153,24 @@ def next_runs(calendar, changes, today):
     return found
 
 
-def put(src, out, store, trips, routes, runs):
+def put(src, out, store, trips, routes, runs, weekend=()):
     """The planner's shapes.txt from the ministry's (binary files, src to out) with the lines the store has on the roads;
-    trips and routes are prepare.py's tables, their heads first, runs next_runs(). Returns
+    trips and routes are prepare.py's tables, their heads first, runs next_runs(), weekend the weekend lines' own points
+    as {column: value}, a line's together. Returns
     {"roads": [line, ...], "routes": {route id: its line's index}} for kav-live: each route's line as live.py's
     shapes_from() picks it, the one most of its trips take today or on its next day, where it's one of those."""
     columns = lambda head: {name: i for i, name in enumerate(head)}
     kept, found = load(store), {}
-    buses = lines_ridden(trips[1:], columns(trips[0]), routes[1:], columns(routes[0]))
+    tables = trips[1:], columns(trips[0]), routes[1:], columns(routes[0])
+    rails = lines_ridden(*tables, RAILS)
+    ridden = {**rails, **lines_ridden(*tables)}
     rows, column = read(src)
     text = io.StringIO()
     w = csv.writer(text)
     w.writerow(column)
+    rows = itertools.chain(rows, ([r.get(name, "") for name in column] for r in weekend))
     for shape, points, key in lines_of(rows, column):
-        line = kept.get(key, ("", ""))[1] if shape in buses else ""
+        line = kept.get(RAIL + key if shape in rails else key, ("", ""))[1] if shape in ridden else ""
         if line:
             found[shape] = line
             points = []
@@ -162,7 +183,7 @@ def put(src, out, store, trips, routes, runs):
         text.truncate()
     at, seen = columns(trips[0]), collections.defaultdict(collections.Counter)
     for r in trips[1:]:
-        if r[at["shape_id"]] in buses:
+        if r[at["shape_id"]] in ridden:
             seen[r[at["route_id"]]][runs.get(r[at["service_id"]], NEVER), r[at["shape_id"]]] += 1
     most = {route: min(roads, key=lambda road: (road[0], -roads[road]))[1] for route, roads in seen.items()}
     lines = sorted({found[s] for s in most.values() if s in found})
@@ -194,28 +215,31 @@ def spaced(path):
     return got
 
 
-def pick(ministry, store, where, most=MOST):
-    """The lines to match tonight: <where>/feed.zip, a trip each whose stops are the places along it, and
-    <where>/picked.json, {key: [its points, its places, its real stops]}."""
-    kept, paths, one = load(store), {}, {}
-    with zipfile.ZipFile(ministry) as src:
+def lines_in(path, weekend=False, types=BUSES):
+    """A timetable's buses' lines, or another type's, each once: {key: its points}, and {key: a trip that takes it}."""
+    with zipfile.ZipFile(path) as src:
         trips, at = read(src.open("trips.txt"))
         trips = list(trips)
-        buses = lines_ridden(trips, at, *read(src.open("routes.txt")))
+        buses = lines_ridden(trips, at, *read(src.open("routes.txt")), types)
         rows, column = read(src.open("shapes.txt"))
+        if weekend:  # Sababus's points come with other lines' between them
+            rows = sorted(rows, key=lambda r: r[column["shape_id"]])
         lat, lon = column["shape_pt_lat"], column["shape_pt_lon"]
+        paths, one = {}, {}
         for shape, points, key in lines_of(rows, column):
             if shape in buses and len(points) > 1 and key not in paths:
                 paths[key] = [(float(r[lat]), float(r[lon])) for r in points]
                 one[shape] = key
-        again = sorted((k for k in paths if k in kept), key=lambda k: (kept[k][0], k))
-        new = [k for k in paths if k not in kept]
-        due = set((new + again[:math.ceil(len(paths) / AGAIN)])[:most])
-        # Each one's stops, from any trip that takes it: the line gets a point at each (pinned()).
-        trip_of = {}
-        for r in trips:
-            if one.get(r[at["shape_id"]]) in due:
-                trip_of.setdefault(one[r[at["shape_id"]]], r[at["trip_id"]])
+    trip_of = {}
+    for r in trips:
+        if r[at["shape_id"]] in one:
+            trip_of.setdefault(one[r[at["shape_id"]]], r[at["trip_id"]])
+    return paths, trip_of
+
+
+def stops_on(path, trip_of):
+    """{key: where each of its trip's stops is}."""
+    with zipfile.ZipFile(path) as src:
         rows, at = read(src.open("stops.txt"))
         place = {r[at["stop_id"]]: (float(r[at["stop_lat"]]), float(r[at["stop_lon"]])) for r in rows if len(r) == len(at)}
         rows, at = read(src.open("stop_times.txt"))
@@ -223,7 +247,31 @@ def pick(ministry, store, where, most=MOST):
         for r in rows:
             if r[trip] in calls:
                 calls[r[trip]].append((int(r[order]), r[stop]))
-    picked = {key: (paths[key], spaced(paths[key]), [place[s] for _, s in sorted(calls[trip_of[key]]) if s in place]) for key in sorted(due)}
+    return {key: [place[s] for _, s in sorted(calls[t]) if s in place] for key, t in trip_of.items()}
+
+
+def pick(feeds, store, where, most=MOST):
+    """The lines to match tonight: <where>/feed.zip, a trip each whose stops are the places along it, and
+    <where>/picked.json, {key: [its points, its places, its real stops]}."""
+    kept, paths, found = load(store), {}, []
+    for n, path in enumerate(feeds.split(",")):
+        try:
+            own, trip_of = lines_in(path, weekend=n > 0)
+        except (OSError, KeyError, IndexError, ValueError, zipfile.BadZipFile) as e:
+            if not n:
+                raise
+            print("bus lines: %s left out: %r" % (path, e), flush=True)
+            continue
+        found.append((path, {k: t for k, t in trip_of.items() if k not in paths}))
+        paths = {**own, **paths}
+    again = sorted((k for k in paths if k in kept), key=lambda k: (kept[k][0], k))
+    new = [k for k in paths if k not in kept]
+    due = set((new + again[:math.ceil(len(paths) / AGAIN)])[:most])
+    # Each one's stops, from any trip that takes it: the line gets a point at each (pinned()).
+    stops = {}
+    for path, trip_of in found:
+        stops.update(stops_on(path, {k: t for k, t in trip_of.items() if k in due}))
+    picked = {key: (paths[key], spaced(paths[key]), stops[key]) for key in sorted(due)}
     os.makedirs(where, exist_ok=True)
     feed(where, picked)
     return {"lines": len(paths), "new": len(new), "matched now": len(due), "new left": max(0, len(new) - most)}
@@ -583,8 +631,7 @@ def keep(store, where):
                                       float(r["shape_dist_traveled"])))
     for r in table("stop_times.txt"):
         cuts[r["trip_id"]].append((int(r["stop_sequence"]), float(r["shape_dist_traveled"] or -1)))
-    kept, today, done, failed = load(store), datetime.date.today(), 0, 0
-    today, oldest = today.isoformat(), (today - datetime.timedelta(days=FORGET)).isoformat()
+    kept, today, done, failed = load(store), datetime.date.today().isoformat(), 0, 0
     trips = {r["trip_id"]: r["shape_id"] for r in table("trips.txt")}
     lines, asked = {}, []
     for key, (path, places, stops) in picked.items():
@@ -611,15 +658,76 @@ def keep(store, where):
         kept[key] = today, encode(line) if line else ""
     if done < len(picked) / 2:
         raise SystemExit("only %d of %d lines matched: none kept" % (done, len(picked)))
-    with open(store + ".part", "w", encoding="utf-8") as f:
-        f.writelines("%s\t%s\t%s\n" % (key, day, line) for key, (day, line) in kept.items() if day >= oldest)
-    os.replace(store + ".part", store)
+    save(store, kept)
     return {"matched": done, "the ministry's kept": len(picked) - done, "failed": failed, "on a road the ministry's line isn't": len(bare),
             "lines in the store": len(kept)}
+
+
+def tracks(pbf):
+    """The tracks of each light rail and funicular line of the map, one way each: {its id there: its ways' [(lat, lon)]}."""
+    import osmium
+    of = {}
+    for r in osmium.FileProcessor(pbf, osmium.osm.RELATION):
+        if r.tags.get("route") in TRACKS:
+            of[r.id] = [m.ref for m in r.members if m.type == "w" and not m.role.startswith("platform")]
+    wanted, ways = set(itertools.chain(*of.values())), {}
+    for w in osmium.FileProcessor(pbf).with_locations().with_filter(osmium.filter.KeyFilter("railway")):
+        if w.is_way() and w.id in wanted:
+            ways[w.id] = [(n.lat, n.lon) for n in w.nodes]
+    return {line: [ways[w] for w in its] for line, its in of.items() if its and all(w in ways for w in its)}
+
+
+def chained(ways):
+    """One line of ways that go on from one another, each either way round; None where they don't."""
+    line = []
+    for w in ways:
+        if not line:
+            line = list(w if len(ways) < 2 or w[-1] in (ways[1][0], ways[1][-1]) else w[::-1])
+        elif line[-1] in (w[0], w[-1]):
+            line += w[1:] if w[0] == line[-1] else w[-2::-1]
+        else:
+            return None
+    return line
+
+
+def on_track(track, theirs, stops):
+    """(how far the ministry's line is from a track, metres, the track from its start to its end); None where the track goes the
+    other way or elsewhere, or leaves out a stop."""
+    z = dense(track, 2)
+    a, b = (int(np.hypot(*(z - p).T).argmin()) for p in (theirs[0], theirs[-1]))
+    if b <= a:
+        return None
+    m, q = dense(theirs, 10), z[a:b + 1:5]
+    aside = max(furthest(m, q), furthest(q, m))
+    if max(aside, furthest(stops, q)) > ASIDE:
+        return None
+    s = np.r_[0, np.cumsum(steps(track))]
+    along = np.array([a, b]) * s[-1] / (len(z) - 1)
+    line, whole = places_at(track, np.r_[along[0], s[(s > along[0]) & (s < along[1])], along[1]]), length(theirs)
+    # Where the track begins or ends a good way short of the station, the ministry's line goes the rest.
+    m = dense(theirs, 2)
+    a, b = (int(np.hypot(*(m - p).T).argmin()) * 2 for p in (line[0], line[-1]))
+    return aside, simple(np.vstack((places_at(theirs, np.arange(0, a - EASE, 2)), line, places_at(theirs, np.arange(b + EASE, whole, 2)))))
+
+
+def rails(ministry, store, pbf):
+    """The light rail's and the Carmelit's lines into the store, each on its own way's tracks. One the map has none for stays as
+    it was."""
+    (paths, trip_of), kept, today, done = lines_in(ministry, types=RAILS), load(store), datetime.date.today().isoformat(), 0
+    stops, found = stops_on(ministry, trip_of), [flat(line) for line in map(chained, tracks(pbf).values()) if line]
+    for key, path in paths.items():
+        its = flat(stops[key])
+        near = [on for on in (on_track(track, flat(path), its) for track in found) if on]
+        if near and kept.get(RAIL + key, ("",))[0] <= today:
+            done += 1
+            kept[RAIL + key] = today, encode([(y / KY, x / KX) for x, y in pinned(min(near, key=lambda on: on[0])[1], its)])
+    if done:
+        save(store, kept)
+    return {"light rail lines": len(paths), "on their tracks": done}
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "pick":
         print("bus lines:", pick(*sys.argv[2:5], *map(int, sys.argv[5:])), flush=True)
     else:
-        print("bus lines:", {"thin": thin, "keep": keep}[sys.argv[1]](*sys.argv[2:]), flush=True)
+        print("bus lines:", {"thin": thin, "keep": keep, "rails": rails}[sys.argv[1]](*sys.argv[2:]), flush=True)

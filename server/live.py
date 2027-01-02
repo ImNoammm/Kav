@@ -1091,7 +1091,6 @@ def load_shapes():
     found = shapes_from(zipfile.ZipFile(Remote(GTFS_URL, chunk=4 << 20)))
     # The feed has no road for any train: the planner's rebuild matches them to OpenStreetMap's tracks (otp/rail_shapes.py).
     found.update({r: p for r, p in rail_shapes().items() if r not in found})
-    found.update(bus_shapes())
     # Weekend routes use the city's GTFS, with route ids shifted by NAIM_OFFSET.
     try:
         found.update(naim_shapes(naim_gtfs()))
@@ -1105,6 +1104,7 @@ def load_shapes():
             pass
         except Exception as e:
             log("Sababus roads failing:", repr(e))
+    found.update(bus_shapes())
     return found
 
 

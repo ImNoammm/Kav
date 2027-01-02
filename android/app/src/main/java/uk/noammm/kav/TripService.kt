@@ -376,7 +376,7 @@ class TripService : Service() {
             if (before == null || sent.getBoolean(OVER, false)) beganAt = now
             sent.edit().remove(OVER).apply()
             showAgain()
-        } else alertedLegs?.takeIf { it !== legs && it != legs }?.let { was ->
+        } else alertedLegs?.takeIf { it !== legs && !uk.noammm.kav.data.sameButRoads(it, legs) }?.let { was ->
             // Gone on with a new route under its own name (Replan): the alert of the failure or the ride behind it leaves the shade.
             val kept = firedAfterSwitch(fired, was, legs)
             fired.clear(); fired.addAll(kept)

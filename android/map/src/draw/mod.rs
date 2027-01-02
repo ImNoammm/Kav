@@ -5,6 +5,7 @@ pub mod custom;
 pub mod glass;
 pub mod overlay;
 pub mod raster;
+pub mod share;
 
 use glow::HasContext;
 use std::ffi::{c_void, CStr};

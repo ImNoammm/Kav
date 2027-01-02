@@ -1,5 +1,7 @@
 package uk.noammm.kav.map
 
+import android.hardware.HardwareBuffer
+
 // The engine's calls (src/api.rs). "Draw thread": the one that has the map's GL context, and no other. The rest go from any thread, and
 // those that change something give the change's number, which the first frame that shows it names (frame's SEEN).
 internal object Native {
@@ -56,6 +58,12 @@ internal object Native {
     // The map under those panes, without their glass, and the answer once it's there (MapStyle.GlassLayer).
     @JvmStatic external fun askBare(map: Long): Long
     @JvmStatic external fun bare(map: Long): IntArray?
+    // Draw thread, its context current. Each frame from now on also goes, a quarter as wide and as high and blurred, into the next of these
+    // buffers that keep (a bit each) leaves free (width x height, null for no more); then the newest one the GPU is done with since the last
+    // time asked, NO_PICTURE for none, and MORE with it while another is on its way.
+    @JvmStatic external fun share(map: Long, buffers: Array<HardwareBuffer>?, width: Int, height: Int): Boolean
+    @JvmStatic external fun keep(map: Long, busy: Int)
+    @JvmStatic external fun shared(map: Long): Int
     // The picture tiles to fetch, soonest first, each as "number address"; null when the list is the one given last.
     @JvmStatic external fun wants(map: Long): Array<String>?
     // rgba: as a Bitmap has it (premultiplied); null when there is no such picture.
@@ -76,4 +84,7 @@ internal object Native {
     const val FAILED = 4
     // Nanoseconds until it wants its next frame, when not at once; 0 for none.
     const val WAIT = 5
+
+    const val NO_PICTURE = 0xff
+    const val MORE = 0x100
 }

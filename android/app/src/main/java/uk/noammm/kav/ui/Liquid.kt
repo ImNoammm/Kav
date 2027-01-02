@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -39,6 +40,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
@@ -100,6 +102,8 @@ private fun glassBlur(radius: Float) = RenderEffect.createChainEffect(
     RenderEffect.createBlurEffect(radius, radius, android.graphics.Shader.TileMode.CLAMP),
     RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(if (K.light) 1.3f else 1.1f) })),
 )
+
+private fun glassColors() = ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(if (K.light) 1.3f else 1.1f) })
 
 @Composable
 internal fun rememberLiquidLayer(mapOnly: Boolean = false): LiquidBackdrop {
@@ -211,6 +215,7 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
                 // A map on its own surface is copied from its still: with none yet, the shade.
                 val copied = !MAP_ON_SURFACE || MapStills.ready
                 onMap?.copied = copied
+                if (bent != null) onMap?.over?.live?.want()
                 if (onMap?.under != null && (!copied || onMap.lifted && onMap.here)) {
                     drawRect(K.surface, alpha = onMap.shade(a))
                     return@onDrawBehind
@@ -222,12 +227,16 @@ internal fun Modifier.liquidPane(backdrop: LiquidBackdrop, radius: Dp, glass: ((
                 if (page.width > 0 && (away.x >= page.width || away.x + size.width <= 0f)) { drawRect(K.surface); return@onDrawBehind }
                 val passes = onMap?.passes == true
                 if (passes) MapStills.stoodIn = android.os.SystemClock.uptimeMillis()
-                val shared = if (bent != null) backdrop.blurred?.run { of(backdrop, MapStills.standsIn) } else null
-                val out = if (shared != null && bent != null) bent else pane
+                val over = if (bent != null) onMap?.over else null
+                val live = over?.live?.picture
+                val shared = if (bent != null && live == null) backdrop.blurred?.run { of(backdrop, MapStills.standsIn) } else null
+                val out = if (bent != null && (live != null || shared != null)) bent else pane
                 out.record(size = padded) {
                     scale(s, s, pivot = Offset.Zero) {
                         translate(pad - away.x, pad - away.y) {
-                            if (shared != null) scale(1 / MapBlur.SCALE, 1 / MapBlur.SCALE, pivot = Offset.Zero) { drawLayer(shared) }
+                            if (live != null) (over.at - backdrop.origin).let {
+                                drawImage(live, dstOffset = IntOffset(it.x.roundToInt(), it.y.roundToInt()), dstSize = over.size, colorFilter = glassColors())
+                            } else if (shared != null) scale(1 / MapBlur.SCALE, 1 / MapBlur.SCALE, pivot = Offset.Zero) { drawLayer(shared) }
                             else {
                                 drawLayer(backdrop.layer)
                                 // A map on its own surface is a hole in the layer: its still goes in it.

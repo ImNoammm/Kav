@@ -245,7 +245,10 @@ object Transit {
         val provider: String = "",
         // The extensions' contributions it was judged by, pinned (ext/Pipeline.kt Snapshot JSON); empty for none.
         val policy: String = "",
+        of: Itinerary? = null,
     ) {
+        // The trip this one is, but for the roads under its rides (RoadsNow.kt): itself for any other. Pages keep their place by it.
+        val first: Itinerary = of ?: this
         val durationMin get() = ((arr - dep) / 60).toInt()
         val rides get() = legs.filter { it.kind == LegKind.RIDE }
         val transfers get() = (rides.size - 1).coerceAtLeast(0)

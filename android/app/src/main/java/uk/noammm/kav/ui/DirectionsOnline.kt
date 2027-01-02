@@ -811,7 +811,7 @@ fun DirectionsOnline(model: KavModel) {
     var openLive by remember { mutableStateOf<Pair<Transit.Itinerary, Transit.Resolved>?>(null) }
     LaunchedEffect(open?.trip, model.activeJourney?.trip, lifecycle, KavLive.source) {
         val chosen = open ?: return@LaunchedEffect
-        if (model.activeJourney?.trip === chosen.trip || raw.any { it === chosen.trip } || !KavPlan.refreshes(chosen.trip)) return@LaunchedEffect
+        if (model.activeJourney?.let { it.trip === chosen.trip || chosen.trip in it.before } == true || raw.any { it === chosen.trip } || !KavPlan.refreshes(chosen.trip)) return@LaunchedEffect
         var known = openLive?.takeIf { it.first === chosen.trip }?.second ?: chosen.resolved
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             while (true) {
@@ -902,8 +902,13 @@ fun DirectionsOnline(model: KavModel) {
         if (chosen != null) {
             // A trip under way planned again on the way (Replan) shows its new route in the old one's place.
             var trip by remember(chosen) { mutableStateOf(chosen.trip) }
+            // One kept from before (the last route, a saved trip, a link's) is soon on its lines' roads of now.
+            var onRoads by remember(chosen) { mutableStateOf(chosen.trip) }
+            if (chosen.backHome) LaunchedEffect(chosen) { onRoads = withContext(Dispatchers.IO) { uk.noammm.kav.data.roadsNow(chosen.trip, chosen.resolved).trip } }
+            val on = model.activeJourney.takeIf { open == chosen }
             // One that ended keeps it: back on the trip as it was opened, the page never knew it had ended (NavigateScreen).
-            if (open == chosen) model.activeJourney.let { on -> if (on != null) trip = on.takeIf { chosen.trip in it.before }?.trip ?: chosen.trip }
+            if (on != null) trip = on.takeIf { it.trip === chosen.trip || chosen.trip in it.before }?.trip ?: onRoads
+            else if (trip === chosen.trip) trip = onRoads
             val active = model.activeJourney?.takeIf { it.trip === trip }
             val detailResolved = active?.resolved
                 ?: if (!chosen.resume && raw.any { it === chosen.trip }) resolved
@@ -930,12 +935,12 @@ fun DirectionsOnline(model: KavModel) {
                 follow = follow,
                 // What onBack leaves, as targetState has it.
                 before = { BackFollow.Under(Triple(null, showResults && !chosen.resume && !chosen.backHome, linkTrip != null || openingLink)) },
-                startInNavigation = chosen.resume || trip !== chosen.trip,
-                startOnPage = chosen.page && trip === chosen.trip,
+                startInNavigation = chosen.resume || trip.first !== chosen.trip.first,
+                startOnPage = chosen.page && trip.first === chosen.trip.first,
                 onStart = {
                     if (active == null) {
                         model.journeyStep = 0
-                        val leaving = startedNow(chosen.trip, System.currentTimeMillis() / 1000)
+                        val leaving = startedNow(onRoads, System.currentTimeMillis() / 1000)
                         model.activeJourney = ActiveJourney(
                             leaving, detailResolved, chosen.fromLabel, chosen.toLabel,
                             fromHere = startsHere(chosen.trip, model, fromIsHere), stopovers = chosen.stopovers,

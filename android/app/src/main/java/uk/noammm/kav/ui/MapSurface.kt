@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,8 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uk.noammm.kav.data.MapFile
+import uk.noammm.kav.map.Ring
+import uk.noammm.kav.map.RustMap
 
 // Each map draws on its own surface (a SurfaceView) instead of through Kav's window (a TextureView). On Noam's phone at
 // 120 Hz a pinch showed 119.6 map frames a second with none over 25 ms apart this way, against 104.5 and 6 gaps through
@@ -205,6 +208,7 @@ internal class MapStill {
     var lifted by mutableStateOf(emptyMap<MapPane, Rect?>())
         private set
     var glass by mutableStateOf<MapGlass?>(null)
+    var live: LiveMap? = null
     // Those of now over them: on a map that moves they are newer than the picture.
     // flies: on one that flies off, none of a place it has left: under a card swiped that stood still over the map.
     fun bare(flies: Boolean): List<Bare> = (glass?.unders.orEmpty() + unders).map { it.bare }.filter { !flies || it.ground == null || it.ground.moves == ground?.moves }
@@ -266,6 +270,37 @@ internal class MapStill {
         unders = underIn(before, on?.unders.orEmpty())
         lifted = whole
         true
+    }
+}
+
+// The map as it was a frame ago, small, blurred and without the glass it draws itself: what the glass in Kav's window shows while a pane moves
+// over the map. The window draws it straight from the GPU (RustMap.onPicture). A copy of the map (MapStill) came every few frames at best,
+// and was blurred anew in the window each time: glass stood still over a map flying to the next step, and the cards swiped there dropped frames.
+internal class LiveMap(private val map: RustMap) {
+    private var count by mutableIntStateOf(0)
+    private var made = 0
+    private var image: ImageBitmap? = null
+    // Those the screen may still be drawing.
+    private val before = ArrayDeque<Bitmap>()
+
+    // Whether there are any by now.
+    var comes = false
+        private set
+    fun want() { if (map.onPicture == null) map.onPicture = { comes = true; count++ } }
+    fun leave() { map.onPicture = null; comes = false; image = null }
+
+    // The newest; whoever reads it as it's drawn is drawn again with the next one.
+    val picture: ImageBitmap? get() {
+        if (count != made) {
+            made = count
+            map.picture()?.let {
+                image = it.asImageBitmap()
+                before += it
+                // Each holds its buffer until then, and by itself the phone lets go of them only after many.
+                if (before.size > Ring.KEPT) before.removeFirst().recycle()
+            }
+        }
+        return image
     }
 }
 
