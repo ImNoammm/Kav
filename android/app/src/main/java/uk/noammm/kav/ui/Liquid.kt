@@ -122,19 +122,18 @@ internal fun Modifier.liquidSource(backdrop: LiquidBackdrop): Modifier = this
 // each frame of the map would make every glass pane over the same page draw itself again, even one nowhere near it.
 // Drawn into a RenderNode that clips to its bounds, the change stays the map's own box, and only a pane over the map
 // redraws with it. The layer inside is what the view's own redraws record again.
-internal fun Modifier.ownDamage(): Modifier =
-    if (Build.VERSION.SDK_INT >= 29) then(OwnDamageElement).graphicsLayer() else this
+// fades: of a list's row, whose picture fades out after the row itself is gone.
+internal fun Modifier.ownDamage(fades: Boolean = false): Modifier =
+    if (Build.VERSION.SDK_INT >= 29) then(OwnDamageElement(fades)).graphicsLayer() else this
 
 @RequiresApi(29)
-private object OwnDamageElement : ModifierNodeElement<OwnDamageNode>() {
-    override fun create() = OwnDamageNode()
+private data class OwnDamageElement(private val fades: Boolean) : ModifierNodeElement<OwnDamageNode>() {
+    override fun create() = OwnDamageNode(fades)
     override fun update(node: OwnDamageNode) {}
-    override fun hashCode() = 0
-    override fun equals(other: Any?) = other === this
 }
 
 @RequiresApi(29)
-private class OwnDamageNode : Modifier.Node(), DrawModifierNode {
+private class OwnDamageNode(private val fades: Boolean) : Modifier.Node(), DrawModifierNode {
     private var clipped: RenderNode? = null
 
     override fun ContentDrawScope.draw() {
@@ -158,7 +157,7 @@ private class OwnDamageNode : Modifier.Node(), DrawModifierNode {
     }
 
     override fun onDetach() {
-        clipped?.discardDisplayList()
+        if (!fades) clipped?.discardDisplayList()
         clipped = null
     }
 }

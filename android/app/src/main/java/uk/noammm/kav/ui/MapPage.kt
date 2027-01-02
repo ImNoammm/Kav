@@ -64,7 +64,7 @@ internal object MapTop {
 // sheet under it.
 internal val LocalMapSheet = androidx.compose.runtime.staticCompositionLocalOf<SheetOver?> { null }
 // later: the same at any frame to come (frame times, ns) of the glide going on, asked on any thread; null when none is.
-// shows: what shows of it, which a short list on it makes less (MapSheet.extra).
+// shows: what shows of it, which a short list on it makes less (MapSheet.map).
 internal class SheetOver(private val now: () -> Float, val shows: () -> Float = now, val later: () -> ((Long) -> Float)?) { operator fun invoke() = now() }
 
 // A sheet's glide: a spring that stops without swinging (glide). off, speed: how far from its place and how fast (px, px/s) s seconds before.
@@ -160,8 +160,6 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt, frame
     var at by mutableStateOf(start)
         private set
     val scroll = ScrollState(scrolled)
-    // How much of it shows while it moves; null at rest.
-    private var moving by mutableStateOf<Float?>(null)
     private var room by mutableStateOf(SheetRoom(0f, 0f, 0f, 0f, 0f, 0f, 0f))
     // As first measured: what opens in them later (a live time, a tag) doesn't move the sheet or the map.
     private var peek by mutableIntStateOf(0)
@@ -171,50 +169,77 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt, frame
     // That is known only some time after the page opened: the sheet was there already, and glides.
     var late = false
     private var held = false
-    private var going: Job? = null
-    // How fast it glides, for a glide that bends to another place.
-    private var pace = 0f
     // The place the map is framed over: the last it had but FULL, which covers it.
     private var framed by mutableStateOf(framed)
 
     // As rememberMapSheet keeps it.
     fun kept() = arrayListOf<Any>(at.name, framed.name, scroll.value)
 
-    private fun stops(all: Float): SheetStops = sheetStops(room, if (room.low > 0f) room.low else peek.toFloat(), lead.toFloat(), all)
+    // rows: a list has no place left out for being near another (Live's LOW is one height for every list).
+    private fun stops(all: Float): SheetStops =
+        sheetStops(if (rows) room.copy(near = 0f) else room, if (room.low > 0f) room.low else peek.toFloat(), lead.toFloat(), all)
     private val stops get() = stops(all)
-    val height: Float get() = moving ?: stops.of(at)
+    // It is two heights: what shows of it, and what of the map counts as covered. They are one, but for a list on it (rows), whose
+    // rows come and go: only the sheet goes with those, and the map stays as if the list were long, or it would slide under the
+    // fingers that zoom it.
+    private val top = Edge { stops }
+    private val map = Edge { if (rows) stops(0f) else stops }
+    private var rows by mutableStateOf(false)
+    val height: Float get() = top.now
     val under: Float get() = stops(0f).of(framed)
     val lowest: Float get() = stops(0f).low
     // What can show of it from its top down to the page's bottom, for a card on it that takes all it's given: as at rest when it is
     // lower, and as the finger raises it. A panel beside the map (whole) shows all of itself.
     val shows: Float get() = if (room.whole) room.page else maxOf(height, stops(0f).rest)
     // How much of it lies over the map at each frame, as it's pulled and as it glides: past REST it covers the map, which stays.
-    val over: Float get() = (height + extra).coerceIn(stops.low, stops(0f).rest)
+    val over: Float get() = map.now.coerceIn(stops.low, stops(0f).rest)
     // What shows of it there.
     val seen: Float get() = height.coerceIn(stops.low, stops(0f).rest)
-    // How much more of the map counts as covered than the sheet shows. As the rows of a list on it come and go only the sheet goes
-    // with them: the map stays as if the list were long, or it would slide under the fingers that zoom it.
-    private var rows by mutableStateOf(false)
-    private val extra: Float get() = if (moving != null) lent else if (rows) stops(0f).of(at) - stops.of(at) else 0f
-    private var lent by mutableFloatStateOf(0f)
-    // What lies over the map in a glide where that isn't the sheet's own: where to, and how far off and how fast at its start.
-    private class Cover(val to: Float, val off: Float, val pace: Float)
-    private var cover: Cover? = null
-    private var begun = 0L
-    // The glide as its last frame had it: how far from its place, and when that was.
-    private var off = 0f
-    private var offAt = 0L
-    private var slow = 1f
-    fun later(): ((Long) -> Float)? {
-        if (going?.isActive != true || moving == null || offAt == 0L) return null
-        val (off, pace, offAt) = Triple(off, pace, offAt)
-        val (slow, to, room) = Triple(slow, stops.of(at), stops.low..stops(0f).rest)
-        val (cover, begun) = cover to begun
-        if (cover != null) return { t -> (cover.to + glideAt(cover.off, cover.pace, (t - begun) / 1e9f / slow)).coerceIn(room) }
-        return { t -> (to + glideAt(off, pace, (t - offAt) / 1e9f / slow)).coerceIn(room) }
+    fun later(): ((Long) -> Float)? = map.later()?.let { later -> val seen = stops.low..stops(0f).rest; { t -> later(t).coerceIn(seen) } }
+
+    // One of the two: it goes along with the finger, and glides to its place, as far as it still has to go for one that moves meanwhile.
+    private inner class Edge(private val stops: () -> SheetStops) {
+        // While it moves; null at rest.
+        var moving by mutableStateOf<Float?>(null)
+        private var going: Job? = null
+        // How fast it glides, for a glide that bends to another place.
+        private var pace = 0f
+        // The glide as its last frame had it: how far from its place, and when that was.
+        private var off = 0f
+        private var offAt = 0L
+        private var slow = 1f
+        val goal: Float get() = stops().of(at)
+        val now: Float get() = moving ?: goal
+
+        fun drag(to: Float) { going?.cancel(); moving = to }
+
+        fun glide(speed: Float = pace, from: Float = now) {
+            going?.cancel()
+            moving = from
+            offAt = 0L
+            going = scope.launch {
+                slow = kotlin.coroutines.coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor?.takeIf { it > 0f } ?: 1f
+                AnimationState(from - goal, speed).animateTo(0f, spring(dampingRatio = 1f, stiffness = STIFF)) {
+                    // Not over the top of what there is to show, but for what it has to come down from.
+                    moving = (goal + value).coerceAtMost(maxOf(stops().full, from))
+                    pace = velocity
+                    off = value
+                    offAt = lastFrameTimeNanos
+                }
+                moving = null
+                pace = 0f
+            }
+        }
+
+        fun later(): ((Long) -> Float)? {
+            if (going?.isActive != true || moving == null || offAt == 0L) return null
+            val (off, pace, offAt) = Triple(off, pace, offAt)
+            val (slow, to) = slow to goal
+            return { t -> to + glideAt(off, pace, (t - offAt) / 1e9f / slow) }
+        }
     }
     // Derived, or the page would be composed again at each frame of a pull down from FULL.
-    val covers by derivedStateOf { at == SheetAt.FULL && moving == null && stops.full >= room.page - room.top }
+    val covers by derivedStateOf { at == SheetAt.FULL && top.moving == null && stops.full >= room.page - room.top }
     // Below the map's own button, which sits under the page's.
     val clear: Boolean get() = room.page - height >= room.top + room.near * 1.5f
 
@@ -230,14 +255,15 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt, frame
     fun holds(px: Float, rows: Boolean = false) {
         if (px == all && rows == this.rows) return
         val first = all == 0f && !late
-        val was = height
-        val lay = was + extra
-        val goal = stops.of(at)
+        val least = if (rows || this.rows) 1f else room.near * 2
+        val was = listOf(top, map).map { Triple(it, it.goal, it.now) }
         all = px
         this.rows = rows
         if (first || held) return
-        val by = abs(stops.of(at) - goal)
-        if (if (rows) by > 1f || abs(stops(0f).of(at) - lay) > 1f else by > room.near * 2 || lay != was) glide(at, pace, was, lay, 0f)
+        for ((edge, goal, now) in was) if (abs(edge.goal - goal) > least) {
+            if (at != SheetAt.FULL) framed = at
+            edge.glide(from = now)
+        }
     }
 
     // On what LOW shows, and on all that REST does.
@@ -245,84 +271,64 @@ internal class MapSheet(private val scope: CoroutineScope, start: SheetAt, frame
     fun Modifier.lead(): Modifier = sized { if (lead == 0) lead = it }
 
     // On all that's on it, down to the page's bottom. hidden: what a list in it has beyond what it shows.
-    fun Modifier.holding(rows: Boolean = false, hidden: () -> Int = { 0 }): Modifier = sized { px ->
+    fun Modifier.holding(hidden: () -> Int = { 0 }): Modifier = sized { px ->
         val whole = px + hidden()
-        Snapshot.withoutReadObservation { holds(whole.toFloat(), rows) }
+        Snapshot.withoutReadObservation { holds(whole.toFloat()) }
     }
 
-    private fun Modifier.sized(told: (Int) -> Unit): Modifier = layout { measurable, constraints ->
+    fun Modifier.sized(told: (Int) -> Unit): Modifier = layout { measurable, constraints ->
         val p = measurable.measure(constraints)
         told(GRABBER.roundToPx() + p.height)
         layout(p.width, p.height) { p.place(0, 0) }
     }
 
+    // How much of it a long list would show where it is now.
+    val fills get() = if (room.whole) room.page else stops(0f).of(at)
+    // Whether a list on it has any more to show further up.
+    val rises get() = !rows || stops.full > height + 1f
+
     // All the way up only where there is more to show.
-    fun to(place: SheetAt) = glide(if (place == SheetAt.FULL && room.page > 0f) stops.place(place) else place, 0f)
+    fun to(place: SheetAt) = glide(if (place == SheetAt.FULL && room.page > 0f) stops.place(place) else place, 0f, 0f)
 
     // Back from FULL: to where it rested, its top in view again.
     fun lower() {
-        glide(framed, 0f)
+        glide(framed, 0f, 0f)
         scope.launch { scroll.animateScrollTo(0, spring(dampingRatio = 1f, stiffness = 500f)) }
     }
 
     // A finger's move, down positive: how much of it the sheet took.
     fun drag(by: Float): Float {
         val s = stops
-        val from = moving ?: s.of(at)
+        val from = top.now
         val to = (from - by).coerceIn(s.low, s.full)
         if (to == from) return 0f
-        going?.cancel()
         held = true
-        lent = extra
-        moving = to
+        map.drag(map.now + (to - from) * wide)
+        top.drag(to)
         return from - to
     }
+
+    // How much further the map goes than the finger, so that both are there together: over a short list it has the longer way.
+    private val wide get() = stops.let { s -> if (rows && s.rest > s.low) stops(0f).let { (it.rest - it.low) / (s.rest - s.low) } else 1f }
 
     // The finger lifted, at a speed (px a second, down positive): true when the sheet goes on with it, false when it's
     // the content's.
     fun letGo(speed: Float): Boolean {
         if (!held) return false
         held = false
-        val from = moving ?: return false
-        if (from >= stops.full) { at = stops.place(SheetAt.FULL); moving = null; return false }
-        glide(sheetGoal(stops, from, -speed, room.near * 6), -speed)
+        val from = top.moving ?: return false
+        if (from >= stops.full) { at = stops.place(SheetAt.FULL); top.moving = null; if (rows) map.glide(0f) else map.moving = null; return false }
+        glide(sheetGoal(stops, from, -speed, room.near * 6), -speed, -speed * wide)
         return true
     }
 
-    private fun glide(place: SheetAt, speed: Float, from: Float = height, lay: Float = from + extra, push: Float = speed) {
-        going?.cancel()
+    private fun glide(place: SheetAt, speed: Float, speedOfMap: Float) {
         held = false
-        lent = lay - from
-        moving = from
+        val (from, over) = top.now to map.now
         at = place
         if (place != SheetAt.FULL) framed = place
-        offAt = 0L
-        begun = 0L
-        val to = if (rows) stops(0f).of(place) else stops.of(place)
-        val cover = if (lay != from || to != stops.of(place)) Cover(to, lay - to, push) else null
-        this.cover = cover
-        going = scope.launch {
-            slow = kotlin.coroutines.coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor?.takeIf { it > 0f } ?: 1f
-            // As far as it still has to go, for a place that moves meanwhile.
-            AnimationState(from - stops.of(place), speed).animateTo(0f, spring(dampingRatio = 1f, stiffness = STIFF)) {
-                // Not over the top of what there is to show, but for what it has to come down from.
-                moving = (stops.of(place) + value).coerceAtMost(maxOf(stops.full, from))
-                begun = startTimeNanos
-                if (cover != null) lent = cover.to + glideAt(cover.off, cover.pace, (lastFrameTimeNanos - startTimeNanos) / 1e9f / slow) - height
-                pace = velocity
-                off = value
-                offAt = lastFrameTimeNanos
-            }
-            // The sheet can be there before the map is, or needn't go anywhere.
-            while (cover != null && abs(height + lent - cover.to) > .5f) androidx.compose.runtime.withFrameNanos { t ->
-                if (begun == 0L) begun = t
-                moving = stops.of(place)
-                lent = cover.to + glideAt(cover.off, cover.pace, (t - begun) / 1e9f / slow) - height
-                off = 0f; pace = 0f; offAt = t
-            }
-            moving = null
-            pace = 0f
-        }
+        top.glide(speed, from)
+        map.glide(speedOfMap, over)
     }
 
     // Its content's scrolling: a finger going up raises the sheet before it scrolls what's on it, and one going down
@@ -415,7 +421,7 @@ internal fun MapPage(
         val beside = maxHeight - bottom < 480.dp && maxWidth > maxHeight
         val panel = (maxWidth * .46f).coerceIn(240.dp, 340.dp).coerceAtMost(maxWidth * .60f)
         val scale = density.density * density.fontScale
-        with(density) { sheet.fit(SheetRoom(maxWidth.toPx(), (if (beside) maxHeight - up else maxHeight).toPx(), top.toPx(), bottom.toPx(), least.toPx(), 48.dp.toPx(), scale, low.toPx(), beside)) }
+        with(density) { sheet.fit(SheetRoom(maxWidth.toPx(), (if (beside) maxHeight - up else maxHeight).toPx(), top.toPx(), bottom.toPx(), least.toPx(), 48.dp.toPx(), scale, low.roundToPx().toFloat(), beside)) }
         if (!known) SideEffect { sheet.late = true }
         val over = remember(sheet) { SheetOver({ sheet.over }, { sheet.seen }, sheet::later) }
         CompositionLocalProvider(LocalLiquidBackdrop provides liquid, LocalMapGlass provides area, LocalMapSheet provides over.takeIf { !beside },
@@ -467,7 +473,7 @@ private fun Grabber(sheet: MapSheet) {
             .draggable(rememberDraggableState { sheet.drag(it) }, Orientation.Vertical, onDragStopped = { sheet.letGo(it) })
             .clickable(
                 remember { MutableInteractionSource() }, indication = null, onClickLabel = does, role = Role.Button,
-            ) { if (open) sheet.lower() else sheet.to(SheetAt.FULL) }
+            ) { if (open) sheet.lower() else if (sheet.rises) sheet.to(SheetAt.FULL) }
             .semantics { contentDescription = does },
         contentAlignment = Alignment.Center,
     ) { Box(Modifier.size(36.dp, 4.dp).clip(K.capsule).background(K.textTertiary.copy(alpha = .5f))) }

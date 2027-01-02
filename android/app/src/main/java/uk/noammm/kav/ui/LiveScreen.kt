@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateTo
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -113,6 +117,10 @@ internal fun vehiclesOff(reach: Double?, wasOff: Boolean): Boolean = reach != nu
 // reaches as much further.
 internal fun leantReach(seen: MapSeen?): Double = if (seen?.leant == true) 1.3 else 1.0
 
+// What the list is for: what the map shows at rest. It shows other vehicles as it moves, and the list waits for it, but one with
+// none in it goes along, and the first that comes into sight is listed at once: that there are none would stand over it.
+internal fun listsIn(was: MapSeen?, now: MapSeen, rests: Boolean, none: Boolean): MapSeen? = if (rests || none) now else was
+
 // The stops around are on (shown and looked up) unless the map is zoomed out past where they're looked up, or a line is
 // picked, when only its own road and stops show: off, the ones on the map all fade out at once, and back on, in.
 internal fun liveStopsOn(zoomedOut: Boolean, linePicked: Boolean): Boolean = !zoomedOut && !linePicked
@@ -121,9 +129,73 @@ internal fun liveStopsOn(zoomedOut: Boolean, linePicked: Boolean): Boolean = !zo
 private const val BOARD_STOPS = 120
 // How long the map rests after a move before what's there is asked for.
 private const val LOOK_DELAY_MS = 250L
-// What the sheet shows at its lowest, under its handle: about two of the vehicles' rows.
+// What the sheet shows at its lowest, under its handle: two of the vehicles' rows, to the pixel, or it stood at another height for
+// two of them than for the rest. far: how far each is from the rider is said under it.
 @Composable
-private fun twoRows(): Dp = 134.dp * LocalDensity.current.fontScale
+private fun twoRows(far: Boolean): Dp {
+    val of = androidx.compose.ui.text.rememberTextMeasurer()
+    return with(LocalDensity.current) {
+        val words = listOfNotNull(K.type.body, K.type.subhead.takeIf { far }).sumOf { of.measure("0", it).size.height }
+        ((K.gap3.roundToPx() * 2 + words) * 2 + K.gap1.roundToPx() + K.gap4.roundToPx()).toDp()
+    }
+}
+
+// How tall the sheet stands for its list. The vehicles in view are others each time the map rests, and with the sheet as tall as
+// they are it went up and down with every pan and zoom (Noam, 2 Jan 2027). It grows at once to what has to fit, while the map
+// moves straight to where it stands for a long list, so only once. It comes down to less when that has stayed for a while with the
+// map at rest.
+internal class ListStands(private val sheet: MapSheet) {
+    // What the list takes now, and LONG for the note.
+    var takes by mutableFloatStateOf(LONG)
+        private set
+    private var stands = 0f
+
+    fun takes(px: Float, still: Boolean) {
+        takes = px
+        if (stands == 0f) stands = px else if (px > stands) stands = if (still) px else LONG
+        hold()
+    }
+
+    suspend fun settle() {
+        if (takes == stands) return
+        delay(STAYS_MS)
+        stands = takes
+        hold()
+    }
+
+    private fun hold() = sheet.holds(if (stands == LONG) 0f else stands, rows = true)
+
+    companion object { const val LONG = Float.MAX_VALUE; const val STAYS_MS = 1_000L }
+}
+
+// The lower edge of the list's card, which glides to the last row as rows come and go, as the sheet does with them: one that comes
+// at the end is uncovered by it. Drawn at once at its new place, the card went down behind the tab bar, half empty, until the sheet
+// had risen.
+internal class CardEdge(private val scope: kotlinx.coroutines.CoroutineScope) {
+    private var of: List<Long>? = null
+    private var end = 0f
+    private var going: kotlinx.coroutines.Job? = null
+    private var pace = 0f
+    // How far short of the last row it is.
+    var short by mutableFloatStateOf(0f)
+        private set
+
+    // end: where the last row ends now, of these rows, or the screen if they go on below it: from far down the edge was a while on
+    // its way before it was seen.
+    fun goes(end: Float, rows: List<Long>) {
+        val from = short + end - this.end
+        val glides = of != null && of != rows && end != this.end
+        of = rows
+        this.end = end
+        if (!glides) return
+        short = from
+        going?.cancel()
+        going = scope.launch {
+            AnimationState(from, pace).animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f)) { short = value; pace = velocity }
+            pace = 0f
+        }
+    }
+}
 
 // The map's part of a vehicle's or a stop's card opening or closing: its new frame and the stops' fade take this long,
 // with one easing.
@@ -293,6 +365,8 @@ private fun LiveScreenForSource(model: KavModel) {
     var asked by remember { mutableStateOf(true) }
     fun lookAt(to: Pair<Pair<Double, Double>, Double>?) { if (to != look) { asked = false; look = to } }
     var seen by remember { mutableStateOf<MapSeen?>(null) }
+    // No finger and no flight moves the map, and seen is what it shows now (listsIn).
+    var still by remember { mutableStateOf(true) }
     var moved by remember { mutableStateOf(false) }
     // Recentred on the rider: the map goes with them as they move, until it's moved by hand.
     var withMe by remember { mutableStateOf(false) }
@@ -306,10 +380,7 @@ private fun LiveScreenForSource(model: KavModel) {
     var boardAt by remember { mutableStateOf(0L) }
     var boardMissed by remember { mutableStateOf(false) }
     // Made into words where it's shown, so it follows the language Kav shows then.
-    var status by remember(opened) {
-        val n = area?.buses?.size
-        mutableStateOf<() -> String>(if (n != null) ({ busCount(n) }) else ({ T("Connecting…", "מתחברים…") }))
-    }
+    var status by remember(opened) { mutableStateOf<() -> String>({ T("Connecting…", "מתחברים…") }) }
     var loading by remember(opened) { mutableStateOf(area == null) }
     // The last round couldn't reach the server: no vehicles then means none known, not none there.
     var unreached by remember { mutableStateOf(false) }
@@ -479,8 +550,9 @@ private fun LiveScreenForSource(model: KavModel) {
         val box = seen
         if (busesAway) emptyList() else if (box == null) vehicles else vehicles.filter { box.has(it.arrival.lat, it.arrival.lon) }
     }
-    // None known there yet, and not that there are none: the list and the line over the map stay as they were.
-    val waits = !asked && !busesAway && inView.isEmpty()
+    // None known there yet, and not that there are none: the list and the line over the map stay as they were. The list is for
+    // where the map last rested, so as it moves on it can be empty over a vehicle in plain sight.
+    val waits = (!asked || !still) && !busesAway && inView.isEmpty()
     val chip = remember { arrayOfNulls<Pair<Int, String>>(1) }
     // Kav's own opening of a vehicle or stop of those around, for an extension's Kav.kavAction.
     SideEffect {
@@ -495,10 +567,7 @@ private fun LiveScreenForSource(model: KavModel) {
     // kept.
     val nearRoutes = remember(vehicles) { vehicles.mapNotNull { KavLive.routeOf(it.arrival.vehicleId)?.takeIf { r -> r > 0 } }.distinct().take(24) }
     if (opened) LaunchedEffect(nearRoutes) { withContext(Dispatchers.Default) { KavLive.shapesAhead(nearRoutes) } }
-    // The count again too once the server answers after a round it didn't, the same number of vehicles or not.
-    LaunchedEffect(inView.size, area != null || stopBuses.isNotEmpty(), unreached) {
-        if (!unreached && (area != null || stopBuses.isNotEmpty())) { val n = inView.size; status = { busCount(n) } }
-    }
+    val counted = !unreached && (area != null || stopBuses.isNotEmpty())
 
     androidx.activity.compose.BackHandler(focus != null) {
         focus = when (val f = focus) {
@@ -673,7 +742,7 @@ private fun LiveScreenForSource(model: KavModel) {
             )
         }
     }
-    val two = twoRows()
+    val two = twoRows(model.here != null)
     val heading = heldWhileHidden { model.heading }
     val up = screenEdges.getTop(LocalDensity.current)
     Box(Modifier.behindStatusBar().fillMaxSize()) { CompositionLocalProvider(LocalPageRoom provides LocalPageRoom.current?.let { IntSize(it.width, it.height + up) }) { MapPage(
@@ -683,7 +752,10 @@ private fun LiveScreenForSource(model: KavModel) {
                 here, riderAt, heading, near, vehicles, open, openStop, openVehicle, lineStops, route, kavRoad.missed, onRoad, offRoute, model.liveShow,
                 stopsAway = !stopsOn,
                 busesAway = busesAway,
-                onSeen = { if (focus !is LiveFocus.Vehicle) seen = it },
+                onSeen = { box, rests ->
+                    still = rests
+                    if (focus !is LiveFocus.Vehicle) seen = listsIn(seen, box, rests, inView.isEmpty())
+                },
                 asks = opened,
                 keep = (focus as? LiveFocus.Vehicle)?.tripId,
                 onKept = { mapKept = it },
@@ -718,7 +790,7 @@ private fun LiveScreenForSource(model: KavModel) {
                 // Listed on the sheet, up enough to see them.
                 onGroup = {
                     gathered = it.mapTo(HashSet()) { v -> v.tripId }
-                    if (sheet.at == SheetAt.LOW) sheet.to(SheetAt.REST)
+                    if (sheet.at == SheetAt.LOW && sheet.rises) sheet.to(SheetAt.REST)
                 },
                 onStop = { s -> openStop(s) },
                 station = { s -> model.net?.let { stationLook(it, -s.id - 1) } },
@@ -745,7 +817,7 @@ private fun LiveScreenForSource(model: KavModel) {
                             busesAway && model.liveShow == LiveShow.TRAFFIC ->
                                 1 to T("Zoom in to see the vehicles here", "התקרבו כדי לראות את כלי הרכב כאן")
                             busesAway -> 2 to T("Zoom in to load stops and vehicles here", "התקרבו כדי לטעון כאן תחנות וכלי רכב")
-                            else -> chip[0]?.takeIf { waits } ?: (3 to status())
+                            else -> chip[0]?.takeIf { waits } ?: (3 to if (counted) busCount(inView.size) else status())
                         }.also { chip[0] = it }
                         androidx.compose.animation.AnimatedContent(
                             said, contentKey = { it.first },
@@ -824,8 +896,9 @@ private fun LiveScreenForSource(model: KavModel) {
         if (below != 0) kept = below
         val folded = below == 0
         val shown = animateFloatAsState(if (folded) 0f else 1f, if (folded) tween(120) else tween(200, delayMillis = 60), label = "live-list-fade")
-        // The note has the sheet as tall as it ever rests, and the vehicles that come have it glide to their own height.
-        if (below == 2) SideEffect { sheet.holds(0f, rows = true) }
+        val stands = remember(sheet) { ListStands(sheet) }
+        if (below != 0 && (below != 3 || listed.isEmpty())) SideEffect { stands.takes(ListStands.LONG, still) }
+        LaunchedEffect(stands.takes, still, folded) { if (still && !folded) stands.settle() }
         Box(Modifier.fillMaxWidth().height(room)) {
             AnimatedContent(
                 targetState = kept,
@@ -843,7 +916,10 @@ private fun LiveScreenForSource(model: KavModel) {
                 val said = remember { arrayOf(unreached, busesAway) }
                 if (state == kept && !waits) { said[0] = unreached; said[1] = busesAway }
                 Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top)
-                    .then(if (state == below && state == 3) with(sheet) { Modifier.holding(rows = true) } else Modifier)
+                    .then(if (state == below && state == 3 && listed.isNotEmpty()) with(sheet) { Modifier.sized { px ->
+                        // Two shorter than usual stand as any two do.
+                        Snapshot.withoutReadObservation { stands.takes(if (listed.size > 1) maxOf(px.toFloat(), sheet.lowest) else px.toFloat(), still) }
+                    } } else Modifier)
                     .padding(bottom = if (state == 2) LocalBottomBarInset.current else 0.dp)) {
                     if (state == 1) Box(Modifier.fillMaxWidth().height(two), contentAlignment = Alignment.Center) { LoadingPulse(T("Finding vehicles", "מאתרים כלי רכב")) }
                     else KavPart("live.list", state, { org.json.JSONObject().put("vehicles", if (state == 2) 0 else listed.size) }, inset = K.gap4) {
@@ -1076,7 +1152,7 @@ private fun LiveMap(
     stopsAway: Boolean,
     // Too far out for the vehicles: all but one picked fade out, as with Stops.
     busesAway: Boolean,
-    onSeen: (MapSeen) -> Unit,
+    onSeen: (MapSeen, Boolean) -> Unit,
     // Whether it may ask Kav's server for anything yet.
     asks: Boolean,
     // The vehicle tapped, kept in from the tap on while the rest wait to fade, and told once the map has it so.
@@ -1587,6 +1663,9 @@ private fun LiveList(
         state.animateScrollToItem(0)
     }
     val order = remember(sorted) { sorted.map { it.tripId } }
+    // Those that came last of all: uncovered by the card's edge, they are there at once.
+    val were = remember { arrayOf(emptyList<Long>()) }
+    val added = remember(order) { (order.indexOfLast { it in were[0] } + 1).also { were[0] = order } }
     val shownOrder = remember { arrayOfNulls<List<Long>>(1) }
     SideEffect {
         if (shownOrder[0] != order && !state.isScrollInProgress) {
@@ -1599,16 +1678,26 @@ private fun LiveList(
     // the first row to the last as laid out, so the rows move over it.
     val surface = K.surface
     val radius = K.rCard
-    val backed = modifier.drawBehind {
-        val info = state.layoutInfo
-        val rows = info.visibleItemsInfo
-        if (rows.isEmpty()) return@drawBehind
+    val scope = rememberCoroutineScope()
+    val edge = remember { CardEdge(scope) }
+    fun androidx.compose.ui.unit.Density.end(height: Int) = state.layoutInfo.run {
+        val last = visibleItemsInfo.lastOrNull() ?: return@run 0f
+        if (last.index == totalItemsCount - 1) (last.offset + last.size - viewportStartOffset).toFloat() else height + radius.toPx()
+    }
+    fun androidx.compose.ui.unit.Density.under() = sheet.fills - GRABBER.toPx() + radius.toPx()
+    val backed = modifier.layout { measurable, constraints ->
+        val p = measurable.measure(constraints)
+        Snapshot.withoutReadObservation { edge.goes(minOf(end(p.height), under()), order) }
+        layout(p.width, p.height) { p.place(0, 0) }
+    }.drawWithContent {
+        val first = state.layoutInfo.visibleItemsInfo.firstOrNull() ?: return@drawWithContent drawContent()
         val r = radius.toPx()
-        val first = rows.first()
-        val last = rows.last()
-        val top = if (first.index == 0) (first.offset - info.viewportStartOffset).toFloat() else -r
-        val bottom = if (last.index == info.totalItemsCount - 1) (last.offset + last.size - info.viewportStartOffset).toFloat() else size.height + r
-        clipRect { drawRoundRect(surface, androidx.compose.ui.geometry.Offset(0f, top), androidx.compose.ui.geometry.Size(size.width, bottom - top), androidx.compose.ui.geometry.CornerRadius(r)) }
+        val top = if (first.index == 0) (first.offset - state.layoutInfo.viewportStartOffset).toFloat() else -r
+        val bottom = end(size.height.toInt()).let { if (edge.short == 0f) it else minOf(it, under()) - edge.short }
+        val card = androidx.compose.ui.geometry.RoundRect(0f, top, size.width, maxOf(top, bottom), androidx.compose.ui.geometry.CornerRadius(r))
+        clipRect { drawRoundRect(surface, androidx.compose.ui.geometry.Offset(0f, top), androidx.compose.ui.geometry.Size(card.width, card.height), card.topLeftCornerRadius) }
+        // Within it: rows that change places have the corners of their new ones from the start, and it had none meanwhile.
+        clipPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(card) }) { this@drawWithContent.drawContent() }
     }
     LazyColumn(backed, state = state, contentPadding = PaddingValues(
         top = K.gap1, bottom = K.gap4 + LocalBottomBarInset.current,
@@ -1623,13 +1712,13 @@ private fun LiveList(
             // Its counters roll every second, and that redraw stays in the row rather than the whole tab and its glass.
             Row(
                 Modifier.animateItem(
-                    fadeInSpec = tween(220, delayMillis = 60),
+                    fadeInSpec = if (i < added) tween(220, delayMillis = 60) else null,
                     placementSpec = spring(
                         dampingRatio = 1f, stiffness = 500f,
                         visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
                     ),
                     fadeOutSpec = tween(150),
-                ).ownDamage().fillMaxWidth().groupItem(i == 0, i == sorted.lastIndex)
+                ).ownDamage(fades = true).fillMaxWidth().groupItem(i == 0, i == sorted.lastIndex)
                     .clickable(role = Role.Button) { onSelect(v) }
                     .padding(horizontal = K.gap4, vertical = K.gap3),
                 verticalAlignment = Alignment.CenterVertically,

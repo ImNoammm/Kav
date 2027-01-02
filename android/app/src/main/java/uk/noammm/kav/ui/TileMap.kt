@@ -2197,8 +2197,9 @@ fun TileMap(
     onLiveMarks: ((List<String>) -> Boolean)? = null,
     onLook: ((centre: Pair<Double, Double>?, reachKm: Double) -> Unit)? = null,
     lookDelayMs: Long = 600L,
-    // Told what it shows, over its bottom as onLook has it, each time the camera comes to rest, moved by hand or not.
-    onSeen: ((MapSeen) -> Unit)? = null,
+    // Told what it shows, over its bottom as onLook has it, each time the camera comes to rest (rests), moved by hand or not, and
+    // every SEEN_EVERY_MS as it moves or a finger is on it.
+    onSeen: ((MapSeen, rests: Boolean) -> Unit)? = null,
     // How much of its bottom onLook leaves out.
     lookBottom: androidx.compose.ui.unit.Dp = contentPadding.calculateBottomPadding(),
     // The camera's zoom (Kav's own, MapCamera's) in quarter levels, told once it has rested a moment: what the Live map
@@ -3967,20 +3968,35 @@ fun TileMap(
         val sees by rememberUpdatedState(onSeen)
         if (onSeen != null) LaunchedEffect(lookDelayMs) {
             var first = true
-            snapshotFlow { camera.value?.let { it to tiltNow } }.filterNotNull().collectLatest { (c, tilt) ->
-                if (!first) kotlinx.coroutines.delay(lookDelayMs)
-                // Up to the screen's top, behind the page's buttons too.
-                val v = lookedAt
-                val corners = listOf(Offset(v.left, 0f), Offset(v.right, 0f), Offset(v.left, v.bottom), Offset(v.right, v.bottom))
-                val leant = map?.takeIf { !first && tilt > 0.5f }?.let { m -> corners.map { m.toPlace(it + Offset(0f, liveViewport.centerY - v.centerY)) } }
+            var saidAt = 0L
+            snapshotFlow { camera.value?.let { Triple(it, tiltNow, touching.value) } }.filterNotNull().collectLatest { (c, tilt, touched) ->
+                fun shown(): MapSeen {
+                    // Up to the screen's top, behind the page's buttons too.
+                    val v = lookedAt
+                    // And where a mark's edge still shows.
+                    val out = with(density) { GROUP_MARK_R.dp.toPx() }
+                    val corners = listOf(Offset(v.left - out, -out), Offset(v.right + out, -out), Offset(v.left - out, v.bottom + out), Offset(v.right + out, v.bottom + out))
+                    val leant = map?.takeIf { !first && tilt > 0.5f }?.let { m -> corners.map { m.toPlace(it + Offset(0f, liveViewport.centerY - v.centerY)) } }
+                    // All at 0, 0: it hasn't drawn yet.
+                    return MapSeen.of(leant?.takeIf { it[0].first != 0.0 } ?: run {
+                        val seen = camera.seen(c, v)
+                        val proj = MapProjection(seen.worldX, seen.worldY, seen.pxPerWorld, v.w, v.h)
+                        val turns = if (over != null) v.anchor else liveViewport.anchor
+                        corners.map { proj.latLon(unrotate(it, turns, c.rotation)) }
+                    }, tilt > 0.5f)
+                }
+                if (!first) {
+                    val wait = (saidAt + SEEN_EVERY_MS - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0)
+                    kotlinx.coroutines.delay(wait)
+                    saidAt = android.os.SystemClock.uptimeMillis()
+                    sees?.invoke(shown(), false)
+                    if (touched) return@collectLatest
+                    kotlinx.coroutines.delay(lookDelayMs - wait)
+                    // After onLook, which waits as long: what's there is asked for by the time it's said to be seen.
+                    withFrameNanos { }
+                }
+                sees?.invoke(shown(), true)
                 first = false
-                // All at 0, 0: it hasn't drawn yet.
-                sees?.invoke(MapSeen.of(leant?.takeIf { it[0].first != 0.0 } ?: run {
-                    val seen = camera.seen(c, v)
-                    val proj = MapProjection(seen.worldX, seen.worldY, seen.pxPerWorld, v.w, v.h)
-                    val turns = if (over != null) v.anchor else liveViewport.anchor
-                    corners.map { proj.latLon(unrotate(it, turns, c.rotation)) }
-                }, tilt > 0.5f))
             }
         }
 
@@ -4301,6 +4317,8 @@ internal const val STILL_EVERY_MS = 1_000L
 private const val STILL_FLY_MS = 30L
 private const val STILL_PULSE_MS = 10_000L
 private const val VEIL_WAIT_MS = 80L
+// How often a map that moves says what it shows (onSeen).
+private const val SEEN_EVERY_MS = 100L
 // The longest a map late for a new look is its plain ground.
 private const val LATE_MS = 6_000L
 
