@@ -23,7 +23,7 @@
   <a href="https://kavapp.link/obtainium.html"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/buttons/obtainium-he-dark.png"><img alt="הוספה לObtainium" src=".github/buttons/obtainium-he-light.png" height="36"></picture></a>
 </p>
 
-https://github.com/user-attachments/assets/e24440ee-d630-4a5f-b054-bbb5be0134e7
+https://github.com/user-attachments/assets/adc0451d-317f-49d4-a3f2-2f4a3ac8d073
 
 <div dir="rtl">
 
